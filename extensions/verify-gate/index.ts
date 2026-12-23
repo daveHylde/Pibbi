@@ -10,6 +10,7 @@ import {
 	branchIssue,
 	carried,
 	CHECK_KEY,
+	CHECK_ROUNDS,
 	CHECK_TAIL,
 	CHECK_TIMEOUT_MS,
 	type CheckConfig,
@@ -60,7 +61,7 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // whole ticket or spec is done (`verify_gate` at ship) or on demand (`/verify`), and then on each fix. Every round first runs the
 // repo's check command (`pibbi.verifyGate.check` in `.pi/settings.json`, captured from the working tree when the
 // repo's base is taken, and by verify_gate as committed at the branch's fork point, so the agent cannot weaken it) with the changed code files as `"$@"`. A failing
-// check goes straight back to the agent, no reviewer launched, and cannot be dismissed; only its tail goes in the
+// check goes straight back to the agent, no reviewer launched, and cannot be dismissed (an unchanged call runs it again, below); only its tail goes in the
 // report (CHECK_TAIL characters), the full output to a log file named there, and a passing check posts no output
 // at all, so checks do not fill the agent's context. A timed-out one or none
 // configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
@@ -120,12 +121,17 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // (the published spec and tickets and the decisions posted on them), read through `gh` and bounded per issue; without
 // gh, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
 // user's requests alone.
+// A round whose check or prove-it-works stage failed does not mark its state checked, so the next call runs that stage
+// again, unchanged or not (a flaky test or a loaded machine fails from outside the branch), as a failed repo does in
+// another repo's round. Such a re-run is a round like any other: a failure counts toward CHECK_ROUNDS, a pass goes on as
+// any pass does.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check. A repo whose last
 // reviewing round lacked a verdict (`silentRounds`) keeps its base whichever way the task ends (its check is read again
 // then, as for a new base), and a passed check does not mark its state checked, until a round's reviewers all give a
 // verdict or a /verify or verify_gate round on it passes.
-// Reviewer findings can be dismissed by an unchanged call (unless a reviewer gave no verdict, above); a check or prove-it-works failure cannot — closing
-// with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
+// Reviewer findings can be dismissed by an unchanged call (unless a reviewer gave no verdict, above); a check or prove-it-works failure cannot — a call
+// that gets no new result for one (its changes reverted, the gate switched off, a prove-it-works agent that timed out)
+// ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
 // failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
 // shortcut: work never verified (no gate run passed) keeps its snapshots, so the next gate run or /verify reviews it too; add a reset command if that bites.
 // The prove-it-works agent: it must load skills and run the app, so the general agent, told to modify no files.
@@ -150,7 +156,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	let running = false;
 	let done = false; // set by task_done when the gate should auto-run, consumed when the agent settles
 	const bases = new Map<string, Base>(); // repo root -> working-tree snapshot (and HEAD) when first seen or last passed
-	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on
+	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on and is done with (not after a failed or unverified round)
 	const failing = new Set<string>(); // repo roots whose last check or prove-it-works run did not pass
 	const silentRounds = new Set<string>(); // repo roots still owed a reviewer's verdict: they keep their base however the task ends
 	const sentBack = new Set<string>(); // repo roots whose ship already sent findings beside a missing verdict back to be fixed
@@ -502,7 +508,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			// Only the ship's own rounds count as done: a task_done round in between ran no reviewer.
 			const last = shipping.get(root);
 			if (checked.get(root) !== last) checked.delete(root);
-			// Not so after a round a reviewer gave no verdict in, or one not verified: its state is still to be reviewed.
+			// Not so after a round with a failed check, without a reviewer's verdict or not verified: its state is to be run again.
 			const settled = checked.has(root);
 			const result = await gate(ctx, false, root);
 			if (result !== undefined) return text(result);
@@ -549,15 +555,16 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			for (const s of [checked, failing, reviewed, shipping, sentBack, rounds, failedRounds]) only ? s.delete(only) : s.clear();
 		};
 		const failingHere = () => (only ? [...failing].filter((r) => r === only) : [...failing]);
-		// Shown to the user only; no turn is triggered, so the agent cannot talk its way past it.
+		// A failure no later run passed and this call got no new result for. No turn is triggered, so the agent cannot talk
+		// its way past it.
 		const stillFailing = async () => {
 			const repos = failingHere().join(", ");
 			await endTask();
 			conclude(
 				"problems found",
 				only
-					? `verify-gate: NOT VERIFIED — the checks still fail in ${repos} (the repo's check command or the prove-it-works skill). Do not push or merge; stop and report this to the user as a blocker.`
-					: `verify-gate: task closed NOT VERIFIED — the checks still fail in ${repos} (the repo's check command or the prove-it-works skill). The agent closed it without fixing that; check it yourself.`,
+					? `verify-gate: NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result there, so that is the last run's. Do not push or merge; stop and report this to the user as a blocker.`
+					: `verify-gate: task closed NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result there, so that is the last run's. The agent closed it without fixing that; check it yourself.`,
 			);
 		};
 		try {
@@ -668,8 +675,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// Not verified: a later /verify checks the same state again. A review round its reviewers did complete stays
 					// spent, so without a check the later rounds review only what changed since. Without every verdict, too, an
 					// unchanged state is not done: the next call launches the reviewers again.
-					// Nor is a state owed a verdict done once its check passed, whatever another repo's check did.
-					if (j.verdict === "not verified" || silent || (silentRounds.has(c.root) && j.checksOk !== false)) checked.delete(c.root);
+					// Nor is a state owed a verdict, or one whose check or prove-it-works failed: the next call runs it again.
+					if (j.verdict === "not verified" || silent || silentRounds.has(c.root) || j.checksOk === false) checked.delete(c.root);
 					if (j.checksOk === true) failing.delete(c.root);
 					else if (j.checksOk === false) {
 						failing.add(c.root);
@@ -708,7 +715,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			// A full temp directory says nothing about the code: the failures and fix rounds counted so far stay as they are.
 			const tmpFull = reports.find((r) => r.tmpFull)?.tmpFull;
 			if ((step === "done" || (step === "not verified" && !tmpFull)) && failingHere().length > 0) {
-				await stillFailing(); // another repo's earlier check or prove-it-works failure is unresolved
+				await stillFailing(); // an earlier check or prove-it-works failure is unresolved
 				return result;
 			}
 			if (step === "done") {
@@ -752,7 +759,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			const spentNote = `${reports.some((r) => r.partial) ? "this task's review round is spent (it did not see the branch's earlier unreviewed commits: verify_gate sizes them against the branch's last recorded review, or reviews the whole branch without one)" : "this branch's review round is spent"}, so later rounds re-run the checks, and verify_gate or /verify also reviews just what changed after this review, tests and docs included (task_done does not). To dismiss them all, say why and ${again} without changing anything.`;
 			const silentNote = `A reviewer gave no \`FINDINGS:\` verdict in ${silent}, so no review is recorded there: verify_gate or /verify launches its reviewers again, even on unchanged work (task_done does not).`;
 			const findingsNote = reports.some((r) => r.reviewedNow) ? ` Fix or dismiss each reviewer finding, giving the reason for a dismissal; ${silent ? silentNote : spentNote}` : "";
-			const instruction = `Fix the real problems below, then ${again}.${findingsNote} A failing check or prove-it-works FAIL cannot be dismissed — fix it, or stop and tell the user why it cannot be fixed.`;
+			const rerunNote = checkFailed ? ` If it failed for a reason outside the branch (a flaky test, a loaded machine), ${again} without changing anything to run it again; that too counts toward the ${CHECK_ROUNDS} failed rounds.` : "";
+			const instruction = `Fix the real problems below, then ${again}.${findingsNote} A failing check or prove-it-works FAIL cannot be dismissed — fix it, or stop and tell the user why it cannot be fixed.${rerunNote}`;
 			conclude(verdict, `${header}\n\n${instruction}\n\n${body}`, { summary: summary(header) }, true);
 			return result;
 		} finally {

@@ -1298,7 +1298,15 @@ on the fixes made after that; never on `task_done`.
 Every round first runs the repo's **check command** (on `task_done`, `/verify`
 and `verify_gate` alike). If it fails, no reviewer launches: the failing output
 goes back to the agent, which must fix it (it cannot be dismissed), until 3
-rounds have failed it, then it goes to you. Only the last 1500 characters of a
+rounds have failed it, then it goes to you. A failed round does not count its
+state as checked: calling the gate again without a change runs the check (and
+the prove-it-works stage) again, for a failure from outside the branch (a flaky
+test, a loaded machine). That re-run is a round like any other: a failure counts
+toward the 3, a pass goes on as usual. A failed repo is likewise run again when
+another repo of the task has a round. Only a call that gets no new result for a
+failed repo (its changes reverted, the gate switched off, a prove-it-works agent
+that timed out) ends the task with that failure reported as the last run's, not
+verified. Only the last 1500 characters of a
 failing check's output go in the report, with the path of a log file holding
 the rest; a passing check adds nothing but its status line.
 
