@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { expect } from "./expect.ts";
-import verifyGate from "../extensions/verify-gate/index.ts";
+import verifyGate, { findHeavy } from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
 import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
@@ -100,7 +100,7 @@ test("checkConfig: pibbi.verifyGate.check wins; legacy quickTest and .pi/verify-
 	for (const prove of ["", "  ", 3, ["prove-app"]]) expect(checkConfig(cfg({ check: "bun test", proveItWorks: prove }), undefined)).toEqual({ command: "bun test" });
 });
 
-test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 10-minute cap; invalid values fall back with a warning", () => {
+test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 20-minute cap; invalid values fall back with a warning", () => {
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 25 }), undefined)).toEqual({ command: "bun test", timeoutMs: 25 * 60_000 });
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 2.5 }), undefined).timeoutMs).toBe(150_000);
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: MAX_TIMEOUT_MINUTES }), undefined).timeoutMs).toBeLessThanOrEqual(2 ** 31 - 1); // setTimeout's limit
@@ -109,7 +109,7 @@ test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 10-minute 
 	for (const settings of [...[0, -5, "25", null, true, [25], {}].map((bad) => cfg({ check: "bun test", checkTimeoutMinutes: bad })), ...bigOrInfinite]) {
 		const got = checkConfig(settings, undefined);
 		expect(got.timeoutMs).toBeUndefined();
-		expect(got.warning).toBe(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10`);
+		expect(got.warning).toBe(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 20`);
 	}
 });
 
@@ -122,7 +122,7 @@ test("checkConfig: pibbi.verifyGate.rereviewLines sets the re-review threshold; 
 		expect(got.warning).toBe(`${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`);
 	}
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 0, rereviewLines: -1 }), undefined).warning).toBe(
-		`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10; ${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`,
+		`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 20; ${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`,
 	);
 });
 
@@ -141,7 +141,7 @@ const judge = (...args: Parameters<typeof judgeReports>) => {
 	return { ...j, ...j.status };
 };
 const pair = (standards: string, spec: string) => ({ StandardsReviewer: standards, SpecReviewer: spec });
-const prover = "(general-purpose timed out after 10 minutes)";
+const prover = "(general-purpose timed out after 20 minutes)";
 
 test("the prove-it-works report passes only on VERDICT: PASS; FAIL, UNVERIFIABLE, a crash or no verdict line fail closed", () => {
 	const cases: [string, string, string, boolean | undefined][] = [
@@ -216,8 +216,8 @@ test("a passing check leaves the verdict to the reviewers; a killed one, or none
 	expect(judge({ CombinedReviewer: ok }).verdict).toBe("passed"); // no check ran (docs-only diff): not a gap
 });
 
-test("nextStep: findings go back once; a failing check loops until 3 rounds have failed it, then stops; 10-minute timeouts", () => {
-	expect(CHECK_TIMEOUT_MS).toBe(10 * 60_000);
+test("nextStep: findings go back once; a failing check loops until 3 rounds have failed it, then stops; a 20-minute check cap, 10-minute reviewers", () => {
+	expect(CHECK_TIMEOUT_MS).toBe(20 * 60_000);
 	expect(REVIEW_TIMEOUT_MS).toBe(10 * 60_000);
 	// A reviewer's budget grows a minute per 100 changed lines past the base 10 minutes, up to 30.
 	expect([0, 99, 100, 550, 2000, 100_000].map(reviewTimeoutMs)).toEqual([10, 10, 11, 15, 30, 30].map((m) => m * 60_000));
@@ -622,7 +622,9 @@ const passReply: Reply = () => "FINDINGS: NONE";
 // statfs of a file system with this much of its inodes and space used, in percent.
 const tmpUse = (inodes: number, space: number) => ({ files: 1000, ffree: 1000 - inodes * 10, blocks: 1000, bfree: 1000 - space * 10, bavail: 1000 - space * 10 });
 
-async function gateHost(settings?: object, files: Record<string, string> = {}) {
+// `heavy`: the slot command the gate finds; none by default, so no test depends on the machine it runs on. null: the
+// gate looks on PATH itself.
+async function gateHost(settings?: object, files: Record<string, string> = {}, heavy: string | null | undefined = undefined) {
 	const { mkdir, writeFile } = await import("node:fs/promises");
 	const { dirname, join } = await import("node:path");
 	const dir = await tempDir("vg-host-");
@@ -656,6 +658,10 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		["pibbi:usage", [(d) => usage.push(d)]],
 		["pibbi:verify-gate", [(d) => running.push(d.running)]],
 	]);
+	let stale = false; // set once the session has shut down: pi then throws on any use of its pi or ctx
+	const live = () => {
+		if (stale) throw new Error("This extension ctx is stale");
+	};
 	const emit = (name: string, d: any) => {
 		for (const h of bus.get(name) ?? []) h(d);
 	};
@@ -670,6 +676,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 				return () => bus.set(name, (bus.get(name) ?? []).filter((x) => x !== h));
 			},
 			emit: (name: string, d: any) => {
+				live();
 				if (name === "subagents:rpc:spawn") {
 					spawned.push(d.type);
 					order.push(d.type);
@@ -687,8 +694,12 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		registerTool: (t: any) => tools.set(t.name, t),
 		registerCommand: (name: string, c: any) => commands.set(name, c),
 		registerMessageRenderer: () => {},
-		sendMessage: (m: any) => messages.push(m.content),
+		sendMessage: (m: any) => {
+			live();
+			messages.push(m.content);
+		},
 		exec: async (command: string, args: string[], opts: { cwd?: string; timeout?: number }) => {
+			live();
 			if (command === "gh") {
 				ghCalls.push(args);
 				return { ...gh(args), stderr: "", killed: false };
@@ -699,14 +710,16 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		},
 	};
 	let disk = tmpUse(50, 50); // how full the temp directory's file system says it is, faked
-	// The check runs through the group runner: recorded, `sleep` stands in for a timeout.
+	// The check runs through the group runner: recorded, `sleep` stands in for a timeout. Through `heavy` it is run for
+	// real, by the runner itself.
 	const load = () => verifyGate(pi as any, async (command, args, opts) => {
 		execs.push({ command, args, timeout: opts.timeout });
 		order.push("check");
+		if (command !== "bash" || opts.signal?.aborted) return execGroup(command, args, opts);
 		if (args.join(" ").includes("sleep")) return { code: 137, stdout: "", stderr: "", killed: true };
 		const p = sh(command, args, opts.cwd);
 		return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr, killed: false };
-	}, async () => disk);
+	}, async () => disk, heavy === null ? undefined : () => heavy);
 	load();
 	const ctx = {
 		cwd: dir,
@@ -714,8 +727,8 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		isIdle: () => true,
 		hasPendingMessages: () => false,
 		waitForIdle: async () => {},
-		sessionManager: { getBranch: () => session },
-		ui: { notify: () => {}, setStatus: () => {} },
+		sessionManager: { getBranch: () => (live(), session) },
+		ui: { notify: () => live(), setStatus: () => live() },
 	};
 	const session: any[] = []; // the session's entries, as pi's getBranch gives them
 	const newTask = () => handlers.get("before_agent_start")!({ prompt: "change a.ts" }, ctx);
@@ -760,7 +773,11 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 			await tools.get("task_done").execute();
 			await handlers.get("agent_settled")!({}, ctx);
 		},
-		verifyGate: async (): Promise<string> => (await tools.get("verify_gate").execute("id", { path: dir }, undefined, undefined, ctx)).content[0].text,
+		verifyGate: async (signal?: AbortSignal): Promise<string> => (await tools.get("verify_gate").execute("id", { path: dir }, signal, undefined, ctx)).content[0].text,
+		shutdown: async () => {
+			await handlers.get("session_shutdown")?.({ reason: "quit" }, ctx);
+			stale = true;
+		},
 		verify: (args: string) => commands.get("verify").handler(args, ctx),
 		bash: (command: string) => handlers.get("tool_call")!({ toolName: "bash", input: { command } }, ctx),
 	};
@@ -2379,6 +2396,70 @@ test("execGroup kills the whole process group on timeout: no orphaned child surv
 	expect(ok).toEqual({ code: 3, stdout: "hi\n", stderr: "", killed: false });
 });
 
+// Whether `pid` is gone, given 2 seconds to go.
+async function gone(pid: number) {
+	for (let i = 0; i < 40; i++) {
+		try {
+			process.kill(pid, 0);
+		} catch {
+			return true;
+		}
+		await sleep(50);
+	}
+	return false;
+}
+
+test("execGroup with startSignal: a wait longer than the timeout before the signal on fd 3 is not killed", async () => {
+	const r = await execGroup("bash", ["-c", "sleep 1; echo >&3; echo hi; exit 3"], { timeout: 300, startSignal: true });
+	expect(r).toEqual({ code: 3, stdout: "hi\n", stderr: "", killed: false, started: true });
+});
+
+test("execGroup with startSignal: a command that ends without the signal is reported as not started", async () => {
+	const r = await execGroup("bash", ["-c", "echo no >&2; exit 1"], { timeout: 30_000, startSignal: true });
+	expect(r).toEqual({ code: 1, stdout: "", stderr: "no\n", killed: false, started: false });
+});
+
+test("execGroup with startSignal: running past the timeout after the signal kills the whole group", async () => {
+	const r = await execGroup("bash", ["-c", "echo >&3; exec 3>&-; sleep 30 & echo $!; wait"], { timeout: 300, startSignal: true });
+	expect(r.killed).toBe(true);
+	const pid = Number(r.stdout.trim());
+	expect(pid > 0).toBe(true);
+	expect(await gone(pid)).toBe(true);
+});
+
+test("execGroup with startSignal: a background child still holding fd 3 does not delay the result", async () => {
+	const started = Date.now();
+	const r = await execGroup("bash", ["-c", "echo >&3; sleep 10 >/dev/null 2>&1 & echo $!"], { timeout: 30_000, startSignal: true });
+	const took = Date.now() - started;
+	process.kill(Number(r.stdout.trim()), "SIGKILL");
+	expect(r.killed).toBe(false);
+	expect(took < 5_000).toBe(true);
+});
+
+test("execGroup: aborting the signal kills the whole group, before and after the start signal", async () => {
+	const cases = [
+		["waiting in line", "sleep 30 & echo $!; wait", false],
+		["running", "echo >&3; sleep 30 & echo $!; wait", true],
+	] as const;
+	for (const [name, script, started] of cases) {
+		const cancel = new AbortController();
+		setTimeout(() => cancel.abort(), 500);
+		const r = await execGroup("bash", ["-c", script], { timeout: 30_000, startSignal: true, signal: cancel.signal });
+		expect({ name, aborted: r.aborted, killed: r.killed, started: r.started }).toEqual({ name, aborted: true, killed: false, started });
+		const pid = Number(r.stdout.trim());
+		expect(pid > 0).toBe(true);
+		expect({ name, gone: await gone(pid) }).toEqual({ name, gone: true });
+	}
+});
+
+test("execGroup: a signal already aborted runs nothing", async () => {
+	const ran = join(await tempDir("vg-abort-"), "ran");
+	const r = await execGroup("bash", ["-c", `touch '${ran}'`], { timeout: 30_000, signal: AbortSignal.abort() });
+	expect(r).toEqual({ code: 1, stdout: "", stderr: "", killed: false, aborted: true });
+	await sleep(200);
+	expect(existsSync(ran)).toBe(false);
+});
+
 test("a check that runs past its cap leaves the round not verified and launches no reviewer", async () => {
 	const h = await gateHost({ check: "sleep 999" });
 	await h.write("a.ts", "2\n");
@@ -2386,10 +2467,10 @@ test("a check that runs past its cap leaves the round not verified and launches 
 	expect(h.spawned).toEqual([]);
 	expect(h.messages.at(-1)).toContain("verify-gate round 1: not verified");
 	expect(h.messages.at(-1)).toContain("Checks not verified (timed out)");
-	expect(h.messages.at(-1)).toContain("killed after 10 minutes");
+	expect(h.messages.at(-1)).toContain("killed after 20 minutes");
 });
 
-test("checkTimeoutMinutes sets the check's cap and the report says so; an invalid value warns and keeps 10 minutes", async () => {
+test("checkTimeoutMinutes sets the check's cap and the report says so; an invalid value warns and keeps 20 minutes", async () => {
 	const long = await gateHost({ check: "true", checkTimeoutMinutes: 25 });
 	await long.write("a.ts", "2\n");
 	await long.taskDone();
@@ -2403,7 +2484,193 @@ test("checkTimeoutMinutes sets the check's cap and the report says so; an invali
 	await bad.taskDone();
 	expect(bad.execs.map((e) => e.timeout)).toEqual([CHECK_TIMEOUT_MS]);
 	expect(bad.messages.at(-1)).toContain("passed");
-	expect(bad.messages.at(-1)).toContain(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10`);
+	expect(bad.messages.at(-1)).toContain(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 20`);
+});
+
+// A stand-in for `heavy` in a temp directory: notes the call, waits `wait` seconds in line, then runs the command.
+async function fakeHeavy(wait = 0, refuses = "") {
+	const dir = await tempDir("vg-heavy-");
+	const path = join(dir, "heavy");
+	const calls = join(dir, "calls");
+	writeFileSync(path, `#!/usr/bin/env bash\necho called >> '${calls}'\nsleep ${wait}\n${refuses}\n"$@"\n`);
+	await chmod(path, 0o755);
+	return { dir, path, calls: () => (existsSync(calls) ? readFileSync(calls, "utf8") : "") };
+}
+
+test("with heavy, the check goes through it with its changed files as \"$@\", and its exit code and output reach the report", async () => {
+	const heavy = await fakeHeavy();
+	const check = 'printf "<%s>" "$0" "$@"; if [ -e /proc/$$/fd/3 ]; then echo fd3-open; fi; exit 7';
+	const h = await gateHost({ check }, {}, heavy.path);
+	await h.write("a b.ts", "1\n");
+	await h.write(`it's "q".ts`, "1\n");
+	await h.taskDone();
+	expect(heavy.calls()).toBe("called\n");
+	expect(h.execs.map((e) => e.command)).toEqual([heavy.path]);
+	const report = h.messages.at(-1)!;
+	expect(report).toContain(`<check><a b.ts><it's "q".ts>`);
+	expect(report).toContain("exit 7");
+	expect(report.includes("fd3-open\n")).toBe(false);
+});
+
+test("with heavy, the check's cap starts after the wait in line", async () => {
+	const settings = { checkTimeoutMinutes: 0.01 }; // 600 ms
+	const waits = await gateHost({ ...settings, check: "true" }, {}, (await fakeHeavy(1.5)).path);
+	await waits.write("a.ts", "2\n");
+	await waits.taskDone();
+	expect(waits.execs.map((e) => e.timeout)).toEqual([600]);
+	expect(waits.messages.at(-1)).toContain("passed");
+	const slow = await gateHost({ ...settings, check: "sleep 30" }, {}, (await fakeHeavy()).path);
+	await slow.write("a.ts", "2\n");
+	await slow.taskDone();
+	expect(slow.messages.at(-1)).toContain("Checks not verified (timed out)");
+	expect(slow.messages.at(-1)).toContain("killed after 0.01 minutes");
+});
+
+test("a heavy that exits without running the check leaves the round not verified: no reviewer, no failed round", async () => {
+	const refusal = "heavy: cannot read /run/heavy/queue";
+	const broken = await fakeHeavy(0, `echo '${refusal}' >&2; exit 1`);
+	const h = await gateHost(passing, {}, broken.path);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	for (let i = 0; i < 4; i++) {
+		const text = await h.verifyGate();
+		expect(text.split("\n")[0]).toBe("verify-gate round 1: not verified — NOT VERIFIED: heavy did not start the check: its output says why, it says nothing about your code, and this round counts as no fix round, so this work is not verified. Do not push or merge; stop and report this to the user.");
+		expect(text).toContain("NOT VERIFIED: heavy did not start the check (exit 1)");
+		expect(text).toContain("#### heavy (exit 1), checks `true` not run");
+		expect(text).toContain(refusal);
+	}
+	expect(h.spawned).toEqual([]);
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("heavy did not start the check");
+	expect(h.spawned).toEqual([]);
+});
+
+// A `heavy` that keeps its job in line while the `hold` file is there, noting the job's pid.
+async function heldHeavy() {
+	const dir = await tempDir("vg-held-");
+	const [hold, pid] = [join(dir, "hold"), join(dir, "pid")];
+	writeFileSync(hold, "");
+	const heavy = await fakeHeavy(0, `if [ -e '${hold}' ]; then echo $$ > '${pid}'; sleep 30; fi`);
+	return { ...heavy, hold, job: () => waitForPid(pid) };
+}
+// The pid a process writes to `file`, once it has.
+async function waitForPid(file: string) {
+	for (let i = 0; i < 200; i++) {
+		const pid = existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+		if (pid > 0) return pid;
+		await sleep(50);
+	}
+	throw new Error(`no pid in ${file}`);
+}
+const CANCELLED = "verify-gate round 1: not verified — NOT VERIFIED: the check was cancelled: it says nothing about your code, and this round counts as no fix round, so this work is not verified. Do not push or merge; stop and report this to the user.";
+
+test("cancelling verify_gate while the check waits in line or runs ends the round as cancelled, and the next one runs the check again", async () => {
+	for (const where of ["waiting", "running"]) {
+		const heavy = await heldHeavy();
+		const started = join(heavy.dir, "started");
+		const check = where === "waiting" ? "true" : `if [ -e '${heavy.hold}.run' ]; then echo $$ > '${started}'; sleep 30; fi`;
+		const h = await gateHost({ check }, {}, heavy.path);
+		if (where === "running") {
+			await rm(heavy.hold);
+			writeFileSync(`${heavy.hold}.run`, "");
+		}
+		await h.write("a.ts", "2\n");
+		h.commit("change");
+		for (let i = 0; i < 4; i++) {
+			await rm(join(heavy.dir, "pid"), { force: true });
+			await rm(started, { force: true });
+			const cancel = new AbortController();
+			const round = h.verifyGate(cancel.signal);
+			const job = where === "waiting" ? await heavy.job() : await waitForPid(started);
+			cancel.abort();
+			const text = await round;
+			expect({ where, header: text.split("\n")[0] }).toEqual({ where, header: CANCELLED });
+			expect(text).toContain("NOT VERIFIED: the check was cancelled");
+			expect(/timed out|killed after|#### /.test(text)).toBe(false);
+			expect({ where, gone: await gone(job) }).toEqual({ where, gone: true });
+		}
+		expect(h.spawned).toEqual([]);
+		await rm(where === "waiting" ? heavy.hold : `${heavy.hold}.run`);
+		const next = await h.verifyGate();
+		expect(next).toContain("verify-gate round 1: passed");
+		expect(h.execs.length).toBe(5);
+		expect(h.spawned).toEqual(["CombinedReviewer"]);
+		expect(h.running.at(-1)).toBe(false);
+	}
+});
+
+test("after a cancelled verify_gate, /verify runs the check again", async () => {
+	const heavy = await fakeHeavy();
+	const h = await gateHost(passing, {}, heavy.path);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate(AbortSignal.abort())).toContain("the check was cancelled");
+	expect(heavy.calls()).toBe("");
+	await h.verify("");
+	expect(heavy.calls()).toBe("called\n");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("without heavy, a cancelled verify_gate does not run the check either", async () => {
+	const h = await gateHost(passing);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate(AbortSignal.abort())).toContain("the check was cancelled");
+	expect(h.spawned).toEqual([]);
+});
+
+test("session_shutdown cancels a check still in line, however the round was started, and the gate touches nothing stale", async () => {
+	const rounds: [string, (h: Awaited<ReturnType<typeof gateHost>>) => Promise<unknown>][] = [
+		["verify_gate", (h) => h.verifyGate(new AbortController().signal)],
+		["task_done", (h) => h.taskDone()],
+		["/verify", (h) => h.verify("")],
+	];
+	for (const [name, start] of rounds) {
+		const heavy = await heldHeavy();
+		const h = await gateHost(passing, {}, heavy.path);
+		await h.write("a.ts", "2\n");
+		const round = start(h);
+		const job = await heavy.job();
+		await h.shutdown();
+		const result = await round;
+		if (name === "verify_gate") expect(result).toBe("verify-gate: NOT VERIFIED — cancelled: the session shut down before the round ended. Do not push or merge.");
+		expect({ name, gone: await gone(job) }).toEqual({ name, gone: true });
+		expect({ name, spawned: h.spawned, messages: h.messages }).toEqual({ name, spawned: [], messages: [] });
+	}
+});
+
+test("without heavy, the check is run by bash itself", async () => {
+	const h = await gateHost({ check: "true" });
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.execs).toEqual([{ command: "bash", args: ["-c", "true", "check", "a.ts"], timeout: CHECK_TIMEOUT_MS }]);
+});
+
+test("the gate takes the heavy on PATH", async () => {
+	const heavy = await fakeHeavy();
+	const h = await gateHost({ check: "true" }, {}, null);
+	await h.write("a.ts", "2\n");
+	const path = process.env.PATH;
+	process.env.PATH = `${heavy.dir}:${path}`;
+	try {
+		await h.taskDone();
+	} finally {
+		process.env.PATH = path;
+	}
+	expect(h.execs.map((e) => e.command)).toEqual([heavy.path]);
+	expect(heavy.calls()).toBe("called\n");
+});
+
+test("findHeavy: the first executable file called heavy in an absolute PATH entry", async () => {
+	const [none, plain, folder] = [await tempDir("vg-path-"), await tempDir("vg-path-"), await tempDir("vg-path-")];
+	writeFileSync(join(plain, "heavy"), "", { mode: 0o644 });
+	await mkdir(join(folder, "heavy"));
+	const first = await fakeHeavy();
+	const second = await fakeHeavy();
+	expect(findHeavy([none, plain, folder, first.dir, second.dir].join(":"))).toBe(first.path);
+	expect(findHeavy([none, plain, folder].join(":"))).toBe(undefined);
+	expect(findHeavy("")).toBe(undefined);
+	expect(findHeavy(undefined)).toBe(undefined);
 });
 
 const proving = { ...passing, proveItWorks: "prove-app" };
