@@ -408,6 +408,26 @@ printf %s "$body" | ${real} "$@"
 		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
 	});
 
+	test("after an auto-merge that waits for its check, a spec and the tickets it depends on are all closed", async () => {
+		const p = await project("autocloses");
+		await p.protect();
+		for (const title of ["spec", "ticket", "ticket two"]) p.forge("issue", "create", "--title", title, "--body", "");
+		for (const [issue, index] of [[1, 2], [1, 3], [2, 3]]) await gitea.api("POST", `${p.at}/issues/${issue}/dependencies`, { owner: "tester", repo: "autocloses", index });
+		const head = await p.commit("feat", "a", "main");
+		// The spec is named first, and #99 is no issue at all.
+		p.forge("pr", "create", "--head", "feat", "--title", "x", "--body", "Closes #1\nCloses #2\nCloses #3\nCloses #99");
+		await p.status(head, "pending");
+		assert.match(p.fails("pr", "merge", "4", "--rebase", "--auto"), /--auto --rebase.*#1.*--squash or --merge/s);
+		assert.equal(p.view(4, "autoMergeRequest").autoMergeRequest, null);
+
+		p.forge("pr", "merge", "4", "--squash", "--auto", "--body", "Mine.");
+		await p.status(head, "success");
+		const open = () => p.json("issue", "list", "--state", "open", "--json", "number");
+		assert.deepEqual(await until(open, (found) => found.length === 0), []);
+		const { mergeCommit } = p.view(4, "mergeCommit");
+		assert.match((await gitea.api("GET", `${p.at}/git/commits/${mergeCommit.oid}`)).commit.message, /Mine\./);
+	});
+
 	test("repo view, the reachability call and what is not covered", async () => {
 		const p = await project("about");
 		assert.deepEqual(p.json("repo", "view", "--json", "nameWithOwner,squashMergeAllowed,defaultBranchRef,url"), {
