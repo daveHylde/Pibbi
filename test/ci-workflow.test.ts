@@ -13,8 +13,7 @@ type Step = { name?: string; if?: string; uses?: string; run?: string; with?: Re
 type Job = { name: string; needs?: string[]; if?: string; strategy?: { "fail-fast": boolean; matrix: { pi: string; shard: number[] } }; steps: Step[] };
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const text = readFileSync(join(ROOT, ".github/workflows/smoke.yml"), "utf8");
-const workflow = parse(text) as { name: string; permissions: unknown; concurrency: { group: string; "cancel-in-progress": boolean }; jobs: Record<string, Job> };
+const workflow = parse(readFileSync(join(ROOT, ".github/workflows/smoke.yml"), "utf8")) as { name: string; permissions: unknown; concurrency: { group: string; "cancel-in-progress": boolean }; jobs: Record<string, Job> };
 const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 const job = (name: string) => {
@@ -44,7 +43,8 @@ test("a new push cancels its PR's older runs, and every other run has a group of
 test("the workflow keeps its name, reads the repo only and retries nothing", () => {
 	assert.equal(workflow.name, "smoke");
 	assert.deepEqual(workflow.permissions, { contents: "read" });
-	assert.doesNotMatch(text, /continue-on-error|retry|retries/i);
+	// comments aside
+	assert.doesNotMatch(JSON.stringify(workflow), /continue-on-error|retry|retries/i);
 	assert.equal(job("no docs/wip on main").if, "github.event_name == 'pull_request' && github.base_ref == 'main'");
 });
 
