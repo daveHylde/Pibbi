@@ -12,8 +12,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { addedLines, changedFiles, fileAt, forkPoint } from "./lib/added-lines.ts";
-import { blankLinesBetweenBullets, entryTitles, titleOfEachLine } from "./lib/changelog.ts";
+import { addedLines, changedFiles, fileAt, filesAt, forkPoint } from "./lib/added-lines.ts";
+import { blankLinesBetweenBullets, entryTitles, FRAGMENT_DIR, fragmentsIn, isFragment, sortFragments, titleOfEachLine } from "./lib/changelog.ts";
 
 const VERIFIED = /Verified by (.*?)(?:\.\s|\.$|$)/;
 const TEST_PATH = /`([^`\s]+\.test\.[cm]?[jt]s)`/g;
@@ -34,8 +34,13 @@ export function changelogVerified(cwd: string): { code: number; messages: string
 	const { start, section } = unreleased(readFileSync(join(fork.root, "CHANGELOG.md"), "utf8"));
 	const titles = titleOfEachLine(section);
 	const before = unreleased(fileAt(fork.root, fork.base, "CHANGELOG.md") ?? "").section;
-	const beforeTitles = titleOfEachLine(before);
-	const namedBefore = new Set(before.flatMap((text, i) => (beforeTitles[i] ? namedTests(text).map((test) => `${beforeTitles[i]}\n${test}`) : [])));
+	const namedBefore = new Set(
+		[before, ...sortFragments(filesAt(fork.root, fork.base, FRAGMENT_DIR)).map((file) => fileAt(fork.root, fork.base, file)!.split("\n"))].flatMap((lines) => {
+			const beforeTitles = titleOfEachLine(lines);
+			return lines.flatMap((text, i) => (beforeTitles[i] ? namedTests(text).map((test) => `${beforeTitles[i]}\n${test}`) : []));
+		}),
+	);
+	const fragments = new Map(fragmentsIn(fork.root).map((file) => [file, titleOfEachLine(readFileSync(join(fork.root, file), "utf8").split("\n"))]));
 	const changed = changedFiles(fork.root, fork.base);
 	const problems: string[] = [];
 	if (start > 0) {
@@ -45,10 +50,13 @@ export function changelogVerified(cwd: string): { code: number; messages: string
 			for (const t of new Set(found.filter((x, i) => found.indexOf(x) !== i)))
 				problems.push(`CHANGELOG.md: [Unreleased] repeats the entry "${t}"; keep the current one and delete the stale copy`);
 	}
-	for (const { line, text } of addedLines(fork.root, fork.base, (f) => f === "CHANGELOG.md")) {
-		if (start === 0 || line <= start || line >= start + section.length) continue;
+	for (const { file, line, text } of addedLines(fork.root, fork.base, (f) => f === "CHANGELOG.md" || isFragment(f))) {
+		let title: string | undefined;
+		if (file !== "CHANGELOG.md") title = fragments.get(file)![line - 1];
+		else if (start === 0 || line <= start || line >= start + section.length) continue;
+		else title = titles[line - start];
 		for (const test of namedTests(text))
-			if (!changed.has(test) && !(namedBefore.has(`${titles[line - start]}\n${test}`) && existsSync(join(fork.root, test)))) problems.push(`CHANGELOG.md:${line}: says Verified by \`${test}\`, but this branch does not change that test`);
+			if (!changed.has(test) && !(namedBefore.has(`${title}\n${test}`) && existsSync(join(fork.root, test)))) problems.push(`${file}:${line}: says Verified by \`${test}\`, but this branch does not change that test`);
 	}
 	return { code: problems.length ? 1 : 0, messages: problems };
 }

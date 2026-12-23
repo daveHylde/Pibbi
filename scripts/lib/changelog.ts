@@ -1,3 +1,22 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+/** One changelog fragment per change, `<issue>-<slug>.md`, joined into CHANGELOG.md at release. */
+export const FRAGMENT_DIR = "changelog.d";
+
+/** Whether the repo path is a fragment; the directory's README is not one. */
+export const isFragment = (path: string) => /^changelog\.d\/[^/]+\.md$/.test(path) && path !== `${FRAGMENT_DIR}/README.md`;
+
+const issueOf = (path: string) => Number(/^changelog\.d\/(\d+)/.exec(path)?.[1] ?? Infinity);
+
+/** Fragment paths in the order a release takes them: by issue number, then file name. */
+export const sortFragments = (paths: string[]) => paths.filter(isFragment).sort((a, b) => issueOf(a) - issueOf(b) || (a < b ? -1 : 1));
+
+export function fragmentsIn(root: string): string[] {
+	const dir = join(root, FRAGMENT_DIR);
+	return existsSync(dir) ? sortFragments(readdirSync(dir).map((name) => `${FRAGMENT_DIR}/${name}`)) : [];
+}
+
 /** A top-level bullet's title: its first bold run, after a `**Breaking:**` tag. */
 const entryTitle = (line: string) => line.replace(/^- \*\*Breaking:\*\* /, "- ").match(/^- \*\*(.+?)\*\*/)?.[1];
 
