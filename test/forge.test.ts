@@ -199,7 +199,7 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 	});
 
 	test("an uncovered command, option or field fails and names itself", () => {
-		assert.match(fails(["pr", "list"]), /`forge pr list` is not covered on Gitea/);
+		assert.match(fails(["pr", "lock", "1"]), /`forge pr lock[^`]*` is not covered on Gitea/);
 		assert.match(fails(["issue", "transfer", "1"]), /issue transfer/);
 		assert.match(fails(["issue", "create", "-t", "t", "-b", "b", "--milestone", "1"]), /--milestone/);
 		assert.match(fails(["issue", "view", "1", "--web"]), /--web/);

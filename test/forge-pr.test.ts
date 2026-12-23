@@ -199,6 +199,8 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		assert.deepEqual(numbers(), [2, 1]);
 		assert.deepEqual(numbers("--head", "other"), [2]);
 		assert.deepEqual(numbers("--search", "head:spec/"), [1]);
+		assert.deepEqual(numbers("--search", "in:title OTHER"), [2]);
+		assert.deepEqual(numbers("--search", "no-such-word"), []);
 		assert.deepEqual(numbers("--label", "docs", "--base", "main"), [1]);
 		assert.deepEqual(numbers("--limit", "1"), [2]);
 		assert.match(p.forge("pr", "list"), /^2\tother\tother\tOPEN/);
