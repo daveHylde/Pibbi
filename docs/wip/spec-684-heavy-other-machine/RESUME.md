@@ -10,7 +10,6 @@
 ## State
 
 - Done: design posted on the issue; the WireGuard rule stands before ufw's ssh limit on both machines, ssh works both ways
-- In progress: Pibbi part, Implementer `away-pibbi` (f080fbb7-17f4-455) in `Pibbi.684-heavy-away`, branch
-  `684-heavy-away`: tests committed, code written but uncommitted. It merges this branch before it reports
-- Then the dotfiles part: the contract's `heavy` section holds what `keep_gate` (dotfiles 4f1f190) means for it. #640 is
-  still fixing review findings in `heavy`: base on the newest `origin/wip/pibbi-643`
+- Done: Pibbi part, merged here from `684-heavy-away`; targeted tests and tsc pass; not reviewed, no real run yet
+- In progress: dotfiles part, Implementer `away-heavy`, worktree `~/repos/dotfiles.684-heavy-away`, branch `wip/pibbi-684`
+  on `origin/wip/pibbi-643`. #640 is still fixing review findings in `heavy`: merge its newest state before the real run
