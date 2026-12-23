@@ -209,7 +209,7 @@ test("a failing check finds problems that cannot be dismissed, with or without r
 test("a passing check leaves the verdict to the reviewers; a killed one, or none configured, is not verified", () => {
 	expect(judge({ CombinedReviewer: ok }, check(true))).toMatchObject({ verdict: "passed", checksOk: true });
 	expect(judge({ CombinedReviewer: "FINDINGS: 1" }, check(true)).verdict).toBe("problems found");
-	expect(judge({}, check(false, true))).toMatchObject({ verdict: "not verified", checksOk: true });
+	expect(judge({}, check(false, true))).toMatchObject({ verdict: "not verified", checksOk: undefined });
 	expect(judge({ CombinedReviewer: "(CombinedReviewer timed out after 5 minutes)" }, check(true)).verdict).toBe("not verified");
 	expect(judge({ CombinedReviewer: ok }, "unconfigured").verdict).toBe("not verified");
 	expect(judge({ CombinedReviewer: "FINDINGS: 2" }, "unconfigured").verdict).toBe("problems found");
@@ -2209,7 +2209,7 @@ test("after a failed check whose changes were reverted nothing runs, and the gat
 	await h.write("a.ts", "1\n");
 	await h.taskDone();
 	expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED");
-	expect(h.messages.at(-1)).toContain("have not passed since; this call got no new result there, so that is the last run's");
+	expect(h.messages.at(-1)).toContain("have not passed since; this call got no new result for that failure, so that is the last run's");
 	await h.write("a.ts", "2\n");
 	await h.verifyGate();
 	await h.write("a.ts", "1\n");

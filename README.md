@@ -1304,11 +1304,13 @@ check again, for a failure from outside the branch (a flaky test, a loaded
 machine), and so does a round for another repo of the task. A failed
 prove-it-works stage (below) runs again only on `verify_gate`, which also takes
 an unchanged repo: check and stage both re-run. A re-run is a round like any
-other: a failure counts toward the 3, a pass goes on as usual. A call that gets
-no new result for a failed repo (its changes reverted, the gate switched off, a
+other: a failure counts toward the 3, a pass goes on as usual. A re-run whose
+check gives no result (timed out, cancelled, never started, temp directory full)
+keeps the task open with the failure and its count. Otherwise a call that gets no
+new result for a failed repo (its changes reverted, the gate switched off, a
 prove-it-works agent that timed out, an unchanged `task_done` or `/verify` after
-a prove-it-works FAIL) ends the task with that failure reported as the last
-run's, not verified. Only the last 1500 characters of a failing check's output
+a prove-it-works FAIL) ends the task with that failure reported, not verified.
+Only the last 1500 characters of a failing check's output
 go in the report, with the path of a log file holding the rest; a passing check
 adds nothing but its status line.
 

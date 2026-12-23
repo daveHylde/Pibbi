@@ -607,8 +607,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			conclude(
 				"problems found",
 				only
-					? `verify-gate: NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result for that failure, so it stands. Do not push or merge; stop and report this to the user as a blocker.`
-					: `verify-gate: task closed NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result for that failure, so it stands. The agent closed it without fixing that; check it yourself.`,
+					? `verify-gate: NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result for that failure, so that is the last run's. Do not push or merge; stop and report this to the user as a blocker.`
+					: `verify-gate: task closed NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result for that failure, so that is the last run's. The agent closed it without fixing that; check it yourself.`,
 			);
 		};
 		try {
