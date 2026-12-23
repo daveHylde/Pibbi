@@ -439,11 +439,16 @@ function run(file: string, state: State, checkout: string, now: number): void {
 	}
 }
 
-/** The note as it is now, or why it can no longer become the work. */
-function readNote(repo: string, number: number): { body: string } | string {
+/**
+ * The note as it is now, or why it can no longer become the work. `done`: an earlier yes already made it the work, so it
+ * starts with `own`, the suggestion's text up to the note's.
+ */
+function readNote(repo: string, number: number, own: string): { body: string; done: boolean } | string {
 	const { state, labels, body } = JSON.parse(command("gh", ["issue", "view", String(number), "-R", repo, "--json", "state,labels,body"])) as { state: string; labels: { name: string }[]; body: string };
 	if (state !== "OPEN") return `${repo}#${number} is closed`;
-	return labels.some((l) => l.name === "needs-triage") ? { body } : `${repo}#${number} is no longer needs-triage`;
+	const has = (label: string) => labels.some((l) => l.name === label);
+	if (has("needs-triage")) return { body, done: false };
+	return has("ready-for-agent") && body.startsWith(own) ? { body, done: true } : `${repo}#${number} is no longer needs-triage`;
 }
 
 function answer(file: string, state: State, verb: "yes" | "no", home: string, priority: string | undefined, now: number): void {
@@ -464,25 +469,25 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 	const fieldNow = s.priorities.length ? priorityField(s.repo) : undefined;
 	const option = fieldNow?.options.find((o) => o.name === priority);
 	if (s.priorities.length && !option) throw new Error(`pick a Priority: --priority ${s.priorities.join(" | ")}`);
-	const note = s.note ? readNote(s.repo, s.note) : undefined;
+	const heading = `${noteHeading(s.note!)}\n\n`;
+	const own = s.body.slice(0, s.body.indexOf(heading) + heading.length);
+	const note = s.note ? readNote(s.repo, s.note, own) : undefined;
 	if (typeof note === "string") {
 		close("dropped", undefined, note);
 		console.log(`nothing filed: ${note}`);
 		return;
 	}
 	tried("gh", ["label", "create", "ready-for-agent", "-R", s.repo]); // fails when it exists
-	let url: string;
-	if (note) {
-		url = `https://github.com/${s.repo}/issues/${s.note}`;
-		const heading = `${noteHeading(s.note!)}\n\n`;
+	const url = note ? `https://github.com/${s.repo}/issues/${s.note}` : command("gh", ["issue", "create", "-R", s.repo, "--title", s.title, "--label", "ready-for-agent", "--body-file", "-"], s.body);
+	if (note && !note.done) {
 		// A retry finds the body this command wrote: the note's text is what follows the heading.
 		const at = note.body.indexOf(heading);
 		const text = at < 0 ? note.body : note.body.slice(at + heading.length);
-		const body = `${s.body.slice(0, s.body.indexOf(heading))}${heading}${text}`;
+		const body = `${own}${text}`;
 		command("gh", ["issue", "edit", String(s.note), "-R", s.repo, "--title", s.title, "--body-file", "-", "--add-label", "ready-for-agent"], body);
 		// Last: until then the same answer can be given again.
 		command("gh", ["issue", "edit", String(s.note), "-R", s.repo, "--remove-label", "needs-triage"]);
-	} else url = command("gh", ["issue", "create", "-R", s.repo, "--title", s.title, "--label", "ready-for-agent", "--body-file", "-"], s.body);
+	}
 	const n = url.split("/").pop()!;
 	close("accepted", Number(n));
 	let set = "";

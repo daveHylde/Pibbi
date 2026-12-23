@@ -33,7 +33,7 @@ No user present changes nothing: never take a recommendation as their answer, an
 ```
 
 A yes creates the `ready-for-agent` issue in `repo` with the picked Priority, so it starts by itself; with a `note`, the
-note itself becomes that issue instead (nothing is filed when it is closed or no longer `needs-triage`, which the command
+note itself becomes that issue instead (nothing is filed when it is closed or was triaged by someone else, which the command
 prints). A no closes the suggestion; it returns only with new evidence, one from a note never. A command that fails leaves the suggestion: report its error.
 
 ## 3. Report and close
