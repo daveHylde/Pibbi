@@ -7,7 +7,7 @@
 
 ## State
 
-- Not started: #574 (footprint comparison running)
+- In progress: #574
 - Blocked: #575, #577 (by #574)
 - Blocked: #576 (by #575)
 
