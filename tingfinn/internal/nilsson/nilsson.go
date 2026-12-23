@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,7 +35,7 @@ type Doc struct {
 	// Owners names who holds an open PR no kid lists (a worker, herr-nilsson),
 	// by PR number.
 	Owners map[int]string
-	// Yours are the labels of tabs the user marked their own: owned, never
+	// Yours names the tabs the user marked their own: owned, never
 	// unaccounted.
 	Yours []string
 	// Parked are the sessions put aside on purpose (ParkedSession).
@@ -49,6 +50,9 @@ type Parked struct {
 	Reason  string    `json:"reason"`            // why, and what it waits for
 	Since   time.Time `json:"since"`
 }
+
+// IsYours reports whether the user marked t their own.
+func (d Doc) IsYours(t Tab) bool { return slices.ContainsFunc(d.Yours, t.Named) }
 
 // ParkedSession is the parked entry of the session name on machine.
 func (d Doc) ParkedSession(machine, name string) (Parked, bool) {
@@ -107,6 +111,8 @@ type Waiting struct {
 	Unblocks string    `json:"unblocks"`
 	Since    time.Time `json:"since"`
 	Mail     string    `json:"mail,omitempty"` // the mail that raised it (sender, date, subject), so a stale row is traceable
+	Label    string    `json:"-"`              // the label of its live tab, which Tab may name by herdr id
+	TabID    string    `json:"-"`              // and that tab's herdr id
 }
 
 // Text is the item in full: What, else Action.
@@ -141,7 +147,8 @@ type Kid struct {
 // Upcoming is an item that becomes a Waiting row once it is ready: a session
 // not built yet, a wizard gated on other work. All but What are optional:
 // with After, the board draws it under what it waits on; What and WaitsFor
-// are the text it falls back to.
+// are the text it falls back to. WaitsFor no longer counts once the last After
+// is over.
 type Upcoming struct {
 	Issue    int     `json:"issue,omitempty"` // its ticket
 	Also     []int   `json:"also,omitempty"`  // more tickets it covers
@@ -149,15 +156,17 @@ type Upcoming struct {
 	What     string  `json:"what"`
 	WaitsFor string  `json:"waits_for"`
 	After    []After `json:"after,omitempty"` // what it waits on; the first is its parent on the board
-	Gate     string  `json:"gate,omitempty"`  // what it waits on from the user (a window, a slot)
-	Lane     string  `json:"lane,omitempty"`  // the chain it belongs to
+	Gate     string  `json:"gate,omitempty"`  // what no after covers: from the user (a window, a slot), or, beside an after, anything else
+	// Waits is After as written, once the board has taken the waits that are over off After.
+	Waits []After `json:"-"`
+	Lane  string  `json:"lane,omitempty"` // the chain it belongs to
 }
 
 // After is one thing an upcoming item waits on: issue's PR merging, or its
-// change being applied.
+// change being applied (Applied), in prod or staging.
 type After struct {
 	Issue int    `json:"issue"`
-	On    string `json:"on,omitempty"` // "merge" or "apply"
+	On    string `json:"on,omitempty"` // "merge", "apply" (prod) or "apply:staging"
 }
 
 // LoadBoard reads the decisions and sessions files and merges them into one

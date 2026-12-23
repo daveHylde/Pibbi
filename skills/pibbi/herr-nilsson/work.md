@@ -18,7 +18,7 @@ Grilling, the spec and its tickets happen in one **spec session** per topic, nev
 
 Write `<mail>` out as its absolute path. `<label>` is `#<i> <short>` (1-3 words) for an issue made a spec, else `grill <slug>`; the agent stays `grill-<slug>`. An issue made a spec goes into the kickoff as `source issue #<i>`, its report then ending `source #<i>`; a topic with no issue drops both brackets. A spec session always starts with `grill-with-docs`. The dispatcher lists a live `grill-<slug>` on the board as a spec session; point the user to the tab as the top item ("go to tab <label> and grill <topic>"). You never grill, write a spec or a ticket yourself, and never message the session while the user works in it.
 
-`from grill-<slug>: spec #<n> ready <url> [source #<i>]` → copy the source's Priority (Issues); it then starts by itself (What starts). Close the tab (`herdr tab close <tab>`) once the report has arrived and the user is done with it; unsure → ask "close grill <slug>?" (Questions no session owns).
+`from grill-<slug>: spec #<n> ready <url> [source #<i>]` → copy the source's Priority (Issues); it then starts by itself (What starts). Close the tab (`herdr tab close <tab>`: `<dash> close` refuses it, a `grill <slug>` tab having no row and an issue's row being unfinished) once the report has arrived and the user is done with it; unsure → ask "close grill <slug>?" (Questions no session owns).
 
 ## Issues
 

@@ -90,7 +90,8 @@ Read live: the repo's herdr tabs on every `herdr machine list` machine, every op
 merge state, the merge train's `status.json` (from the `merge-train` skill), the `needs-triage` issues and the
 repo's GitHub Actions runs. From the
 board files: the goal (`snapshot` only), the merge mode, what waits on you, what is upcoming, the adopted sessions and the tabs that are yours
-(decisions file); each session's issue and next step and who owns each PR (sessions file).
+(decisions file); each session's issue and next step and who owns each PR (sessions file); which issues are applied
+([the applied records](#the-board-files)). Which issues waited on for a merge are done is read from GitHub.
 
 At the top, a dashboard: two cards stacked on the left and the **Pull requests** column on the right; on a pane under
 about 90 columns the cards sit side by side (one to a row when very narrow) with Pull requests below them:
@@ -98,7 +99,8 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
 - **Slots** (with `--slots`): used and total spec, agent and heavy slots, yellow when full, and the
   limit on unfinished specs, as `unfinished <used>/<limit>` once the command counts them, else `unfinished limit
   <limit>`. A command that fails or is missing is one `✘ error` line in the card; the slots it could still read and the
-  last order stay.
+  last order stay. From 80% full, a `/tmp` line shows how full the temp directory's file system, or your quota on
+  it, is ([A full /tmp](#a-full-tmp)).
 - **Actions**: the repo's GitHub Actions runs worth a look, counted in its title (`✘` failing, `▲` slow, `◌` queued,
   `●` running; `✔ quiet` when none), then up to 6 of them, `+n more` past that: failures first (newest first: a
   `failure`, `timed_out` or `startup_failure` run under 24h old whose workflow has not run again since on the same PR,
@@ -168,7 +170,7 @@ ones with a Priority are started by the dispatcher in the calculated order.
   `unaccounted: no owner` for a tab without an owner (Watch); for a spec whose sub-issues are all done while its PR is
   still open, `left:` and the stages outstanding: `review` (draft, changes requested, a review required or open
   threads), `CI` (draft or not passed) and `merge` (always), e.g. `left: review, merge`; and its `upcoming` item's gate and afters, else
-  `← <waits_for>`. A sub-issue with a session, a PR, a waiting row or a place in the order, or one under it with these, nests under its
+  `← <waits_for>` (not once its last `after` is over). A sub-issue with a session, a PR, a waiting row or a place in the order, or one under it with these, nests under its
   parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in its progress. `i` shows a line
   in full: the issue and title, its progress, every session's name and tab, the PR's number and state, what it waits
   on and its place's reason; `M` quotes the same to herr-nilsson.
@@ -213,7 +215,7 @@ ones with a Priority are started by the dispatcher in the calculated order.
   the session whose branch it comes from, or whose issue it closes or names in its branch (stacked drafts too; in its
   title only for a session with no PR yet), `waiting on you` (a waiting item names it), `verification` (it or its issue
   is labelled `needs-human`) or `merge train` (queued). A PR
-  with none of these is **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises
+  with none of these has a red `!` and `needs an owner`. None should be left so; herr-nilsson raises
   every one with you. Missing when nothing is off the board.
 
 `snapshot` prints the Priority board without Off board, each line also naming after its columns its sessions and its
@@ -233,7 +235,7 @@ have an owner and a next action, every session must get on, and tingfinn mails h
   (the merge train and review own the PR's next step, and the train mails the session);
 - it is a Waiting on you item: a `waiting` row names it;
 - its session idles rightly: its issue is on `waiting` or `upcoming`;
-- it is yours: its label is in the decisions file's `yours`.
+- it is yours: the decisions file's `yours` names it.
 
 A session may have several open PRs, stacked drafts say: they are those the Open PRs section names it the owner of
 (sessions of the same name on two machines are told apart), and the one it works on (its `pr`, else its branch's or
@@ -278,6 +280,22 @@ directory). Each round looks at the files' times and, for pi, their first line. 
 wrote them, so while one subagent writes, a hung one beside it is not seen; a nested subagent of pi keeps no log, and one
 in a single tool call for over an hour, or waiting that long for a slot, writes nothing. A `stuck` or `idle` mail names the
 work with no report, its age and for how long the subagents have been silent.
+
+### A full /tmp
+
+Once a minute tingfinn reads how much of the inodes and of the space of the temp directory's file system (`$TMPDIR`,
+else `/tmp`) is used, as `df` counts it. On Linux it also reads your own user quota on that file system, where one is
+set (a tmpfs may hold each user to 80% of it, so writes fail while the file system has room), as the share of its hard
+limits. The highest of these counts. From 80% the slots card has a `/tmp` line with
+that number, yellow, red from 95% (a `/tmp: <n>% full` line in the snapshot), and the watch mails herr-nilsson:
+`<dir> is <n>% full (inodes <i>%, space <s>%); largest groups of names: <name>* ×<count> (oldest <age>), …; have the
+sessions that own the files clean up`. When the quota is what counts, the parenthesis is `: your user quota on it
+(inodes <i>%, space <s>%; the whole file system: inodes <i>%, space <s>%)`. A group is the directory's entries whose names differ only in their random part;
+the five with the most entries are named. The entries are listed only when a mail is due. Like every problem it is
+mailed again until the number is below 80 again. tingfinn deletes nothing and holds no work back. Each repo's board tells
+its own herr-nilsson. Where the quota cannot be read (no quota, no `quotactl_fd`, no permission), the file system alone
+counts. On a system where the file system cannot be read (neither Linux nor macOS), nothing shows and
+nothing is mailed.
 
 ### The judge
 
@@ -443,6 +461,12 @@ tingfinn's `t`. tingfinn reads both and shows them as one board. Both are `<agen
 (`<owner_repo>` is `owner/repo` with `/` as `_`), rewritten whole by their writer (temp file, then `mv`). A file that
 does not exist yet reads as empty.
 
+**The applied records** (`<owner_repo>.applied.jsonl`, beside the decisions file): one JSON object per line,
+`{"issue":7,"stage":"prod","time":"2026-12-22T12:00:00Z","source":"by hand"}`, `stage` `staging` or `prod`, `source` a
+wizard's slug or `by hand` (`applied add`). A wizard writes none on a machine without the repo's decisions file, where
+the board would not read it, and tells its session. Records are only appended, each as one write, so two writers at once keep
+both without a lock.
+
 **The decisions file** (`<owner_repo>.decisions.json`): herr-nilsson changes it with the board commands (below), and
 tingfinn's `t` sets its `merge_mode` and tells herr-nilsson. Every writer (they, and herr-nilsson's one-time
 `takeover.sh`) holds an `flock` on `<owner_repo>.decisions.json.lock` from its read to its write, so two at once both
@@ -461,7 +485,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
       "since": "2026-12-18T09:00:00Z", "pr": 43, "mail": "spec7-owner 2026-12-18 schema question" }
   ],
   "upcoming": [
-    { "issue": 52, "also": [53], "short": "Stripe keys", "what": "wizard: stripe keys", "waits_for": "#7 merged",
+    { "issue": 52, "also": [53], "short": "Stripe keys", "what": "wizard: stripe keys",
       "after": [ { "issue": 7, "on": "merge" } ], "gate": "your billing window", "lane": "payments" },
     { "what": "wizard: mail DNS", "waits_for": "the registrar's support" }
   ],
@@ -501,7 +525,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
     `grey` (holds up nothing). Anything else shows no dot.
   - `issue`: the ticket or spec it is tied to; without it, the `#n` that `what` leads with, else its tab's session's
     issue, else the one its PR closes. `pr`: the PR the item holds, if any (it then owns that PR).
-  - `tab`: the place to act, where the question or prompt is open (without one the item is not ready), in any workspace: its label (a `[N] ` prefix is ignored), or the name of an agent running in
+  - `tab`: the place to act, where the question or prompt is open (without one the item is not ready), in any workspace: its herdr id (`tab_id`; the board then shows the label), its label (a `[N] ` prefix is ignored), or the name of an agent running in
     it, which still finds the tab after pi renames it after the session title (the kid's tab, a `wizard:<slug>` or
     `you: <task>` tab; never herr-nilsson's own). `machine`: the herdr machine it is on.
   - `since`: when it was raised; the table, the full text and `snapshot` show the age, without it since the board
@@ -513,13 +537,19 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   ready. `what` (required) and `waits_for` are text; the rest is optional:
   - `issue`: its ticket, shown as `#<issue>` (else a leading `#n` in `what`). `also`: more tickets it
     covers, shown as `+#53`. `short`: 1-3 words shown after the ticket in place of `what`.
-  - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" }`. tingfinn sees merges but not applies,
-    so herr-nilsson keeps `after` current. The item is drawn in a tree under its first `after`: the upcoming item with
+  - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" | "apply:staging" }`. A wait that is over
+    is gone from the screen and `snapshot`, the file unchanged: `merge` once the issue is closed or a PR that closes it
+    is merged (on the Priority board or not), `apply` (prod) and `apply:staging` once that stage is in the applied
+    records (below), never because the issue closed. When the last one is over, `waits_for` no longer counts and is
+    not shown: the item shows its `gate`, and without one herr-nilsson is mailed once (`free: upcoming <item> waits
+    for nothing more (…)`, quoting the `waits_for` text so that he sees a wait of another kind). Something else that
+    must also happen therefore goes in the `gate`. The item is drawn in a tree under its first `after`: the upcoming item with
     that `issue`, else a root line for it, `▶` the waiting row about that issue (its `issue`, else as `waiting` below
     says; with you now, or `○` not ready for you), `○` the kid with that `issue` (its state and PR). An item whose first `after` is none of these joins the groups below. Its note says
     `on merge`/`on apply`, its gate, its `lane` where its parent's differs and its other `after`s.
-  - `gate`: what it waits on from you (a window, a slot). An item with a `gate` and no `after` on the board is one of
-    your slots, marked `◷` with the gate as its note.
+  - `gate`: what it waits on that no `after` covers: from you (a window, a slot) or, on an item with an `after`,
+    anything else that must also happen. An item with a `gate` and no `after` on the board is marked `◷` (`your slot`
+    in the legend) with the gate as its note, whatever it waits on.
   - `lane`: the chain it belongs to (`linode root`).
   - Any other item is marked `·` with `← waits_for` (else its `after`s) as its note: the text list.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the
@@ -535,7 +565,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording in `owners`, unless the PR has an entry, that one, and, when no `adopted` session lists them, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone
   and the PR merged or closed, or with no spec PR its issue is closed (else it closes the old `tab` and restarts
   it, relabelled; with no spec PR, not while the issue is `on-hold`); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
-- `yours`: labels of tabs you marked your own (a shell, an editor, your own session); owned, never unaccounted
+- `yours`: tabs you marked your own, by label, herdr id or agent name (a shell, an editor, your own session); owned, never unaccounted
   (Watch), matched on any machine without case. Optional.
 - `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
   session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. A kid's PRs are its spec PR, every
@@ -545,7 +575,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
 
 ## Board commands
 
-herr-nilsson's way to change the decisions file, whether or not the board runs (the board picks the change up from the
+herr-nilsson's way to change the decisions file, to record an apply and to close a finished row's tab, whether or not the board runs (the board picks the change up from the
 file). Each takes `--decisions <file>`, and `--repo owner/name` when neither the file nor the current directory names
 one. A command that refuses changes nothing, exits 1 and says why on stderr.
 
@@ -553,15 +583,23 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 |---|---|
 | `tingfinn waiting add --tab <label> --action <a>` (or `--what`), with `--urgency`, `--issue`, `--unblocks`, `--pr`, `--mail`, `--machine`, `--at <rank>` | Adds an item (at the end without `--at`), `since` now |
 | `tingfinn waiting done` · `waiting move --to <rank>` and/or `--urgency <u>` | Removes or re-ranks the one item `--tab`, `--action`, `--issue` (and `--machine`) name |
-| `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
+| `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply\|apply:staging`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
+| `tingfinn applied add --issue <n> --stage staging\|prod` | Appends an applied record (below), source `by hand`; a missing or unknown stage is refused |
 | `tingfinn adopted add --name <n>` (`--tab`, `--machine`, `--issue`, `--pr`, `--title`, `--inbox`) · `adopted drop --name <n>` | Records or forgets an adopted session |
-| `tingfinn yours add` · `yours drop`, `--label <label>` | Marks a tab the user's own, or no longer |
+| `tingfinn close --issue <n>` or `--pr <n>` | Closes the one tab of that row (below) |
+| `tingfinn yours add` · `yours drop`, `--label <label, herdr id or agent name>` | Marks a tab the user's own, or no longer |
 | `tingfinn parked add --name <name> --reason <why>` · `parked drop --name <name>` (`--machine`) | [Parks](#parked-sessions) a session, or ends that |
 | `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--priority-at <HH:MM>`) | Sets the goal, merge mode (dated today) or daily Priority card's time |
 
 `waiting add` reads herdr and refuses an item the user cannot act on: its tab must exist and have its agent blocked or
 a question or prompt open in it, or be a `wizard:` or `you:` tab; herr-nilsson's own tab is refused. When
 herdr cannot be read, or cannot tell whether something is open, it refuses.
+
+`close` closes the tab of an issue's or PR's row when the issue is closed or its PR merged, or the PR named is
+merged or closed, and no PR of the row is open: one its session holds or has its branch, or one that closes, or whose branch names, the number given, the session's issue or a ticket the tab's label leads with. Each pane of the tab must be safe by the state its session
+publishes (written within the last minute by a process still running), else, with none, herdr must say it neither
+works nor asks. It also refuses a tab marked as yours, herr-nilsson's, one on another machine, a row with no tab
+and a row with several, which it lists. Whatever it cannot read (GitHub, herdr, a published state) refuses too.
 
 ## Develop
 

@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
@@ -435,12 +434,14 @@ func TestACommitAfterALongStandstillIsNotAlsoToldAsNone(t *testing.T) {
 func TestAnUpcomingItemWhoseWaitIsOverDidNotMove(t *testing.T) {
 	o := newDigestOrg(t, func(m *Model) {
 		m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 9, What: "#9 Import", After: []nilsson.After{{Issue: 5, On: "merge"}}}}
-		m.ov.board = []forge.Issue{{Number: 5, Open: true}, {Number: 9, Open: true}}
+		m.clearWaits()
 	})
 	o.none(0, "baseline")
 	o.none(30*time.Minute, "a recorded wait")
-	o.m.ov.board[0].Open = false
-	o.digest(30*time.Minute, "#9 Import (1h): after #5 merge, which is closed")
+	o.m.ov.landed = map[int]bool{5: true}
+	o.m.clearWaits()
+	o.none(30*time.Minute, "it moved: its wait went")
+	o.digest(30*time.Minute, "#9 Import (30m): its waits are over (#5 merge)")
 }
 
 func TestASessionThatWaitsOnTheUserByItsRoleIsNotInTheDigest(t *testing.T) {
@@ -565,6 +566,9 @@ func TestADigestSaysWhatASessionWaitsOn(t *testing.T) {
 			note(t, o.m.docRepo(), 42, "after #9 (shares a.go)")
 		}, "PR #42: waits for its turn, after #9 (shares a.go)"},
 		"the user's own tab": {func(o *digestOrg, s *sessions.Session) { o.m.ov.doc.Yours = []string{s.Tab} }, "the user: it is their own tab"},
+		"the user's own tab, marked by its herdr id": {func(o *digestOrg, s *sessions.Session) {
+			s.TabID, o.m.ov.doc.Yours = "w:t2", []string{"w:t2"}
+		}, "the user: it is their own tab"},
 		"an entry of upcoming that covers it": {func(o *digestOrg, s *sessions.Session) {
 			o.m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 6, What: "#6 Login", Also: []int{7}, WaitsFor: "the schema"}}
 		}, "#7 Fix login: ← the schema"},

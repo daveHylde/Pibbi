@@ -73,6 +73,12 @@ type Model struct {
 	askJudge func(cx context.Context, system, prompt string) (string, error)
 	// readSessions reads every session of a repo (sessions.Reader).
 	readSessions func(cx context.Context, repo string, kids []nilsson.Kid, prev map[string]sessions.Log) sessions.Round
+	// TmpDir is the temp directory whose file system's fullness is read
+	// (tmpfull.go); "" = not read.
+	TmpDir  string
+	statTmp func(dir string) (fsUse, error)
+	listTmp func(dir string, each func(name string, mod time.Time)) error
+	tmp     tmpFull
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
 	ReadyGate string
 	// SlotsScript is Pibbi's scripts/slots.ts; "" = no slots card and no order.
@@ -90,7 +96,7 @@ type Model struct {
 func New(c *gh.Client, repo, decisions, kids string) *Model {
 	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
 	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1, field: newField(),
-		Remind: DefaultRemind, now: time.Now, slots: Slots, askJudge: askHaiku}
+		Remind: DefaultRemind, now: time.Now, slots: Slots, askJudge: askHaiku, statTmp: statFS, listTmp: listDir}
 }
 
 // applyMsg runs on the UI goroutine: background loads report through it.
@@ -133,7 +139,7 @@ func (m *Model) ovOnTick() tea.Cmd {
 	m.ov.ticks++
 	m.ovFiles(false)
 	m.ovRebuild() // relative times move
-	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.pingCmd(), m.watchCmd(), m.restartCmd())
+	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.pingCmd(), m.watchCmd(), m.restartCmd(), m.tmpCmd())
 }
 
 // nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.

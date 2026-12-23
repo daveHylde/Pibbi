@@ -41,6 +41,7 @@ begun() {
   # pi writes the file with the first message, so no file means no turn.
   [ -n "$session" ] && grep -q '"role":"user"' "$session" 2>/dev/null
 }
+# Raw: a session that did not start has no finished row, so `tingfinn close` would refuse.
 close_tab() {
   [ -n "$tab" ] || return 0
   herdr tab close "$tab" >/dev/null 2>&1 || return 1

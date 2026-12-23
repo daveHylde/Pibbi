@@ -619,6 +619,9 @@ const passReply: Reply = () => "FINDINGS: NONE";
 // The gate driven end to end through a fake host: real git in a temp repo, a stub subagent fleet that records
 // which reviewers were spawned (and their prompts) and answers through `host.reply`, passing by default; set it to
 // return findings. `files` are committed with the initial state.
+// statfs of a file system with this much of its inodes and space used, in percent.
+const tmpUse = (inodes: number, space: number) => ({ files: 1000, ffree: 1000 - inodes * 10, blocks: 1000, bfree: 1000 - space * 10, bavail: 1000 - space * 10 });
+
 async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	const { mkdir, writeFile } = await import("node:fs/promises");
 	const { dirname, join } = await import("node:path");
@@ -695,6 +698,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 			return { code: p.status, stdout: p.stdout, stderr: p.stderr, killed: false };
 		},
 	};
+	let disk = tmpUse(50, 50); // how full the temp directory's file system says it is, faked
 	// The check runs through the group runner: recorded, `sleep` stands in for a timeout.
 	const load = () => verifyGate(pi as any, async (command, args, opts) => {
 		execs.push({ command, args, timeout: opts.timeout });
@@ -702,7 +706,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		if (args.join(" ").includes("sleep")) return { code: 137, stdout: "", stderr: "", killed: true };
 		const p = sh(command, args, opts.cwd);
 		return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr, killed: false };
-	});
+	}, async () => disk);
 	load();
 	const ctx = {
 		cwd: dir,
@@ -729,6 +733,9 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 			reply = r;
 		},
 		refused,
+		set disk(d: ReturnType<typeof tmpUse>) {
+			disk = d;
+		},
 		execs,
 		ghCalls,
 		set gitFails(f: (args: string[]) => boolean) {
@@ -1025,6 +1032,68 @@ test("check failures in the checks-only rounds loop back until 3 rounds have fai
 	expect(h.execs.length).toBe(4);
 	expect(h.messages.at(-1)).toContain("round 4: problems found — stopping after 3 rounds with failing checks; over to you");
 	expect(h.messages.at(-1)).toContain("still-broken");
+});
+
+// The words a full file system gives, put together so this file and the test names never hold them whole.
+const NO_SPACE = ["No space left", "on device"].join(" ");
+const QUOTA = ["Disk quota", "exceeded"].join(" ");
+
+test("a failed check with the temp directory full is reported as that, with its output, and counts no fix round", async () => {
+	const cases: [string, ReturnType<typeof tmpUse>, string, string][] = [
+		["inodes at 98%", tmpUse(98, 10), "boom", "inodes 98% used, space 10% used"],
+		["space at 99%", tmpUse(10, 99), "boom", "inodes 10% used, space 99% used"],
+		["the output says so", tmpUse(10, 20), `mktemp: ${NO_SPACE}`, "inodes 10% used, space 20% used"],
+		["a full user quota", tmpUse(10, 80), `write /tmp/x: ${QUOTA}`, "inodes 10% used, space 80% used"],
+	];
+	for (const [name, disk, output, use] of cases) {
+		const h = await gateHost({ check: `echo '${output}'; exit 1` });
+		h.disk = disk;
+		for (let i = 2; i < 6; i++) {
+			await h.write("a.ts", `${i}\n`);
+			await h.taskDone();
+			const report = h.messages.at(-1)!;
+			expect({ name, report: report.split("\n")[0] }).toEqual({ name, report: `verify-gate round 1: not verified — NOT VERIFIED: /tmp is full (${use}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round, so this work is not verified; run /verify later.` });
+			expect(report).toContain(`\n${output}\n`);
+		}
+		expect(h.spawned).toEqual([]);
+	}
+});
+
+test("a full temp directory keeps the fix rounds already counted, and verify_gate says not to push", async () => {
+	const h = await gateHost({ check: "echo boom; exit 1" });
+	for (let i = 2; i < 4; i++) {
+		await h.write("a.ts", `${i}\n`);
+		await h.taskDone(); // two real failures
+	}
+	h.disk = tmpUse(100, 10);
+	await h.write("a.ts", "4\n");
+	await h.taskDone();
+	expect(h.messages.at(-1)).toContain("NOT VERIFIED: /tmp is full");
+	expect(h.messages.at(-1)).not.toContain("still fail");
+	h.commit("change");
+	const shipped = await h.verifyGate();
+	expect(shipped).toContain("NOT VERIFIED: /tmp is full");
+	expect(shipped).toContain("Do not push or merge");
+	h.disk = tmpUse(10, 10);
+	await h.write("a.ts", "5\n");
+	await h.taskDone(); // the third real failure
+	expect(h.messages.at(-1)).toContain("stopping after 3 rounds with failing checks");
+});
+
+test("a failed check with room left is a normal failure, and a passed check on a full temp directory stays passed", async () => {
+	const failed = await gateHost({ check: "echo boom; exit 1" });
+	failed.disk = tmpUse(97.9, 97.9);
+	await failed.write("a.ts", "2\n");
+	await failed.taskDone();
+	expect(failed.messages.at(-1)).toContain("round 1: problems found");
+	expect(failed.messages.at(-1)).not.toContain("/tmp is full");
+
+	const passed = await gateHost({ check: `echo '${NO_SPACE}'` });
+	passed.disk = tmpUse(100, 100);
+	await passed.write("a.ts", "2\n");
+	await passed.taskDone();
+	expect(passed.messages.at(-1)).toContain("round 1: passed");
+	expect(passed.messages.at(-1)).not.toContain("/tmp is full");
 });
 
 test("the check-failure cap counts per repo: verify_gate passing in one repo does not reset another's count", async () => {

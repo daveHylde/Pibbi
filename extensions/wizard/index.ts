@@ -18,6 +18,9 @@
  * agent marks `verify`, as it changes nothing, runs unasked. A non-zero exit marks the step failed, which stops the run
  * (see plan.ts) until the user answers on a fix step; skipping a step asks the user too.
  *
+ * A step may name the issues it applies (`applies`). Set done, which takes a passed verify, its applied records are
+ * written for the repo of the wizard's directory (applied.ts), unless this machine has no decisions file for it.
+ *
  * `owner` in the state directory names the process and session in charge. A reload keeps the wizard open; when the
  * session ends or crashes, `wizard_start` with `resume` (or `/wizard resume <slug>`) takes it over from the saved plan
  * in any session, and the last done step is verified again first (see plan.ts's `resume`). `/wizard list` shows the
@@ -30,9 +33,11 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
+import { ledgerDir } from "../nilsson-inbox.ts";
 import { idleSender } from "../send-when-idle.ts";
+import { record } from "./applied.ts";
 import { ask, askFix, askRun, isYes, STOP, visible, words, type Answer, type Ask } from "./ask.ts";
-import { applyOp, checkLength, LIMITS, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, startedAt, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
+import { applied, applyOp, checkLength, LIMITS, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, STAGES, startedAt, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
 type Exec = ExtensionAPI["exec"];
@@ -183,6 +188,12 @@ function createWizard(env: Env, cwd: string, goal: string, brief?: string): stri
 	return dir;
 }
 
+/** The directory the wizard's steps run in: where it was started, while that still exists. */
+function workDir(dir: string, otherwise: string): string {
+	const saved = existsSync(join(dir, "cwd")) ? readFileSync(join(dir, "cwd"), "utf8").trim() : "";
+	return saved && existsSync(saved) ? saved : otherwise;
+}
+
 function resumePrompt(dir: string, plan: Plan): string {
 	const lines = [`It was interrupted: ${join(dir, "brief.md")} is its brief, ${join(dir, "plan.json")} its plan and ${join(dir, "stage.log")} holds what ran. Read them.`];
 	if (!plan.approved) lines.push("The plan is still a draft: show it and ask the user to approve it (op approve), drafting it first if it is empty.");
@@ -301,6 +312,11 @@ const StepFields = {
 	target: Type.Optional(Type.String({ description: `risky: what it acts on (account, cluster, root, files), ${max("target")}` })),
 	undo: Type.Optional(Type.String({ description: `risky: whether it can be undone, and how, ${max("undo")}` })),
 	added: Type.Optional(Type.String({ description: `Why the step was added after approval, ${max("added")}` })),
+	applies: Type.Optional(
+		Type.Array(Type.Object({ issue: Type.Integer({ description: "Issue number in this repository" }), stage: Type.Union(STAGES.map((s) => Type.Literal(s))) }), {
+			description: "The issues this step applies to a live system (an apply, deploy or migration; not a merge). Recorded when its verify passes: the board then clears the waits on them",
+		}),
+	),
 };
 
 export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
@@ -418,6 +434,21 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		}
 	};
 
+	/** Records what the done step `step` applied; returns what the agent is told, a failure too. */
+	const recordApplies = async (dir: string, step: Step, ctx: ExtensionToolContext): Promise<string> => {
+		const what = applied(step.applies!);
+		try {
+			const r = await exec("gh", ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd: workDir(dir, ctx.cwd), timeout: 30000 });
+			if (r.code !== 0 || !r.stdout.trim()) throw new Error(`gh repo view failed: ${(r.stderr || r.stdout).trim()}`);
+			return `\nRecorded as applied: ${what} (${record(ledgerDir(env), r.stdout.trim(), step.applies!, basename(dir))})`;
+		} catch (e) {
+			return (
+				`\nNOT RECORDED as applied: ${what}: ${(e as Error).message}. The waits on them stay: tell the user. Set step ${step.id} running, verify and set it done again, ` +
+				"or have herr-nilsson record each with the board command applied add --issue <n> --stage <stage>."
+			);
+		}
+	};
+
 	/** Marks a step failed whose helper ended non-zero, or was killed, with no wizard_run waiting for it (a timeout, say). */
 	const settle = async (dir: string, ctx: ExtensionToolContext) => {
 		const step = readPlan(planOf(dir))?.steps.find((s) => s.status === "running");
@@ -466,7 +497,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"The open wizard's plan, shown as the session's todos once approved. This is the only way to change it, never the todo tool; invalid writes are rejected. " +
 				"set: draft the whole plan (steps) before anything runs. approve: ask the user to approve it; no step can start before. " +
 				"status: set a step's status (pending, running, done, failed, skipped); skipped asks the user. " +
-				"add: insert a step after another once approved, with an added reason. " +
+				"add: insert a step after another once approved, with an added reason; one with applies asks the user. " +
 				"fix: after a step failed, propose the step that fixes it (after: the failed id); this asks the user, so do not ask first: they say yes, stop the wizard, or tell you what to change. " +
 				"While a step is failed nothing else runs; once its fix step is done, set it running again. " +
 				"stop: only when the user says so, leave the wizard unfinished; it can be resumed.",
@@ -504,7 +535,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					// after a resume a step needs a passed verify, which for one only the user can judge is their word
 					const plan = readPlan(planFile);
 					const step = plan?.steps.find((s) => s.id === op.id);
-					if (step?.actor === "you" && step.status === "running" && step.check && !step.passed) {
+					// a step that applies is verified by command: its record is never only somebody's word
+					if (step?.actor === "you" && step.status === "running" && step.check && !step.passed && !step.applies) {
 						const answer = await askYesNo(ask, `Is step ${step.id} done: ${step.title}?\n\nVerified by: ${step.verify}`, "It is done; the wizard goes on.", "Something is missing.");
 						if (!isYes(answer)) return text(`Step ${step.id} is not done. ${words(answer, "The user said no: ask them what is missing.")}`);
 						writePlan(planFile, applyOp(plan!, { op: "passed", id: step.id }));
@@ -516,6 +548,14 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					const answer = await askYesNo(ask, `Skip step ${step.id}: ${step.title}?\n\nWhy it is in the plan: ${step.why}`, "It is left out; the wizard goes on.", "It stays in the plan.");
 					if (!isYes(answer)) return text(`Step ${op.id} is not skipped. ${words(answer, "The user said no.")}`);
 				}
+				// the plan the user approved did not say this: they are asked now
+				if (op.op === "add") {
+					const step = next.steps.find((s) => s.id === op.step.id.trim())!;
+					if (step.applies) {
+						const answer = await askYesNo(ask, `Add step ${step.id}: ${step.title}?\n\nApplies: ${applied(step.applies)}`, "It goes in; its verify records that.", "The plan stays as it is.");
+						if (!isYes(answer)) return text(`Step ${step.id} is not added. ${words(answer, "The user said no.")}`);
+					}
+				}
 				if (op.op === "status" && op.status === "running") {
 					const busy = runningStep(dir);
 					if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${join(dir, "stage.log")}`);
@@ -525,8 +565,10 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					const answer = await askYesNo(ask, `Approve this wizard plan?\n\n${renderPlan({ ...next, approved: undefined }).trim()}`, "The first step starts. A step that asks you first still does.", "Nothing runs. Or type what to change.");
 					if (!isYes(answer)) return text(`The plan is not approved. ${words(answer, "Ask the user what to change.")} Redraft it with op set.`);
 				}
+				const done = op.op === "status" && op.status === "done" ? next.steps.find((s) => s.id === op.id && s.applies) : undefined;
+				const note = done ? await recordApplies(dir, done, ctx) : "";
 				writePlan(planFile, next);
-				return text(renderPlan(next) + (await sync(ctx)));
+				return text(renderPlan(next) + note + (await sync(ctx)));
 			},
 		});
 
@@ -565,8 +607,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					throw new Error(`the pane's script is ${script.trim().split("\n").length} lines, ${script.length} characters; at most ${SCRIPT_LINES} lines and ${SCRIPT_CHARS} characters. A pane does one thing: run what needs no hands as command, and split the rest into steps`);
 				if (!command) checkLength(tell!.trim(), "tell", "tell", 2);
 				if (secret && !new RegExp(`^[\\w./-]{1,${LIMITS.secret}}$`).test(secret)) throw new Error(`secret is a name of at most ${LIMITS.secret} letters, digits, dots, slashes, dashes or underscores: it stands in the question on the card`);
-				const saved = existsSync(join(dir, "cwd")) ? readFileSync(join(dir, "cwd"), "utf8").trim() : "";
-				const cwd = saved && existsSync(saved) ? saved : ctx.cwd;
+				const cwd = workDir(dir, ctx.cwd);
 				for (const [where, value] of Object.entries({ command, interactive, secret, to, tell })) {
 					if (!value) continue;
 					refuseMasterPassword(value, where);
@@ -595,6 +636,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					if (JSON.stringify(read()) !== JSON.stringify(files)) throw new Error("A script file it names changed while the user was asked, so their yes was for something else and nothing ran. Call this again: they are asked anew.");
 				}
 
+				// only a verify with nothing run after it says what is there now
+				if (found.applies && found.passed) writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "status", id, status: "running" }));
 				const marker = markerOf(dir, id);
 				rmSync(marker, { force: true });
 				const from = existsSync(logFile) ? statSync(logFile).size : 0;
@@ -633,7 +676,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const code = ended ? readFileSync(marker, "utf8").trim() : "";
 				const result = report || `${ended ? `exit ${code}` : `the ${command ? "command" : "pane"} was closed before the step ended: it may have stopped halfway`}\n${tail}`;
 				if (code === "0") {
-					if (found.check) writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "passed", id }));
+					if (found.applies ? verify && command : found.check) writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "passed", id }));
 					return text(result);
 				}
 				if (report?.includes(" not stored: ")) {

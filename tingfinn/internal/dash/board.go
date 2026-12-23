@@ -26,6 +26,9 @@ var cardGapSt = lipgloss.NewStyle().Faint(true)
 func (m *Model) dashRows(b *ovBuilder, ps *prSet, act []actLine) {
 	var cards [][]string
 	if c := m.slotsCard(); c != nil {
+		if pct := m.tmp.pct(); pct >= tmpWarn {
+			c = append(c, tmpLine(pct))
+		}
 		cards = append(cards, c)
 	}
 	cards = append(cards, m.actionsCard())

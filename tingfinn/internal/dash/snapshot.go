@@ -20,7 +20,7 @@ const snapshotWidth = 400
 func (m *Model) Snapshot() string {
 	m.ov.trainPath = nilsson.TrainPath(m.repo)
 	m.ovFiles(true)
-	runSync(m, m.ovLoad(true, true))
+	runSync(m, tea.Batch(m.ovLoad(true, true), m.tmpCmd()))
 	out := []string{"# " + m.title()}
 	for _, r := range m.ovRows(snapshotWidth, true) {
 		switch {

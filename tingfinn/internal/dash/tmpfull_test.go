@@ -1,0 +1,288 @@
+package dash
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
+)
+
+// tmpOrg is a watching board with a faked temp directory: its fullness and its
+// entries. Nothing here reads or fills the real one.
+type tmpOrg struct {
+	*org
+	use     fsUse
+	useErr  error
+	names   map[string]time.Duration // name → age
+	listErr error
+	listed  int
+}
+
+// inodes is a file system with p percent of its inodes used and its space empty.
+func inodes(p uint64) fsUse {
+	return fsUse{files: 100, ffree: 100 - p, blocks: 100, bfree: 100, bavail: 100}
+}
+
+func newTmpOrg(t *testing.T) *tmpOrg {
+	o := &tmpOrg{org: newOrg(t), use: inodes(10), names: map[string]time.Duration{"leak-000001": time.Hour}}
+	o.fake()
+	return o
+}
+
+func (o *tmpOrg) fake() {
+	o.m.SlotsScript, o.m.TmpDir = "slots.ts", "/faked/tmp"
+	o.m.statTmp = func(string) (fsUse, error) { return o.use, o.useErr }
+	o.m.listTmp = func(_ string, each func(string, time.Time)) error {
+		o.listed++
+		for name, age := range o.names {
+			each(name, o.now.Add(-age))
+		}
+		return o.listErr
+	}
+}
+
+// later moves the clock, reads the temp directory and runs a watch round,
+// returning the mails it sent.
+func (o *tmpOrg) later(d time.Duration) []string {
+	o.t.Helper()
+	o.now = o.now.Add(d)
+	drive(o.t, o.m, o.m.tmpCmd())
+	return o.after(0)
+}
+
+// card is the dashboard's lines about /tmp, styled.
+func (o *tmpOrg) card() string {
+	var out []string
+	for _, r := range o.m.ovRows(160, false) {
+		for _, l := range r.lines {
+			if strings.Contains(ansi.Strip(l), "/tmp ") {
+				out = append(out, l)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestTmpFromEightyPercentShowsAndMails(t *testing.T) {
+	old := lipgloss.ColorProfile()
+	defer lipgloss.SetColorProfile(old)
+	lipgloss.SetColorProfile(termenv.ANSI)
+	o := newTmpOrg(t)
+	o.use = inodes(79)
+	if got := o.later(time.Minute); len(got) != 0 {
+		t.Fatalf("79%%: mailed %q", got)
+	}
+	if card := o.card(); card != "" {
+		t.Errorf("79%%: card %q", card)
+	}
+	o.use = inodes(80)
+	got := o.later(time.Minute)
+	if len(got) != 1 || !strings.Contains(got[0], "from tingfinn: /faked/tmp is 80% full (inodes 80%, space 0%)") {
+		t.Fatalf("80%%: mails %q", got)
+	}
+	if card := o.card(); !strings.Contains(card, warnSt.Render("80%")) {
+		t.Errorf("80%%: card %q", card)
+	}
+	// the space counts when it is the higher, as df counts it: the reserved blocks are not free
+	o.use = fsUse{files: 100, ffree: 90, blocks: 100, bfree: 10, bavail: 5}
+	o.later(time.Minute)
+	if card := o.card(); !strings.Contains(card, warnSt.Render("94%")) {
+		t.Errorf("94%% space: card %q", card)
+	}
+	o.use = inodes(95)
+	o.later(time.Minute)
+	if card := o.card(); !strings.Contains(card, errSt.Render("95%")) {
+		t.Errorf("95%%: card %q", card)
+	}
+	b := ovBuilder{w: 400}
+	o.m.slotsRows(&b)
+	if len(b.rows) == 0 || !strings.Contains(ansi.Strip(b.rows[0].lines[0]), "/tmp: 95% full") {
+		t.Errorf("snapshot lines %+v", b.rows)
+	}
+}
+
+func TestTmpMailIsRepeatedUntilBelowEighty(t *testing.T) {
+	o := newTmpOrg(t)
+	o.use = inodes(85)
+	mails := func(d time.Duration, want int, why string) string {
+		t.Helper()
+		got := o.later(d)
+		if len(got) != want {
+			t.Fatalf("%s: mails %q, want %d", why, got, want)
+		}
+		return strings.Join(got, "")
+	}
+	mails(0, 1, "first")
+	mails(14*time.Minute, 0, "not yet due")
+	if o.listed != 1 {
+		t.Errorf("listed %d times for one mail", o.listed)
+	}
+	if got := mails(time.Minute, 1, "first repeat"); !strings.Contains(got, "told once before") {
+		t.Errorf("repeat %q", got)
+	}
+	// a restarted board keeps the problem until it has read the temp directory
+	o.start()
+	o.fake()
+	if got := o.after(30 * time.Minute); len(got) != 0 {
+		t.Fatalf("before the first read: mailed %q", got)
+	}
+	if got := mails(time.Minute, 1, "after the restart"); !strings.Contains(got, "told 2 times before") {
+		t.Errorf("after the restart %q", got)
+	}
+	o.use = inodes(79)
+	mails(30*time.Minute, 0, "below")
+	o.use = inodes(80)
+	if got := mails(time.Minute, 1, "full again"); strings.Contains(got, "before") {
+		t.Errorf("full again %q", got)
+	}
+}
+
+func TestTmpMailNamesTheLargestGroups(t *testing.T) {
+	o := newTmpOrg(t)
+	o.use = inodes(90)
+	o.names = map[string]time.Duration{"node-compile-cache": time.Minute, "rare.sock": time.Minute, "other": 0}
+	for i := range 9 {
+		o.names[fmt.Sprintf("TestThing%d", 123456780+i)] = time.Duration(i) * time.Hour
+	}
+	for i, n := range []string{"Ab3dEf", "Zz9yXw", "qqqqqq", "a1b2c3", "000000", "PLMokn", "x2x2x2", "abcdef"} {
+		o.names["pi-gate-"+n] = time.Duration(i) * time.Minute
+	}
+	for i := range 7 {
+		o.names[fmt.Sprintf("pi-bash-toolu_01Ab%d.log", i)] = 3 * 24 * time.Hour
+		o.names[fmt.Sprintf("pibbiRw%dkQz", i)] = 30 * time.Minute
+	}
+	got := o.later(0)
+	if len(got) != 1 {
+		t.Fatalf("mails %q", got)
+	}
+	want := "largest groups of names: TestThing* ×9 (oldest 8 h), pi-gate-* ×8 (oldest 7 min), pi-bash-toolu_*.log ×7 (oldest 3 d), pibbi* ×7 (oldest 30 min), node-compile-cache ×1 (oldest 1 min); "
+	if !strings.Contains(got[0], want) {
+		t.Errorf("mail %q\nlacks %q", got[0], want)
+	}
+	if !strings.Contains(got[0], "clean up") {
+		t.Errorf("mail %q asks for no cleanup", got[0])
+	}
+}
+
+func TestTmpThatCannotBeReadShowsAndMailsNothing(t *testing.T) {
+	for name, set := range map[string]func(*tmpOrg){
+		"an error":  func(o *tmpOrg) { o.use, o.useErr = inodes(99), errors.ErrUnsupported },
+		"no totals": func(o *tmpOrg) { o.use = fsUse{} },
+		"not set":   func(o *tmpOrg) { o.use, o.m.TmpDir = inodes(99), "" },
+	} {
+		o := newTmpOrg(t)
+		set(o)
+		if got := o.later(time.Minute); len(got) != 0 || o.card() != "" {
+			t.Errorf("%s: mails %q, card %q", name, got, o.card())
+		}
+	}
+	// entries that cannot be listed still leave the warning
+	o := newTmpOrg(t)
+	o.use, o.names, o.listErr = inodes(99), nil, errors.New("permission denied")
+	if got := o.later(time.Minute); len(got) != 1 || !strings.Contains(got[0], "could not be listed: permission denied") {
+		t.Errorf("unlisted: mails %q", got)
+	}
+}
+
+func TestTheTickReadsTmpOnceAMinute(t *testing.T) {
+	o := newTmpOrg(t)
+	o.m.ovOnTick()
+	if !o.m.tmp.reading {
+		t.Fatal("the tick starts no read")
+	}
+	if o.m.tmpCmd() != nil {
+		t.Error("a second read while one runs")
+	}
+	o.m.tmp.reading = false
+	if o.m.tmpCmd() != nil {
+		t.Error("a second read within the minute")
+	}
+}
+
+func TestSnapshotSaysTmpIsFull(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	withSlots(t, m, &fakeSlots{status: statusJSON, order: `{}`})
+	m.TmpDir = "/faked/tmp"
+	m.statTmp = func(string) (fsUse, error) { return inodes(81), nil }
+	if s := m.Snapshot(); !strings.Contains(s, "/tmp: 81% full") {
+		t.Errorf("snapshot:\n%s", s)
+	}
+}
+
+func TestTmpCountsTheUserQuotaWhenItIsFuller(t *testing.T) {
+	o := newTmpOrg(t)
+	// the file system at 79% of its space, the user's quota of 80% of it full
+	o.use = fsUse{files: 100, ffree: 100, blocks: 100, bfree: 21, bavail: 21,
+		quota: quotaUse{inodes: 10, inodeLimit: 100, space: 800, spaceLimit: 800}}
+	got := o.later(time.Minute)
+	want := "from tingfinn: /faked/tmp is 100% full: your user quota on it (inodes 10%, space 100%; the whole file system: inodes 0%, space 79%); "
+	if len(got) != 1 || !strings.Contains(got[0], want) {
+		t.Fatalf("mails %q, want %q", got, want)
+	}
+	if card := o.card(); !strings.Contains(ansi.Strip(card), "100%") {
+		t.Errorf("card %q", card)
+	}
+
+	// inodes count too; a quota emptier than the file system is not named
+	o = newTmpOrg(t)
+	o.use = inodes(10)
+	o.use.quota = quotaUse{inodes: 9, inodeLimit: 10}
+	if got := o.later(time.Minute); len(got) != 1 || !strings.Contains(got[0], "is 90% full: your user quota on it (inodes 90%, space 0%;") {
+		t.Errorf("quota inodes: %q", got)
+	}
+	o = newTmpOrg(t)
+	o.use = inodes(85)
+	o.use.quota = quotaUse{space: 1, spaceLimit: 10}
+	if got := o.later(time.Minute); len(got) != 1 || !strings.Contains(got[0], "is 85% full (inodes 85%, space 0%)") {
+		t.Errorf("file system fuller: %q", got)
+	}
+	// no limit: nothing to count
+	o = newTmpOrg(t)
+	o.use.quota = quotaUse{inodes: 1000, space: 1000}
+	if got := o.later(time.Minute); len(got) != 0 || o.card() != "" {
+		t.Errorf("no limit: %q, card %q", got, o.card())
+	}
+}
+
+func TestTmpGroupAgeIsItsOldestWhateverTheListingOrder(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	got := tmpList("/faked/tmp", now, func(_ string, each func(string, time.Time)) error {
+		each("run-1111", now.Add(-time.Minute))
+		each("run-2222", now.Add(-3*time.Hour))
+		return nil
+	})
+	if want := "largest groups of names: run-* ×2 (oldest 3 h)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The real readers, on a small directory of the test's own.
+func TestTheRealTmpReaders(t *testing.T) {
+	m := New(nil, "o/r", "", "")
+	dir := t.TempDir()
+	for _, n := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]bool{}
+	if err := m.listTmp(dir, func(name string, mod time.Time) { got[name] = !mod.IsZero() }); err != nil || len(got) != 2 || !got["a"] || !got["b"] {
+		t.Errorf("listed %v, %v", got, err)
+	}
+	if err := m.listTmp(filepath.Join(dir, "gone"), func(string, time.Time) {}); err == nil {
+		t.Error("a missing directory is listed")
+	}
+	if u, err := m.statTmp(dir); err != nil && !errors.Is(err, errors.ErrUnsupported) || err == nil && u.blocks == 0 {
+		t.Errorf("stat = %+v, %v", u, err)
+	}
+	if _, err := m.statTmp(filepath.Join(dir, "gone")); err == nil {
+		t.Error("a missing directory is read")
+	}
+}

@@ -3,6 +3,7 @@ package dash
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -70,7 +71,10 @@ func waitIssue(d *nilsson.Doc, ps *prSet, w nilsson.Waiting) int {
 	}
 	if d != nil && w.Tab != "" {
 		for _, k := range d.Kids {
-			if k.Issue != 0 && (strings.EqualFold(k.Tab, w.Tab) || strings.EqualFold(k.Name, w.Tab)) {
+			byID := w.TabID != "" && k.Tab == w.TabID && k.Machine == w.Machine
+			if k.Issue != 0 && (byID || slices.ContainsFunc([]string{w.Tab, w.Label}, func(tab string) bool {
+				return tab != "" && (strings.EqualFold(k.Tab, tab) || strings.EqualFold(k.Name, tab))
+			})) {
 				return k.Issue
 			}
 		}
