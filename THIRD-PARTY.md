@@ -42,7 +42,7 @@ since Pi reads Pibbi's manifest and not a nested package's. The vendored
 No fork: the upstream repository is untouched, Pibbi tracks a commit, and the
 four patches below are re-applied by a checked-in script.
 
-### The three local patches
+### The four local patches
 
 All are recorded in `scripts/patch-starship.mjs`, which applies them by
 content — `dist/` filenames are hashed by upstream's build, so a patch cannot
