@@ -1,11 +1,12 @@
 /**
  * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0005). The repo argument, else the git remote,
  * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named thread commands
- * `gh` does not have (lib/forge-threads.ts); a host with a tea login → Gitea
+ * `gh` does not have (lib/forge-threads.ts) and the repeated reads answered over REST (lib/forge-rest.ts); a host with a tea login → Gitea
  * (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts), by the path of scripts/bin/forge outside.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { commandOf, read, runGitea } from "./lib/forge-gitea.ts";
+import { runGitHubRest } from "./lib/forge-rest.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
 
 /** Where a repository is: the host, and as much of its path as was said. */
@@ -91,8 +92,9 @@ function gh(args: string[]): void {
 }
 
 function github(args: string[]): void {
-	if (!isThreadCommand(args)) return gh(args);
 	try {
+		if (runGitHubRest(args)) return;
+		if (!isThreadCommand(args)) return gh(args);
 		runGitHubThreads(args);
 	} catch (error) {
 		console.error(`forge: ${(error as Error).message}`);

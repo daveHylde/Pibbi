@@ -2,6 +2,7 @@
 # Exit 0 only when the PR's head commit has a successful CI run and the latest run of every workflow completed with
 # success, skipped or neutral.
 #   ci-green.sh <pr>
+# Exit 0 prints the SHA it judged, as the last line.
 # Mergeable state alone is not enough: an UNSTABLE PR with cancelled runs lets `gh pr merge --auto` land it
 # before its CI ran. A cancelled run is re-run (and blocks); a failed, running or missing one only blocks.
 # On Gitea the run list also has the checks that are only a commit status.
@@ -26,3 +27,4 @@ bad=$(jq -r '.[] | select(.status != "completed" or (.conclusion | IN("success",
   for id in $(jq -r '.[] | select(.conclusion == "cancelled") | .databaseId' <<<"$latest"); do "$forge" run rerun "$id" >/dev/null; done
   exit 1
 }
+echo "$sha"
