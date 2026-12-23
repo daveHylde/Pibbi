@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/targeted-check.ts", import.meta.url));
 
@@ -140,9 +141,24 @@ test("Pibbi's gate settings name the targeted check: the type check, then the te
 	assert.equal(pibbi.verifyGate.targetedCheck, 'bun run typecheck && node --experimental-strip-types scripts/targeted-check.ts "$@"');
 });
 
-test("the full check and CI run the same: the type check, check:diff and the load smoke", () => {
-	const { pibbi } = JSON.parse(readFileSync(new URL("../.pi/settings.json", import.meta.url), "utf8"));
-	const ci = readFileSync(new URL("../.github/workflows/smoke.yml", import.meta.url), "utf8");
-	const scripts = (text: string) => [...text.matchAll(/(?:bun|npm) run ([\w:]+)/g)].map((m) => m[1]);
-	assert.deepEqual({ full: scripts(pibbi.verifyGate.check), ci: scripts(ci) }, { full: ["typecheck", "check:diff", "smoke"], ci: ["typecheck", "check:diff", "smoke"] });
+// CI splits the full check over several jobs, so compare what both run in the end, through package.json's scripts.
+test("the full check and CI run the same: the type check, every node test, the Go tests, diff coverage, Verified by and the load smoke", () => {
+	const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+	const { scripts } = JSON.parse(read("../package.json"));
+	const expand = (command: string): string => command + [...command.matchAll(/(?:bun|npm) run ([\w:]+)/g)].map((m) => `\n${expand(scripts[m[1]])}`).join("");
+	const parts = {
+		"type check": /\btsc --noEmit/,
+		"node test runner": /\bnode --experimental-strip-types --test /,
+		"every node test": /"test\/\*\.test\.ts"/,
+		"Go tests": /\bgo test\b.* \.\/\.\.\./,
+		"diff coverage": /scripts\/diff-coverage\.ts/,
+		"Verified by": /scripts\/changelog-verified\.ts/,
+		"load smoke": /\bsmoke\.ts/,
+	};
+	const runsIn = (commands: string) => Object.entries(parts).flatMap(([name, part]) => (part.test(expand(commands)) ? [name] : []));
+	const ci = Object.values(parse(read("../.github/workflows/smoke.yml")).jobs as Record<string, { steps: { run?: string }[] }>)
+		.flatMap((job) => job.steps.map((step) => step.run ?? ""))
+		.join("\n");
+	const full = JSON.parse(read("../.pi/settings.json")).pibbi.verifyGate.check;
+	assert.deepEqual({ full: runsIn(full), ci: runsIn(ci) }, { full: Object.keys(parts), ci: Object.keys(parts) });
 });
