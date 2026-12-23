@@ -207,3 +207,51 @@ test("diffCoverage gives an unrun Go case the same verdict whether its profile s
 		expect(messages[0]).toBe("tingfinn/a.go:6: no test reaches this line: return 1");
 	}
 });
+
+test("diffCoverage does not judge an added Go line that holds no statement, so go1.24 and go1.27 profiles give the same verdict", () => {
+	const source = [
+		"package a",
+		"",
+		"func elseRun(x int) int {",
+		"\tif x > 0 {",
+		"\t\tx++",
+		"\t} else { // why",
+		"\t\tx--",
+		"\t}",
+		"\treturn x",
+		"}",
+		"",
+		"func empty() {",
+		"}",
+		"",
+		"func emptyComment() {",
+		"\t// nothing",
+		"}",
+		"",
+		"func trailing(x *int) {",
+		"\t*x++",
+		"\t// done",
+		"}",
+		"",
+		"func bare(x *int) {",
+		"\t{",
+		"\t\t*x++",
+		"\t}",
+		"}",
+		"",
+	];
+	write("tingfinn/a.go", source.join("\n"));
+	// Both toolchains' own profiles of this file under a test that only calls elseRun(0).
+	const go124 = checkGo(
+		goBlocks("3.25,4.11 1 1", "4.11,6.3 1 0", "6.8,8.3 1 1", "9.2,9.10 1 1", "12.15,13.2 0 0", "15.22,17.2 0 0", "19.23,22.2 1 0", "24.19,25.2 1 0", "25.2,27.3 1 0"),
+	);
+	const go127 = checkGo(
+		goBlocks("4.2,4.11 1 1", "5.3,6.1 1 0", "7.3,8.1 1 1", "9.2,9.10 1 1", "12.15,12.15 0 0", "15.22,15.22 0 0", "20.2,21.1 1 0", "24.19,24.19 0 0", "26.3,27.1 1 0"),
+	);
+	expect(go124).toEqual(go127);
+	expect(go124.messages.slice(0, -1)).toEqual([
+		"tingfinn/a.go:5: no test reaches this line: x++",
+		"tingfinn/a.go:20: no test reaches this line: *x++",
+		"tingfinn/a.go:26: no test reaches this line: *x++",
+	]);
+});
