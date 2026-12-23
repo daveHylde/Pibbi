@@ -236,7 +236,7 @@ func (r *cleaning) cache(dirfd int, name string, u *unused) error {
 			return err // coverage-ignore: /proc was just read
 		} // coverage-ignore: closes the branch above
 	}
-	if r.use.ids[fileID{uint64(st.Dev), st.Ino}] != "" {
+	if r.use.of(&st) != "" {
 		return nil
 	}
 	if !r.dry {
@@ -344,20 +344,14 @@ func (r *cleaning) entry(dirfd int, name, path string, session bool) {
 }
 
 // judge looks at the entry name of dirfd; false when it is gone. A session
-// folder with a readable owner record goes by its session's end, everything
-// else by its last change.
+// folder with a readable owner record goes by its session's end, one whose
+// record or process cannot be read stays, and everything else goes by its last
+// change.
 func (r *cleaning) judge(dirfd int, name, path string, session bool) (verdict, bool) {
 	t := tree{use: r.use, uid: uint32(r.uid)}
 	after := cleanAfter
-	var owner sessionTmp
-	ended, known := false, false
 	if session {
 		after = endedAfter
-		owner = readSessionTmp(path)
-		ended, known = owner.ended()
-	}
-	if known && !ended {
-		t.keep("of a running session", "its session runs")
 	}
 	if why := r.use.at[path]; why != "" {
 		t.used(why)
@@ -369,6 +363,21 @@ func (r *cleaning) judge(dirfd int, name, path string, session bool) (verdict, b
 	}
 	if r.walked != nil {
 		r.walked(path)
+	}
+	// the record is read after the walk, which takes long for a big folder: the
+	// session may have been resumed during it
+	var owner sessionTmp
+	ended, known := false, false
+	if session {
+		owner = readSessionTmp(path)
+		var err error
+		ended, err = owner.check(r.proc)
+		switch known = err == nil; {
+		case known && !ended:
+			t.kind, t.why = "of a running session", "its session runs" // before what it uses
+		case !known && !errors.Is(err, fs.ErrNotExist):
+			t.cannot(err)
+		}
 	}
 	now := r.Now()
 	since := t.changed
@@ -467,7 +476,7 @@ func (t *tree) walk(dirfd int, name string) error {
 		t.keep("another user's", "another user's file: "+name)
 		return nil
 	}
-	if why := t.use.ids[fileID{uint64(st.Dev), st.Ino}]; why != "" {
+	if why := t.use.of(&st); why != "" {
 		t.used(why)
 	}
 	switch st.Mode & unix.S_IFMT {

@@ -18,12 +18,38 @@ type fileID struct{ dev, ino uint64 }
 
 // use is what processes use, each with what it is used as: paths and the
 // directories above them, files by their identity (whatever name they were
-// reached by), and the names of sockets bound by a relative path.
+// reached by), the inodes under a file lock, and the names of sockets bound by a
+// relative path.
 type use struct {
 	at      map[string]string
 	ids     map[fileID]string
+	locked  map[uint64]bool
 	sockets map[string]bool
 	seen    map[string]bool
+}
+
+// of is what the file st is used as; "" = nothing.
+func (u *use) of(st *unix.Stat_t) string {
+	if why := u.ids[fileID{uint64(st.Dev), st.Ino}]; why != "" {
+		return why
+	}
+	if u.locked[st.Ino] {
+		return "a file lock"
+	}
+	return ""
+}
+
+// locks reads /proc/locks, which names every process's locks, also of those
+// that may not be looked into. Files are told by inode alone: the device named
+// there is not the one stat gives on every file system (btrfs).
+func (u *use) locks(table string) {
+	for _, f := range strings.Fields(table) {
+		if id := strings.Split(f, ":"); len(id) == 3 { // major:minor:inode
+			if ino, err := strconv.ParseUint(id[2], 10, 64); err == nil {
+				u.locked[ino] = true
+			}
+		}
+	}
 }
 
 // path marks p and what is above it.
@@ -77,15 +103,22 @@ func hidden(err error) bool {
 }
 
 // scanUse reads what every process uses. A process of another user, or one
-// that may not be looked into (ssh-agent), still has its command line read, and
-// its sockets and mounts where it shares this run's namespaces.
+// that may not be looked into (ssh-agent), still has its command line and file
+// locks read, and its sockets and mounts where it shares this run's namespaces.
+// Its open files, working directory and environment are not seen, and keeping
+// all that it might use would keep everything for ever: there is always one.
 func scanUse(proc string) (*use, error) {
-	u := &use{at: map[string]string{}, ids: map[fileID]string{}, sockets: map[string]bool{}, seen: map[string]bool{}}
+	u := &use{at: map[string]string{}, ids: map[fileID]string{}, locked: map[uint64]bool{}, sockets: map[string]bool{}, seen: map[string]bool{}}
 	for _, f := range []string{"net/unix", "mountinfo"} {
 		if _, err := os.ReadFile(filepath.Join(proc, "self", f)); err != nil {
 			return nil, err
 		}
 	}
+	locks, err := os.ReadFile(filepath.Join(proc, "locks"))
+	if err != nil {
+		return nil, err
+	}
+	u.locks(string(locks))
 	dirs, err := os.ReadDir(proc)
 	if err != nil {
 		return nil, err // coverage-ignore: self was just read in it
