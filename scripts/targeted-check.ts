@@ -2,7 +2,7 @@
 // to the changed code files given as arguments. Run at the repo root.
 //   - a changed test, and every test that names a changed file (an import is a name), itself or through a helper under
 //     test/ that it names
-//   - the Go tests of a changed file's package under tingfinn/ (every package for go.mod or go.sum)
+//   - the Go tests of a changed file's package under tingfinn/ (every package for go.mod or go.sum), vetted
 //   - a test that lists the repo (`ls-files`), and one that reads a directory the file is in (`readdir`); neither ties
 //     the file, as they name no file
 // The whole suite runs when a file is tied to no test, and without arguments: the gate passes none when the changes
@@ -98,4 +98,4 @@ function run(cwd: string, command: string[]) {
 const nodeTests = whole ? ["test/*.test.ts"] : [...picked].sort();
 if (nodeTests.length) run(".", ["node", "--experimental-strip-types", "--test", ...(limit ? [`--test-concurrency=${limit}`] : []), ...nodeTests]);
 const goTests = whole || packages.has("./...") ? ["./..."] : [...packages].sort();
-if (goTests.length) run(join(".", "tingfinn"), ["go", "test", ...(limit ? [`-p=${limit}`, `-parallel=${limit}`] : []), ...goTests]);
+if (goTests.length) run(join(".", "tingfinn"), ["go", "test", "-vet=all", ...(limit ? [`-p=${limit}`, `-parallel=${limit}`] : []), ...goTests]);

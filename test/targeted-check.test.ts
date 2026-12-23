@@ -109,6 +109,11 @@ test("given a changed Go file, the Go tests of its package run", () => {
 	assert.deepEqual(ran(["tingfinn/internal/tested/a.go"]), { ...tied(), go: ["./internal/tested"] });
 });
 
+test("the Go tests run with all of go vet", () => {
+	run([]);
+	assert.match(readFileSync(join(root, "calls"), "utf8"), /^go tingfinn test -vet=all \.\/\.\.\.$/m);
+});
+
 test("given a changed go.mod, every Go test runs", () => {
 	assert.deepEqual(ran(["tingfinn/go.mod"]), { ...tied(), go: ["./..."] });
 });
