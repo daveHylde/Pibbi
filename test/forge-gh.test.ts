@@ -23,6 +23,7 @@ fs.writeFileSync(
 	`#!/bin/sh
 printf '%s\\0' "$@" >"$HOME/args"
 [ "$1" = wait ] && { trap 'echo stopped; exit 7' TERM; echo ready $$; while :; do /bin/sleep 0.1; done; }
+[ -n "$HOLD" ] && { trap 'echo stopped >&2; exit 7' TERM; echo ready $$ >&2; while :; do /bin/sleep 0.1; done; }
 /bin/cat >"$HOME/stdin"
 printf 'out\\n\\001'
 echo err >&2
@@ -158,6 +159,30 @@ for (const held of [false, true]) test(`a signal to forge reaches gh${held ? ", 
 	clearTimeout(limit);
 	assert.match(out, /stopped/, "gh got the signal");
 	assert.equal(code, 7);
+});
+
+test("a signal to forge reaches the gh of a thread write", async () => {
+	const child = spawn(FORGE, ["pr", "resolve", "PRRT_1"], { cwd: repo({}), env: env(`${fake}:${bare}`, { HOLD: "1" }), stdio: ["ignore", "ignore", "pipe"] });
+	let err = "";
+	const exit = new Promise((done) => child.on("close", done));
+	const limit = setTimeout(() => {
+		child.kill("SIGKILL");
+		const gh = /ready (\d+)/.exec(err)?.[1];
+		if (gh) process.kill(Number(gh), "SIGKILL");
+	}, 30_000);
+	await Promise.race([exit, new Promise<void>((ready) => child.stderr.on("data", (d) => /ready \d+\n/.test((err += d)) && ready()))]);
+	child.kill("SIGTERM");
+	const code = await exit;
+	clearTimeout(limit);
+	assert.match(err, /stopped/, "gh got the signal");
+	assert.equal(code, 7);
+});
+
+test("text after an option only gh knows that starts with -R is not read as the repository", () => {
+	for (const body of ["-Reply to @bob: done", "-R http://[ broke"]) {
+		const args = ["pr", "review", "1", "--comment", "--body", body];
+		assertPassed(forge(repo({ origin: "https://github.com/o/r.git" }), args), args);
+	}
 });
 
 test("gh missing is said", () => {

@@ -10,6 +10,7 @@ import { type Address, hostnames, isGitHub, parseUrl } from "./lib/forge-address
 import { commandOf, read, runGitea } from "./lib/forge-gitea.ts";
 import { githubWorkIssues } from "./lib/forge-train.ts";
 import { runGitHubRest } from "./lib/forge-rest.ts";
+import { spawnGh } from "./lib/forge-spawn.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
 
 /** What the arguments say about the repository: `OWNER/REPO` or one with a host. As in `gh`, an argument goes before GH_REPO. */
@@ -22,7 +23,8 @@ function explicitRepo(args: string[]): { repo?: string; address?: Address } {
 	for (const token of read({ hostname: {}, ...command?.options }, command ? rest : args)) {
 		if (token.arg === "--") break;
 		if (token.name === undefined) positional.push(token.arg);
-		else if (token.name === "repo") value = token.value || value;
+		// No repository has a space: such a value is text after an option only gh knows, as in `--body "-Reply to …"`.
+		else if (token.name === "repo") value = token.value && !/\s/.test(token.value) ? token.value : value;
 		else if (token.name === "hostname") hostname = token.value;
 	}
 	// An issue's or a repository's URL in place of its number or name.
@@ -46,28 +48,15 @@ function remoteAddress(): Address | undefined {
 }
 
 function gh(args: string[]): void {
-	const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
-	const forward = (signal: NodeJS.Signals) => child.kill(signal);
-	// Before gh starts: a signal without a handler ends forge at once and would leave gh running.
-	for (const signal of signals) process.on(signal, forward);
-	const child = spawn("gh", args, { stdio: "inherit" });
-	child.on("error", (error: NodeJS.ErrnoException) => {
-		console.error(error.code === "ENOENT" ? "forge: gh is not installed: https://cli.github.com" : `forge: ${error.message}`);
-		process.exitCode = 1;
-	});
-	child.on("exit", (code, signal) => {
-		for (const s of signals) process.off(s, forward);
-		if (signal) process.kill(process.pid, signal);
-		else process.exitCode = code ?? 1;
-	});
+	spawnGh(args, { stdio: "inherit" }, (code) => (process.exitCode = code));
 }
 
-function github(args: string[]): void {
+async function github(args: string[]): Promise<void> {
 	try {
 		if (args[0] === "pr" && args[1] === "work-issues") return githubWorkIssues(args.slice(2));
 		if (runGitHubRest(args)) return;
 		if (!isThreadCommand(args)) return gh(args);
-		runGitHubThreads(args);
+		await runGitHubThreads(args);
 	} catch (error) {
 		console.error(`forge: ${(error as Error).message}`);
 		process.exitCode = 1;
