@@ -7,8 +7,9 @@
 
 ## State
 
-- In progress: #574 (built, branch `574-session-temp-folder` at `da2b044`, not merged; full check not completed)
-- Blocked: #575, #577 (by #574)
+- Done: #574
+- In progress: #575 (worktree `../Pibbi.575-temp-cleaner`)
+- In progress: #577 (worktree `../Pibbi.577-runaway-command`)
 - Blocked: #576 (by #575)
 
 ## Open decisions
@@ -17,9 +18,8 @@ None.
 
 ## Next step
 
-1. Fresh `Implementer` in `../Pibbi.574-session-temp-folder`: `restart.test.ts` "a quit request left behind never quits" failed once in the full run (ENOENT on `answer.json`, 34-character `TMPDIR`): load or path length is unknown, find out. Targeted test files only, Go included.
-2. Land #574, open the draft PR.
-3. #575 and #577 in parallel. Contract: `docs/session-temp-folders.md`.
+1. Land #575 and #577 as one commit each.
+2. #576 in dotfiles, then `verify_gate`, CI and the ready gate.
 
 Instruction i731085: never hold a heavy slot with a placeholder; run `verify_gate` without a slot.
 
@@ -32,3 +32,5 @@ Instruction i731125: no local full check outside `verify_gate`, subagents includ
 ## For the final report
 
 - `bunx` and similar caches under the temp directory are now downloaded once per session.
+- #658 filed: `restart.test.ts` flake, on `main` too.
+- Nx's daemon sockets stay in `/tmp/.nx`.

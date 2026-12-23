@@ -103,7 +103,7 @@ func (t tmpFull) shareText() string {
 func MachineTmp() string {
 	dir := os.TempDir()
 	cache, err := os.UserCacheDir()
-	if err == nil && filepath.Dir(filepath.Clean(dir)) == filepath.Join(cache, "pibbi", "tmp") {
+	if err == nil && filepath.Dir(filepath.Clean(dir)) == sessionTmpRoot(cache) {
 		return "/tmp"
 	}
 	return dir
