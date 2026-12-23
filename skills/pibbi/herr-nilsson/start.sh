@@ -7,7 +7,8 @@
 # name. Otherwise exit 1 with the failed check on stderr, after one retry of the failed step: in the same session
 # while it lives, else in a fresh tab once the first is closed. A prompt that may have run is never sent twice. On
 # final failure the tab is closed only when no turn can have begun. Refused at once: a name herdr already has, or one
-# with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark.
+# with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark, and an implementation session
+# (spec<n>-owner) whose issue David has not approved in the repo of [dir] (scripts/approvals.ts).
 # PIBBI_START_WAIT=<seconds> overrides the waits for a ready agent and for the turn (30 each).
 set -uo pipefail
 
@@ -101,6 +102,13 @@ expires=$(jq -r '.expires // 0' "$mark" 2>/dev/null)
 [ "${expires:-0}" -le "$(now_ms)" ] || die "refused: $name is being restarted ($mark)"
 agents=$(herdr agent list 2>&1) || die "herdr agent list: $agents"
 jq -e --arg n "$name" 'any(.result.agents[]; .name == $n) | not' <<<"$agents" >/dev/null || die "refused: herdr already has an agent named $name"
+
+if [[ $name =~ ^spec([1-9][0-9]*)(-[A-Za-z0-9._-]+)?-owner$ ]]; then
+  n=${BASH_REMATCH[1]}
+  record=$(cd "$dir" && "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/approvals.ts" read 2>&1) || die "refused: $record"
+  jq -e --argjson n "$n" 'any(.entries[]; .issue == $n and (.ended | not))' <<<"$record" >/dev/null ||
+    die "refused: David has not approved the start of #$n (dispatch.sh --approve $n)"
+fi
 
 launch || relaunch || fail
 if ! send && ! ran; then

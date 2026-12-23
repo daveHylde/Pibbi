@@ -22,7 +22,9 @@ type IssueRef = number | `${string}#${number}`;
 type Open = { n: number; title?: string; on?: string[]; priority?: boolean; parent?: number; parentPriority?: boolean; items?: Items; parentItems?: Items };
 // A linked project; `priority` is its Priority field's values, when it has one.
 type Project = { id: string; number?: number; closed?: boolean; priority?: string[] };
-type Pr = { number: number; headRefName: string; state: "OPEN" | "MERGED" | "CLOSED" };
+type Pr = { number: number; headRefName: string; state: "OPEN" | "MERGED" | "CLOSED"; closedAt?: string };
+type Entry = { issue: number; approved: string; how: string; started?: string; ended?: string; end?: string };
+const LONG_AGO = "2026-01-01T00:00:00.000Z";
 // An open issue as the order reads it: ready-for-agent unless `labels` says else; `tickets` are its open sub-issues.
 type Work = { n: number; title?: string; labels?: string[]; priority?: string; parent?: number; blockedBy?: number[]; tickets?: number[] };
 
@@ -72,7 +74,7 @@ case "$1 $2" in
   "pr list") [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2
     case "$*" in *"-R o/tools"*) cat "${T}/prs-tools.json" 2>/dev/null || echo "[]" ;; *) cat "${T}/prs.json" ;; esac ;;
   "issue view") [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2
-    cat "${T}/issue-$3.json" 2>/dev/null || echo '{"state":"OPEN","labels":[]}' ;;
+    cat "${T}/issue-$3.json" 2>/dev/null || echo '{"state":"OPEN","labels":[],"blockedBy":{"nodes":[],"totalCount":0},"parent":null}' ;;
   "api graphql") # the order's two queries first, then the board add and the sweep
     # GitHub refuses a query whose braces do not pair up, so the fake does too.
     for a in "$@"; do case "$a" in query=*) grep -o '[{}]' <<<"$a" | awk '{ d += $0 == "{" ? 1 : -1 } d < 0 { bad = 1 } END { exit bad || d != 0 }' || { echo "gh: Expected one of SCHEMA" >&2; exit 1; } ;; esac; done
@@ -103,8 +105,17 @@ esac
 	// What this machine may run: free slots are all that decide.
 	const machine = (m: { spec?: number; agent?: number; heavy?: number; unfinishedSpecs?: number } = {}) => fs.writeFileSync(slotsFile, JSON.stringify({ spec: 5, agent: 12, heavy: 2, unfinishedSpecs: 10, ...m }));
 	const orders = path.join(board, "o_x.orders.md");
-	// The open issues and the spec branches, as the order reads them.
-	const work = (issues: Work[], { branches = [] as string[] } = {}) => {
+	// The approval record of a repo (scripts/approvals.ts), and the marker that this dispatcher is taken into use.
+	const dispatched = path.join(state, "herr-nilsson", "dispatch");
+	const record = (repo = "o/x") => path.join(dispatched, `${repo.replace("/", "_")}.approvals.json`);
+	const taken = path.join(dispatched, `${NILSSON}.taken`);
+	const entries = (repo = "o/x"): Entry[] => (fs.existsSync(record(repo)) ? JSON.parse(fs.readFileSync(record(repo), "utf8")).entries : []);
+	const writeRecord = (list: Entry[], repo = "o/x") => fs.writeFileSync(record(repo), JSON.stringify({ version: 1, repo, entries: list }));
+	// David's yes, long before any PR of these tests, for each issue that has no entry yet.
+	const approve = (issues: number[], repo = "o/x") => writeRecord([...entries(repo), ...issues.filter((n) => !entries(repo).some((e) => e.issue === n)).map((issue) => ({ issue, approved: LONG_AGO, how: "test" }))], repo);
+	// The open issues and the spec branches, as the order reads them. They are approved unless `approved: false`.
+	const work = (issues: Work[], { branches = [] as string[], approved = true } = {}) => {
+		if (approved) approve(issues.map((i) => i.n));
 		const list = <T>(nodes: T[]) => ({ totalCount: nodes.length, nodes });
 		const labels = (i?: Work) => list((i?.labels ?? ["ready-for-agent"]).map((name) => ({ name })));
 		const values = (i?: Work) => list(i?.priority ? [{ name: i.priority, field: { name: "Priority" } }] : []);
@@ -129,6 +140,7 @@ esac
 		if (s.agents) fs.writeFileSync(path.join(T, "agents.json"), JSON.stringify({ result: { agents: s.agents.map((a) => ({ agent: "pi", workspace_id: "w1", tab_id: "w1:t3", pane_id: "w1:p3", ...a })) } }));
 		if (s.prs) fs.writeFileSync(path.join(T, "prs.json"), JSON.stringify(s.prs));
 		if (s.adopted) fs.writeFileSync(decisions, JSON.stringify({ version: 1, repo: "o/x", waiting: [], plan: [], adopted: s.adopted }));
+		for (const k of s.kids ?? []) if (k.role === "implementation" && k.issue) approve([k.issue], k.repo);
 		if (s.kids) fs.writeFileSync(sessions, `${JSON.stringify({ version: 1, repo: "o/x", updated_at: "2026-12-20T10:00:00Z", kids: s.kids, owners: s.owners ?? { "45": "spec7-owner" } }, null, 2)}\n`);
 	};
 	const env = () => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, XDG_CONFIG_HOME: path.join(T, "config"), PI_CODING_AGENT_DIR: agentDir, SLOTS_MACHINE_FILE: slotsFile, SLOTS_HEAVY_DIR: heavy, DISPATCH_RETRO: retro, TZ: "UTC", DISPATCH_NOW: String(Date.parse(`${clock}Z`) / 1000) });
@@ -179,9 +191,8 @@ esac
 	set({ agents: [{ name: NILSSON, tab_id: "w1:t1", pane_id: "w1:p1" }], prs: [] });
 	machine();
 	work([]);
-	// David's approval of the repo's start list, which the tests of the approval itself remove.
-	const approval = path.join(state, "herr-nilsson", "dispatch", "o_x.start-approved");
-	fs.writeFileSync(approval, "approved\n");
+	writeRecord([]);
+	fs.writeFileSync(taken, "");
 	const started = () => herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
 	const slots = (...args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", SLOTS, ...args], { cwd: repo, env: env(), encoding: "utf8" });
 	const specSlots = () => {
@@ -194,7 +205,8 @@ esac
 		assert.equal(slots("claim", "agent", "--pid", String(process.pid), "--id", "full").status, 0);
 	};
 	const pause = () => fs.writeFileSync(orders, "- pause: the user said stop\n");
-	const issue = (n: number, i: { state?: string; labels?: string[] }) => fs.writeFileSync(path.join(T, `issue-${n}.json`), JSON.stringify({ state: i.state ?? "OPEN", labels: (i.labels ?? []).map((name) => ({ name })) }));
+	const issue = (n: number, i: { state?: string; labels?: string[]; blockedBy?: string[]; parent?: number }) =>
+		fs.writeFileSync(path.join(T, `issue-${n}.json`), JSON.stringify({ state: i.state ?? "OPEN", labels: (i.labels ?? []).map((name) => ({ name })), blockedBy: { nodes: (i.blockedBy ?? []).map((state) => ({ state })), totalCount: (i.blockedBy ?? []).length }, parent: i.parent ? { number: i.parent } : null }));
 	// What the lookup of PRs' issues answers: each alias (p<pr>, i<issue>) with its parent's and closed issues'
 	// numbers, `owner/name#n` for another repo's. This repo's nodes differ from its own name in case only.
 	const issuesOf = (aliases: Record<string, { parent?: IssueRef; closes?: [IssueRef, IssueRef?][] } | null>) => {
@@ -206,7 +218,7 @@ esac
 		fs.writeFileSync(path.join(T, "issues.json"), JSON.stringify({ data: { repository: { nameWithOwner: "o/x", ...Object.fromEntries(nodes) } } }));
 	};
 	const lookups = () => ghLog().split("\n").filter((l) => l.includes("closingIssuesReferences(first:20)")).length;
-	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, approval, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
+	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, record, taken, entries, writeRecord, approve, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
 }
 
 const live = (...names: string[]) => [{ name: NILSSON, tab_id: "w1:t1" }, ...names.map((name) => ({ name, tab_id: "w1:t9" }))];
@@ -334,9 +346,9 @@ test("dispatch.sh does not start an issue that waits: on-hold, blocked, held by 
 	assert.deepEqual(o.started(), owners(20, 16));
 });
 
-test("dispatch.sh starts only unstarted work: not what has a spec branch, a session of that name, or a merged spec PR", () => {
+test("dispatch.sh starts no work that has a session of that name or a merged spec PR", () => {
 	const o = org();
-	o.work([{ n: 12 }, { n: 14 }, { n: 16 }, { n: 18 }], { branches: ["spec/12-begun"] });
+	o.work([{ n: 14 }, { n: 16 }, { n: 18 }]);
 	o.set({ prs: [{ number: 40, headRefName: "spec/14-done", state: "MERGED" }], agents: live("spec16-owner") });
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), owners(18));
@@ -642,6 +654,7 @@ test("dispatch.sh restarts another repo's session in that repo's checkout, judge
 	assert.match(o.ghLog(), /issue view 12 .*-R o\/tools|issue view 12 -R o\/tools/);
 
 	fs.mkdirSync(other);
+	for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/tools.git"]]) spawnSync("git", args, { cwd: other });
 	fs.rmSync(path.join(o.state, "herr-nilsson", "dispatch", `${NILSSON}.failed`));
 	o.run();
 	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${other} --label #12 Stale lock --no-focus`));
@@ -676,55 +689,336 @@ test("dispatch.sh leaves an agent on neither board file to tingfinn, which owns 
 	assert.deepEqual(o.read().kids.at(-1), { name: "grill-search", role: "spec", title: "search", tab: "grill search", state: "grilling" });
 });
 
-test("dispatch.sh starts nothing new in a repo David has not approved, says so once, and still restarts a dead session", () => {
-	const o = org();
-	fs.rmSync(o.approval);
-	o.work([{ n: 12, tickets: [13] }]);
-	o.set({ kids: [{ name: "spec30-owner", role: "implementation", issue: 30, state: "working" }] });
-	assert.equal(o.run().code, 0);
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(o.started(), owners(30, 30));
-	assert.deepEqual(o.specSlots(), []);
-	const mail = o.inbox();
-	assert.equal(mail.length, 1, mail.join("\n"));
-	assert.match(mail[0], /^from dispatcher: starting nothing new in o\/x: David has not approved its start list\. Show it with `\S+dispatch\.sh --list` and approve with `\S+dispatch\.sh --approve`, both in the repo's checkout/);
-});
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/;
+const yes = (issue: number, more: Partial<Entry> = {}): Entry => ({ issue, approved: "2026-12-20T08:00:00.000Z", how: "test", ...more });
+const impl = (issue: number, more: Partial<Kid> = {}): Kid => ({ name: `spec${issue}-owner`, role: "implementation", issue, state: "working", ...more });
+const rounds = (o: ReturnType<typeof org>, n = 3) => {
+	for (let i = 0; i < n; i++) assert.equal(o.run().code, 0);
+};
 
-test("dispatch.sh --list prints what would start with the reason for each place and changes nothing; --approve lets it start", () => {
+test("dispatch.sh never starts what David has not approved: not Urgent, not marked next, not with an old .start-approved file (#686)", () => {
 	const o = org();
-	fs.rmSync(o.approval);
-	o.work([{ n: 12, title: "Snapshot", priority: "Low", tickets: [13] }, { n: 14, title: "Search", priority: "Urgent" }, { n: 16, title: "Held", priority: "Urgent", labels: ["ready-for-agent", "on-hold"] }, { n: 18, title: "Has a session", priority: "Urgent" }]);
-	o.set({ kids: [{ name: "spec18-owner", role: "implementation", issue: 18, state: "working" }] });
-	const before = fs.readFileSync(o.sessions, "utf8");
-	const listed = o.run(["--list"]);
-	assert.equal(listed.code, 0, listed.err);
-	assert.match(listed.out, /^What the dispatcher would start in o\/x.*\n 1\. #14 Search \(ticket of its own\) — Urgent · opened \d+ days ago\n 2\. #12 Snapshot \(spec, 1 open ticket\) — Low · opened \d+ days ago\nNot approved\. Approve with: \S+dispatch\.sh --approve\n$/);
+	o.work([{ n: 12, priority: "Urgent", tickets: [13] }, { n: 14, priority: "Urgent" }], { approved: false });
+	fs.mkdirSync(path.join(o.state, "pibbi"), { recursive: true });
+	fs.writeFileSync(path.join(o.state, "pibbi", "next.json"), JSON.stringify({ version: 1, marks: [{ repo: "o/x", issue: 12, at: "2026-12-22T07:00:00Z" }] }));
+	fs.writeFileSync(path.join(o.state, "herr-nilsson", "dispatch", "o_x.start-approved"), "Approved 2026-12-01T00:00:00Z\n");
+	rounds(o);
 	assert.deepEqual(o.herdr(), []);
 	assert.deepEqual(o.specSlots(), []);
 	assert.deepEqual(o.inbox(), []);
-	assert.equal(fs.readFileSync(o.sessions, "utf8"), before);
-	assert.ok(!fs.existsSync(o.approval));
-
-	const approved = o.run(["--approve"]);
-	assert.equal(approved.code, 0, approved.err);
-	assert.match(approved.out, /1\. #14 Search.*\n 2\. #12 Snapshot/);
-	assert.match(approved.out, /Approved/);
-	assert.match(fs.readFileSync(o.approval, "utf8"), /#14 Search[\s\S]*#12 Snapshot/, "what was approved is kept");
-	assert.match(o.run(["--list"]).out, /Approved /);
-	o.set({ agents: live("spec18-owner") });
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(o.started().sort(), owners(12, 14));
-	assert.deepEqual(o.inbox(), []);
 });
 
-test("dispatch.sh --list and --approve approve nothing when they cannot read the order", () => {
+test("dispatch.sh does not start an issue opened after another was approved (#686)", () => {
 	const o = org();
-	fs.rmSync(o.approval);
+	o.work([{ n: 12, priority: "Low" }]);
+	o.work([{ n: 12, priority: "Low" }, { n: 14, priority: "Urgent" }], { approved: false });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(12));
+});
+
+test("dispatch.sh starts nothing on a missing, unreadable or malformed approval record, and says so once until it was fine again (#686)", () => {
+	const breaks: [string, (file: string) => void][] = [
+		["missing", () => {}],
+		["unreadable", (file) => fs.mkdirSync(file)],
+		["malformed", (file) => fs.writeFileSync(file, '{"version":1,"entries":[{"issue":12}]}')],
+	];
+	for (const [what, breakIt] of breaks) {
+		const o = org();
+		o.work([{ n: 12, tickets: [13] }]);
+		o.set({ kids: [impl(30)] });
+		const good = fs.readFileSync(o.record(), "utf8");
+		const broken = () => {
+			fs.rmSync(o.record(), { recursive: true });
+			breakIt(o.record());
+		};
+		broken();
+		rounds(o);
+		assert.deepEqual(o.started(), [], `${what}: neither new work nor a restart`);
+		assert.deepEqual(o.specSlots(), [], what);
+		assert.equal(o.inbox().length, 1, `${what}: ${o.inbox().join("\n")}`);
+		assert.match(o.inbox()[0], /^from dispatcher: starting and restarting nothing in o\/x: .*o_x\.approvals\.json/, what);
+
+		fs.rmSync(o.record(), { recursive: true, force: true });
+		fs.writeFileSync(o.record(), good);
+		assert.equal(o.run().code, 0);
+		assert.deepEqual(o.started().sort(), owners(12, 30), `${what}: fine again`);
+		assert.equal(o.inbox().length, 1, what);
+		o.set({ agents: live("spec12-owner", "spec30-owner") });
+		broken();
+		rounds(o, 2);
+		assert.equal(o.inbox().length, 2, `${what}: told again after it was fine in between`);
+	}
+});
+
+test("dispatch.sh starts an approved spec and an approved standalone ticket; an approved but blocked, held or paused one waits (#686)", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13] }, { n: 14 }, { n: 16, blockedBy: [14] }, { n: 18 }]);
+	fs.writeFileSync(o.orders, "- hold-spec: #18 not yet\n");
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started().sort(), owners(12, 14));
+	assert.deepEqual(o.entries().map((e) => [e.issue, ISO.test(e.started ?? "")]).sort(), [[12, true], [14, true], [16, false], [18, false]], "a start is recorded");
+	const paused = org();
+	paused.work([{ n: 12 }]);
+	paused.pause();
+	rounds(paused);
+	assert.deepEqual(paused.started(), []);
+});
+
+test("dispatch.sh records no start for one that failed (#686)", () => {
+	const o = org();
+	o.work([{ n: 12 }]);
+	o.failStart();
+	assert.equal(o.run().code, 0);
+	assert.equal(o.entries()[0].started, undefined);
+});
+
+test("dispatch.sh --approve records several at once, which all start; one withdrawn before the start does not (#686)", () => {
+	const o = org();
+	o.work([{ n: 12, title: "Snapshot", tickets: [13] }, { n: 14, title: "Search" }, { n: 16, title: "Export" }], { approved: false });
+	const r = o.run(["--approve", "12", "#14", "16", "--how", "all three, he said"]);
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /#12 Snapshot/);
+	assert.match(r.out, /#14 Search/);
+	assert.deepEqual(o.entries().map((e) => [e.issue, e.how]), [[12, "all three, he said"], [14, "all three, he said"], [16, "all three, he said"]]);
+	assert.match(o.entries()[0].approved, ISO);
+	assert.deepEqual(o.herdr(), [], "approving starts nothing itself");
+
+	const w = o.run(["--withdraw", "16"]);
+	assert.equal(w.code, 0, w.err);
+	assert.equal(o.entries()[2].end, "withdrawn");
+	assert.equal(o.run(["--withdraw", "16"]).code, 1, "nothing to withdraw");
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started().sort(), owners(12, 14));
+});
+
+test("dispatch.sh --approve records nothing without a number, an order, or for one that is not in it; a pause line does not stop it (#686)", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13] }, { n: 14, blockedBy: [12] }, { n: 16, labels: [] }], { approved: false });
+	o.issue(13, { parent: 12 });
+	const nothing = (args: string[], code: number, message: RegExp) => {
+		const r = o.run(["--approve", ...args]);
+		assert.equal(r.code, code, `${args} ${r.out} ${r.err}`);
+		assert.match(r.err, message);
+		assert.deepEqual(o.entries(), [], `${args}`);
+	};
+	nothing([], 2, /--approve <n>/);
+	nothing(["12", "16"], 1, /#16 .*ready-for-agent/);
+	nothing(["13"], 1, /#13 is a ticket of #12: approve #12/);
+	nothing(["99"], 1, /#99/);
 	fs.writeFileSync(path.join(o.T, "work-fail"), "");
-	for (const flag of ["--list", "--approve"]) assert.equal(o.run([flag]).code, 1, flag);
-	assert.ok(!fs.existsSync(o.approval));
+	nothing(["12"], 1, /order/);
+	assert.equal(o.run(["--list"]).code, 1);
 	fs.rmSync(path.join(o.T, "work-fail"));
-	assert.match(o.run(["--list"]).out, /nothing is ready to start/);
+
+	o.pause();
+	const r = o.run(["--approve", "12", "14"]);
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /#14 issue 14.*blocked by #12/);
+	assert.match(r.out, /paused: the user said stop/);
+	const before = fs.readFileSync(o.record(), "utf8");
+	assert.equal(o.run(["--approve", "12"]).code, 0);
+	assert.deepEqual(o.entries(), JSON.parse(before).entries, "approving an approved one changes nothing");
+});
+
+test("dispatch.sh --list shows the approved in order, the approved that wait and why, and what waits for a yes (#686)", () => {
+	const o = org();
+	o.work([{ n: 12, title: "Snapshot", priority: "High" }, { n: 14, title: "Search", priority: "High", blockedBy: [16] }, { n: 16, title: "Export", priority: "Low" }, { n: 18, title: "Running", priority: "Low" }], { approved: false });
+	o.approve([12, 14]);
+	o.set({ kids: [impl(18)] });
+	const before = [o.record(), o.sessions].map((f) => fs.readFileSync(f, "utf8"));
+	const r = o.run(["--list"]);
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /^Approved, in the order the dispatcher starts them[^\n]*\n 1\. #12 Snapshot[^\n]*\nApproved, waiting\n {2}#14 Search[^\n]*blocked by #16[^\n]*\nWaiting for David's yes[^\n]*\n {2}#16 Export/);
+	assert.doesNotMatch(r.out, /#18/);
+	assert.deepEqual([o.record(), o.sessions].map((f) => fs.readFileSync(f, "utf8")), before);
+	assert.deepEqual(o.herdr(), []);
+});
+
+test("dispatch.sh starts an approved item that a branch shows as started but no session works on (#686)", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13] }, { n: 14 }, { n: 16 }], { branches: ["spec/12-begun", "spec/14-begun", "spec/16-begun"], approved: false });
+	o.writeRecord([yes(12), yes(14), yes(16)]);
+	o.set({
+		adopted: [{ name: "davids", issue: 14, state: "working" }],
+		prs: [{ number: 40, headRefName: "spec/12-first-try", state: "MERGED", closedAt: "2026-12-01T00:00:00Z" }],
+		agents: live("spec16-owner"),
+	});
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(12), "a PR merged before the approval does not exclude it");
+});
+
+test("dispatch.sh tells an implementation session to record an end without a PR (#686)", () => {
+	const o = org();
+	o.work([{ n: 12 }]);
+	assert.equal(o.run().code, 0);
+	assert.match(o.herdr()[2], /without a PR, run \/\S+\/dispatch\.sh --finish 12 in this checkout before your done: mail/);
+});
+
+test("dispatch.sh restarts a dead session with approved, unfinished work without a new yes (#686)", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13] }]);
+	o.writeRecord([yes(12, { started: "2026-12-21T08:00:00.000Z" })]);
+	o.set({ kids: [impl(12)], prs: [{ number: 41, headRefName: "spec/12-x", state: "OPEN" }] });
+	o.issue(12, { blockedBy: ["OPEN"], labels: ["on-hold"] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(12), "with a spec PR, neither a blocker nor on-hold holds it");
+	assert.equal(o.entries()[0].started, "2026-12-21T08:00:00.000Z");
+});
+
+test("dispatch.sh ends a finished item's approval and does not start it again: merged or closed PR, closed issue, --finish (#686)", () => {
+	const o = org();
+	const closedAt = "2026-12-21T09:00:00Z";
+	o.work([{ n: 12 }, { n: 14 }, { n: 16 }, { n: 18 }]);
+	o.writeRecord([yes(12), yes(14), yes(16), yes(18)]);
+	o.set({
+		kids: [impl(12), impl(14), impl(16), impl(18)],
+		prs: [
+			{ number: 41, headRefName: "spec/12-x", state: "MERGED", closedAt },
+			{ number: 42, headRefName: "spec/14-x", state: "CLOSED", closedAt },
+			{ number: 43, headRefName: "spec/16-x", state: "OPEN" },
+		],
+	});
+	o.issue(16, { state: "CLOSED" });
+	assert.equal(o.run(["--finish", "18"]).code, 0);
+	rounds(o);
+	assert.deepEqual(o.started(), []);
+	assert.deepEqual(o.read().kids, []);
+	assert.deepEqual(o.entries().map((e) => [e.issue, e.end]), [[12, "finished"], [14, "finished"], [16, "finished"], [18, "finished"]]);
+	// A new yes starts it again.
+	o.work([{ n: 18 }], { approved: false });
+	assert.equal(o.run(["--approve", "18"]).code, 0);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(18));
+});
+
+test("dispatch.sh ends the approval of an item with no session when its PR or issue closed, so a reopened issue needs a new yes (#686)", () => {
+	const o = org();
+	o.writeRecord([yes(12), yes(14), yes(16)]);
+	o.issue(14, { state: "CLOSED" });
+	o.set({ prs: [{ number: 41, headRefName: "spec/12-x", state: "MERGED", closedAt: "2026-12-21T09:00:00Z" }, { number: 42, headRefName: "spec/16-x", state: "MERGED", closedAt: "2026-12-01T00:00:00Z" }] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.entries().map((e) => [e.issue, e.end]), [[12, "finished"], [14, "finished"], [16, undefined]], "a PR closed before the approval ends nothing");
+	o.issue(14, {});
+	o.work([{ n: 14 }], { approved: false });
+	rounds(o, 2);
+	assert.deepEqual(o.started(), []);
+});
+
+test("dispatch.sh does not restart a dead session whose approval is withdrawn or that is parked or held by the standing orders, PR or not (#686)", () => {
+	const o = org();
+	o.writeRecord([yes(12, { ended: "2026-12-21T08:00:00.000Z", end: "withdrawn" }), yes(14), yes(16), yes(18)]);
+	o.set({ adopted: [], kids: [impl(12), impl(14), impl(16), impl(18)], prs: [{ number: 41, headRefName: "spec/18-x", state: "OPEN" }] });
+	const decided = JSON.parse(fs.readFileSync(o.decisions, "utf8"));
+	fs.writeFileSync(o.decisions, JSON.stringify({ ...decided, parked: [{ name: "spec14-owner", reason: "later" }] }));
+	fs.writeFileSync(o.orders, "- hold-spec: #16 wait\n- hold-spec: #18 wait\n");
+	rounds(o);
+	assert.deepEqual(o.started(), []);
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.issue), [14, 16, 18], "the withdrawn one is dropped, the held ones kept");
+	fs.rmSync(o.orders);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started().sort(), owners(16, 18));
+});
+
+test("dispatch.sh holds a dead session with no spec PR while it has an open blocker or is labelled on-hold (#686)", () => {
+	const o = org();
+	o.set({ kids: [impl(12), impl(14), impl(16)] });
+	o.issue(12, { blockedBy: ["OPEN"] });
+	o.issue(14, { labels: ["on-hold"] });
+	o.issue(16, { blockedBy: ["CLOSED"] });
+	rounds(o, 1);
+	assert.deepEqual(o.started(), owners(16));
+	o.issue(12, { blockedBy: ["CLOSED"] });
+	o.issue(14, {});
+	o.set({ agents: live("spec16-owner") });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started().sort(), owners(12, 14, 16));
+});
+
+test("dispatch.sh keeps a dead session nobody approved, and restarts it once David does (#686)", () => {
+	const o = org();
+	o.set({ kids: [impl(12)] });
+	o.writeRecord([]);
+	o.work([{ n: 12 }], { approved: false });
+	rounds(o);
+	assert.deepEqual(o.started(), []);
+	assert.equal(o.read().kids.length, 1);
+	assert.equal(o.run(["--approve", "12"]).code, 0);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(12));
+});
+
+test("dispatch.sh starts nothing over several rounds for a blocked, paused issue without a PR whose dead session is listed (#566, #686)", () => {
+	const o = org();
+	o.work([{ n: 559 }, { n: 566, blockedBy: [559], tickets: [567] }], { approved: false });
+	o.approve([566]);
+	o.set({ kids: [impl(566)] });
+	o.issue(566, { blockedBy: ["OPEN"] });
+	fs.writeFileSync(o.orders, "- hold-spec: #566 paused until #559 is in\n");
+	rounds(o, 4);
+	assert.deepEqual(o.started(), []);
+	assert.deepEqual(o.specSlots(), []);
+	assert.equal(o.read().kids.length, 1);
+	assert.equal(o.entries()[0].end, undefined);
+});
+
+test("dispatch.sh judges another repo's session by that repo's approval record (#686)", () => {
+	const o = org();
+	const tools = path.join(o.T, "tools");
+	fs.mkdirSync(tools);
+	for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/tools.git"]]) assert.equal(spawnSync("git", args, { cwd: tools }).status, 0);
+	o.set({ kids: [impl(5, { name: "spec5-owner", repo: "o/tools" })] });
+	o.writeRecord([], "o/tools");
+	o.writeRecord([yes(5)]);
+	rounds(o, 2);
+	assert.deepEqual(o.started(), [], "this repo's #5 is another issue");
+	o.writeRecord([yes(5)], "o/tools");
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(5));
+});
+
+test("dispatch.sh records the running work once when the gate is taken into use, and nothing unstarted, parked, held or dead (#686)", () => {
+	const o = org();
+	fs.rmSync(o.taken);
+	fs.rmSync(o.record());
+	o.work([{ n: 12 }, { n: 14 }, { n: 16 }, { n: 18 }, { n: 20 }, { n: 22 }, { n: 24 }, { n: 26 }], { approved: false });
+	o.set({ adopted: [] });
+	const decided = JSON.parse(fs.readFileSync(o.decisions, "utf8"));
+	fs.writeFileSync(o.decisions, JSON.stringify({ ...decided, parked: [{ name: "spec14-owner", reason: "later" }] }));
+	// Written past `set`, which approves what it lists.
+	const kids = [impl(12), impl(14), impl(16), impl(18), impl(20), impl(22, { name: "old-name" })];
+	fs.writeFileSync(o.sessions, JSON.stringify({ version: 1, repo: "o/x", kids, owners: {} }));
+	o.set({
+		prs: [{ number: 41, headRefName: "spec/18-x", state: "MERGED", closedAt: "2026-12-21T09:00:00Z" }],
+		// #20 has no live agent: dead. #24 lives, listed by no session yet.
+		agents: [...live("spec12-owner", "spec14-owner", "spec16-owner", "spec18-owner", "old-name"), { name: "spec24-owner", tab_id: "w1:t9" }, { name: "spec26-owner", workspace_id: "w2" }],
+	});
+	fs.writeFileSync(o.orders, "- hold-spec: #16 wait\n");
+	o.issue(22, { labels: ["on-hold"] });
+	rounds(o, 2);
+	assert.deepEqual(o.entries().map((e) => [e.issue, e.how, ISO.test(e.started ?? "")]).sort(), [[12, "was running", true], [24, "was running", true]]);
+	assert.equal(o.inbox().length, 1, o.inbox().join("\n"));
+	assert.match(o.inbox()[0], /^from dispatcher: from now on nothing new starts in o\/x without David's yes.*#12, #24/s);
+	assert.deepEqual(o.started(), [], "neither the unstarted nor the dead one");
+
+	// A record lost later is missing, not taken into use again.
+	fs.rmSync(o.record());
+	rounds(o, 2);
+	assert.ok(!fs.existsSync(o.record()));
+	assert.match(o.inbox()[1], /starting and restarting nothing in o\/x/);
+});
+
+test("dispatch.sh writes the record even with nothing running, and takes nothing into use while it cannot read an issue (#686)", () => {
+	const o = org();
+	fs.rmSync(o.taken);
+	fs.rmSync(o.record());
+	o.set({ agents: live("spec12-owner") });
+	fs.writeFileSync(path.join(o.T, "issue-12.json"), "no json");
+	rounds(o, 2);
+	assert.ok(!fs.existsSync(o.record()) && !fs.existsSync(o.taken));
+	o.issue(12, { state: "CLOSED" });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.entries(), []);
+	assert.ok(fs.existsSync(o.record()) && fs.existsSync(o.taken));
 });
 
 test("dispatch.sh counts a session with a live restart mark as alive: not dropped, restarted or started twice, until it expires", () => {
@@ -1136,19 +1430,17 @@ test("dispatch.sh opens one retro card session for an agreed suggestion, and non
 });
 
 
-test("a parked session holds back its issue by its entry, whatever its name, also in --list and --approve (#457)", () => {
+test("a parked session holds back its issue by its entry, whatever its name, also in --list, approved or not (#457)", () => {
 	const o = org();
-	fs.rmSync(o.approval);
-	o.work([{ n: 12, title: "Snapshot" }, { n: 14, title: "Search" }, { n: 16, title: "Export" }]);
+	o.work([{ n: 12, title: "Snapshot" }, { n: 14, title: "Search" }, { n: 16, title: "Export" }], { approved: false });
 	o.set({ adopted: [{ name: "davids", issue: 12, state: "working" }] });
 	const decided = JSON.parse(fs.readFileSync(o.decisions, "utf8"));
 	fs.writeFileSync(o.decisions, JSON.stringify({ ...decided, parked: ["davids", "spec14-owner"].map((name) => ({ name, reason: "later" })) }));
-	for (const flag of ["--list", "--approve"]) {
-		const r = o.run([flag]);
-		assert.equal(r.code, 0, r.err);
-		assert.match(r.out, /1\. #16 Export/, flag);
-		assert.doesNotMatch(r.out, /#12|#14/, flag);
-	}
+	const r = o.run(["--list"]);
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /#16 Export/);
+	assert.doesNotMatch(r.out, /#12|#14/);
+	assert.equal(o.run(["--approve", "12", "14", "16"]).code, 0);
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), owners(16));
 });

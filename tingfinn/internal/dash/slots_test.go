@@ -21,11 +21,11 @@ import (
 const (
 	statusJSON = `{"spec":{"used":3,"total":8},"agent":{"used":12,"total":24},"heavy":{"used":2,"total":2},"unfinishedSpecs":{"limit":20}}`
 	orderJSON  = `{"repo":"o/r","order":[
-		{"number":4200,"title":"Unsorted","priority":null,"next":"2026-12-22T09:00:00.000Z","reason":"next · opened 1 day ago"},
-		{"number":3117,"title":"Keycloak admin apply","priority":"Urgent","next":null,"reason":"Urgent · opened 3 days ago"},
-		{"number":2481,"title":"Secrets spec","priority":"High","next":null,"started":true,"reason":"High · started · unblocks 2 · opened 9 days ago"},
-		{"number":3999,"title":"Untouched sub","priority":"High","next":null,"reason":"High (from #2481) · opened 2 days ago"},
-		{"number":7777,"title":"Not on the project","priority":"Low","next":null,"reason":"Low · opened 1 day ago"}],
+		{"number":4200,"title":"Unsorted","priority":null,"next":"2026-12-22T09:00:00.000Z","approved":true,"reason":"next · opened 1 day ago"},
+		{"number":3117,"title":"Keycloak admin apply","priority":"Urgent","next":null,"approved":true,"reason":"Urgent · opened 3 days ago"},
+		{"number":2481,"title":"Secrets spec","priority":"High","next":null,"started":true,"approved":true,"reason":"High · started · unblocks 2 · opened 9 days ago"},
+		{"number":3999,"title":"Untouched sub","priority":"High","next":null,"approved":true,"reason":"High (from #2481) · opened 2 days ago"},
+		{"number":7777,"title":"Not on the project","priority":"Low","next":null,"approved":true,"reason":"Low · opened 1 day ago"}],
 	"waiting":[
 		{"number":3068,"title":"Sops key","priority":"Medium","next":null,"reason":"lock db held by o/r#2481"},
 		{"number":4000,"title":"Stray fix","priority":"Low","next":null,"reason":"blocked by #3117; labelled on-hold"},
@@ -357,7 +357,7 @@ func TestOrderReasonAfterWhatWaitsOnYou(t *testing.T) {
 // (it has tickets) needs a spec slot, a ticket of its own only an agent slot.
 func TestPlaceSaysWhichSlotIsMissing(t *testing.T) {
 	m := boardModel(t)
-	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"reason":"Urgent"},{"number":11,"tickets":0,"reason":"Urgent"},{"number":12,"tickets":2,"started":true,"reason":"Urgent"}],"waiting":[{"number":13,"tickets":2,"reason":"labelled on-hold"}]}`}
+	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"approved":true,"reason":"Urgent"},{"number":11,"tickets":0,"approved":true,"reason":"Urgent"},{"number":12,"tickets":2,"started":true,"approved":true,"reason":"Urgent"}],"waiting":[{"number":13,"tickets":2,"reason":"labelled on-hold"}]}`}
 	for _, c := range []struct {
 		status       string
 		spec, ticket string
@@ -381,7 +381,7 @@ func TestPlaceSaysWhichSlotIsMissing(t *testing.T) {
 // back specs, not tickets of their own.
 func TestReadyToStartNeedsOnlyTheSlotsEachItemNeeds(t *testing.T) {
 	m := boardModel(t)
-	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"reason":"Urgent"},{"number":11,"tickets":0,"reason":"Urgent"},{"number":12,"tickets":0,"started":true,"reason":"Urgent"}]}`}
+	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"approved":true,"reason":"Urgent"},{"number":11,"tickets":0,"approved":true,"reason":"Urgent"},{"number":12,"tickets":0,"started":true,"approved":true,"reason":"Urgent"}]}`}
 	for status, want := range map[string]int{
 		`{"spec":{"used":2,"total":8},"agent":{"used":3,"total":12}}`:  2,
 		`{"spec":{"used":8,"total":8},"agent":{"used":3,"total":12}}`:  1,
@@ -421,7 +421,7 @@ func TestReadyItemWaitingForASlotHasNoPlaceNumber(t *testing.T) {
 // is not ready to start.
 func TestItemWithALiveSessionWaitsForNoSlot(t *testing.T) {
 	m := boardModel(t)
-	f := &fakeSlots{order: `{"order":[{"number":3174,"tickets":2,"reason":"Urgent"},{"number":3117,"tickets":0,"reason":"Urgent"},{"number":3068,"tickets":0,"reason":"Urgent"},{"number":4200,"tickets":2,"reason":"Urgent"}]}`}
+	f := &fakeSlots{order: `{"order":[{"number":3174,"tickets":2,"approved":true,"reason":"Urgent"},{"number":3117,"tickets":0,"approved":true,"reason":"Urgent"},{"number":3068,"tickets":0,"approved":true,"reason":"Urgent"},{"number":4200,"tickets":2,"approved":true,"reason":"Urgent"}]}`}
 	f.status = `{"spec":{"used":8,"total":8},"agent":{"used":12,"total":12}}`
 	withSlots(t, m, f)
 	p := m.places()
@@ -448,7 +448,7 @@ func TestLiveSessionNeedsAnAgentOrAnotherMachine(t *testing.T) {
 	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec4300-owner", Machine: "far", Role: "implementation", Issue: 4300})
 	f := &fakeSlots{
 		status: `{"spec":{"used":2,"total":8},"agent":{"used":3,"total":12}}`,
-		order:  `{"order":[{"number":3174,"tickets":2,"reason":"Urgent"},{"number":4300,"tickets":2,"reason":"Urgent"}]}`,
+		order:  `{"order":[{"number":3174,"tickets":2,"approved":true,"reason":"Urgent"},{"number":4300,"tickets":2,"approved":true,"reason":"Urgent"}]}`,
 	}
 	withSlots(t, m, f)
 	if live := m.liveIssues(); !live[3174] || !live[4300] {

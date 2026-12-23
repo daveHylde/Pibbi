@@ -210,21 +210,21 @@ test("herr-nilsson's mail is decide, waiting, stuck, progress, withdraw and done
 	assert.doesNotMatch(body, /`idle`|done: run|taking over: …` line|tells you the outcome/);
 });
 
-test("herr-nilsson starts one spec session per grilling, never grills itself, and lets its spec start by itself", () => {
+test("herr-nilsson starts one spec session per grilling, never grills itself, and lets its spec start once approved", () => {
 	const body = HN();
 	assert.match(HN("SKILL"), /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing/);
 	assert.match(HN("work"), /Grilling, the spec and its tickets happen in one \*\*spec session\*\* per topic, never in your pane, so no context is mixed\. One topic is one spec session; never reuse one for a second grilling/);
 	assert.match(HN("work"), /<skill dir>\/start\.sh grill-<slug> <ws> "<label>" "\/skill:grill-with-docs <the user's topic, verbatim> \[source issue #<i>\] — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url> \[source #<i>\]\\`\. Ask the user directly: this is their session\." <checkout>/);
 	assert.match(HN("work"), /`<label>` is `#<i> <short>` \(1-3 words\) for an issue made a spec, else `grill <slug>`; the agent stays `grill-<slug>`/);
-	assert.match(HN("work"), /`from grill-<slug>: spec #<n> ready <url> \[source #<i>\]` → copy the source's Priority \(Issues\); it then starts by itself \(What starts\)/);
+	assert.match(HN("work"), /`from grill-<slug>: spec #<n> ready <url> \[source #<i>\]` → copy the source's Priority \(Issues\); it starts once the user approves it \(What starts\)/);
 	assert.match(HN("work"), /unsure → ask "close grill <slug>\?" \(Questions no session owns\)/);
 	assert.match(HN("work"), /The dispatcher lists a live `grill-<slug>` on the board as a spec session/);
 });
 
-test("a grilled spec starts unasked, unless a standing order or `on-hold` keeps it; what stays the user's is listed", () => {
+test("a grilled spec starts once approved, unless a standing order or `on-hold` keeps it; what stays the user's is listed", () => {
 	const hn = HN();
 	const work = HN("work");
-	assert.match(work, /\*\*Approved work starts by itself\.\*\* An open issue is in line when it is labelled ready-for-agent, has its own or an inherited Priority \(a repo without a Priority field needs none\), is not labelled `on-hold`, has no open blocker and waits for no lock\. That is the permission to start: never ask for a yes/);
+	assert.match(work, /\*\*Only work the user approved starts\.\*\* An open issue is in line when it is labelled ready-for-agent, has its own or an inherited Priority \(a repo without a Priority field needs none\), is not labelled `on-hold`, has no open blocker and waits for no lock\. Each spec and each standalone ticket then needs the user\'s own yes, a grilled spec too/);
 	assert.match(work, /\*\*Slots\*\* are all that limits what runs/);
 	assert.match(work, /\*\*Order\.\*\* .*marked next, latest first.*Priority.*started work before new.*unblocks most.*oldest/);
 	assert.match(work, /\*\*Locks\.\*\* A label `lock:<name>`/);
@@ -245,7 +245,7 @@ test("herr-nilsson never asks for a Priority itself: the dispatcher's daily card
 	assert.match(HN("work"), /\*\*Priority\*\*, only where the repo has a Priority field, on its issues or on its project board\. It is the user's call, and you never ask for it: the dispatcher asks once a day, in one card in a tab of its own/);
 	assert.doesNotMatch(hn, /Priority question|a second question beside it/);
 	assert.match(HN("work"), /`set --priority-at <HH:MM>`/);
-	assert.match(HN("mail"), /run `<herr-nilsson skill dir>\/dispatch\.sh --list` in the repo's checkout \(it shows what would start\), show the user that list and ask one card: approve it\? The yes is the user's own, never yours: only after it, `dispatch\.sh --approve` there records it/);
+	assert.match(HN("mail"), /from the dispatcher: the approval record cannot be read\. It is an `incident:`; never write or repair the record by hand/);
 	assert.match(HN("work"), /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>`; no source, or the source unset → leave the spec unset, never a guess/);
 	assert.match(HN("work"), /An issue made a spec goes into the kickoff as `source issue #<i>`/);
 	assert.match(HN("work"), /Never set a Priority the user did not pick/);

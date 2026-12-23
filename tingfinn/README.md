@@ -33,7 +33,7 @@ it by hand.
   `--train`, `e` says so and does nothing.
 - `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
   dashboard run the repo's dispatcher, which starts the work of the calculated order (`slots.ts order`)
-  while slots are free, once David has approved the repo's start list (`dispatch.sh --list`, `--approve`), restarts dead
+  while slots are free, only what David has approved item by item (`dispatch.sh --list`, `--approve <n>…`), restarts dead
   implementation sessions, mails herr-nilsson (`herr-nilsson-<repo>`) failed starts, adds
   open issues missing from the Priority board (`--project` is passed on to it; never setting a Priority) and, once a
   day, starts one card session about the issues without one. Start it from the repo's
@@ -138,7 +138,7 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
 Then sections: **Waiting on you** (its heading highlighted with the count while anything waits; below), the **Priority
 board**, **Off board**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage`
 issues no kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent`
-ones with a Priority are started by the dispatcher in the calculated order.
+ones with a Priority are started by the dispatcher in the calculated order, each once David has approved it.
 
 - **Waiting on you**: a table, one line per item, never wrapped (a cell too long is cut with `…`; `i` shows the item in
   full), in herr-nilsson's order, most important first: a dot in its urgency's colour, the **action** and the **tab** it
@@ -362,7 +362,7 @@ does not send it again.
 
 `incident: stalled: <k> items ready in the order, slots free, no session working for <m> min` is a problem too: work may
 start, a slot is free, and no session's agent has worked for 10 minutes (your own tabs and unaccounted ones do not
-count; a session waiting out a usage limit does). Ready items are the unstarted ones without a live session of their
+count; a session waiting out a usage limit does). Ready items are the approved, unstarted ones without a live session of their
 own that have their slots free.
 
 #### Parked sessions
