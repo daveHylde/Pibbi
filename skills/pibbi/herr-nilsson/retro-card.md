@@ -32,7 +32,8 @@ No user present changes nothing: never take a recommendation as their answer, an
 <retro script> answer --state <state file> --home <this checkout's owner/name> no
 ```
 
-A yes creates the `ready-for-agent` issue in `repo` with the picked Priority, so it starts by itself; with a `note`, the
+A yes creates the `ready-for-agent` issue in `repo` with the picked Priority, and the dispatcher starts it once the
+user approves it (`dispatch.sh --list`); with a `note`, the
 note itself becomes that issue instead (nothing is filed when it is closed or was triaged by someone else, which the command
 prints). A no closes the suggestion; it returns only with new evidence, one from a note never. A command that fails leaves the suggestion: report its error.
 
