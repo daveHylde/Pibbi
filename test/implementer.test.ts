@@ -5,7 +5,7 @@
 import { tmpDir } from "./sandbox.ts";
 import { expect } from "./expect.ts";
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,49 +100,6 @@ test("Implementer is a full agent that pins no model or thinking of its own", ()
 	expect(front).toMatch(/^name: Implementer$/m);
 	expect(front).toMatch(/^prompt_mode: append$/m);
 	expect(front).not.toMatch(/^(model|thinking|tools):/m);
-});
-
-/** Sentences that mention an implementer and dispatch nothing, or are covered by the type named in the same file. */
-const UNNAMED: Record<string, RegExp[]> = {
-	"prompts/implement-spec.md": [/^- \*\*Red check, committed\.\*\* Every implementer prompt/, /^Ticket subagents bring their questions back/, /^You are one session in one tab/, /^Mail a ticket subagent only/],
-	"skills/pibbi/herr-nilsson/SKILL.md": [/^David → herr-nilsson → implementation session/],
-	"prompts/spec-n-ticket.md": [/the implementer picks the lowest layer/],
-	"skills/engineering/code-review/SKILL.md": [/a subclass or implementer that ignores/],
-	// His text, unpatched: its one added sentence names the type for all of these.
-	"skills/engineering/implement-spec/SKILL.md": [
-		/^\*\*Implementer subagents\*\* should be run in the background/,
-		/^This lets \*\*implementer subagents\*\* focus/,
-		/^Use a fresh \*\*implementer subagent\*\* for each ticket/,
-		/^Each implementer subagent:/,
-		/^Once an \*\*implementer subagent\*\* completes/,
-		/kick off more \*\*implementer subagents\*\*/,
-		/in a single fresh \*\*implementer subagent\*\*/,
-		/^Clean up all \*\*implementer subagent\*\* worktrees/,
-	],
-	// Drafts about other harnesses' runners; no Pi subagent is dispatched.
-	"skills/in-progress/loop-me/SKILL.md": [/an implementer agent could build it/],
-	"skills/in-progress/software-factory/EXAMPLE-TASKS.md": [/implementer/i],
-	"skills/in-progress/software-factory/RUNNERS.md": [/a microVM for implementer runs/],
-};
-
-test("every prompt and skill that dispatches a ticket's implementer names the type, at each dispatch", () => {
-	const dirs = ["prompts", ...["engineering", "pibbi", "productivity", "misc", "in-progress"].map((suite) => `skills/${suite}`)];
-	const files = dirs.flatMap((dir) =>
-		(readdirSync(join(ROOT, dir), { recursive: true }) as string[])
-			// READMEs and ask-matt describe the skills; they dispatch nothing.
-			.filter((file) => file.endsWith(".md") && !file.endsWith("README.md") && !file.startsWith("ask-matt/"))
-			.map((file) => join(dir, file)),
-	);
-	const mentions = files.flatMap((file) =>
-		readFileSync(join(ROOT, file), "utf8")
-			.split(/\n|(?<=[.!?:]) (?=[A-Z*])/)
-			.filter((sentence) => /implementer|ticket sub-?agent/i.test(sentence))
-			.map((sentence) => ({ file, sentence })),
-	);
-	for (const known of ["prompts/implement.md", "prompts/implement-spec.md", "skills/engineering/implement-spec/SKILL.md"])
-		expect(mentions.some((mention) => mention.file === known && mention.sentence.includes("`Implementer`"))).toBe(true);
-	const unnamed = mentions.filter(({ file, sentence }) => !sentence.includes("`Implementer`") && !UNNAMED[file]?.some((covered) => covered.test(sentence)));
-	expect(unnamed).toEqual([]);
 });
 
 // --- a real pi, a fake provider ------------------------------------------

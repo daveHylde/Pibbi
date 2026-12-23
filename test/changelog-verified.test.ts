@@ -183,6 +183,12 @@ test("changelogVerified passes an unchanged fragment from the fork point", () =>
 	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
 });
 
+test("changelogVerified passes an unchanged entry whose test the branch deletes", () => {
+	commitFragment("1-a.md", "- **Frag.** Verified by `test/x.test.ts`.");
+	rmSync(join(root, "test/x.test.ts"));
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
 test("changelogVerified passes a corrected fragment keeping a test its base version names", () => {
 	commitFragment("1-a.md", "- **Frag.** Wrong. Verified by `test/x.test.ts`.");
 	fragment("1-a.md", "- **Frag.** Right. Verified by `test/x.test.ts`.");
