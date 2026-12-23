@@ -1287,7 +1287,8 @@ or rewrites anything.
 When the agent calls `task_done` and the task left a diff (uncommitted work or
 commits made during the task; lockfiles and what pi writes under `.pi/` at
 runtime, such as `.pi/subagent-schedules/`, do not count; the rest of `.pi/` does),
-the gate runs the repo's check on it. No diff: skipped silently. The default
+the gate runs one of the repo's [two checks](#full-and-targeted-check) on it. No
+diff: skipped silently. The default
 branch's commits pulled, merged or fast-forwarded in do not count as the task's
 work; any other branch landed there does (a ticket on its spec branch), since
 nothing says it was reviewed. A diff git cannot read is not skipped: the round
@@ -1295,12 +1296,53 @@ is not verified. Reviewers run
 when the ticket or spec is done, on `verify_gate` (ship) or `/verify`, and again
 on the fixes made after that; never on `task_done`.
 
-Every round first runs the repo's **check command** (on `task_done`, `/verify`
-and `verify_gate` alike). If it fails, no reviewer launches: the failing output
+### Full and targeted check
+
+A repo has a **full check** (`check`: what must pass before a PR opens) and may
+name a **targeted check** (`targetedCheck`: a shorter command for a piece of the
+work, such as types, lint and the tests tied to the changed files). Without a
+targeted check, every round runs the full check first, then the reviewers. With
+one (and a full check: it does nothing alone), the full check comes last:
+
+- **`verify_gate`**: the targeted check, then the reviewers, then, in the same
+  call, the full check, but only when the round would pass: no finding open, no
+  verdict missing, nothing else unverified. A round with findings ends before
+  it; a call that dismisses them unchanged goes on to it. A targeted pass alone
+  never says "go ahead and push". A fix after a failed full check gets a
+  targeted check and a review of the fix before the full check runs again. A
+  working tree changed while the reviewers ran is `NOT VERIFIED`, with no full
+  check.
+- **`task_done`**: the targeted check. On the default branch or a detached HEAD,
+  where no ship follows, the full check.
+- **`/verify`**: the full check, every time, then the reviewers.
+
+The targeted check gets as `"$@"` the code files that still exist and changed
+since the branch's last recorded full pass, or since its fork point when there
+is none; what the default branch brought in is left out. There can be none (only
+deletions or docs since that pass). The gate does not run it again on a state it
+has already passed on in the same session.
+
+A full pass is recorded per branch (the working-tree snapshot it passed on) in a
+`pibbi-full-pass` file in the worktree's git dir, so it outlives the session; a
+missing or unreadable record counts as no pass, and the default branch and a
+detached HEAD get none. Where a targeted check is named, `task_done` and
+`verify_gate` run no check on exactly that state again. A full check that fails
+on a state that had passed (not a timeout or a full temp directory) drops the
+record.
+
+The report names each check that ran (`Targeted check pass · Full check pass`),
+why the full one ran or was not run again, and why it was held back (`Full check
+not run: …`). Without a targeted check it says `Checks`.
+
+Set `targetedCheck` only where CI runs the full check on every PR.
+
+### Rounds
+
+A check that fails launches nothing after it: the failing output
 goes back to the agent, which must fix it (it cannot be dismissed), until 3
-rounds have failed it, then it goes to you. A failed round does not count its
-state as checked: calling the gate again without a change runs the check (and
-the prove-it-works stage) again, for a failure from outside the branch (a flaky
+rounds have failed a check, targeted or full, then it goes to you. A failed round
+does not count its state as checked: calling the gate again without a change runs
+the failed check (and the prove-it-works stage) again, for a failure from outside the branch (a flaky
 test, a loaded machine). That re-run is a round like any other: a failure counts
 toward the 3, a pass goes on as usual. A failed repo is likewise run again when
 another repo of the task has a round. Only a call that gets no new result for a
@@ -1318,7 +1360,7 @@ round reports `NOT VERIFIED: /tmp is full` with the used inodes and space, still
 the check's output, and counts as none of the 3 rounds. A passed check stays
 passed however full it is.
 
-Once the check passes, on
+Once the check that runs first passes, on
 `verify_gate` and `/verify`, reviewers sized by the diff run (10-minute timeout, plus a minute per 100 changed lines, up to 30):
 
 - **Small diff** (under 50 changed lines in at most 2 code files; docs and
@@ -1413,8 +1455,9 @@ branch: …`. A round with a reviewer that gave no verdict states neither. If gi
 cannot count the diff, the round is not verified.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
-`proveItWorks`, every `verify_gate` round whose check ran and passed also has
-one agent follow that skill against the real build, beside the reviewers. It
+`proveItWorks`, every `verify_gate` round whose full check passed (not a targeted
+check alone) also has one agent follow that skill against the real build: beside
+the reviewers, or after the full check where that one comes last. It
 modifies no files and ends with its evidence (commands run, their output,
 screenshot paths) and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS,
 including a missing verdict line, counts as a failing check: it goes back to
@@ -1441,16 +1484,19 @@ while it works and to leave review to the gate, and `/shippediduda` calls
 batch with `verify_gate` run one at a time, in order, so it sees the edits and
 commits sent before it.
 
+### Settings
+
 Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 `.pi/` can use `.pi/*` plus `!.pi/settings.json` in `.gitignore`):
 
 ```json
-{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npx vitest related --run \"$@\"", "proveItWorks": "prove-app" } } }
+{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npm test", "targetedCheck": "npm run typecheck && npx vitest related --run \"$@\"", "proveItWorks": "prove-app" } } }
 ```
 
-- `check`: a shell command run before any reviewer, with the changed code
+- `check`: the full check, a shell command, with the changed code
   files (deleted files and docs left out) as its arguments, `"$@"`; it may
-  ignore them. Capped at 10 minutes (`checkTimeoutMinutes` changes it); past
+  ignore them. It runs before any reviewer unless `targetedCheck` is set. Capped
+  at 10 minutes (`checkTimeoutMinutes` changes it); past
   that its whole process group is killed and the round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
   change it; `verify_gate` reads it as committed at the branch's fork point
@@ -1458,11 +1504,16 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   runs it with no arguments. Unset: the reviewers still
   run on `verify_gate` and `/verify`, but the result is "not verified, no
   checks configured".
+- `targetedCheck`: the targeted check, a shell command
+  ([above](#full-and-targeted-check)). Read, capped and skipped for docs-only
+  changes as `check` is, so a branch cannot name or change its own. Unset: the
+  full check in every round. A value that is not a command does the same and the
+  report says so. Set it only where CI runs the full check on every PR.
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
   follows on `verify_gate` (see above), e.g. one that builds the app, starts
   it and screenshots the changed page. Read when the task starts, like
   `check`. Unset or empty: no prove-it-works stage.
-- `checkTimeoutMinutes`: the cap for `check` and the prove-it-works agent, in
+- `checkTimeoutMinutes`: the cap for each check and the prove-it-works agent, in
   minutes (default 10), e.g. `25` for a check that waits behind other agents'
   runs. Read with `check`. A value that is not a positive number up to 35791
   (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.

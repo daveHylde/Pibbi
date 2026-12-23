@@ -69,6 +69,7 @@ export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 
 export const CHECK_KEY = "pibbi.verifyGate.check";
 export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
+export const TARGETED_KEY = "pibbi.verifyGate.targetedCheck";
 export const TIMEOUT_KEY = "pibbi.verifyGate.checkTimeoutMinutes";
 export const REREVIEW_KEY = "pibbi.verifyGate.rereviewLines";
 // A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review
@@ -100,7 +101,9 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 	return { mode: mode === "full" || mode === "off" ? mode : "on" };
 }
 
-// The repo's check command, run before any reviewer with the changed code files as its arguments (`"$@"`).
+// The repo's check command (the full check), with the changed code files as its arguments (`"$@"`).
+// `targeted`: `pibbi.verifyGate.targetedCheck`, the shorter command a round runs first; unset, every round runs the
+// full check, as it does for a value that is no command, which also adds a `warning`.
 // `pibbi.verifyGate.check` wins; the legacy `quickTest` (files appended) and `.pi/verify-gate.json` `{command}` still
 // work and name themselves in `deprecated`. A broken legacy file sets `error`, so the caller fails closed.
 // `prove`: the skill named by `pibbi.verifyGate.proveItWorks`, which verify_gate has one agent follow once the check
@@ -110,15 +113,17 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 // `warning`: past that, Node's setTimeout (2^31-1 ms) fires at once and would kill the check immediately.
 // `rereviewLines`: `pibbi.verifyGate.rereviewLines`, captured with the check so the branch cannot raise it; unset, the
 // gate uses REREVIEW_LINES. A value that is not a whole number of 0 or more keeps the default and adds a `warning`.
-export type CheckConfig = { command?: string; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; rereviewLines?: number; warning?: string };
+export type CheckConfig = { command?: string; targeted?: string; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; rereviewLines?: number; warning?: string };
 export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
 	const cfg = verifyGateConfig(settings);
 	const prove = nonEmpty(cfg?.proveItWorks)?.trim();
 	const check = checkCommand(cfg, gateFile);
 	const timeout = checkTimeout(cfg?.checkTimeoutMinutes);
 	const rereview = rereviewLines(cfg?.rereviewLines);
-	const warning = [timeout.warning, rereview.warning].filter(Boolean).join("; ");
-	return { ...check, ...(prove ? { prove } : {}), ...timeout, ...rereview, ...(warning ? { warning } : {}) };
+	const targeted = nonEmpty(cfg?.targetedCheck);
+	const invalid = cfg?.targetedCheck !== undefined && !targeted ? `${TARGETED_KEY} must be a command; running the full check in every round` : undefined;
+	const warning = [timeout.warning, rereview.warning, invalid].filter(Boolean).join("; ");
+	return { ...check, ...(targeted ? { targeted } : {}), ...(prove ? { prove } : {}), ...timeout, ...rereview, ...(warning ? { warning } : {}) };
 }
 function rereviewLines(lines: unknown): Pick<CheckConfig, "rereviewLines" | "warning"> {
 	if (lines === undefined) return {};
@@ -252,7 +257,11 @@ export function gateCommand(json: string | undefined): string | undefined {
 
 // Result of running the repo's check; `ok` is the exit code's verdict, not a model's. `killed`: it ran past its time cap.
 // `tmpFull`: it failed because the temp directory is full (`fullTmp`), so it says nothing about the code.
-export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string };
+// `kind`: which of the two it is, unset where the repo names no targeted check. `why`: why that one ran, or did not
+// run again (a pass on this exact state).
+export type CheckKind = "targeted" | "full";
+export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string; kind?: CheckKind; why?: string };
+export const checkName = (kind: CheckKind | undefined): string => (kind === "targeted" ? "Targeted check" : kind === "full" ? "Full check" : "Checks");
 
 // The temp directory's file system, as `statfs` gives it.
 export type Disk = { blocks: number; bfree: number; bavail: number; files: number; ffree: number };
@@ -358,9 +367,11 @@ export type CheckResult = Gate | "unconfigured" | undefined;
 export function describeCheck(check: CheckResult): { note: string; status?: string } {
 	if (check === "unconfigured") return { note: "No checks are configured; run none.", status: "Checks not verified (none configured)" };
 	if (!check) return { note: "No tests ran; do not run any." };
-	const note = check.ok ? `The repo's checks \`${check.command}\` already ran on the changed files and passed; do not rerun them.` : `The repo's checks \`${check.command}\` did not pass.`;
+	const named = check.kind ? `${checkName(check.kind).toLowerCase()} \`${check.command}\`` : `checks \`${check.command}\``;
+	const note = check.ok ? `The repo's ${named} already ran on the changed files and passed; do not rerun ${check.kind ? "it" : "them"}.` : `The repo's ${named} did not pass.`;
 	if (check.tmpFull) return { note, status: `NOT VERIFIED: /tmp is full (${check.tmpFull})` };
-	return { note, status: `Checks ${check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`}` };
+	const result = check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`;
+	return { note, status: `${checkName(check.kind)} ${result}${check.why ? ` (${check.why})` : ""}` };
 }
 
 // What a round reviews in one repo: `git diff <base> <state>` over `files`. `rereview`: the base is the branch's last
@@ -407,6 +418,10 @@ export const provePrompt = (skill: string, s: ReviewScope): string =>
 export function repoReport(r: {
 	root: string;
 	check: CheckResult;
+	// the targeted check, when `check` is the full one that followed it
+	targeted?: Gate;
+	// why the full check did not follow the targeted one
+	held?: string;
 	reviewers: readonly Reviewer[];
 	reports: Partial<Record<Reviewer, string>>;
 	judgement: Judgement;
@@ -420,7 +435,9 @@ export function repoReport(r: {
 }): { line: string; text: string } {
 	const { status: checkStatus } = describeCheck(r.check);
 	const status = [
+		...(r.targeted ? [describeCheck(r.targeted).status] : []),
 		...(checkStatus ? [checkStatus] : []),
+		...(r.held ? [`Full check not run: ${r.held}`] : []),
 		...r.reviewers.map((who) => `${who} ${r.judgement.status[who]}`),
 		...(r.judgement.prove ? [`Prove-it-works ${r.judgement.prove}`] : []),
 		...(r.why ? [r.why] : r.spent ? ["reviewed earlier"] : []),
@@ -430,7 +447,7 @@ export function repoReport(r: {
 		(r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "") +
 		(r.warning ? ` (${r.warning})` : "");
 	const ran = typeof r.check === "object" ? r.check : undefined;
-	const checkText = ran && !ran.ok ? `#### Checks \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
+	const checkText = ran && !ran.ok ? `#### ${checkName(ran.kind)} \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
 	const sections = r.reviewers.map((who) => `#### ${who}\n${r.reports[who]}`).join("\n\n");
 	const proveText = r.proveReport === undefined ? "" : `\n\n#### Prove-it-works (\`${r.skill}\` skill)\n${r.proveReport}`;
 	return { line: `${r.root}: ${status}${notes}`, text: `### ${r.root}\n${status}${notes}\n\n${checkText}${sections}${proveText}` };
