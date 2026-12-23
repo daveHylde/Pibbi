@@ -21,6 +21,7 @@ type question struct {
 
 // send is one mail a command sends.
 type send struct {
+	Mail     int    `json:"mail,omitempty"`     // which of the command's mails it is an item of
 	Numbered bool   `json:"numbered,omitempty"` // the mail command prints an id for it
 	Ask      string `json:"ask,omitempty"`      // the question it asks herr-nilsson
 	ID       string `json:"id,omitempty"`       // the id that question already has: passed on
@@ -40,12 +41,16 @@ var (
 	closes  = regexp.MustCompile(`(?im)(?:^(?:- )?|\bfrom [^:\n]+: *)(?:(?:urgent|incident): *)?(?:(?:decided|ask the user|withdraw) (q\d+):|decided:)`)
 	printed = regexp.MustCompile(`(?m)^[qi]\d+$`)
 	notSent = regexp.MustCompile(`(?m)^(?:mail\.sh: not sent|agent_blocked)`)
+	// What the mail command prints of each mail, in the order they ran: its ids,
+	// or one line that it was not sent.
+	outcome = regexp.MustCompile(`(?m)^(?:[qi]\d+$|mail\.sh: not sent|agent_blocked$)`)
 )
 
 // sends reads the mails cmd sends; one only named, in quotes, a comment or a
 // heredoc, is none.
 func sends(cmd string) []send {
 	var out []send
+	mail := 0
 	for _, words := range shellCommands(cmd) {
 		for i := 1; i+2 < len(words); i++ {
 			mailSh := words[i] == "send" && strings.HasSuffix(words[i-1], "mail.sh")
@@ -54,7 +59,7 @@ func sends(cmd string) []send {
 			}
 			to, text := words[i+1], strings.Join(words[i+2:], " ")
 			for _, part := range items(text) {
-				s := send{Numbered: mailSh && numbered.MatchString(opening.ReplaceAllString(part, ""))}
+				s := send{Mail: mail, Numbered: mailSh && numbered.MatchString(opening.ReplaceAllString(part, ""))}
 				if m := asksFor.FindStringSubmatch(part); m != nil && (strings.HasPrefix(to, "herr-nilsson") || strings.Contains(to, "$")) {
 					s.Ask, s.ID = short(strings.TrimRight(m[1], "\n ")), strings.ToLower(m[2])
 				}
@@ -63,6 +68,7 @@ func sends(cmd string) []send {
 				}
 				out = append(out, s)
 			}
+			mail++
 			break
 		}
 	}
@@ -172,13 +178,8 @@ func shellCommands(cmd string) [][]string {
 // sent takes in the result of a command that sends ss: its questions are open,
 // but for one refused or held back, and its withdrawals close theirs.
 func (l *Log) sent(ss []send, out string, failed bool, at time.Time) {
-	ids := printed.FindAllString(out, -1)
 	refused := notSent.MatchString(out)
-	for i := len(ss) - 1; i >= 0; i-- { // the last lines are the last mails' ids
-		if ss[i].Numbered && len(ids) > 0 {
-			ss[i].ID, ids = ids[len(ids)-1], ids[:len(ids)-1]
-		}
-	}
+	number(ss, out, failed)
 	for _, s := range ss {
 		ok := !failed && !refused
 		if s.Withdraw != "" && ok {
@@ -188,6 +189,55 @@ func (l *Log) sent(ss []send, out string, failed bool, at time.Time) {
 		if s.Ask != "" && (ok || s.Numbered && s.ID != "") {
 			l.ask(s.ID, s.Ask, at)
 		}
+	}
+}
+
+// number gives each sent mail of ss the ids out prints for it.
+func number(ss []send, out string, failed bool) {
+	ids := printed.FindAllString(out, -1)
+	var numbered []int
+	for i, s := range ss {
+		if s.Numbered {
+			numbered = append(numbered, i)
+		}
+	}
+	lines := outcome.FindAllString(out, -1)
+	refusals := len(lines) - len(ids)
+	if len(ids) >= len(numbered) || refusals == 0 && !failed {
+		for i := len(numbered) - 1; i >= 0 && len(ids) > 0; i-- { // the last lines are the last mails' ids
+			ss[numbered[i]].ID, ids = ids[len(ids)-1], ids[:len(ids)-1]
+		}
+		return
+	}
+	// A mail was not sent: walk the mails and the lines together.
+	if refusals == 0 {
+		lines = append(lines, "") // the failed one's line was thrown away
+	}
+	got := map[int]string{}
+	at := 0
+	for i := 0; i < len(numbered) && at < len(lines); {
+		n := 1 // the items of one mail: all sent, or none
+		for i+n < len(numbered) && ss[numbered[i+n]].Mail == ss[numbered[i]].Mail {
+			n++
+		}
+		if !printed.MatchString(lines[at]) {
+			at++
+		} else {
+			for k := 0; k < n && at < len(lines) && printed.MatchString(lines[at]); k++ {
+				got[numbered[i+k]] = lines[at]
+				at++
+			}
+		}
+		i += n
+	}
+	// A line left over is another mail's refusal, and then which mail was
+	// refused cannot be told: better to miss a question than to report one that
+	// was never sent.
+	if at < len(lines) {
+		return
+	}
+	for i, id := range got {
+		ss[i].ID = id
 	}
 }
 
