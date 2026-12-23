@@ -197,7 +197,7 @@ test("changelogVerified fails a malformed fragment, naming file and line", () =>
 	expect(changelogVerified(root).messages).toEqual([
 		"changelog.d/1-empty.md: no `### ` heading",
 		"changelog.d/2-preamble.md:2: text before the first `### ` heading",
-		"changelog.d/3-untitled.md: no bullet with a bold title",
+		"changelog.d/3-untitled.md:3: bullet without a bold title",
 		"changelog.d/4-section.md:5: only `### ` headings belong in a fragment",
 	]);
 });

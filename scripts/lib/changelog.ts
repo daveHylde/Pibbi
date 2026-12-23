@@ -69,7 +69,9 @@ export function fragmentProblems(file: string, text: string): string[] {
 	lines.forEach((l, i) => {
 		if (i > heading && /^##? /.test(l)) problems.push(`${file}:${i + 1}: only \`### \` headings belong in a fragment`);
 	});
-	if (!lines.some(entryTitle)) problems.push(`${file}: no bullet with a bold title`);
+	const untitled = lines.flatMap((l, i) => (/^[-*+] /.test(l) && !entryTitle(l) ? [`${file}:${i + 1}: bullet without a bold title`] : []));
+	problems.push(...untitled);
+	if (!untitled.length && !lines.some(entryTitle)) problems.push(`${file}: no bullet with a bold title`);
 	return problems;
 }
 
