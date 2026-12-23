@@ -89,7 +89,7 @@ for (const file of changed) {
 if (!changed.length) console.log("targeted-check: no changed file given, so the whole suite runs");
 
 // The limit on test processes that `npm test` and `check:diff` have.
-const limit = process.env.TEST_CONCURRENCY || (process.env.HEAVY_SLOT ? "4" : "");
+const limit = process.env.TEST_CONCURRENCY || process.env.HEAVY_CORES || (process.env.HEAVY_SLOT ? "4" : "");
 const ownTmp = fileURLToPath(new URL("./own-tmp.ts", import.meta.url));
 function run(cwd: string, command: string[]) {
 	const { status } = spawnSync("node", ["--experimental-strip-types", ownTmp, ...command], { cwd, stdio: "inherit" });
