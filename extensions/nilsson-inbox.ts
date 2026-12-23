@@ -9,10 +9,14 @@
  * their messages (oldest first) in one user message. Mail for a busy session waits in its mailbox: pi puts what it has
  * queued in the input field on an interrupt or the dequeue key. Only a message starting `urgent:` or `incident:`
  * (after any `from <name>: `) reaches a working session: it is added to the next tool result, which queues nothing.
+ * So does a `withdraw q<n>: <reason>`, urgent or not, when an open ask_user_question card carries that id: every card
+ * the mail names closes at once through its answer channel, each result says who withdrew its question and why, and the
+ * first also carries the rest of the mail.
  *
  * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/. A message
  * stays in new/ until the session has received it (send-when-idle.ts) and is then removed: one refused, or in flight
- * when the session closes, is delivered later or by the next session. Headless sessions (subagents,
+ * when the session closes, is delivered later or by the next session. While in flight it is named `.seen`, not `.msg`,
+ * so a withdrawal cannot cut it (mail.sh, Withdrawing); a refused one gets its name back. Headless sessions (subagents,
  * `pi -p`) share the pane of the session that started them and are left alone.
  *
  * Compaction: a compacting session is not idle, so mail waits for it too. A compaction may also drop the long skill or
@@ -31,6 +35,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { ASK_USER_ANSWER_EVENT, ASK_USER_ANSWER_RESULT_EVENT, type AskUserAnswerEventPayload, type AskUserAnswerResultEventPayload } from "../vendor/rpiv-ask-user-question/events.ts";
 import { trackedSend } from "./send-when-idle.ts";
 
 /** The folder holding every mailbox. */
@@ -82,10 +87,55 @@ export function waiting(dir: string): { file: string; text: string }[] {
 	});
 }
 
+/**
+ * Take a waiting message for delivery: rename it to `.seen`, so a withdrawal (mail.sh, which cuts only `.msg` files)
+ * cannot remove it any more and is sent after it instead. None when another reader or a withdrawal holds it. `fresh`:
+ * this call renamed it, so only its caller may give it back (after a reload the old instance may still hold it).
+ */
+function claim(mail: { file: string; text: string }): { file: string; text: string; fresh?: boolean }[] {
+	const file = mail.file.replace(/\.msg$/, ".seen");
+	try {
+		fs.renameSync(mail.file, file);
+	} catch (e) {
+		return (e as NodeJS.ErrnoException).code === "ENOENT" ? [] : [mail];
+	}
+	try {
+		return [{ file, text: fs.readFileSync(file, "utf8"), fresh: file !== mail.file }];
+	} catch {
+		return [];
+	}
+}
+
+/** Give back messages the session did not receive: unread again, so a withdrawal can remove them. */
+function unclaim(mail: { file: string; fresh?: boolean }[]) {
+	for (const { file, fresh } of mail) {
+		if (!fresh) continue;
+		try {
+			fs.renameSync(file, file.replace(/\.seen$/, ".msg"));
+		} catch {} // taken or gone meanwhile
+	}
+}
+
 /** How every after-compaction reminder starts: a user message starting with it shows one arrived. */
 const REREAD = "Compacted: re-read";
 
 const URGENT = /^(from [^:\n]+: )?(urgent|incident):/i;
+
+/** The start of an item in a mail (mail.sh's `item`): herr-nilsson batches several into one. */
+const ITEM = /^(?:- )?(?:from ([^:\n]+): *)?(?:(?:urgent|incident): *)?(?:(?:decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi]\d+:|(?:decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)/gim;
+
+/** The withdrawals a mail holds, each with its sender and reason, and the whole mail when it says more. */
+function withdrawals(text: string) {
+	const items = [...text.matchAll(ITEM)];
+	return items.flatMap((item, i) => {
+		const id = /withdraw (q\d+):$/i.exec(item[0])?.[1].toLowerCase();
+		if (!id) return [];
+		const by = item[1] ?? /^from ([^:\n]+):/i.exec(text)?.[1] ?? "its sender";
+		const reason = text.slice(item.index + item[0].length, items[i + 1]?.index).trim().replace(/\s+/g, " ");
+		const more = items.length > 1 || item.index > 0;
+		return [{ id, withdrawn: { by, reason, ...(more ? { mail: text } : {}) } }];
+	});
+}
 
 /** Pibbi's skills folder, beside this extension's. */
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi");
@@ -154,8 +204,8 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	const root = mailRoot(env);
 	const send = trackedSend(pi);
 	let sending = false;
-	// Urgent mail added to a tool result, by call id, until the session has that result.
-	const carried = new Map<string, string[]>();
+	// Urgent mail and a card's withdrawal in a tool result, by call id, until the session has that result.
+	const carried = new Map<string, { file: string; fresh?: boolean }[]>();
 	const undelivered = () => (pane ? mailboxesFor(root, pane).flatMap(waiting).filter((m) => !unremoved.has(m.file)) : []);
 	const remove = (files: string[]) => {
 		for (const file of files) {
@@ -166,19 +216,57 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			}
 		}
 	};
+	// What a listener (the wizard) says about a withdrawal no card took, by mail: delivered with it.
+	const notes = new Map<string, string>();
+	const stem = (file: string) => file.replace(/\.(msg|seen)$/, "");
+	const body = (m: { file: string; text: string }) => [m.text, notes.get(stem(m.file))].filter(Boolean).join("\n\n");
+	let verdict: AskUserAnswerResultEventPayload | undefined;
+	pi.events.on(ASK_USER_ANSWER_RESULT_EVENT, (v) => {
+		verdict = v as AskUserAnswerResultEventPayload;
+	});
+	const carry = (callId: string, mail: { file: string; fresh?: boolean }[]) => carried.set(callId, [...(carried.get(callId) ?? []), ...mail]);
+	// An open card keeps the session busy, so a withdrawal goes to the card with its id at once, as that card's result.
+	// One no card takes (another id, none, answered meanwhile) stays unread, delivered like any mail.
+	const closeCards = () => {
+		for (const unread of undelivered()) {
+			if (!unread.file.endsWith(".msg")) continue;
+			const found = withdrawals(unread.text);
+			if (!found.length) continue;
+			const [mail] = claim(unread);
+			if (!mail) continue;
+			// Every card it names closes. The first carries the mail and its file, so the rest reaches the session once.
+			let taken = false;
+			for (const { id, withdrawn: { mail: rest, ...who } } of found) {
+				verdict = undefined;
+				const event: AskUserAnswerEventPayload = { id, withdrawn: taken ? who : { ...who, mail: rest }, requestId: mail.file };
+				pi.events.emit(ASK_USER_ANSWER_EVENT, event);
+				const { ok, requestId, toolCallId } = (verdict ?? {}) as Partial<AskUserAnswerResultEventPayload>;
+				if (!ok || requestId !== mail.file) {
+					if (event.note) notes.set(stem(mail.file), event.note);
+					continue;
+				}
+				if (!taken) carry(toolCallId!, [mail]);
+				taken = true;
+			}
+			if (!taken) unclaim([mail]);
+		}
+	};
 	pi.on("tool_result", (event, ctx) => {
 		// A call made by another tool has no result of its own in the session.
 		if (!ctx.hasUI || !timer || event.parentToolCallId) return;
-		const taken = new Set([...carried.values()].flat());
-		const mail = undelivered().filter((m) => URGENT.test(m.text) && !taken.has(m.file));
-		if (!mail.length) return;
-		carried.set(event.toolCallId, mail.map((m) => m.file));
-		const text = ["Mail that arrived while you worked:", ...mail.map((m) => m.text)].join("\n\n");
+		closeCards(); // an urgent withdrawal is announced before it is read
+		// What goes with a mail this card's result already holds.
+		const noted = (carried.get(event.toolCallId) ?? []).flatMap((m) => notes.get(stem(m.file)) ?? []);
+		const taken = new Set([...carried.values()].flat().map((m) => m.file));
+		const mail = undelivered().filter((m) => URGENT.test(m.text) && !taken.has(m.file)).flatMap(claim);
+		if (!mail.length && !noted.length) return;
+		carry(event.toolCallId, mail);
+		const text = [...noted, ...(mail.length ? ["Mail that arrived while you worked:", ...mail.map(body)] : [])].join("\n\n");
 		return { content: [...event.content, { type: "text" as const, text }] };
 	});
 	pi.on("message_end", (event) => {
 		if (event.message.role !== "toolResult") return;
-		remove(carried.get(event.message.toolCallId) ?? []);
+		remove((carried.get(event.message.toolCallId) ?? []).map((m) => m.file));
 		carried.delete(event.message.toolCallId);
 	});
 	const remind = (branch: unknown[]) => {
@@ -196,16 +284,17 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		const compacted = branch.findLastIndex((e) => e.type === "compaction");
 		if (compacted >= 0 && !branch.slice(compacted + 1).some((e) => userText(e).startsWith(REREAD))) remind(branch);
 		timer = setInterval(() => {
+			closeCards();
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
 			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
-			const mail = undelivered();
+			const mail = undelivered().flatMap(claim);
 			const due = [...reminders];
-			const text = [...due, ...mail.map((m) => m.text)].join("\n\n");
+			const text = [...due, ...mail.map(body)].join("\n\n");
 			if (!text) return;
 			sending = true;
 			send(text, undefined, (outcome) => {
 				sending = false;
-				if (outcome !== "received") return;
+				if (outcome !== "received") return unclaim(mail);
 				reminders = reminders.filter((r) => !due.includes(r));
 				remove(mail.map((m) => m.file));
 			});
@@ -218,6 +307,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		if (timer) remind(ctx.sessionManager.getBranch());
 	});
 	pi.on("agent_settled", () => {
+		unclaim([...carried.values()].flat());
 		carried.clear(); // a result the run never recorded leaves its mail for the idle delivery
 	});
 	pi.on("session_shutdown", () => {

@@ -132,7 +132,7 @@ to the first. So the only way to draw the card in Pibbi's layout is to own the
 card. Card interaction — keys, notes, collapse, custom answers, the submit tab —
 is upstream's code, untouched.
 
-### The twelve local patches
+### The fourteen local patches
 
 - **P1 — the card is a full-width band** (`presentation.ts`,
   `ask-user-question.ts`, `view/card-band.ts` new, `view/option-marker.ts`).
@@ -224,6 +224,19 @@ is upstream's code, untouched.
 - **P12 — a preview never drops a row of code** (`view/components/preview/markdown-content-cache.ts`):
   the fence rows are marked by the theme and dropped by that mark; upstream drops every
   row that starts with three backticks, which a wrapped line of code may do.
+- **P13 — a closed card is no answer, not a no** (`tool/response-envelope.ts`):
+  Esc, an outside `cancel` and a submit with nothing in it say the card was closed
+  without an answer and is neither a yes nor a no. Upstream says `User declined to
+  answer questions`, which a session recorded as the user's no.
+- **P14 — a withdrawal closes the card with its id** (`answer-channel.ts`, `events.ts`,
+  `ask-user-question.ts`, `tool/types.ts`, `tool/response-envelope.ts`,
+  `view/transcript.ts`): the tool takes an optional `id` (`q17`), and an answer-channel
+  payload with `withdrawn` closes the open card carrying that id, dropping what was
+  chosen or typed. The result and the transcript line say who withdrew it and why. A
+  listener may set `note` on the payload, delivered with the mail when no card takes it.
+  `view/components/submit-picker.ts`, `view/transcript.ts` and `answer-channel.ts` use
+  no parameter properties, so Node's type stripping loads them in tests and coverage
+  counts their own lines.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`
@@ -241,7 +254,7 @@ npm pack @juicesharp/rpiv-ask-user-question@$V            # → juicesharp-rpiv-
 tar -xzf juicesharp-rpiv-ask-user-question-$V.tgz         # → package/
 rm -rf vendor/rpiv-ask-user-question                      # the whole tree, patches included
 mv package vendor/rpiv-ask-user-question                  # keep locales/, docs/, LICENSE
-# re-apply P1–P12 above by hand; open-request.ts, view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
+# re-apply P1–P14 above by hand; open-request.ts, view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
 npm install --no-audit --no-fund                          # its deps may have moved
 node -e 'const fs=require("fs"),f="package-lock.json";fs.writeFileSync(f,JSON.stringify(JSON.parse(fs.readFileSync(f,"utf8")),null,"\t")+"\n")'
                                                           # npm re-indents the lockfile; back to tabs

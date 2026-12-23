@@ -26,6 +26,7 @@ const (
 	maxText   = 300 // characters of an error or a question kept as evidence
 	maxFailed = 50  // failing calls remembered per session
 	maxNotes  = 12  // entries kept as the extract of a session's log
+	maxAsked  = 20  // open questions remembered per session
 	noteChars = 300 // characters of each
 )
 
@@ -48,15 +49,16 @@ type Log struct {
 	ToolAt   time.Time `json:"tool_at"`
 	Error    string    `json:"error,omitempty"` // what it stopped on; "" once it went on
 	ErrorAt  time.Time `json:"error_at"`
-	Decide   string    `json:"decide,omitempty"` // the question it mailed; "" once answered
+	Decide   string    `json:"decide,omitempty"` // the oldest open question it mailed; "" when none
 	DecideAt time.Time `json:"decide_at"`
 	// Gates is the ready gate's last outcome for each PR: queued, held,
-	// waiting, decide, verify or not-ready.
+	// waiting, decide, verify, unread or not-ready.
 	Gates map[int]string `json:"gates,omitempty"`
 	// Gate and GatePR are the one outcome in a state saved before Gates.
 	Gate   string `json:"gate,omitempty"`
 	GatePR int    `json:"gate_pr,omitempty"`
 
+	Asked  []question           `json:"asked,omitempty"`  // its open questions, oldest first
 	Calls  map[string]call      `json:"calls,omitempty"`  // tool calls with no result yet, by id
 	Jobs   map[string]time.Time `json:"jobs,omitempty"`   // background subagents and commands with no end yet, by id
 	Failed []string             `json:"failed,omitempty"` // calls whose last result was a failure, oldest first
@@ -68,17 +70,18 @@ type Log struct {
 
 // call is a tool call waiting for its result.
 type call struct {
-	At     time.Time `json:"at"`
-	Sig    string    `json:"sig"`              // what it does, without its wording
-	Decide string    `json:"decide,omitempty"` // the question it mails
-	Gate   bool      `json:"gate,omitempty"`   // it runs the ready gate
-	Agent  bool      `json:"agent,omitempty"`  // a subagent it waits for
+	At    time.Time `json:"at"`
+	Sig   string    `json:"sig"`             // what it does, without its wording
+	Sends []send    `json:"sends,omitempty"` // the mails it sends
+	Mail  bool      `json:"mail,omitempty"`  // its output may show the session mail
+	Gate  bool      `json:"gate,omitempty"`  // it runs the ready gate
+	Agent bool      `json:"agent,omitempty"` // a subagent it waits for
 }
 
 // clone is l sharing nothing with it: Read runs off the board's goroutine.
 func (l Log) clone() Log {
 	l.Calls, l.Jobs, l.Failed = maps.Clone(l.Calls), maps.Clone(l.Jobs), slices.Clone(l.Failed)
-	l.Recent, l.Gates = slices.Clone(l.Recent), maps.Clone(l.Gates)
+	l.Recent, l.Asked, l.Gates = slices.Clone(l.Recent), slices.Clone(l.Asked), maps.Clone(l.Gates)
 	return l
 }
 
@@ -294,11 +297,11 @@ func (l *Log) assistant(e entry) {
 }
 
 var (
-	sendsMail = regexp.MustCompile(`(?s)(?:mail\.sh["']?\s+send|agent\s+prompt)\s+\S+.*?\b(decide:.*)`)
 	bgStarted = regexp.MustCompile(`^(?:Command running in background with ID: |Async agent launched[\s\S]*?\nagentId: |Workflow "[^\n]*" started in the background\.\nTask ID: )([A-Za-z0-9_-]+)`)
 	taskEnded = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
-	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|waiting|decide|verify|not-ready) #(\d+): *(.*)`)
-	answered  = regexp.MustCompile(`(?m)(?:^|\bfrom [^:\n]+: *)decided:`)
+	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|waiting|decide|verify|unread|not-ready) #(\d+): *(.*)`)
+	readsMail = regexp.MustCompile(`mail\.sh["']?\s+(?:send|take|wait)\b|ready-gate\.sh`)
+	gateID    = regexp.MustCompile(`\bas (q\d+)\b`)
 	fromMail  = regexp.MustCompile(`(?m)^\s*from [^:\n]+:`)
 	fetched   = regexp.MustCompile(`^Agent: (\S+)\nType: [^\n]*\| Status: (\w+)`) // get_subagent_result
 )
@@ -316,9 +319,7 @@ func newCall(name string, args map[string]any, at time.Time) call {
 	b, _ := json.Marshal(what) // decoded from JSON
 	c.Sig = name + " " + sum(b)
 	cmd, _ := args["command"].(string)
-	if m := sendsMail.FindStringSubmatch(cmd); m != nil {
-		c.Decide = short(strings.TrimRight(m[1], "'\"\n "))
-	}
+	c.Sends, c.Mail = sends(cmd), readsMail.MatchString(cmd)
 	c.Gate = strings.Contains(cmd, "ready-gate.sh")
 	switch name {
 	case "Agent", "Task", "mcp__custom-tools__Agent":
@@ -367,9 +368,10 @@ func (l *Log) result(id, out, job string, failed bool, at time.Time) {
 		}
 		l.Jobs[job] = at
 	}
-	if c.Decide != "" && !failed {
-		l.Decide, l.DecideAt = c.Decide, at
+	if c.Mail { // unread mail that held a question back, or that it took
+		l.answers(out)
 	}
+	l.sent(c.Sends, out, failed, at)
 	if !c.Gate {
 		return
 	}
@@ -379,11 +381,19 @@ func (l *Log) result(id, out, job string, failed bool, at time.Time) {
 			l.Gates = map[int]string{}
 		}
 		l.Gates[n] = m[1]
-		switch {
-		case m[1] == "decide":
-			l.Decide, l.DecideAt = short("merge #"+m[2]+"? "+m[3]), at
-		case strings.HasPrefix(l.Decide, "merge #"+m[2]+"?"):
-			l.Decide = "" // the gate went on: it was answered
+		if m[1] == "unread" {
+			continue // it stopped before asking: its question, if any, is as it was
+		}
+		// What the gate says now replaces its question; if it went on, that was answered.
+		merge := "merge #" + m[2] + "?"
+		l.Asked = slices.DeleteFunc(l.Asked, func(q question) bool { return strings.HasPrefix(q.Text, merge) })
+		l.oldest()
+		if m[1] == "decide" {
+			id := ""
+			if a := gateID.FindStringSubmatch(m[3]); a != nil {
+				id = a[1]
+			}
+			l.ask(id, short(merge+" "+m[3]), at)
 		}
 	}
 }
@@ -411,9 +421,12 @@ func (l *Log) input(s string, at time.Time, prompt bool) {
 	// Someone typing in its tab has seen the question.
 	typed := prompt && !fromMail.MatchString(s) && !strings.HasPrefix(s, "<") &&
 		!strings.HasPrefix(s, "Stop hook feedback") && !strings.HasPrefix(s, "This session is being continued")
-	if typed || answered.MatchString(s) {
-		l.Decide = ""
+	if typed {
+		l.Asked = nil
+		l.oldest()
+		return
 	}
+	l.answers(s)
 }
 
 // describe is a tool call in a few words: its name and what it runs or reads.

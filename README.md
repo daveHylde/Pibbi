@@ -51,11 +51,11 @@ and Pibbi leaves it alone.
 ## What Pibbi is opinionated about
 
 - **Change repositories in worktrees**, on a branch, never in the primary
-  checkout — one of ten shipped [core rules](#core-rules), each switchable.
+  checkout — one of eleven shipped [core rules](#core-rules), each switchable.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
-  all ten rules, LSP/DAP, jev), `designer` as the second preset.
+  all eleven rules, LSP/DAP, jev), `designer` as the second preset.
 - **Provider-agnostic**: Pibbi ships no provider of its own; profiles name
   the relays you already use, and account-bound providers stay in your own config.
 - **Subagents run on the least capable tier that fits**: cheap for routine
@@ -222,7 +222,7 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these ten rules ship. Nine are on by default and stay under 5600 B of
+Exactly these eleven rules ship. Ten are on by default and stay under 6000 B of
 always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
 one line. Your own `AGENTS.md` need hold only personal rules.
 
@@ -230,11 +230,12 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | --- | --- | --- |
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume on your word or tingfinn's reset message. |
-| `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
+| `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
 | `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the repo's checks while working; the verify gate reviews at ship, then each fix made after that. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
+| `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
 | `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `needs-triage` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
@@ -282,8 +283,8 @@ Two presets ship, and `developer` is the default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all eleven | icons, LSP, DAP, jev |
+| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style`, `live-changes` | icons |
 
 With `designer` as your role, tingfinn's Priority board shows only the issues
 labelled `design` (see `tingfinn/README.md`).
@@ -491,8 +492,8 @@ were.
 
 Subagents are specialists, so they get minimal context by default:
 
-- Core rules: only `worktree-changes`, `process-waits`, `user-input` and
-  `smallest-change`. The orchestration rules (`output-style`,
+- Core rules: only `worktree-changes`, `process-waits`, `user-input`,
+  `live-changes` and `smallest-change`. The orchestration rules (`output-style`,
   `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`,
   `retro-notes`) are main's.
 - No Pi docs block and no memory policy; harness and memory questions are main's.
@@ -1024,7 +1025,8 @@ and `edit`/`write` outside `~/.pi/agent/herr-nilsson/`, and stops a bash command
 after 30 seconds, whatever timeout it asked for. He only orchestrates: long
 steps run in the background and mail him, other work goes to a subagent or a new
 session. After an `edit` or `write` of his ledger or standing orders, the result
-says what `pages.sh check` finds wrong with them. Other panes and his subagents
+says what `pages.sh check` finds wrong with them, a merge order or hold without a
+reason among it. Other panes and his subagents
 are untouched; files a bash command writes are not checked.
 
 In any session inside a herdr pane, mailbox or not, its subagents too, the same
@@ -1038,10 +1040,20 @@ message reaching `/herr-nilsson` while you write in its pane would be sent with
 your half-written text. Instead any herdr agent session can claim an inbox
 under its agent name (`skills/pibbi/herr-nilsson/mail.sh claim <name>`):
 herr-nilsson, an implementation session, an adopted session. Code (the merge
-train, tingfinn) and other sessions send to it with `mail.sh send`. Inside herdr,
+train, tingfinn) and other sessions send to it with `mail.sh send`, which gives
+each question (`decide:`, `stuck:`, `waiting:`, `ask the user:`) and instruction
+an id the answer names (`q17`, `i12`), sends from herr-nilsson to a session only
+fixed kinds, takes a question back on `withdraw q<n>: <reason>` (from whoever asked it or passed it on only; removed from unread mail,
+later answers refused), and refuses an instruction without its reason; a
+`decide:`, `stuck:` or `waiting:` from a session with unread mail is not sent,
+the mail is shown instead
+(`skills/pibbi/herr-nilsson/mail.md`, Ids and kinds). Inside herdr,
 the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message once the session is idle. Until
-then it waits in the mailbox, so it never lands in your editor: pi puts what it
+then it waits in the mailbox (but for urgent mail, added to a tool result, and a
+`withdraw` for the open question card carrying its id, which closes at once with who
+and why; a wizard carrying the withdrawn id runs nothing more until a new plan is
+approved), so it never lands in your editor: pi puts what it
 has queued there when you interrupt a run or press the dequeue key. Mail leaves
 the mailbox only once the session has received it, so one pi refuses, or one in
 flight when the session closes, is delivered later or by the next session. The

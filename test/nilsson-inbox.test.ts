@@ -14,8 +14,13 @@ function tmpState() {
 	return tmpDir("nilsson-inbox-");
 }
 
-/** Run mail.sh with XDG_STATE_HOME=state and the given pane. */
+/** Run mail.sh with XDG_STATE_HOME=state and the given pane; a state dir's first send counts its ids from 1. */
 function mail(state: string, args: string[], opts: { pane?: string; input?: string } = {}) {
+	const last = path.join(state, "herr-nilsson/mail-ids/last");
+	if (args[0] === "send" && !fs.existsSync(last)) {
+		fs.mkdirSync(path.dirname(last), { recursive: true });
+		fs.writeFileSync(last, "0\n");
+	}
 	return execFileSync("bash", [MAIL, ...args], {
 		// PIBBI_MAIL_FORWARDED: the mail stays here, so no real herdr machine is asked for the name.
 		env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: opts.pane ?? "", PIBBI_MAIL_FORWARDED: "1" },
@@ -425,9 +430,81 @@ test("only urgent mail reaches a working session, on its next tool result, and l
 	assert.equal(waits(), 2);
 	h.emit("message_end", { message: { role: "toolResult", toolCallId: "b" } });
 	assert.equal(waits(), 1);
+	mail(state, ["send", "spec12-owner", "from herr-nilsson: urgent: instruction: stop, because x"]);
+	assert.deepEqual(result("d").content, [{ type: "text", text: "Mail that arrived while you worked:\n\nfrom herr-nilsson: urgent: instruction i1: stop, because x" }]);
+	h.emit("message_end", { message: { role: "toolResult", toolCallId: "d" } });
 	await tick();
 	h.stop();
 	assert.deepEqual(h.sent, []);
+});
+
+test("a question in flight to the session when it is withdrawn is followed by the withdrawal; a refused one is removed", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { idle: false });
+	h.start();
+	const result = (toolCallId: string) => h.emit("tool_result", { toolCallId, content: [] }) as any;
+	const take = () => mail(state, ["take", "spec12-owner"]);
+	mail(state, ["send", "spec12-owner", "from x: urgent: decide: A?"]);
+	result("a"); // the session is being handed the question
+	mail(state, ["send", "spec12-owner", "from x: withdraw q1: found it"]);
+	h.emit("message_end", { message: { role: "toolResult", toolCallId: "a" } });
+	assert.equal(take(), "from x: withdraw q1: found it\n");
+	mail(state, ["send", "spec12-owner", "from x: urgent: decide: B?"]);
+	result("b");
+	h.emit("agent_settled", {}); // the run never recorded that result: the question is unread again
+	mail(state, ["send", "spec12-owner", "from x: withdraw q2: found it"]);
+	h.stop();
+	assert.equal(take(), "");
+});
+
+test("a mail a withdrawal holds is left alone; one that cannot be renamed, or is gone once renamed, does no harm", async (t) => {
+	const state = tmpState();
+	mail(state, ["claim", "n"], { pane: "w1:p1" });
+	mail(state, ["send", "n", "from kid: one"]);
+	const rename = fs.renameSync;
+	const deliver = async (fake: (from: string, to: string) => void) => {
+		t.mock.method(fs, "renameSync", fake as never);
+		const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" });
+		h.start();
+		await tick();
+		h.stop();
+		t.mock.restoreAll();
+		return h.sent.map((m) => m.text);
+	};
+	const fail = (code: string) => () => {
+		throw Object.assign(new Error(code), { code });
+	};
+	assert.deepEqual(await deliver(fail("ENOENT")), []);
+	assert.deepEqual(await deliver(fail("EACCES")), ["from kid: one"]);
+	mail(state, ["send", "n", "from kid: two"]);
+	assert.deepEqual(await deliver((from, to) => (rename(from, to), fs.rmSync(to))), []);
+});
+
+test("urgent mail reaches the session once, whichever takes it first: the tool result or mail.sh take", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { idle: false });
+	h.start();
+	const result = (toolCallId: string) => h.emit("tool_result", { toolCallId, content: [] }) as any;
+	const take = () => mail(state, ["take", "spec12-owner"]);
+
+	mail(state, ["send", "spec12-owner", "from x: urgent: one"]);
+	assert.match(result("a").content[0].text, /urgent: one$/);
+	assert.equal(take(), "", "taken again while the result is on its way");
+	h.emit("message_end", { message: { role: "toolResult", toolCallId: "a" } });
+	assert.equal(take(), "");
+
+	mail(state, ["send", "spec12-owner", "from x: urgent: two"]);
+	assert.equal(take(), "from x: urgent: two\n");
+	assert.equal(result("b"), undefined);
+
+	// A result the run never recorded gives its mail back.
+	mail(state, ["send", "spec12-owner", "from x: urgent: three"]);
+	result("c");
+	h.emit("agent_settled", { aborted: true });
+	assert.equal(take(), "from x: urgent: three\n");
+	h.stop();
 });
 
 /** What a restarted session sends at session_start, on the given session branch. */

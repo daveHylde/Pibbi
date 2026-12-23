@@ -8,10 +8,11 @@
 # <board base> is `<agent dir>/herr-nilsson/<owner_repo>`: the ledger is `<board base>.md`, its archive
 # `<board base>.archive.md`; the orders are `<board base>.orders.md`, their archive `<board base>.orders.archive.md`.
 #
-# Limits, in bytes: each file 8192, a `- rule:` line 500. The orders hold one `- rule:`, `- pause:`, `- hold:` or
-# `- hold-spec:` line each and nothing else. A temporary rule ends in `(until YYYY-MM-DD)` or
+# Limits, in bytes: each file 8192, a `- rule:` line 500. The orders hold one `- rule:`, `- pause:`, `- hold:`,
+# `- hold-spec:` or `- order:` line each and nothing else. A temporary rule ends in `(until YYYY-MM-DD)` or
 # `(until YYYY-MM-DD, or <event>)`; words before `until` are fine. A line past its end date is reported as expired by
-# both commands and binds until it is dropped: nothing is removed by itself.
+# both commands and binds until it is dropped: nothing is removed by itself. A merge order or hold without a reason is
+# reported by both too, and binds as it is.
 #
 # put refuses a draft over a limit (an expired line is no reason to). It then writes the archive with the dropped lines
 # added (dated, each under the heading it stood under), checks that every old line is in the draft or the archive, and
@@ -39,6 +40,29 @@ end_date() {
   elif [[ $1 == *"(until "* ]]; then
     end=bad
   fi
+}
+
+# unreasoned FILE: each `- hold:`, `- hold-spec:` or `- order:` line without a reason. What comes first is skipped: a
+# hold's globs (as held_by in ../merge-train/pr-lib.sh reads them), the spec, the PRs and `live: <system>`, an end date.
+# Only reported: put takes such a line and the ready gate and order.sh read it as ever.
+unreasoned() {
+  local n=0 line kind words i form='^[-*] *(hold|hold-spec|order): *(.*)' end='\(until [^()]*\)'
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [[ $line =~ $form ]] || continue
+    kind=${BASH_REMATCH[1]} words=${BASH_REMATCH[2]//\`/}
+    [[ ! $words =~ $end ]] || words=${words//"${BASH_REMATCH[0]}"/}
+    [ "$kind" != order ] || words=${words//,/ }
+    read -ra words <<<"$words"
+    i=0
+    case $kind in
+      hold) while [[ ${words[i]:-} =~ (/|\*|[^.]\.[^.]) ]]; do i=$((i + 1)); done ;;
+      *) while [[ ${words[i]:-} =~ ^#[0-9]+$ ]]; do i=$((i + 1)); done
+        [ "${words[i]:-}" != live: ] || i=$((i + 2)) ;;
+    esac
+    # A hold with no glob holds every PR: all of it is its reason.
+    [[ ${words[*]:i} =~ [[:alnum:]] ]] || echo "${1##*/} line $n: a merge order or hold without a reason: $line"
+  done <"$1"
 }
 
 # limits KIND FILE: each limit FILE breaks
@@ -75,7 +99,7 @@ case $cmd in
     [ $# -eq 2 ] || usage
     out=$(
       [ ! -f "$base.md" ] || limits ledger "$base.md"
-      [ ! -f "$base.orders.md" ] || { limits orders "$base.orders.md"; expired "$base.orders.md"; }
+      [ ! -f "$base.orders.md" ] || { limits orders "$base.orders.md"; unreasoned "$base.orders.md"; expired "$base.orders.md"; }
     )
     [ -n "$out" ] || exit 0
     printf '%s\n' "$out"
@@ -125,7 +149,7 @@ case $cmd in
     fi
     sync "$page" && mv -T "$page" "$live" || { echo "pages.sh: could not replace $live; it is as it was" >&2; exit 1; }
     echo "${live##*/}: $(stat -c %s "$live") of $max bytes$moved"
-    [ "$kind" = ledger ] || expired "$live"
+    [ "$kind" = ledger ] || { unreasoned "$live"; expired "$live"; }
     exit 0
     ;;
   *) usage ;;

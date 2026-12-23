@@ -90,15 +90,21 @@ export interface AskUserPromptOption {
 export const ASK_USER_ANSWER_EVENT = "rpiv:ask-user:answer" as const;
 
 export interface AskUserAnswerEventPayload {
-	/** The questionnaire to answer — `toolCallId` from its prompt event. */
-	toolCallId: string;
+	/** The questionnaire to answer — `toolCallId` from its prompt event. Required unless `withdrawn` is set. */
+	toolCallId?: string;
+	/** With `withdrawn`: the question id the card carries, in place of `toolCallId`. */
+	id?: string;
+	/** Close the card with this `id` as withdrawn; the model is told who and why, and that the user did not answer. */
+	withdrawn?: { by: string; reason: string; mail?: string };
+	/** With `withdrawn`: set by a listener (Pibbi's wizard) and delivered with the mail when no card takes the withdrawal. */
+	note?: string;
 	/** Echoed back on the verdict so an emitter can pair it with this request. */
 	requestId?: string;
 	/** One entry per question. Omitted (or empty) only with `cancel`. */
 	answers?: ReadonlyArray<AskUserAnswerEntry>;
 	/** Note for the whole questionnaire — what `n` on the Submit tab attaches in the TUI. */
 	globalNote?: string;
-	/** Decline the questionnaire, as Esc does: the model is told the user declined. */
+	/** Close the questionnaire unanswered, as Esc does: the model is told it was neither a yes nor a no. */
 	cancel?: boolean;
 }
 
@@ -123,7 +129,7 @@ export const ASK_USER_ANSWER_RESULT_EVENT = "rpiv:ask-user:answer-result" as con
 
 /**
  * Why an answer was refused — branch on this, not on `reason`:
- * - `not_found`: no open questionnaire has that `toolCallId` (never opened, or already closed).
+ * - `not_found`: no open questionnaire has that `toolCallId` or question `id` (never opened, or already closed).
  * - `invalid_payload`: a field is missing or has the wrong type.
  * - `invalid_answer`: well-formed, but does not fit the questions (missing, duplicated, out of range).
  * - `unsupported_host`: the questionnaire runs in an RPC host's own dialogs, which cannot be answered here.

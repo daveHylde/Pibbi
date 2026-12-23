@@ -261,7 +261,7 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 | its last turn ended on an error (a usage limit, a login) and it is idle | at once | `stopped <name> in tab "<label>"[ on <machine>]: on the error "<error>", <k> min ago` |
 | working without progress, and not judged `fine` or nudged ([The judge](#the-judge)) | 15 min | `stuck <name> …: working, but no progress for <k> min; last tool call <k> min ago: <call>; <what the judge found>` |
 | idle with a PR open that waits for nothing below | 10 min | `idle <name> …: for <k> min with PR #<n> open (<state>)[, PR #<m> open (<state>)]`, naming each such PR |
-| its `decide:` unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
+| its oldest [open question](#open-questions) unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
 | mail in its inbox unread, the session not working | 5 min | `unread mail for <name> …: the oldest for <k> min` |
 
 Progress is a new entry in its log, a commit or a change of any of its open PRs; a call that fails again the same way is none. A
@@ -280,6 +280,16 @@ directory). Each round looks at the files' times and, for pi, their first line. 
 wrote them, so while one subagent writes, a hung one beside it is not seen; a nested subagent of pi keeps no log, and one
 in a single tool call for over an hour, or waiting that long for a slot, writes nothing. A `stuck` or `idle` mail names the
 work with no report, its age and for how long the subagents have been silent.
+
+### Open questions
+
+A question is open when the session's log shows a command that sent a `decide:` to herr-nilsson (`mail.sh send` or
+`herdr agent prompt`), or the ready gate asking about a merge. It is known by the id the mail command printed. The word
+in notes, a heredoc, quoted text or another mail asks nothing, and neither does a mail that was refused or held back.
+
+`decided q<n>:`, `ask the user q<n>:` or `withdraw q<n>:` (received, or a withdrawal the session sends) closes that
+question alone; typing in the session's tab closes them all. A session on the old rules has questions without an id,
+closed by any `decided:`; a `decided:` without an id also closes the only open question.
 
 ### A full /tmp
 
@@ -301,7 +311,7 @@ nothing is mailed.
 
 One case code cannot tell: a session whose herdr status is working, with no progress for 15 minutes and waiting for
 nothing above. It may be a long build or a hang. Before herr-nilsson hears of it, one call to Haiku 5.5 decides. No other
-problem reaches the model: an error, unread mail, an unanswered `decide:`, an idle session (with a PR or without), the
+problem reaches the model: an error, unread mail, an unanswered question, an idle session (with a PR or without), the
 tabs, Waiting on you and a stall are facts, and herr-nilsson's own hang goes to the board only.
 
 The call is a headless `pi -p` with no tools, session, extensions, skills, prompt templates or context files, thinking
