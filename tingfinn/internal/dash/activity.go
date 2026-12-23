@@ -31,6 +31,7 @@ type prSet struct {
 	// noted is each open PR's merge-order wait while the ready gate's note of it is in the train's state dir
 	// and fresh (noteFresh).
 	noted map[int]string
+	held  *holdings // each session's open PRs, once asked for (Model.holdings)
 }
 
 func (m *Model) prSet() *prSet {
@@ -196,8 +197,8 @@ type actLine struct {
 type tabOwn int
 
 const (
-	ownOK   tabOwn = iota // working, idle on its open PR, named by a Waiting row, its issue on Waiting or Upcoming, or theirs
-	ownIdle               // a session idle with no open PR, its issue on neither Waiting nor Upcoming
+	ownOK   tabOwn = iota // working, idle with an open PR, named by a Waiting row, its issue on Waiting or Upcoming, or theirs
+	ownIdle               // a session idle with none of its PRs open, its issue on neither Waiting nor Upcoming
 	ownGone               // a session's tab whose agent is gone
 	ownWait               // waits on the user (a wizard tab, a blocked agent) but no Waiting row names it
 	ownDone               // a done session's tab, still open
@@ -282,10 +283,17 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			}
 			l.refs, l.title = labelTitle(t.Label, kp)
 			l.pr = tabPR(ps, t.Label, kp)
+			if !hasKid && len(t.Agents) == 0 {
+				l.r.agent = m.parkedIn(mc, t)
+			}
 			var stale string
+			aside, isAside := m.parked(mc, l.r.agent)
 			switch {
 			case hasKid && (k.State == "gone" || k.State == "done"):
 				stale, l.own, l.kidPR = "finished, close the tab", ownDone, k.PR
+			// An open question is reported: a blocked tab, or a prompt in the user's.
+			case isAside && t.Status != "blocked" && !(isWizardTab(t.Label) && t.Prompt == nilsson.PromptOpen):
+				stale = "parked: " + clean1(aside.Reason)
 			case isKid(t.Label) && len(t.Agents) == 0:
 				stale, l.own = "agent gone", ownGone
 			case owned[mc+"\x00"+t.ID] || yours[strings.ToLower(t.Label)]:
@@ -294,7 +302,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 				stale, l.own = "waits on you, not in Waiting on you", ownWait
 			case hasKid && t.Status != "working" && (parked[k.Issue] || parked[firstNum(l.refs)]):
 			case isWizardTab(t.Label) && t.Status != "working" && len(t.Agents) > 0 && parked[labelIssue(t.Label)]:
-			case hasKid && t.Status != "working" && ps.read && !ps.isOpen(l.pr):
+			case hasKid && t.Status != "working" && ps.read && !ps.isOpen(l.pr) && len(m.heldPRs(ps, mc, k.Name)) == 0:
 				stale, l.own = "idle, not in Waiting on you", ownIdle
 			case !hasKid && isWizardTab(t.Label) && len(t.Agents) > 0:
 				stale, l.own = "idle, not in Waiting on you", ownIdle
@@ -335,6 +343,10 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 		l.detail = joinNote(k.Name, kidDetail(&k, l.title))
 		l.snap = k.Name + " (" + l.place + ") · " + kidLine(k)
 		l.note = kidNote(k)
+		if p, ok := m.parked(k.Machine, k.Name); ok {
+			why := "parked: " + clean1(p.Reason)
+			l.detail, l.snap = joinNote(why, l.detail), l.snap+" · "+why
+		}
 		out = append(out, l)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return !out[i].done && out[j].done })

@@ -26,7 +26,9 @@ import (
 
 // CommandUsage lists the board commands.
 const CommandUsage = `tingfinn waiting add|done|move, upcoming add|drop,
-         adopted add|drop, yours add|drop, set, reply, applied add, close  (all with --decisions <file>)`
+         adopted add|drop, yours add|drop,
+         parked add|drop, set, reply, applied add, close
+         (all with --decisions <file>)`
 
 // Commands runs the board commands.
 type Commands struct {
@@ -41,7 +43,7 @@ type Commands struct {
 
 // IsCommand reports whether name is the first word of a board command.
 func IsCommand(name string) bool {
-	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "set", "reply", "applied", "close"}, name)
+	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "parked", "set", "reply", "applied", "close"}, name)
 }
 
 // list is a repeatable flag.
@@ -62,7 +64,7 @@ type cmdArgs struct {
 	decisions, repo                                       string
 	tab, action, what, urgency, unblocks, machine, mail   string
 	item, short, waitsFor, gate, lane, name, title, inbox string
-	label, goal, mergeMode, priorityAt                    string
+	label, goal, mergeMode, priorityAt, reason            string
 	issue, pr, at, to, sessionsMax                        int
 	parallelWith, also, after                             list
 }
@@ -122,6 +124,15 @@ var commands = map[string]command{
 	}, Commands.adoptedDrop},
 	"yours add":  {func(fs *flag.FlagSet, a *cmdArgs) { strFlag(fs, &a.label, "label") }, Commands.yoursAdd},
 	"yours drop": {func(fs *flag.FlagSet, a *cmdArgs) { strFlag(fs, &a.label, "label") }, Commands.yoursDrop},
+	"parked add": {func(fs *flag.FlagSet, a *cmdArgs) {
+		strFlag(fs, &a.name, "name")
+		strFlag(fs, &a.machine, "machine")
+		strFlag(fs, &a.reason, "reason")
+	}, Commands.parkedAdd},
+	"parked drop": {func(fs *flag.FlagSet, a *cmdArgs) {
+		strFlag(fs, &a.name, "name")
+		strFlag(fs, &a.machine, "machine")
+	}, Commands.parkedDrop},
 	"set": {func(fs *flag.FlagSet, a *cmdArgs) {
 		strFlag(fs, &a.goal, "goal")
 		strFlag(fs, &a.mergeMode, "merge-mode")
@@ -523,6 +534,43 @@ func (c Commands) yoursAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields) e
 
 func (c Commands) yoursDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
 	return pick("yours", yoursMatch(a.label), drop), nil
+}
+
+func parkedMatch(name, machine string) func(json.RawMessage) string {
+	return func(raw json.RawMessage) string {
+		if p := decode[nilsson.Parked](raw); strings.EqualFold(p.Name, name) && p.Machine == machine {
+			return strconv.Quote(p.Name)
+		}
+		return ""
+	}
+}
+
+// parkedAdd parks a session; one parked already gets the new reason.
+func (c Commands) parkedAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	p := nilsson.Parked{Name: a.name, Machine: a.machine, Reason: oneLine(clean1(a.reason)), Since: c.Now().UTC().Truncate(time.Second)}
+	switch {
+	case p.Name == "":
+		return nil, errors.New("needs --name, the session's name")
+	case strings.TrimSpace(p.Reason) == "":
+		return nil, errors.New("needs --reason: why, and what it waits for")
+	}
+	return func(f nilsson.Fields) error {
+		l, err := items(f, "parked")
+		if err != nil {
+			return err
+		}
+		match := parkedMatch(p.Name, p.Machine)
+		l = slices.DeleteFunc(l, func(raw json.RawMessage) bool { return match(raw) != "" })
+		f["parked"] = nilsson.Raw(append(l, nilsson.Raw(p)))
+		return nil
+	}, nil
+}
+
+func (c Commands) parkedDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	if a.name == "" {
+		return nil, errors.New("needs --name, the session's name")
+	}
+	return pick("parked", parkedMatch(a.name, a.machine), drop), nil
 }
 
 func (c Commands) set(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {

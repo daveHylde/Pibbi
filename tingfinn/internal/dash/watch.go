@@ -22,7 +22,7 @@ const tabGrace = 2 * time.Minute
 // records a grill session just started.
 const ownerGrace = 7 * time.Minute
 
-// idleGrace is how long a session sits idle with no open PR, its issue on
+// idleGrace is how long a session sits idle with none of its PRs open, its issue on
 // neither Waiting nor Upcoming, before herr-nilsson hears of it: a session waiting on CI or a reply idles a while.
 const idleGrace = 10 * time.Minute
 
@@ -40,8 +40,10 @@ type watch struct {
 	problems map[string]*problem // nil until read
 	sessions map[string]*watched // by session key
 	noLogs   map[string]string
-	saved    []byte // the watch file as last written
-	stamp    string // and as last read, on a board that does not watch
+	// parkedTabs is the tab each parked session was last seen in (judgeParked).
+	parkedTabs map[string]string
+	saved      []byte // the watch file as last written
+	stamp      string // and as last read, on a board that does not watch
 
 	round   sessions.Round // the last look at every session
 	readAt  time.Time      // when it began
@@ -117,6 +119,7 @@ func (m *Model) judge() tea.Cmd {
 	m.judgeWaiting(r, d)
 	m.judgeUpcoming(r, d)
 	m.judgeTmp(r)
+	m.judgeParked(r, d)
 
 	ready, known := m.readyToStart()
 	switch {
@@ -148,12 +151,14 @@ func (m *Model) judge() tea.Cmd {
 func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) (working bool) {
 	w, now := r.w, r.now
 	busy, told := map[string]bool{}, map[string]bool{} // by session key
+	waits := map[string]string{}
 	for _, s := range w.round.Sessions {
 		if s.Name == "" {
 			continue
 		}
 		busy[s.Key()] = s.Log.OwnWork(now)
 		told[s.Key()] = s.Status != "working" && (s.Log.Error != "" || s.Log.Decide != "")
+		waits[s.Key()] = s.Log.Waits(now)
 		working = working || s.Kid != nil && (s.Status == "working" || busy[s.Key()])
 	}
 	prsSeen := map[int]bool{}
@@ -181,7 +186,7 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 		}
 		note := "done, its tab still open"
 		if l.own == ownDone {
-			why, wait := m.closeIfMerged(l, key, p, now, prsSeen, cmds)
+			why, wait := m.closeIfMerged(ps, l, key, p, now, prsSeen, cmds)
 			if wait {
 				continue
 			}
@@ -197,7 +202,7 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 		case ownNone:
 			r.raise(key, fmt.Sprintf("unaccounted tab %q%s: %s", t.Label, where, who))
 		case ownIdle:
-			r.raise(key, fmt.Sprintf("idle %s in tab %q%s: no open PR, not in Waiting on you", l.r.agent, t.Label, where))
+			r.raise(key, fmt.Sprintf("idle %s in tab %q%s: no open PR, not in Waiting on you%s", l.r.agent, t.Label, where, waits[session]))
 		case ownGone:
 			r.raise(key, fmt.Sprintf("agent gone from tab %q%s: its session is not in Waiting on you", t.Label, where))
 		case ownWait:
@@ -288,11 +293,22 @@ func notReadyText(it nilsson.Waiting, why string) string {
 // the PR up (again after tabGrace while it is not merged). wait: the tab is
 // being closed or its PR's state is not in yet, so herr-nilsson is not told; else
 // why is what kept the tab open, when known. A tab is closed once, also over a
-// restart (p.Closed).
-func (m *Model) closeIfMerged(l actLine, key string, p *problem, now time.Time, prsSeen map[int]bool, cmds *[]tea.Cmd) (why string, wait bool) {
+// restart (p.Closed). No tab is closed while its session holds an open PR
+// (prHolder), nor before the open PRs were read.
+func (m *Model) closeIfMerged(ps *prSet, l actLine, key string, p *problem, now time.Time, prsSeen map[int]bool, cmds *[]tea.Cmd) (why string, wait bool) {
 	w, pr, told := &m.watch, l.kidPR, p.Told > 0
+	if !ps.read {
+		return "", !told && m.ov.prsErr == "" // still loading
+	}
+	if held := m.heldPRs(ps, l.r.machine, l.r.agent); len(held) > 0 {
+		p.Held = held[0].Number
+		return "done, its tab still open: " + prsOpen(held), false
+	}
 	if pr == 0 {
 		pr = l.pr
+	}
+	if pr == 0 {
+		pr = p.Held // it left the open PRs: merged, or closed
 	}
 	if pr == 0 {
 		return "", false

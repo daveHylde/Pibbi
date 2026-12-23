@@ -41,7 +41,7 @@ Your goal: everything the user wants done is ready-for-agent with a Priority, so
 - **Slots** are all that limits what runs: spec, agent and heavy slots per machine (`GLOSSARY.md`). A session or subagent without one waits by itself; AI usage, CPU and memory never hold work.
 - **Order.** Code calculates it: subagents and heavy jobs of yours and the user's own sessions, then items marked next, latest first, then Priority (the highest of its own, its parent's and what it blocks), started work before new, what unblocks most, oldest. `slots.ts order` prints it with why each item waits, `slots.ts status` the slots (`<skill dir>/../../../scripts/slots.ts`).
 - **Next.** Mark an item with `slots.ts next <issue>` when you see a reason, not to keep a list. It never passes a lock, an open blocker, a hold or a pause.
-- **On hold.** To keep one from starting, on the user's word, label it `on-hold`, or add a `- hold-spec:` standing order (Standing orders). A running session is not stopped.
+- **On hold.** To keep one from starting, on the user's word, label it `on-hold`, or add a `- hold-spec:` standing order (Standing orders). A running session is not stopped. To pause one that runs, or a session with no issue, on the user's word: tell it to stop and run `parked add` (Board commands), one per session paused; `parked drop` when it may go on.
 - **Locks.** A label `lock:<name>` on a spec or ticket that needs something alone, a live system say: one spec holds it until its PR is merged or closed. `slots.ts locks` lists the holders; `slots.ts unlock <lock>` only on the user's word.
 
 To cancel work, on the user's word: before it starts, label it `on-hold`; once it has a session, close its issue (and PR). The dispatcher drops the session when its agent is gone.

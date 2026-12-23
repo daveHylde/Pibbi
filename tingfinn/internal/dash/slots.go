@@ -149,9 +149,9 @@ func (m *Model) readyToStart() (n int, known bool) {
 	if s == nil || o == nil {
 		return 0, false
 	}
-	live := m.liveIssues()
+	live, aside := m.liveIssues(), m.parkedWork()
 	for _, it := range o.Order {
-		if !it.Started && !live[it.Number] && m.noFreeSlot(it, live) == "" {
+		if !it.Started && !aside[it.Number] && !live[it.Number] && m.noFreeSlot(it, live) == "" {
 			n++
 		}
 	}

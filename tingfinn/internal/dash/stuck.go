@@ -82,7 +82,7 @@ func (m *Model) observe(r sessions.Round, at time.Time) {
 			}
 			o.Head = s.Head
 		}
-		if mark := prMark(ps, sessionPR(ps, s)); mark != "" && mark != o.PR {
+		if mark := prsMark(ps, m.sessionPRs(ps, s)); mark != "" && mark != o.PR {
 			if o.PR != "" {
 				o.Progress = at
 			}
@@ -126,6 +126,29 @@ func prMark(ps *prSet, n int) string {
 	return fmt.Sprintf("#%d %t %s %s %t %d %v", n, p.IsDraft, p.ReviewDecision, p.ChecksState, p.AutoMerge, p.OpenThreads, p.Labels)
 }
 
+// prsMark is prMark of each of a session's open PRs: a change of any is progress.
+func prsMark(ps *prSet, prs []gh.OpenPR) string {
+	if len(prs) == 0 {
+		return prMark(ps, 0)
+	}
+	marks := make([]string, len(prs))
+	for i, p := range prs {
+		marks[i] = prMark(ps, p.Number)
+	}
+	slices.Sort(marks)
+	return strings.Join(marks, "; ")
+}
+
+// prsOpen names each PR with its state.
+func prsOpen(prs []gh.OpenPR) string {
+	names := make([]string, len(prs))
+	for i, p := range prs {
+		state, _ := prCellState(p, false)
+		names[i] = fmt.Sprintf("PR #%d open (%s)", p.Number, state)
+	}
+	return strings.Join(names, ", ")
+}
+
 // judgeSessions raises each session's problems as of the last read, after the
 // fix code can make (fix.go). waiting: a session waits out a usage limit.
 func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) (waiting bool) {
@@ -145,6 +168,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 			continue
 		}
 		self := strings.EqualFold(s.Name, m.nilssonAgent())
+		_, aside := m.parked(s.Machine, s.Name)
 		who := fmt.Sprintf("%s in tab %q%s", s.Who(), s.Tab, onMachine(s.Machine))
 		raise := func(kind, format string, args ...any) {
 			key, text := sessionProblem(kind, s.Key()), fmt.Sprintf(format, args...)
@@ -157,7 +181,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 		log, tried := s.Log, ""
 		stopped := s.LogRead && log.Error != "" && o.State == "idle"
 		fixable := self || orgs(s)
-		if stopped && fixable {
+		if stopped && fixable && !aside {
 			var held bool
 			if held, tried = m.awaitReset(r, s, o, paused, cmds); held {
 				waiting = true // nobody hears of it, its unread mail neither
@@ -176,13 +200,23 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 			raise("stopped", "stopped %s: on the error %q, %d min ago%s", who, log.Error, mins(at.Sub(log.ErrorAt)), tried)
 			continue
 		}
-		pr := sessionPR(ps, s)
+		// Each open PR is judged: one that waits rightly or is asked about does not
+		// excuse another. With none, the session is judged by the PR it last had.
+		prs, pr := m.sessionPRs(ps, s), sessionPR(ps, s)
+		excused := func(n int) bool { return onWaiting(d, ps, s, n) || waitsRightly(ps, s, n, parked) }
+		var todo []gh.OpenPR
 		listed := onWaiting(d, ps, s, pr)
+		for _, p := range prs {
+			listed = listed || onWaiting(d, ps, s, p.Number)
+			if !excused(p.Number) {
+				todo = append(todo, p)
+			}
+		}
 		asks := s.LogRead && log.Decide != "" && !self
 		if asks && !listed && at.Sub(log.DecideAt) >= undecidedAfter {
 			raise("undecided", "undecided %s: %q unanswered for %d min", who, log.Decide, mins(at.Sub(log.DecideAt)))
 		}
-		if listed || log.OwnWork(at) || waitsRightly(ps, s, pr, parked) {
+		if log.OwnWork(at) || len(prs) == 0 && excused(pr) || len(prs) > 0 && len(todo) == 0 {
 			continue
 		}
 		switch {
@@ -197,26 +231,24 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 				said := ""
 				if !self { // his own shows on the board and bothers nobody: no call
 					var held bool
-					if held, said = m.judged(r, s, o, ps, quiet, paused, cmds); held {
+					if held, said = m.judged(r, s, o, prs, quiet, paused, cmds); held {
 						r.keep(sessionProblem("stuck", s.Key()))
 						continue
 					}
 				}
-				raise("stuck", "stuck %s: working, but no progress for %d min%s%s", who, mins(quiet), last, said)
+				raise("stuck", "stuck %s: working, but no progress for %d min%s%s%s", who, mins(quiet), last, log.Waits(at), said)
 			}
-		case o.State == "idle" && !asks && !self:
-			p, open := ps.open(pr)
+		case o.State == "idle" && !asks && !self && !aside:
 			if !ps.read {
 				r.keep(sessionProblem("idle", s.Key()))
-			} else if idle := at.Sub(o.StateAt); open && idle >= idlePRAfter {
-				state, _ := prCellState(p, false)
+			} else if idle := at.Sub(o.StateAt); len(todo) > 0 && idle >= idlePRAfter {
 				if fixable && !paused {
 					var asked bool
-					if asked, tried = m.askNext(r, s, o, prMark(ps, pr), fmt.Sprintf(askMessage, mins(idle), pr, state, m.nilssonAgent()), cmds); asked {
+					if asked, tried = m.askNext(r, s, o, prsMark(ps, prs), fmt.Sprintf(askMessage, mins(idle), prsOpen(todo), m.nilssonAgent()), cmds); asked {
 						continue
 					}
 				}
-				raise("idle", "idle %s: for %d min with PR #%d open (%s)%s", who, mins(idle), pr, state, tried)
+				raise("idle", "idle %s: for %d min with %s%s%s", who, mins(idle), prsOpen(todo), log.Waits(at), tried)
 			}
 		}
 	}
@@ -233,7 +265,7 @@ func waitsRightly(ps *prSet, s sessions.Session, pr int, parked map[int]bool) bo
 	}
 	p, open := ps.open(pr)
 	return open && (p.ChecksState == "pending" || ps.queued[pr] || p.HasLabel(gh.NeedsHuman) ||
-		ps.noted[pr] != "" || s.Log.Gate == "held" && s.Log.GatePR == pr)
+		ps.noted[pr] != "" || s.Log.Held(pr))
 }
 
 // onWaiting reports whether a Waiting on you row is about s: its tab, PR or issue.
