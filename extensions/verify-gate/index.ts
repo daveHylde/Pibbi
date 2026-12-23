@@ -116,7 +116,7 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // The spec the SpecReviewer and CombinedReviewer judge against: the user's requests since the repo's base was taken or
 // checkpointed (for verify_gate all of the session's, as it reviews the whole branch), plus, on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n and its sub-issues with their comments
 // (the published spec and tickets and the decisions posted on them), read through `forge` and bounded per issue; without
-// gh or tea, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
+// `gh` (in a Gitea repo, `tea`), on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
 // user's requests alone.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check. A repo whose last
 // reviewing round lacked a verdict (`silentRounds`) keeps its base whichever way the task ends (its check is read again
