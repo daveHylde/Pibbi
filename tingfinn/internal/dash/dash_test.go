@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1197,5 +1198,23 @@ func TestDashMergeModeTellFails(t *testing.T) {
 	key(t, m, "y")
 	if !m.statusErr || !strings.Contains(m.status, "merge mode none set, but telling herr-nilsson-r failed: herdr down") {
 		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
+	}
+}
+
+// GitHub is read every 5 minutes, not more often: the boards share its hourly
+// GraphQL quota with every session (#688).
+func TestGitHubReadEveryFiveMinutes(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.ticks = 0
+	var at []time.Duration
+	for i := 1; i <= 600; i++ {
+		m.ov.busyGH = false
+		m.ovOnTick()
+		if m.ov.busyGH {
+			at = append(at, time.Duration(i)*ovTick)
+		}
+	}
+	if want := []time.Duration{5 * time.Minute, 10 * time.Minute}; !slices.Equal(at, want) {
+		t.Errorf("GitHub read at %v, want %v", at, want)
 	}
 }
