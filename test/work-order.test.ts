@@ -258,7 +258,7 @@ function fake(issues: unknown, branches: unknown = [branchPage([])]) {
 printf '%s\\n' "$*" >>"${dir}/gh.log"
 case "$*" in *'){field(name:'*|*' field(name:'*) echo "gh: Could not resolve to a Unions::ProjectV2FieldConfiguration with the name Priority" >&2; exit 1 ;; esac
 [ -f "${dir}/fail" ] && { echo "gh: HTTP 502" >&2; cat "${dir}/issues.json"; exit 1; }
-case "$*" in *"refs("*) cat "${dir}/branches.json" ;; *) cat "${dir}/issues.json" ;; esac
+case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;; *"refs("*) cat "${dir}/branches.json" ;; *) cat "${dir}/issues.json" ;; esac
 `,
 		{ mode: 0o755 },
 	);
@@ -631,4 +631,47 @@ test("--cached is for order only", () => {
 		assert.match(r.err, /usage/);
 	}
 	assert.equal(run("--cached").code, 0, "without --json too");
+});
+
+test("order --cached reads the locks fresh over what it stored", () => {
+	const gh = fake([issuePage([node(1, { labels: labels("ready-for-agent", "lock:db") }), node(2)])]);
+	const { calls } = reads(gh);
+	assert.equal(gh.run("--json").code, 0);
+	const after = calls();
+
+	fs.writeFileSync(path.join(gh.state, "slots", "locks.json"), JSON.stringify({ holds: [held("db", 9)], waiting: [] }));
+	const r = gh.run("order", "--json", "--cached");
+	assert.equal(r.code, 0, r.err);
+	const result = JSON.parse(r.out);
+	assert.deepEqual(result.order.map((i: { number: number }) => i.number), [2]);
+	assert.deepEqual(result.waiting.map((i: { number: number; reason: string }) => [i.number, i.reason]), [[1, "lock db is held by o/r#9"]]);
+	assert.equal(calls(), after, "no read of the order");
+	assert.match(fs.readFileSync(path.join(gh.dir, "gh.log"), "utf8"), /^pr list /m, "whether the lock is released is asked");
+});
+
+test("order --cached does not take work stored at a time in the future as fresh", () => {
+	const gh = fake([issuePage([node(1)])]);
+	const { calls, age } = reads(gh);
+	assert.equal(gh.run("--json").code, 0);
+	const one = calls();
+
+	age(-60_000); // the clock was set back
+	assert.equal(gh.run("--json", "--cached").code, 0);
+	assert.equal(calls(), 2 * one);
+});
+
+test("order --cached finds what it stored under the name asked for, though GitHub answers another", () => {
+	const page = issuePage([node(1)]);
+	page.data.repository.nameWithOwner = "O/New"; // the repo was renamed
+	const gh = fake([page]);
+	const { calls } = reads(gh);
+	// The count of unfinished specs would read the new name in the background: it is left as just begun.
+	fs.mkdirSync(path.join(gh.state, "slots", "order"), { recursive: true });
+	fs.writeFileSync(path.join(gh.state, "slots", "order", "o_new.json.try"), "");
+
+	for (let i = 0; i < 2; i++) {
+		const r = gh.run("order", "--json", "--cached", "--repo", "o/r");
+		assert.equal(r.code, 0, r.err);
+	}
+	assert.equal(calls(), 2, "one read: the issues and the branches");
 });
