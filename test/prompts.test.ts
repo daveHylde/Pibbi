@@ -700,14 +700,14 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /four places/);
 	assert.match(skill, /Push the fixes, in their own call, before replying or resolving/);
 	// CI waits retry GitHub reachability and keep gh's stderr visible, so a network error is never read as a result.
-	assert.match(skill, /for i in 1 2 3 4 5 6; do gh api zen >\/dev\/null && break; \[ \$i -lt 6 \] && sleep 30; done/);
+	assert.match(skill, /for i in 1 2 3 4 5 6; do forge api zen >\/dev\/null && break; \[ \$i -lt 6 \] && sleep 30; done/);
 	// The CI wait is one background job (ci-watch.sh) whose mail wakes the session: no model turn polls CI (Pibbi #319).
 	assert.match(skill, /Start it with `setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <n> >\/dev\/null 2>&1 &`\. In a herdr pane running Pibbi's nilsson-inbox extension, end your turn then: its `ci #<n>: green` or `ci #<n>: red \(exit <rc>\): <error>` mail wakes you/);
 	// Without that wake the harness aborts a call past 5 minutes, so the watch still runs detached and the session checks in.
 	assert.match(skill, /Without that extension's wake \(outside herdr, a subagent or headless run, whose pane's mail goes to its parent session, or a harness without the extension, such as one relying on `mail\.sh stop-hook`\), start it with `env -u HERDR_PANE_ID setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <n> >\/dev\/null 2>&1 &` instead, then check in with `<skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh --wait <n>` until it prints the exit code and gh's errors/);
 	assert.match(skill, /The harness may abort a call past 5 minutes, so long waits run detached and you check in, in calls of at most 5 minutes/);
 	assert.doesNotMatch(skill, /in the foreground|in one call with the longest timeout/);
-	assert.doesNotMatch(skill + failures, /gh pr checks[^`]*2>&1/);
+	assert.doesNotMatch(skill + failures, /forge pr checks[^`]*2>&1/);
 	assert.match(failures, /\*\*Network error\*\*[\s\S]{0,200}it is no CI result\. Rerun the reachability loop/);
 	const specBranch = flat(fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8"));
 	assert.match(specBranch, /`setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <spec-pr> >\/dev\/null 2>&1 &`; in a herdr pane running Pibbi's nilsson-inbox extension, end your turn then: its `ci #<spec-pr>: …` mail wakes you\. Without that wake \(a subagent, outside herdr, another harness\), start it with `HERDR_PANE_ID` unset and check in with `ci-watch\.sh --wait <spec-pr>` in calls of at most 5 minutes, as `shippediduda` 8\.1 says/);
@@ -756,7 +756,7 @@ const gitIn = (cwd: string, args: string) => {
 	return r.stdout.trim();
 };
 
-/** A scratch dir whose bin/ shadows `sleep` (records the seconds and returns at once) and, once written, `gh`. */
+/** A scratch dir whose bin/ shadows `sleep` (records the seconds and returns at once) and, once written, `forge`. */
 const scratch = (prefix: string) => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 	const bin = path.join(root, "bin");
@@ -766,7 +766,7 @@ const scratch = (prefix: string) => {
 	return {
 		root,
 		env: { ...gitEnv, PATH: `${bin}:${process.env.PATH}` },
-		gh: (body: string) => fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 }),
+		forge: (body: string) => fs.writeFileSync(path.join(bin, "forge"), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 }),
 		read,
 		slept: () => read("slept").split("\n").filter(Boolean).reduce((sum, n) => sum + Number(n), 0),
 		reset: (...files: string[]) => files.forEach((f) => fs.rmSync(path.join(root, f), { force: true })),
@@ -890,17 +890,17 @@ test("shippediduda's step 7 reruns the check only when merging <default> touched
 	}
 });
 
-test("shippediduda's reachability loop exits zero once GitHub answers and non-zero after the sixth miss", () => {
-	const loop = shipSnippet("gh api zen");
+test("shippediduda's reachability loop exits zero once the forge answers and non-zero after the sixth miss", () => {
+	const loop = shipSnippet("forge api zen");
 	const s = scratch("ship-zen-");
 	try {
-		s.gh(`n=$(( $(cat "${s.root}/calls" 2>/dev/null || echo 0) + 1 )); echo $n >"${s.root}/calls"; [ $n -ge "$(cat "${s.root}/answer-at")" ]`);
+		s.forge(`n=$(( $(cat "${s.root}/calls" 2>/dev/null || echo 0) + 1 )); echo $n >"${s.root}/calls"; [ $n -ge "$(cat "${s.root}/answer-at")" ]`);
 		const once = (answerAt: number) => {
 			s.reset("calls", "slept");
 			fs.writeFileSync(path.join(s.root, "answer-at"), String(answerAt));
 			return [sh(s.root, loop, s.env).status, Number(s.read("calls")), s.slept()];
 		};
-		assert.deepEqual(once(3), [0, 3, 60], "[exit, gh calls, seconds slept] when the third try answers");
+		assert.deepEqual(once(3), [0, 3, 60], "[exit, forge calls, seconds slept] when the third try answers");
 		assert.deepEqual(once(99), [1, 6, 150], "six tries, no sleep after the last, and a non-zero exit");
 	} finally {
 		s.done();
@@ -946,11 +946,11 @@ test("shippediduda's ship commit deletes every resume doc under docs/wip, as Pib
 
 test("shippediduda blocks a new PR only on hunks that overlap an open or freshly merged PR's", () => {
 	const skill = flat(shipFile("SKILL.md"));
-	const check = skill.slice(skill.indexOf("**Overlap check**"), skill.indexOf("`gh pr create`"));
-	assert.ok(skill.indexOf("**Overlap check**") > 0 && check.length > 0, "the overlap check comes before gh pr create");
+	const check = skill.slice(skill.indexOf("**Overlap check**"), skill.indexOf("`forge pr create`"));
+	assert.ok(skill.indexOf("**Overlap check**") > 0 && check.length > 0, "the overlap check comes before forge pr create");
 	assert.match(check, /git diff --name-only <default>\.\.\.HEAD/);
-	assert.match(check, /gh pr list --state open [^`]*--json number,title,headRefName,files/);
-	assert.match(check, /gh pr list --state merged [^`]*--search "merged:>=[^`]*--json number,title,files,mergeCommit`/);
+	assert.match(check, /forge pr list --state open [^`]*--json number,title,headRefName,files/);
+	assert.match(check, /forge pr list --state merged [^`]*--search "merged:>=[^`]*--json number,title,files,mergeCommit`/);
 	// A PR merged before the branch forked is work it builds on; the fork point ignores later merges of <default>.
 	assert.match(check, /A PR counts when this fails: `git merge-base --is-ancestor <mergeCommit\.oid> "\$\(git rev-list --first-parent HEAD --not origin\/<default> \| tail -1\)\^"`/);
 	assert.match(check, /this branch's own PR/);
@@ -958,7 +958,7 @@ test("shippediduda blocks a new PR only on hunks that overlap an open or freshly
 	// A shared file alone is not a blocker (#205): compare its hunks; same file, other section is a note.
 	assert.doesNotMatch(check, /Any file in common is a blocker/);
 	assert.match(check, /git diff -U0 <default>\.\.\.HEAD -- <file>/);
-	assert.match(check, /gh pr diff <n>/);
+	assert.match(check, /forge pr diff <n>/);
 	assert.match(check, /overlap or lie within 3 lines/);
 	// Sharing a Markdown section alone is not a blocker: long sections and heading-less files would block again.
 	assert.match(check, /sharing a section alone is not/);
@@ -982,7 +982,7 @@ test("shippediduda is generic: no Jobbi literals, no label or bot contract, no d
 test("shippediduda labels post-deploy rollout issues with the repo's own label", () => {
 	const skill = flat(shipFile("SKILL.md"));
 	assert.match(skill, /Post-deploy label/);
-	assert.match(skill, /gh label list/);
+	assert.match(skill, /forge label list/);
 	assert.match(skill, /--add-label/);
 });
 
@@ -1134,8 +1134,8 @@ test("standards reviewers hold each new guard to the repo's testing rules", () =
 
 test("shippediduda collects top-level comments in a jq-friendly form", () => {
 	const skill = flat(shipFile("SKILL.md"));
-	assert.match(skill, /`gh pr view <n> --json comments`/);
-	assert.doesNotMatch(skill, /`gh pr view <n> --comments`/);
+	assert.match(skill, /`forge pr view <n> --json comments`/);
+	assert.doesNotMatch(skill, /`forge pr view <n> --comments`/);
 });
 
 test("every Pibbi skill's frontmatter is valid YAML, so pi loads the skill", async () => {

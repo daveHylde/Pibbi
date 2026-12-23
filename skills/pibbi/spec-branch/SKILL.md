@@ -13,12 +13,12 @@ This is the user's personal flow, not a repo rule: only the user's own specs, ne
 - **Spec branch:** `spec/<spec-id>-<slug>`. `<spec-id>` is the parent issue number, else the tracker key (`ABC-123`), else dropped (`spec/<slug>`).
 - **Ticket branch:** the repo's usual name for the ticket, based on the spec branch tip. Local only, never pushed.
 
-One spec branch per spec: look first with `git ls-remote --heads origin 'spec/*'` and `gh pr list --state open --search "head:spec/"`.
+One spec branch per spec: look first with `git ls-remote --heads origin 'spec/*'` and `forge pr list --state open --search "head:spec/"`.
 
 ## 1. Open the spec branch (first ticket only)
 
 1. `git fetch origin main`; from `origin/main`, create `spec/...` with `git commit --allow-empty -m "chore: open spec <spec-id> <title>"` and push. The squash drops the empty commit.
-2. `gh pr create --draft --base main --head spec/...`. Title: the spec's conventional subject, with its Jira key if it has one (`jira-fix-version.sh` reads keys off main). Body: the spec link, a checklist of every ticket, and on GitHub one `Closes #<n>` per spec and ticket: only the merge to `main` closes issues.
+2. `forge pr create --draft --base main --head spec/...`. Title: the spec's conventional subject, with its Jira key if it has one (`jira-fix-version.sh` reads keys off main). Body: the spec link, a checklist of every ticket, and on GitHub or Gitea one `Closes #<n>` per spec and ticket: only the merge to `main` closes issues.
 
 ## 2. Land each ticket
 
@@ -34,7 +34,7 @@ One spec branch per spec: look first with `git ls-remote --heads origin 'spec/*'
 
 ## 4. Finish the spec
 
-Every ticket landed or `wontfix` → `gh pr ready <spec-pr>`: the one notification, and where full CI runs. Wait for CI in one background job, never sleep or watch rounds across turns: `setsid nohup <skill dir>/../herr-nilsson/ci-watch.sh <spec-pr> >/dev/null 2>&1 &`; in a herdr pane running Pibbi's nilsson-inbox extension, end your turn then: its `ci #<spec-pr>: …` mail wakes you. Without that wake (a subagent, outside herdr, another harness), start it with `HERDR_PANE_ID` unset and check in with `ci-watch.sh --wait <spec-pr>` in calls of at most 5 minutes, as `shippediduda` 8.1 says. A red whose error is a network error such as `TLS handshake timeout` is GitHub unreachable, not a CI result: wait until `gh api zen` answers (30s apart, six tries), then start the watch again; a third network failure in a row is a blocker. Red → `gh pr checks <spec-pr>` names the check; fix it with more commits. Report the URL. A human squash-merges.
+Every ticket landed or `wontfix` → `forge pr ready <spec-pr>`: the one notification, and where full CI runs. Wait for CI in one background job, never sleep or watch rounds across turns: `setsid nohup <skill dir>/../herr-nilsson/ci-watch.sh <spec-pr> >/dev/null 2>&1 &`; in a herdr pane running Pibbi's nilsson-inbox extension, end your turn then: its `ci #<spec-pr>: …` mail wakes you. Without that wake (a subagent, outside herdr, another harness), start it with `HERDR_PANE_ID` unset and check in with `ci-watch.sh --wait <spec-pr>` in calls of at most 5 minutes, as `shippediduda` 8.1 says. A red whose error is a network error such as `TLS handshake timeout` is GitHub unreachable, not a CI result: wait until `forge api zen` answers (30s apart, six tries), then start the watch again; a third network failure in a row is a blocker. Red → `forge pr checks <spec-pr>` names the check; fix it with more commits. Report the URL. A human squash-merges.
 
 ## Authority
 
