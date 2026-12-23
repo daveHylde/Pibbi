@@ -1209,7 +1209,7 @@ test("specs, tickets and triage suggest named locks, and implement-spec takes th
 test("messages are few: a session is mailed only what it must act on, the user gets now, next and waiting on you", () => {
 	assert.match(HN("SKILL"), /David → herr-nilsson → implementation session → ticket subagents: one session and one tab per spec, its tickets built by subagents on Sonnet 5\.6 that report only to it/);
 	assert.match(HN("SKILL"), /Priority, order and resources across specs are yours/);
-	assert.match(HN("SKILL"), /Mail a session only for an answer it waits for, its turn \(`instruction: you are next, because …`\), a changed order that alters its work now, or a real risk of losing work/);
+	assert.match(HN("SKILL"), /Mail a session only for an answer it waits for, its turn \(`instruction: you are next, because …`, the reason naming the link, lock or order that says so\), a changed order that alters its work now, or a real risk of losing work/);
 	assert.match(HN("SKILL"), /No reminders, praise, status, "no reply needed" or broadcasts/);
 	assert.match(HN("SKILL"), /Mail to a working session waits for its turn to end; only one starting `urgent:` or `incident:` arrives mid-work/);
 	assert.match(HN("SKILL"), /Every message to them: now, next, waiting on you; each claim with a number or a link/);
@@ -1246,7 +1246,11 @@ test("herr-nilsson changes a sequence only after asking where its reason came fr
 	assert.match(work, /cannot be confirmed → the sequence stands\./);
 	assert.match(HN("SKILL"), /no issue or PR writing \(a blocked-by link and its reason excepted\)/);
 	assert.match(HN("SKILL"), /set or change a sequence/);
-	assert.match(HN("mail"), /may point to a blocked-by link or merge order, never sets one/);
+	// An instruction may say that a session's turn has come, where a link, lock or order already says so.
+	assert.match(HN("mail"), /may point to what a blocked-by link, lock or merge order already says, also that a session's turn has come; it never sets the sequence itself/);
+	assert.doesNotMatch(HN("mail") + HN("orders"), /that it is next/);
+	assert.match(HN("orders"), /code holds a later PR until its turn, so send no mail to set the order or to make a session wait/);
+	assert.match(HN("SKILL"), /`instruction: you are next, because …`, the reason naming the link, lock or order that says so/);
 	assert.match(HN("orders"), /a merge order or hold without one is reported/);
 });
 
