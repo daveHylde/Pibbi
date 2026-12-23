@@ -47,6 +47,7 @@ checks() {
     none) pass "$(cat "$FAKE/noneTakes")"; echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
     fail) echo "some check failed" >&2; exit 1 ;;
     silent|pending) exit 8 ;;
+    cancel) echo '[{"bucket":"pass"},{"bucket":"cancel"}]' ;;
     hang) pass "$LIMIT"; exit 124 ;;
     slow) [ "$LIMIT" -ge 1700 ] || { pass "$LIMIT"; exit 124; }; pass 1700; exit 0 ;;
     newer) HERDR_PANE_ID=$(cat "$FAKE/newerPane") LIMIT= bash "$SCRIPT" 7; echo "some check failed" >&2; exit 1 ;;
@@ -425,6 +426,12 @@ test("ci-watch.sh says the checks had not settled when timeout kills the watch a
 	const r = run("hang", "w1:p3");
 	assert.deepEqual([r.exit, r.calls, r.err, r.elapsed], ["124", 1, `${LATE}\n`, 1800]);
 	assert.deepEqual(r.box("ci-w1_p3"), [`ci #7: red (exit 124): ${LATE}`]);
+});
+
+test("ci-watch.sh is red when a check was cancelled, which forge does not count as failed", () => {
+	const r = run("ok", undefined, { snapshot: "cancel" });
+	assert.equal(r.exit, "1");
+	assert.match(r.err, /cancelled: check 1$/m);
 });
 
 test("ci-watch.sh starts no further watch once the 30 minutes are up", () => {

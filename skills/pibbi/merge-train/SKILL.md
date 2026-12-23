@@ -17,11 +17,11 @@ workflow completed with `success`, `skipped` or `neutral` (a review workflow run
 commit, leaving the head only a skipped `review_requested` run). Mergeable state is not proof: an `UNSTABLE` PR whose runs were cancelled would
 merge before its CI ran. A cancelled run is re-run by the script (and blocks, so ask again once it finishes); a failed,
 running or missing one only blocks. Run it again before declaring a PR merged-ready.
-Then queue it with a squash message of its own (GitHub's default quotes the commits, and a `[skip ci]` in one skips CI on the base branch):
+`ci-green.sh` prints the head it judged: queue only that one, with a squash message of its own (GitHub's default quotes the commits, and a `[skip ci]` in one skips CI on the base branch):
 
 ```bash
-message=$(forge pr squash-message <N>) && [ -n "$message" ] &&
-forge pr merge <N> --squash --auto --subject "${message%%$'\n'*}" --body-file - <<<"${message#*$'\n\n'}"
+head=$(<this dir>/ci-green.sh <N>) && [ -n "$head" ] && message=$(forge pr squash-message <N>) && [ -n "$message" ] &&
+forge pr merge <N> --squash --auto --match-head-commit "$head" --subject "${message%%$'\n'*}" --body-file - <<<"${message#*$'\n\n'}"
 ```
 
 A message that cannot be read or is empty: stop and report it, never merge with the default. (Not squash: the repo's merge method, without the message.) The branch is now the train's;
