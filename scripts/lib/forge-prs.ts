@@ -30,10 +30,11 @@ function find({ api, repo, args: [ref] }: Call): any {
 	const number = /^(?:#?|https?:\/\/.*\/pulls?\/)(\d+)$/.exec(ref ?? "")?.[1];
 	if (number) return api.request("GET", `/repos/${repo}/pulls/${number}`);
 	const name = ref ?? currentBranch();
-	const found = [...pulls(api, repo)].filter((pr) => branch(pr) === name);
-	const pr = found.find((p) => p.state === "open") ?? found[0];
-	if (!pr) throw new Error(`no pull request found for branch "${name}"`);
-	return pr;
+	// This repository's own branch: a fork's may have the same name.
+	const own = (pr: any) => branch(pr) === name && pr.head.repo?.full_name === pr.base.repo.full_name;
+	// The open ones first, so that all of them are read only when none is open.
+	for (const query of ["state=open", "state=all"]) for (const pr of pulls(api, repo, query)) if (own(pr)) return pr;
+	throw new Error(`no pull request found for branch "${name}"`);
 }
 
 const path = (repo: string, pr: any) => `/repos/${repo}/pulls/${pr.number}`;
@@ -254,9 +255,19 @@ function merge(call: Call): void {
 	} catch (error) {
 		if (!(error instanceof HttpError && error.status === 409 && /already/i.test(error.message))) throw error;
 	}
-	if (moved()) {
-		api.request("DELETE", at);
-		throw new Error(`the head of #${pr.number} moved while auto-merge was being turned on; it is off again`);
+	let why: string;
+	try {
+		why = moved() ? `the head of #${pr.number} moved while auto-merge was being turned on` : "";
+	} catch (error) {
+		why = `the head of #${pr.number} could not be compared after auto-merge was turned on: ${(error as Error).message}`;
+	}
+	if (why) {
+		try {
+			api.request("DELETE", at);
+		} catch (error) {
+			throw new Error(`${why}; it is still on, as turning it off failed: ${(error as Error).message}`);
+		}
+		throw new Error(`${why}; it is off again`);
 	}
 	console.error(`Pull request #${pr.number} merges when its checks succeed`);
 }
