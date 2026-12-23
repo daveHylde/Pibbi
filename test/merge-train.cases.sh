@@ -860,7 +860,7 @@ test_an_owner_stopped_on_a_usage_limit_does_not_hear_it_alone() {
   gate_round
   mails | grep -q '#7 is green but not queued' || fail "an owner that went on was not told: $(mails)"
   [ ! -e "$T/herdr.log" ] || fail "herr-nilsson told too: $(cat "$T/herdr.log")"
-  { said ''; said "Claude quota exceeded — rate limit (five_hour): You've hit your 5-hour limit"; echo '{"type":"message","message":{"role":"user"}}'; } >"$T/session.jsonl"
+  { said ''; said "Quota exceeded — rate limit (five_hour): You've hit your 5-hour limit"; echo '{"type":"message","message":{"role":"user"}}'; } >"$T/session.jsonl"
   unqueued '.headRefOid = "sha8"'
   gate_round
   grep -q 'agent prompt herr-nilsson-r .*not queued: not-ready #7.*spec7-owner, is stopped on a usage limit' "$T/herdr.log" || fail "herr-nilsson not told: $(cat "$T/herdr.log")"
