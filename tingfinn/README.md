@@ -281,8 +281,8 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 | mail in its inbox unread, the session not working | 5 min | `unread mail for <name> …: the oldest for <k> min` |
 
 Progress is a new entry in its log, a commit or a change of any of its open PRs; a call that fails again the same way is none.
-Its commits are those on its branch and on the local branches built on its own commits there, such as a spec's ticket branches
-in their worktrees; here and below, a commit means one of these. A
+Its commits are those on its branch and, on a `spec/*` branch, on the other local branches built on its own commits there, such
+as its ticket branches in their worktrees, but not on another `spec/*` branch; here and below, a commit means one of these. A
 session is not stuck or idle while it waits rightly: each of its open PRs waits for CI, the merge queue, a hold, a merge order (only while
 the ready gate's `waiting-<pr>` note is in the train's state dir and was written or checked in the last 15 minutes), a
 human's verification,
