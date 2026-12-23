@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 
+import { cost, used, walk } from "../scripts/room.ts";
 import { startTime, status } from "../scripts/slots.ts";
 
 const SCRIPT = new URL("../scripts/slots.ts", import.meta.url).pathname;
@@ -92,4 +93,118 @@ test("a room that is not whole numbers is named on stderr and left out", () => {
 	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "status", "--json"], { env: m.env, encoding: "utf8" });
 	assert.match(r.stderr, /"room" needs whole cores and memoryGb/);
 	assert.equal(JSON.parse(r.stdout).room.cores.total, null);
+});
+
+type W = { name: string; size?: "S" | "M" | "L" | "XL" | "XXL"; since: number };
+const NOW = 1_000_000;
+const fresh = (name: string, size?: W["size"]): W => ({ name, size, since: NOW });
+const waited = (name: string, size: W["size"]): W => ({ name, size, since: NOW - 600_000 });
+const running = (...sizes: ("S" | "M" | "L" | "XL" | "XXL")[]) => used(sizes.map((size) => ({ size, ...cost(size, ROOM), command: null, repo: null, pid: null, ci: null })));
+/** What each waiter of the line is told. */
+const told = (line: W[], taken = running()) => Object.fromEntries(line.map((w) => [w.name, walk(line, w, taken, ROOM, NOW)]));
+
+test("jobs that fit start together; a later one passes one that does not fit yet", () => {
+	assert.deepEqual(told([fresh("a", "L"), fresh("b", "M"), fresh("s", "S")]), { a: "go", b: "go", s: "go" });
+	assert.deepEqual(told([fresh("big", "XL"), fresh("m", "M")], running("M")), { big: "wait", m: "go" });
+	assert.deepEqual(told([fresh("a", "M"), fresh("old"), fresh("c", "M"), fresh("d", "M")]), { a: "go", old: "go", c: "go", d: "wait" }, "no size: an M");
+});
+
+test("M and larger never take the part for S; an S job may use the whole room", () => {
+	assert.deepEqual(told([fresh("m", "M"), fresh("s", "S")], running("L", "M")), { m: "wait", s: "go" });
+	const eight = Array.from({ length: 9 }, (_, i) => fresh(`s${i}`, "S"));
+	assert.deepEqual(Object.values(told(eight)), [...Array(8).fill("go"), "wait"]);
+	// S jobs beyond their part take from the rest
+	assert.deepEqual(told([fresh("l", "L"), fresh("m", "M")], running("S", "S", "S", "S")), { l: "go", m: "wait" });
+});
+
+test("an XXL is held to the room outside the part for S, and only S jobs run beside it", () => {
+	assert.deepEqual(cost("XXL", ROOM), { cores: 12, memoryGb: 28 });
+	assert.deepEqual(cost("XXL", { cores: 10, memoryGb: 24, small: { cores: 2, memoryGb: 2 } }), { cores: 8, memoryGb: 22 });
+	assert.deepEqual(told([fresh("m", "M"), fresh("s1", "S"), fresh("s2", "S"), fresh("s3", "S")], running("XXL")), { m: "wait", s1: "go", s2: "go", s3: "wait" });
+	assert.deepEqual(told([fresh("x", "XXL")]), { x: "go" });
+});
+
+test("once one has waited 10 minutes and does not fit, only S jobs within the part for S pass it", () => {
+	const line = [waited("big", "XXL"), fresh("m", "M"), fresh("s1", "S"), fresh("s2", "S"), fresh("s3", "S")];
+	assert.deepEqual(told(line, running("M")), { big: "save", m: "wait", s1: "go", s2: "go", s3: "wait" });
+	assert.equal(told([fresh("big", "XXL"), fresh("m", "M")], running("M")).m, "go", "before 10 minutes it passes");
+	assert.deepEqual(told([waited("big", "XXL")]), { big: "go" });
+});
+
+/** `slots.ts line wait` for a process of its own: what it has said, and how to await a line of it. */
+function waiter(t: TestContext, env: NodeJS.ProcessEnv, size: string, extra: string[] = []) {
+	const pid = sleeper(t);
+	const child = spawn("node", ["--experimental-strip-types", SCRIPT, "line", "wait", "heavy", "--pid", String(pid), "--id", "heavy", "--size", size, ...extra], { env, stdio: ["ignore", "pipe", "inherit"] });
+	t.after(() => child.kill("SIGKILL"));
+	let said = "";
+	child.stdout!.on("data", (data) => (said += data));
+	const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+	/** The first line it says from now that matches. */
+	const says = async (want: RegExp) => {
+		said = "";
+		const end = Date.now() + 20_000;
+		for (;;) {
+			const line = said.split("\n").slice(0, -1).find((l) => want.test(l));
+			if (line) return line;
+			assert.ok(Date.now() < end, `${size} said ${said.slice(-200)}, not ${want}`);
+			await new Promise((r) => setTimeout(r, 20));
+		}
+	};
+	return { pid, says, exited };
+}
+
+test("line wait tells every job that fits to go, the others how many are ahead, and ends once its job holds a slot", async (t) => {
+	const m = machine();
+	const first = waiter(t, m.env, "L", ["--command", "bun test"]);
+	await first.says(/^go 4$/);
+	const second = waiter(t, m.env, "M");
+	await second.says(/^go 4$/);
+	const third = waiter(t, m.env, "XL", ["--ci"]);
+	await third.says(/^wait 4 2$/);
+	const jobs = status(m.env).jobs.map((j) => [j.state, j.size, j.cores, j.command, j.ci, j.pid]);
+	assert.deepEqual(jobs, [["waiting", "L", 8, "bun test", false, first.pid], ["waiting", "M", 4, null, false, second.pid], ["waiting", "XL", 12, null, true, third.pid]]);
+
+	await hold(t, m.heavy, 1);
+	await hold(t, m.heavy, 2);
+	record(join(m.heavy, "sizes"), 1, first.pid, "L", 8, 8);
+	record(join(m.heavy, "sizes"), 2, first.pid, "pad", 0, 0);
+	assert.equal(await first.exited, 0, "it marks its job running and ends");
+	assert.deepEqual(status(m.env).jobs.map((j) => [j.state, j.size]), [["running", "L"], ["waiting", "M"], ["waiting", "XL"]]);
+});
+
+test("line wait says save to the first that has waited 10 minutes and does not fit, and lets only S pass it", async (t) => {
+	const m = machine();
+	const pid = sleeper(t);
+	const free = await hold(t, m.heavy, 1);
+	record(join(m.heavy, "sizes"), 1, pid, "M", 4, 4);
+	const big = waiter(t, m.env, "XXL", ["--waited", "600"]);
+	await big.says(/^save 4 0$/);
+	await waiter(t, m.env, "M").says(/^wait 4 1$/);
+	await waiter(t, m.env, "S").says(/^go 4$/);
+	free();
+	await big.says(/^go 4$/);
+});
+
+test("line wait without a room counts jobs against the machine's number", async (t) => {
+	const m = machine(null);
+	for (const n of [1, 2, 3]) await hold(t, m.heavy, n);
+	const first = waiter(t, m.env, "XXL");
+	await first.says(/^go 4$/);
+	await waiter(t, m.env, "S").says(/^wait 4 1$/);
+});
+
+test("line turn heavy, of an earlier `heavy`, answers next only while an M fits, and never 0 ahead", async (t) => {
+	const m = machine();
+	const turn = (pid: number, held: number) => spawnSync("node", ["--experimental-strip-types", SCRIPT, "line", "turn", "heavy", "--pid", String(pid), "--id", "heavy", "--held", String(held), "--waited", "0"], { env: m.env, encoding: "utf8" }).stdout.trim();
+	const a = sleeper(t);
+	assert.equal(turn(a, 0), "next 4");
+	await hold(t, m.heavy, 1);
+	record(join(m.heavy, "sizes"), 1, sleeper(t), "XXL", 12, 28);
+	assert.equal(turn(a, 3), "wait 4 1", "no room for an M, though fewer than 4 slots are held");
+});
+
+test("line turn heavy says wait to an earlier `heavy` while 4 slots are held, though an M would fit", (t) => {
+	const m = machine();
+	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "line", "turn", "heavy", "--pid", String(sleeper(t)), "--id", "heavy", "--held", "4"], { env: m.env, encoding: "utf8" });
+	assert.equal(r.stdout, "wait 4 1\n");
 });
