@@ -306,8 +306,9 @@ round() {
   while read -r n repo name; do
     [ "$repo" != - ] || repo=''
     id=${repo:+$repo#}$n
-    if out=$(gh issue view "$n" ${repo:+-R "$repo"} --json state,labels 2>"$state/$notify.gh-err") &&
-      out=$(jq -er 'if .state == "CLOSED" then "closed" elif any(.labels[]; .name == "on-hold") then "held" else "open" end' <<<"$out" 2>/dev/null); then
+    # Over REST: GraphQL's hourly quota is shared by every session and runs out (#688).
+    if out=$(gh api "repos/${repo:-"{owner}/{repo}"}/issues/$n" 2>"$state/$notify.gh-err") &&
+      out=$(jq -er 'if .state == "closed" then "closed" elif any(.labels[]; .name == "on-hold") then "held" else "open" end' <<<"$out" 2>/dev/null); then
       states=$(jq -c --arg id "$id" --arg s "$out" '.[$id] = $s' <<<"$states") || return 1
     else
       say "could not read #$n, not restarting $name: $(cat "$state/$notify.gh-err") $out"
