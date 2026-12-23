@@ -167,13 +167,13 @@ unreadable() { # unreadable N WHAT WHY: a queued PR that cannot be read, which k
     "$(jq -r --argjson n "$1" '.[] | select(.number == $n) | .headRefName // empty' <<<"$prs")"
 }
 
-# cannot_act WHO: exit 0, saying why, when WHO, a session or its inbox, is not among the agents herdr lists, or the last
+# cannot_act WHO: exit 0, saying why, when WHO, a session, its inbox or its pane, is not among the agents herdr lists, or the last
 # answer in its session file is a usage limit (the errors tingfinn's sessions.Limit knows). What cannot be read is no reason.
 cannot_act() {
   local pane found
   pane=$(cat "$mailroot/$1/pane" 2>/dev/null)
   found=$(jq -r --arg n "$1" --arg p "$pane" 'if (.result.agents | type) != "array" then "unknown"
-    else first(.result.agents[] | select(.name == $n or ($p != "" and .pane_id == $p))
+    else first(.result.agents[] | select(.name == $n or .pane_id == $n or ($p != "" and .pane_id == $p))
       | if .agent_session.kind? == "path" then .agent_session.value else "unknown" end) // "gone" end' <<<"${agents:-null}" 2>/dev/null)
   [ "$found" != gone ] || { echo gone; return 0; }
   [ -f "$found" ] || return 1
@@ -362,8 +362,9 @@ while :; do
       last_merged=$(jq -nc --argjson pr "$n" --arg at "$(now)" '{pr: $pr, at: $at}')
     elif [ "$listed" = 0 ]; then
       continue # without the list, an open PR may still be queued
-    elif [ "$st" = OPEN ] && ! grep -q ' pulled$' "$state/gated-$n" 2>/dev/null; then
-      echo "$sha dequeued" >"$state/gated-$n" # somebody took it off: that head stays off. A pull noted its own head
+    elif [ "$st" = OPEN ] && [ ! -e "$state/waiting-$n" ] && ! grep -q ' pulled$' "$state/gated-$n" 2>/dev/null; then
+      # Somebody took it off: that head stays off. A pull noted its own head, and a wait is newer: the gate ran since.
+      echo "$sha dequeued" >"$state/gated-$n"
     fi
     sed -i "/^$n\$/d" "$state/tracked"
   done <"$state/tracked"

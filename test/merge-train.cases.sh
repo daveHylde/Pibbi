@@ -922,3 +922,26 @@ test_unreadable_ci_of_a_gone_owner_is_told_to_herr_nilsson() {
   for _ in 1 2 3 4 5; do run_train; done
   grep -q 'agent prompt herr-nilsson-r .*#7 waits: its CI could not be read.*spec7-owner, is gone' "$T/herdr.log" || fail "herr-nilsson not told: $(cat "$T/herdr.log")"
 }
+
+test_a_pr_that_waits_right_after_leaving_the_train_is_queued_after_its_turn() {
+  setup_green
+  unqueued '.autoMergeRequest = {}'; checks 7 pass
+  run_train
+  unqueued
+  echo '- order: #9 #7 live: prod' >"$T/agent/herr-nilsson/o_r.orders.md"
+  view 9 OPEN; checks 9 pass
+  (cd "$T" && PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$(dirname "$TRAIN")/ready-gate.sh" 7) | grep -q '^waiting #7' || fail "the owner's run does not wait"
+  run_train
+  view 9 MERGED
+  run_train; later; run_train
+  [ "$(merges)" = 1 ] || fail "waits with nobody told: $OUT"
+}
+
+test_a_notify_given_as_a_live_pane_is_not_gone() {
+  setup_green
+  echo '{"data":{"repository":{"nameWithOwner":"o/r","p7":{"closingIssuesReferences":{"nodes":[]}}}}}' >"$T/gh/issues.json"
+  unqueued '.headRefName = "colleague"'
+  : >"$T/gh/fail-runs"
+  for _ in 1 2 3 4 5; do run_train --notify w1:spec7-owner; done
+  grep -q 'agent prompt w1:spec7-owner .*#7 waits: its CI could not be read' "$T/herdr.log" || fail "not told: $(cat "$T/herdr.log")"
+}
