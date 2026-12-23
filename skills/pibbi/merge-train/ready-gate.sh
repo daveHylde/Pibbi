@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Ready gate: decides what happens to a PR its author reports ready, without a model.
-#   ready-gate.sh [--yes | --approved <change>] <pr>
+#   ready-gate.sh [--yes | --approved <change> | --for <head> <owner>] <pr>
 # Run from the repo's checkout. --yes is the user's override of the merge mode, of a hold and of a merge order (tingfinn's `e`);
 # it never passes needs-human or a PR that is not ready (a conflict, a draft included). --approved is the user's approval in a verify round, <change> the id that round's
 # `verify` line gave: it answers the merge mode's question, never a hold or a merge order, and is kept in the train's state dir. A PR that is
-# another change by then, or later, gets needs-human back. One stdout line, its first word the outcome, and an exit code:
+# another change by then, or later, gets needs-human back. --for is the merge train's run on <owner>'s behalf, for the head
+# it saw green: a PR with another head, or labelled merge-later, is not ready, `unread` is about <owner>'s inbox, whose mail stays there, and
+# `decide` is asked in <owner>'s name, so that the answer goes to it (herr-nilsson-<repo> asks in no name).
+# An outcome that needs no second look at this head is noted as `<head> <outcome>` in gated-<pr> in the train's state dir:
+# the train then leaves that head alone. One stdout line, its first word the outcome, and an exit code:
 #   0 queued #N      ready, the mode allows it: `forge pr merge <N> --squash --auto` ran for the head whose CI is green, with a message that skips no CI; in a repo with auto-merge off
 #                    that merged it at once, and the line says so
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh), the unresolved thread count, a
@@ -34,18 +38,20 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/pr-lib.sh"
 mail="$here/../herr-nilsson/mail.sh"
 
-usage() { echo "usage: ready-gate.sh [--yes | --approved <change>] <pr>" >&2; exit 2; }
-yes=0 approved="" pr=""
+usage() { echo "usage: ready-gate.sh [--yes | --approved <change> | --for <head> <owner>] <pr>" >&2; exit 2; }
+yes=0 approved="" pr="" for_head="" owner="" head=""
 while [ $# -gt 0 ]; do
   case $1 in
     --yes) yes=1 ;;
     --approved) [[ ${2:-} =~ ^[0-9a-f]{12}$ ]] || usage; approved=$2; shift ;;
+    --for) [ -n "${2:-}" ] && [ -n "${3:-}" ] || usage; for_head=$2 owner=$3; shift 2 ;;
     [0-9]*) [ -z "$pr" ] || usage; pr=$1 ;;
     *) usage ;;
   esac
   shift
 done
 [ -n "$pr" ] || usage
+[ -z "$owner" ] || [ "$yes$approved" = 0 ] || usage
 
 # risky PATH: exit 0 when safe-only must ask about a PR touching PATH. The verify gate's strict paths (STRICT_GLOBS in
 # extensions/verify-gate/lib.ts) are these without manifests and lockfiles; a test holds the two together.
@@ -76,6 +82,12 @@ state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 # seen: an outcome that makes an earlier noted merge-order wait obsolete. A --yes run that does not queue is the user's,
 # so the owner, who has not seen it, keeps the note.
 seen() { [ $yes = 1 ] || rm -f "$state/waiting-$pr"; }
+# gated OUTCOME: the train need not run the gate on this head again. A --yes run that does not queue says nothing about
+# what the owner has seen.
+gated() {
+  [ $yes = 0 ] || [ "$1" = queued ] || return 0
+  { mkdir -p "$state" && echo "$head $1" >"$state/gated-$pr"; } || { echo "cannot note #$pr's outcome" >&2; return 1; }
+}
 # gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is shown only when it fails.
 errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
@@ -111,13 +123,19 @@ done
 # null, as for a token that may not see the setting, counts as on
 auto=$("$forge" api "repos/$repo" --jq .allow_auto_merge 2>"$errors") ||
   { cat "$errors" >&2; echo "cannot read whether $repo has auto-merge on" >&2; exit 2; }
-missing=()
+missing=() again=0 # again: a reason that can pass with no work on the PR
 ci=$("$here/ci-green.sh" "$pr" 2>&1)
 case $? in
   0) head=${ci##*$'\n'} ;; # the commit judged: the merge takes no other
   2) echo "${ci//$'\n'/, }" >&2; exit 2 ;; # forge failed: no verdict on CI
   *) missing+=("CI: ${ci//$'\n'/, }") ;;
 esac
+if [ -n "$for_head" ] && [ -n "$head" ] && [ "$head" != "$for_head" ]; then
+  missing+=("its head is now ${head:0:7}") again=1
+fi
+if [ -n "$for_head" ] && jq -e '[.labels[]?.name | ascii_downcase] | index("merge-later")' <<<"$view" >/dev/null; then
+  missing+=("it is labelled merge-later") again=1
+fi
 open=$(open_threads "$pr") || exit 2
 [ "$open" = 0 ] || missing+=("$open unresolved review threads")
 read -r draft mergeable merge_state base < <(jq -r '"\(.isDraft) \(.mergeable) \(.mergeStateStatus) \(.baseRefName)"' <<<"$view")
@@ -131,12 +149,14 @@ if [ "$auto" = false ] && [ $conflict = 0 ] && [ "$draft" != true ]; then
     CLEAN | HAS_HOOKS | UNSTABLE) ;;
     BEHIND) missing+=("it is behind $base and auto-merge is off in this repo, so the merge train cannot bring it level: merge $base in, wait for green CI") ;;
     BLOCKED) [ ${#missing[@]} -gt 0 ] || missing+=("a branch rule blocks it (e.g. a missing review), and with auto-merge off it cannot wait in the train") ;;
-    *) missing+=("GitHub has not said it can merge ($merge_state) and auto-merge is off in this repo: run the gate again") ;;
+    *) missing+=("the forge has not said it can merge ($merge_state) and auto-merge is off in this repo: run the gate again") again=1 ;;
   esac
 fi
 if [ ${#missing[@]} -gt 0 ]; then
   msg=$(printf '%s; ' "${missing[@]}")
   seen
+  # Red or running CI, or a draft: it can still become ready on this head.
+  [ -z "$head" ] || [ "$draft" = true ] || [ $again = 1 ] || gated not-ready
   echo "not-ready #$pr: ${msg%; }"
   exit 1
 fi
@@ -146,6 +166,7 @@ fi
 if [ -n "$flagged" ]; then
   change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
   seen
+  gated verify
   echo "verify #$pr: needs-human on $flagged; run your verify round on change $change, nothing was queued"
   exit 4
 fi
@@ -160,6 +181,7 @@ if [ $yes = 0 ] && [ -e "$board.orders.md" ]; then
       kept=""
       [ -z "$approved" ] || kept="its approval is kept, "
       seen
+      gated held
       echo "held #$pr: $hold; ${kept}nothing was queued"
       exit 5
     fi
@@ -169,6 +191,7 @@ if [ $yes = 0 ]; then
   wait=$("$here/order.sh" "$pr") || exit 2
   if [ -n "$wait" ]; then
     { mkdir -p "$state" && echo "$wait" >"$state/waiting-$pr"; } || { echo "cannot note #$pr's wait" >&2; exit 2; }
+    rm -f "$state/gated-$pr" # an older outcome on this head would keep the train from it once its turn has come
     kept=""
     [ -z "$approved" ] || kept="its approval is kept, "
     echo "waiting #$pr: $wait; ${kept}nothing was queued"
@@ -192,15 +215,31 @@ fi
 if [ -n "$ask" ]; then
   name=$(tr '[:upper:]' '[:lower:]' <<<"${repo#*/}")
   title=$(jq -r .title <<<"$view") url=$(jq -r .url <<<"$view")
-  id=$("$mail" send "herr-nilsson-$name" "decide: merge #$pr? $title $url: CI green, 0 unresolved threads; $ask" 2>"$errors")
+  question="decide: merge #$pr? $title $url: CI green, 0 unresolved threads; $ask"
+  if [ -n "$owner" ] && [ "$owner" != "herr-nilsson-$name" ]; then
+    box="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail/$owner/new"
+    if compgen -G "$box/*.msg" >/dev/null; then
+      echo "unread #$pr: $owner has unread mail, which may be about it; nothing was queued or asked"
+      exit 7
+    fi
+    question="from $owner: $question"
+  fi
+  # Noted first: a question whose note cannot be written would be asked again every round.
+  gated decide || exit 2
+  if [ -n "$owner" ]; then
+    id=$(unset HERDR_PANE_ID; MAIL_FROM_CODE=1 "$mail" send "herr-nilsson-$name" "$question" 2>"$errors")
+  else
+    id=$("$mail" send "herr-nilsson-$name" "$question" 2>"$errors")
+  fi
   case $? in
     0) ;;
     5) # not sent: what it printed is the unread mail
+      rm -f "$state/gated-$pr"
       seen
       echo "unread #$pr: unread mail came first; read it below, then run the gate again; nothing was queued or asked"
       [ -z "$id" ] || printf '\n%s\n' "$id"
       exit 7 ;;
-    *) cat "$errors" >&2; echo "cannot mail herr-nilsson-$name" >&2; exit 2 ;;
+    *) rm -f "$state/gated-$pr"; cat "$errors" >&2; echo "cannot mail herr-nilsson-$name" >&2; exit 2 ;;
   esac
   seen
   echo "decide #$pr: asked herr-nilsson-$name as ${id##*$'\n'} ($ask); wait for the yes, nothing was queued"
@@ -214,6 +253,7 @@ message=$("$forge" pr squash-message "$pr" 2>"$errors") && [ -n "$message" ] ||
 # A green PR can merge before the train's next poll: this marker makes the train track it, and so report the merge.
 { mkdir -p "$state" && : >"$state/queued-$pr"; } || echo "cannot tell the merge train about #$pr: its merge may go unreported" >&2
 rm -f "$state/waiting-$pr"
+gated queued
 if [ "$auto" = false ]; then
   echo "queued #$pr: merged at once, as auto-merge is off in this repo; the merge train reports it"
 else

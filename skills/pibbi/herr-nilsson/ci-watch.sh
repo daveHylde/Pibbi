@@ -16,7 +16,8 @@
 # The result is for the PR's current head (its branch's, which forge's PR view can lag): it waits up to 3 minutes for
 # the PR to show that head with a workflow run on it, then `forge pr checks <pr> --watch --fail-fast`, retrying its
 # "no checks reported" for about a minute (checks register a little after their run). Green also needs, 10 s later,
-# every check passed and every run on the head completed; a head that moved starts over. A failed check ends it at
+# every check passed and every run on the head completed; a head that moved starts over. A cancelled check is
+# red once no run is unfinished, unless the latest run of each workflow passed (ci-green.sh). A failed check ends it at
 # once; a head whose checks have not settled after 30 minutes is red (exit 124). Every other forge call is cut off after
 # 60 s. A failed head lookup is retried for about a minute, then red with its error. `forge` is `gh` in a GitHub repo and
 # answers in the same words for a Gitea one.
@@ -40,6 +41,7 @@ dir=${CI_WATCH_DIR:-/tmp}
 
 # By path: this runs outside a session, where forge is not on PATH.
 forge_bin="$(dirname "$0")/../../../scripts/bin/forge"
+green="$(dirname "$0")/../merge-train/ci-green.sh"
 
 # Each forge call is cut off after 60 s, or under --wait at its deadline (at least 5 s: by default two stay under 270 s).
 # `forge pr checks --watch` runs under its own timeout.
@@ -136,11 +138,17 @@ owner=$dir/ci-$pr.pid
 echo "$$ $box" >"$owner" || exit 2
 rm -f "$exit_file" "$dir/ci-$pr.err" "$dir/ci-$pr.head"
 
+# blame: the failed and cancelled checks in forge's table on stdin; forge names them nowhere else.
+blame() { awk -F '\t' '$2 == "fail" || $2 == "cancel" {printf "%s%s: %s", sep, ($2 == "fail" ? "failed" : "cancelled"), $1; sep = ", "}'; }
+# only_cancelled: exit 0 when that table has cancelled checks and no failed one. forge is red on them at once on Gitea, and
+# not at all on GitHub, but a later run may have replaced them.
+only_cancelled() { awk -F '\t' '$2 == "fail" {f = 1} $2 == "cancel" {c = 1} END {exit !(c && !f)}'; }
+
 # Each head gets 30 minutes of rounds: waiting for it to show up, or a look at checks still unfinished. It stays red
 # (124) until the current head's checks settle or one fails.
 late="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
 watch() {
-  local deadline left running unlisted="" why=$late j waited
+  local deadline left running looked cancelled unlisted="" why=$late j waited
   rc=124
   lookup || return 1
   while :; do
@@ -164,6 +172,11 @@ watch() {
     done
     why=$(cat "$try")
     [ "$rc" != 124 ] || why=$late
+    if [ "$rc" = 1 ] && [ -z "$why" ]; then
+      # No failed check in the table: cancelled ones, perhaps replaced since. The second look below judges them.
+      looked=$(forge pr checks "$pr" 2>/dev/null)
+      if grep -q $'\tfail\t' <<<"$looked"; then why=$(blame <<<"$looked"); else rc=0; fi
+    fi
     lookup || return 1
     if current; then
       [ "$rc" = 0 ] || break
@@ -172,11 +185,17 @@ watch() {
       looked=$(forge pr checks "$pr" 2>"$try")
       rc=$?
       why=$(cat "$try")
-      # gh passes a cancelled check, but it proved nothing.
+      if [ "$rc" = 1 ] && [ -z "$why" ]; then
+        if only_cancelled <<<"$looked"; then rc=0; else why=$(blame <<<"$looked"); fi
+      fi
       cancelled=$(awk -F '\t' '$2 == "cancel" {printf "%s%s", sep, $1; sep = ", "}' <<<"$looked")
-      [ "$rc" != 0 ] || [ -z "$cancelled" ] || rc=1 why="cancelled: $cancelled"
       running=$(forge run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") &&
         unlisted="" || unlisted=$(cat "$try")
+      # gh passes a cancelled check, but it proved nothing, unless a later run of its workflow replaced it.
+      if [ "$rc" = 0 ] && [ -n "$cancelled" ] && [ -z "$unlisted" ] && [ "$running" = 0 ]; then
+        timeout 60 "$green" --look "$head" "$pr" >/dev/null 2>"$try"
+        case $? in 0) ;; 1) rc=1 why="cancelled: $cancelled" ;; *) unlisted=$(cat "$try") running="" ;; esac
+      fi
       lookup || return 1
       if current; then
         # 8: still pending; 124: the look timed out.

@@ -14,7 +14,8 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 - Done: #594
 - Done: #596
 
-Next: verify_gate on this worktree, fix its findings, remove docs/wip, update the text of PR #699, CI, ready gate.
+i731505: no more verify_gate for this PR (round 1: one vendor-baseline failure, fixed; round 2 never started); CI is the full check. main with #701 is merged in.
+Next: one reviewer on the whole branch, fix its findings, remove docs/wip, text of PR #699, CI, mark ready, ready gate.
 
 PR #612 (#590-#593) merged 23 Dec as 0fbcaa8. The rest goes on this branch in PR #699 (Closes #588, #594-#596, #695).
 Go given 23 Dec (i731403). PR #698 (#688) is merged and taken in here. PR #700 (i731421, signal race in forge) is merged and taken in here. The CI hang it was meant for is #702, cause unknown.
