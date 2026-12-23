@@ -162,7 +162,7 @@ function clearRun(dir: string, id: string): void {
 	rmSync(join(dir, "asked"), { force: true });
 }
 
-/** Notes that something of step `id` was launched, for good, whatever came of it: unlike its exit code, no later run takes this away. */
+/** Notes that something of step `id` was launched, whatever came of it: unlike its exit code, no later run takes this away, only a redraft of the plan. */
 const ranFile = (dir: string, id: string) => join(dir, "steps", `${id}.ran`);
 
 /** The step that asked the user before a run, when nothing of it but a verify has ever run. */
@@ -660,6 +660,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				// recording takes a while (gh): a hold saved meanwhile must not be overwritten
 				const saved = done ? applyOp(heed(dir)!, op) : next;
 				writePlan(planFile, saved);
+				// a redraft's steps are all pending: what ran under one of their ids, then or in an earlier draft, was not them
+				if (op.op === "set" && existsSync(join(dir, "steps"))) for (const f of readdirSync(join(dir, "steps"))) if (f.endsWith(".ran")) rmSync(join(dir, "steps", f));
 				return text(renderPlan(saved) + note + (await sync(ctx)));
 			},
 		});
