@@ -237,3 +237,33 @@ export function succeeded(sent: { code: number | string; stderr: string; message
 	assert.equal(sent.code, 0, `${sent.messages.join(" | ")}\n${sent.stderr}`);
 	assert.ok(sent.messages.includes("done 0"), sent.messages.join(" | "));
 }
+
+/**
+ * Puts another `serve` there, which speaks the frames itself: room and ready at once, then `run` on the caller's `run` and
+ * `cancel` on its cancel, both bodies of code with `wire`, `fs` and `base`.
+ */
+export function fakeServe(m: { base: string; there: string }, { run = "", cancel = "" }) {
+	const other = join(m.there, "other");
+	const repo = join(m.there, "fake.git");
+	write(
+		join(other, "scripts", "heavy-away.ts"),
+		`import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { Wire } from ${JSON.stringify(join(PIBBI, "scripts", "away-wire.ts"))};
+const base = ${JSON.stringify(m.base)}, repo = ${JSON.stringify(repo)};
+const wire = new Wire(process.stdin, process.stdout);
+for (let message; (message = await wire.message()); ) {
+	if (message.t === "job") {
+		execFileSync("git", ["init", "-q", "--bare", repo]);
+		wire.send({ t: "repo", path: repo });
+	} else if (message.t === "wait") wire.send({ t: "room" });
+	else if (message.t === "code") wire.send({ t: "ready" });
+	else if (message.t === "run") { ${run} }
+	else if (message.t === "cancel") { ${cancel} }
+}
+`,
+	);
+	const pibbi = join(m.there, ".pi/agent/git/github.com/daveHylde/Pibbi");
+	rmSync(pibbi);
+	symlinkSync(other, pibbi);
+}

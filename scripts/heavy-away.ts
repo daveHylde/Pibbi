@@ -211,7 +211,8 @@ class Caller {
 		// Before `run` nothing of the job has run: going away is enough, and the other end sees it.
 		if (!this.wire || this.wire.gone) return process.exit(code);
 		this.wire.send({ t: "cancel" });
-		setTimeout(() => process.exit(code), STOP_WAIT * second());
+		// It holds nothing open: with the job confirmed gone, send ends at once.
+		setTimeout(() => process.exit(code), STOP_WAIT * second()).unref();
 	}
 
 	/** The seconds `heavy` had waited when it said `run`. */
@@ -282,8 +283,12 @@ async function session(job: Job, caller: Caller): Promise<number> {
 			const asked = Date.now();
 			caller.wire = wire;
 			wire.send({ t: "run" });
-			const first = await wire.message();
-			if (caller.cancelled !== undefined) return caller.cancelled;
+			let first = await wire.message();
+			if (caller.cancelled !== undefined) {
+				// `started` may be on its way while the job there is still being stopped.
+				while (first && first.t !== "stopped") first = await wire.message();
+				return caller.cancelled;
+			}
 			if (first?.t !== "started") {
 				caller.wire = undefined;
 				say("full");

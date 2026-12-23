@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { alive, git, machines, SCOPES, type Sent, succeeded, write } from "./away-fake.ts";
+import { alive, fakeServe, git, machines, SCOPES, type Sent, succeeded, write } from "./away-fake.ts";
 
 /** A job that ignores TERM, with a child in a session of its own; `orphan`: one whose parent has ended too. */
 const job = (orphan: boolean) => `process.on("SIGTERM", () => {});
@@ -146,3 +146,28 @@ for (const [name, stop] of Object.entries(EARLY))
 		await new Promise((resolve) => setTimeout(resolve, 2500));
 		assert.deepEqual(snapshots(tmp), [], "git wrote it anew");
 	});
+
+test("stopping a moved job exits as soon as it is confirmed gone, not after the 10 s it would wait", { timeout: 60_000 }, async (t) => {
+	const m = machines(t, { unit: 1000 });
+	m.job(`process.stdout.write("up\\n"); setInterval(() => {}, 1000);`);
+	const sent = m.send();
+	await sent.until(() => sent.stdout.includes("up\n"));
+	const from = Date.now();
+	sent.child.kill("SIGTERM");
+	assert.equal(await sent.ended, 143);
+	assert.ok(Date.now() - from < 8000, `${Date.now() - from} ms`);
+});
+
+test("a stop that crosses `started` still waits for the confirmation", { timeout: 60_000 }, async (t) => {
+	const m = machines(t);
+	// The job starts as the stop arrives: `started` comes first, the confirmation half a second later.
+	fakeServe(m, {
+		run: `fs.writeFileSync(base + "/asked", "");`,
+		cancel: `wire.send({ t: "started" }); setTimeout(() => { fs.writeFileSync(base + "/stopped", ""); wire.send({ t: "stopped" }); }, 500);`,
+	});
+	const sent = m.send();
+	await sent.until(() => existsSync(join(m.base, "asked")));
+	sent.child.kill("SIGTERM");
+	assert.equal(await sent.ended, 143);
+	assert.ok(existsSync(join(m.base, "stopped")), "exited before the job was gone");
+});
