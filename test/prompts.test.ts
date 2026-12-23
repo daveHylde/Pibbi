@@ -1303,3 +1303,11 @@ test("setup offers Gitea for a remote with a tea login and writes a tracker doc 
 	for (const part of ["--parent <spec>", "--add-sub-issue", "--add-blocked-by", "--json subIssues,subIssuesSummary", "--add-label priority:high", "forge label create priority:urgent"]) assert.ok(doc.includes(part), part);
 	assert.doesNotMatch(doc, /`gh /);
 });
+
+test("the ship, spec-branch and implement-spec texts call the forge through forge, without raw GraphQL", () => {
+	for (const file of ["skills/pibbi/shippediduda/SKILL.md", "skills/pibbi/shippediduda/FAILURES.md", "skills/pibbi/shippediduda/CLEANUP.md", "skills/pibbi/spec-branch/SKILL.md", "prompts/implement-spec.md"]) {
+		const text = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", file), "utf8");
+		assert.doesNotMatch(text, /(^|[`( ;])gh (pr|issue|run|repo|label|api)\b|graphql|resolveReviewThread/m, file);
+		assert.match(text, /`forge |\bforge (pr|api) /, file);
+	}
+});
