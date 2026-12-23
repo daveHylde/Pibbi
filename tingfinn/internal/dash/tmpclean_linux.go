@@ -34,10 +34,10 @@ type cleaning struct {
 
 // verdict is what a run makes of one entry.
 type verdict struct {
-	remove      bool
-	why, kind   string // kind groups the reasons to stay
-	size        int64
-	age         time.Duration
+	remove    bool
+	why, kind string // kind groups the reasons to stay
+	size      int64
+	age       time.Duration
 }
 
 func (c Commands) clean(dry bool) (string, error) {
