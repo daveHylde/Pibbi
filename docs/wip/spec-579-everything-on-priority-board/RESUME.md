@@ -8,6 +8,8 @@
 - Changed by David 23 Dec 2026: specs, not tickets, on the board; in the spec and #580-#583, built in #580
 - Tickets run only their targeted test files, through `heavy`, never a placeholder; the full check runs once, in `verify_gate` (no slot) before ship, and in CI (i731127)
 - 23 Dec 13:42: gh and push are down on this machine (i731160): local commits only until herr-nilsson mails; push this branch then
+- Offline copies of the spec and tickets beside this file (GitHub has the original): spec-579.md, ticket-582.md, ticket-583.md
+- Still to do online: push, tick #581 in PR #636
 - Open decisions: none
 
 ## State
