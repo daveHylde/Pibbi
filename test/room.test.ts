@@ -158,10 +158,13 @@ test("once one has waited 10 minutes and does not fit, only S jobs within the pa
 	assert.deepEqual(told([waited("big", "XXL")]), { big: "go" });
 });
 
-/** `slots.ts line wait` for a process of its own: what it has said, and how to await a line of it. */
+/**
+ * `slots.ts line wait` for a process of its own: what it has said, and how to await a line of it. It runs outside the
+ * repo: on a spec's or ticket's branch it would read the repo's work in a detached process, which outlives the cleanup.
+ */
 function waiter(t: TestContext, env: NodeJS.ProcessEnv, size: string, extra: string[] = []) {
 	const pid = sleeper(t);
-	const child = spawn("node", ["--experimental-strip-types", SCRIPT, "line", "wait", "heavy", "--pid", String(pid), "--id", "heavy", "--size", size, ...extra], { env, stdio: ["ignore", "pipe", "inherit"] });
+	const child = spawn("node", ["--experimental-strip-types", SCRIPT, "line", "wait", "heavy", "--pid", String(pid), "--id", "heavy", "--size", size, ...extra], { cwd: tmpdir(), env, stdio: ["ignore", "pipe", "inherit"] });
 	t.after(() => child.kill("SIGKILL"));
 	let said = "";
 	child.stdout!.on("data", (data) => (said += data));
@@ -222,7 +225,7 @@ test("line wait without a room counts jobs against the machine's number", async 
 
 test("line turn heavy, of an earlier `heavy`, answers next only while an M fits, and never 0 ahead", async (t) => {
 	const m = machine();
-	const turn = (pid: number, held: number) => spawnSync("node", ["--experimental-strip-types", SCRIPT, "line", "turn", "heavy", "--pid", String(pid), "--id", "heavy", "--held", String(held), "--waited", "0"], { env: m.env, encoding: "utf8" }).stdout.trim();
+	const turn = (pid: number, held: number) => spawnSync("node", ["--experimental-strip-types", SCRIPT, "line", "turn", "heavy", "--pid", String(pid), "--id", "heavy", "--held", String(held), "--waited", "0"], { cwd: m.dir, env: m.env, encoding: "utf8" }).stdout.trim();
 	const a = sleeper(t);
 	assert.equal(turn(a, 0), "next 4");
 	await hold(t, m.heavy, 1);
@@ -232,7 +235,7 @@ test("line turn heavy, of an earlier `heavy`, answers next only while an M fits,
 
 test("line turn heavy says wait to an earlier `heavy` while 4 slots are held, though an M would fit", (t) => {
 	const m = machine();
-	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "line", "turn", "heavy", "--pid", String(sleeper(t)), "--id", "heavy", "--held", "4"], { env: m.env, encoding: "utf8" });
+	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "line", "turn", "heavy", "--pid", String(sleeper(t)), "--id", "heavy", "--held", "4"], { cwd: m.dir, env: m.env, encoding: "utf8" });
 	assert.equal(r.stdout, "wait 4 1\n");
 });
 
