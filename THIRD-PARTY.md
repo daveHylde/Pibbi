@@ -101,8 +101,7 @@ refresh that changes them must update it.
 The recipe installs with npm because `package-lock.json` is the lockfile Pi's
 `npm install` reads; `bun install` writes `bun.lock` and leaves it stale. npm 11
 re-indents the lockfile with two spaces, so the `node -e` line puts the tabs
-back; `test/package-lock.test.ts` fails on a space-indented lockfile or a
-recipe without that line.
+back; `test/package-lock.test.ts` fails on a space-indented lockfile.
 
 ## juicesharp's rpiv-ask-user-question
 
