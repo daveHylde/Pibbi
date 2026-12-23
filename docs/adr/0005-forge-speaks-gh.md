@@ -12,3 +12,4 @@ Pibbi's tools called `gh`, so they only worked on GitHub. They now call one comm
 - `gh`'s shape is Pibbi's interface, also where Gitea's own differs (draft, Priority, sub-issues).
 - On Gitea a command, option or field that is not covered fails and names itself, never a partial answer. What a caller starts to need is added then.
 - What GitHub only offers through GraphQL gets a named command with the same answer on both.
+- The command is called `forge`, though Foundry and Atlassian ship one of the same name: neither is used here, and Pibbi's sessions and texts already call it. A script outside a session finds it through a link in `~/.local/bin`, which `pibbi-setup` offers and never puts over a `forge` it did not make.

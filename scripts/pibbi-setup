@@ -139,5 +139,21 @@ if ask "Mark this host set up (writes $MARKER)?"; then
 else
 	say "  not marked; the first-load notice stays."
 fi
+
+# 7. `forge` for scripts run from a plain terminal; a session has it on its PATH already. Nothing that is there is replaced.
+say
+FORGE=$(dirname "$(readlink -f "$0")")/bin/forge
+LINK=$HOME/.local/bin/forge
+if [[ -L $LINK && $(readlink "$LINK") == "$FORGE" ]]; then
+	say "  forge: $LINK links here already."
+elif [[ -e $LINK || -L $LINK ]]; then
+	say "  forge: $LINK is not Pibbi's; left as it is. Pibbi's is $FORGE"
+elif ask "  Link $LINK to Pibbi's forge, for scripts run outside a session?"; then
+	if mkdir -p "$HOME/.local/bin" && ln -s "$FORGE" "$LINK"; then
+		say "  linked."
+		[[ :$PATH: == *":$HOME/.local/bin:"* ]] || say "  $HOME/.local/bin is not on your PATH: add it in your shell profile."
+	fi
+fi
+
 say
 say "Next: /pibbi doctor — probes and installs the language servers and debuggers."

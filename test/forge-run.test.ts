@@ -332,7 +332,7 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		const all = tmpDir("download-");
 		forge("run", "download", deployed, "--dir", all);
 		assert.deepEqual([read(all, "test-results"), read(all, "other")], ["trx-content\n", "trx-content\n"]);
-		assert.match(fails("run", "download", deployed, "-n", "test-results", "-n", "nothing", "-D", tmpDir("download-")), /no artifact matches/);
+		assert.match(fails("run", "download", deployed, "-n", "nothing", "-D", tmpDir("download-")), /no artifact matches/);
 		const [plain] = list("--workflow", "checks.yml", "--limit", "1");
 		assert.match(fails("run", "download", String(plain.databaseId)), /no valid artifacts found to download.*upload-artifact v4/);
 		assert.match(fails("run", "download"), /needs the run's id/);

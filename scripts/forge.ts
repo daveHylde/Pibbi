@@ -2,7 +2,8 @@
  * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0005). The repo argument, else the git remote,
  * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named thread commands
  * `gh` does not have (lib/forge-threads.ts); a host with a tea login → Gitea
- * (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts), by the path of scripts/bin/forge outside.
+ * (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts); outside one by the path of scripts/bin/forge, or through a link to it
+ * (`pibbi-setup` offers one in ~/.local/bin).
  */
 import { spawn, spawnSync } from "node:child_process";
 import { commandOf, read, runGitea } from "./lib/forge-gitea.ts";
@@ -39,7 +40,7 @@ function explicitRepo(args: string[]): { repo?: string; address?: Address } {
 	const positional: string[] = [];
 	const { command, rest } = commandOf(args);
 	// Read as the command reads them; of one Gitea's side lacks, only these two options are known.
-	for (const token of read({ ...command?.options, hostname: {} }, command ? rest : args)) {
+	for (const token of read({ hostname: {}, ...command?.options }, command ? rest : args)) {
 		if (token.arg === "--") break;
 		if (token.name === undefined) positional.push(token.arg);
 		else if (token.name === "repo") value = token.value || value;
