@@ -100,7 +100,7 @@ test("checkConfig: pibbi.verifyGate.check wins; legacy quickTest and .pi/verify-
 	for (const prove of ["", "  ", 3, ["prove-app"]]) expect(checkConfig(cfg({ check: "bun test", proveItWorks: prove }), undefined)).toEqual({ command: "bun test" });
 });
 
-test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 10-minute cap; invalid values fall back with a warning", () => {
+test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 20-minute cap; invalid values fall back with a warning", () => {
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 25 }), undefined)).toEqual({ command: "bun test", timeoutMs: 25 * 60_000 });
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 2.5 }), undefined).timeoutMs).toBe(150_000);
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: MAX_TIMEOUT_MINUTES }), undefined).timeoutMs).toBeLessThanOrEqual(2 ** 31 - 1); // setTimeout's limit
@@ -109,7 +109,7 @@ test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 10-minute 
 	for (const settings of [...[0, -5, "25", null, true, [25], {}].map((bad) => cfg({ check: "bun test", checkTimeoutMinutes: bad })), ...bigOrInfinite]) {
 		const got = checkConfig(settings, undefined);
 		expect(got.timeoutMs).toBeUndefined();
-		expect(got.warning).toBe(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10`);
+		expect(got.warning).toBe(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 20`);
 	}
 });
 
@@ -122,7 +122,7 @@ test("checkConfig: pibbi.verifyGate.rereviewLines sets the re-review threshold; 
 		expect(got.warning).toBe(`${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`);
 	}
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 0, rereviewLines: -1 }), undefined).warning).toBe(
-		`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10; ${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`,
+		`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 20; ${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`,
 	);
 });
 
@@ -141,7 +141,7 @@ const judge = (...args: Parameters<typeof judgeReports>) => {
 	return { ...j, ...j.status };
 };
 const pair = (standards: string, spec: string) => ({ StandardsReviewer: standards, SpecReviewer: spec });
-const prover = "(general-purpose timed out after 10 minutes)";
+const prover = "(general-purpose timed out after 20 minutes)";
 
 test("the prove-it-works report passes only on VERDICT: PASS; FAIL, UNVERIFIABLE, a crash or no verdict line fail closed", () => {
 	const cases: [string, string, string, boolean | undefined][] = [
@@ -216,8 +216,8 @@ test("a passing check leaves the verdict to the reviewers; a killed one, or none
 	expect(judge({ CombinedReviewer: ok }).verdict).toBe("passed"); // no check ran (docs-only diff): not a gap
 });
 
-test("nextStep: findings go back once; a failing check loops until 3 rounds have failed it, then stops; 10-minute timeouts", () => {
-	expect(CHECK_TIMEOUT_MS).toBe(10 * 60_000);
+test("nextStep: findings go back once; a failing check loops until 3 rounds have failed it, then stops; a 20-minute check cap, 10-minute reviewers", () => {
+	expect(CHECK_TIMEOUT_MS).toBe(20 * 60_000);
 	expect(REVIEW_TIMEOUT_MS).toBe(10 * 60_000);
 	// A reviewer's budget grows a minute per 100 changed lines past the base 10 minutes, up to 30.
 	expect([0, 99, 100, 550, 2000, 100_000].map(reviewTimeoutMs)).toEqual([10, 10, 11, 15, 30, 30].map((m) => m * 60_000));
@@ -2425,10 +2425,10 @@ test("a check that runs past its cap leaves the round not verified and launches 
 	expect(h.spawned).toEqual([]);
 	expect(h.messages.at(-1)).toContain("verify-gate round 1: not verified");
 	expect(h.messages.at(-1)).toContain("Checks not verified (timed out)");
-	expect(h.messages.at(-1)).toContain("killed after 10 minutes");
+	expect(h.messages.at(-1)).toContain("killed after 20 minutes");
 });
 
-test("checkTimeoutMinutes sets the check's cap and the report says so; an invalid value warns and keeps 10 minutes", async () => {
+test("checkTimeoutMinutes sets the check's cap and the report says so; an invalid value warns and keeps 20 minutes", async () => {
 	const long = await gateHost({ check: "true", checkTimeoutMinutes: 25 });
 	await long.write("a.ts", "2\n");
 	await long.taskDone();
@@ -2442,7 +2442,7 @@ test("checkTimeoutMinutes sets the check's cap and the report says so; an invali
 	await bad.taskDone();
 	expect(bad.execs.map((e) => e.timeout)).toEqual([CHECK_TIMEOUT_MS]);
 	expect(bad.messages.at(-1)).toContain("passed");
-	expect(bad.messages.at(-1)).toContain(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10`);
+	expect(bad.messages.at(-1)).toContain(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 20`);
 });
 
 // A stand-in for `heavy` in a temp directory: notes the call, waits `wait` seconds in line, then runs the command.
