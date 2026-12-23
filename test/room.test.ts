@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ const made: string[] = [];
 after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 /** A made-up machine: its file, store and heavy lock folder. */
-function machine(room: object | undefined = ROOM) {
+function machine(room: object | null = ROOM) {
 	const dir = mkdtempSync(join(tmpdir(), "pibbi-room-"));
 	made.push(dir);
 	const file = join(dir, "machine.json");
@@ -83,6 +83,13 @@ test("a record whose process has ended counts for nothing but the M of a held sl
 });
 
 test("without a room in the machine file its totals are unknown", () => {
-	const m = machine(undefined);
+	const m = machine(null);
 	assert.deepEqual(status(m.env).room, { cores: { used: 0, total: null, small: null }, memoryGb: { used: 0, total: null, small: null } });
+});
+
+test("a room that is not whole numbers is named on stderr and left out", () => {
+	const m = machine({ cores: 16, memoryGb: 32 });
+	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "status", "--json"], { env: m.env, encoding: "utf8" });
+	assert.match(r.stderr, /"room" needs whole cores and memoryGb/);
+	assert.equal(JSON.parse(r.stdout).room.cores.total, null);
 });

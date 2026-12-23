@@ -31,6 +31,8 @@ const numbers = (spec: number, agent: number, heavy: number, unfinishedSpecs: nu
 	agent: { used: 0, total: agent },
 	heavy: { used: 0, total: heavy },
 	unfinishedSpecs: { limit: unfinishedSpecs },
+	room: { cores: { used: 0, total: null, small: null }, memoryGb: { used: 0, total: null, small: null } },
+	jobs: [],
 });
 
 const DESKTOP = '{"spec": 10, "agent": 24, "heavy": 4, "unfinishedSpecs": 20}';

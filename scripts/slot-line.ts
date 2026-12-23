@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { locked } from "./lock.ts";
 import { machine, startTime, storeDir } from "./slots.ts";
 import { admit } from "./spec-slots.ts";
+import type { Size } from "./heavy-size.ts";
 import { inOrder, type Item, marksFile, orderWork, originRepo, readMarks, readWork } from "./work-order.ts";
 
 export type LineKind = "heavy" | "agent";
@@ -39,6 +40,10 @@ export interface Ask {
 	waited?: number;
 	/** Its working directory. */
 	cwd?: string;
+	/** A heavy job's size, its command and whether CI runs it: what `line wait` states. An earlier `heavy` states none. */
+	size?: Size;
+	command?: string;
+	ci?: boolean;
 	/** An agent asking is a subagent. Only kept on the waiter. */
 	subagent?: boolean;
 	/** A subagent with an agent slot lent to it: only its spec's spec slot is left to get. */
@@ -56,7 +61,7 @@ export interface Answer {
 
 /** David's own (herr-nilsson too), or a spec, or a ticket whose parent is; null: nobody could tell. */
 export type Who = "own" | { repo: string | null; spec?: number; ticket?: number } | null;
-export type Waiter = { kind: LineKind; pid: number; id: string; start: string; since: number; seen: number; slots?: number; who: Who; subagent?: boolean; running?: boolean };
+export type Waiter = { kind: LineKind; pid: number; id: string; start: string; since: number; seen: number; slots?: number; who: Who; subagent?: boolean; running?: boolean; size?: Size; command?: string; repo?: string | null; ci?: boolean };
 type Work = ReturnType<typeof readWork>;
 type Env = NodeJS.ProcessEnv;
 
