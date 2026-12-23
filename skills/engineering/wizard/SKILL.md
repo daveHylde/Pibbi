@@ -79,6 +79,14 @@ Query what an API can tell you (logs, metrics, settings) yourself. After the las
 
 A failed step stops the run. Show the log tail and your diagnosis in the chat, then add a fix step (op `fix`) and run it: it needs no yes, unless it is itself something only the user can do or sign off. The third failed fix of one step stops the wizard: tell the user in the chat, with your diagnosis. Once a fix is done, set the failed step `running` again, run what it still needs, and verify it. When the user wants to stop, op `stop` leaves the wizard unfinished, to be resumed later.
 
+### The hidden browser
+
+For what a site offers only in a browser, take an API or a command first, then the wizard's hidden browser, then the user. Only a step that needs their login gets one: in that step, `wizard_run` with `signin`: `url`, one sign that they are in (`text`, which only a signed-in page has, or `address`, what such a page's address starts with) and the `clicks` that do the work by hand. On their Go a window opens with a browser profile of this wizard's own, closes once the sign is seen, and the browser goes on headless and signed in. Then drive it with `wizard_run` commands that call `agent-browser` with no session, profile or headed option, so sign-off, log and refusals apply to them as to any command; a change there needs a `signoff` like any other. The profile is deleted when the wizard is done or stopped, or its session ends: a resumed wizard signs in again.
+
+Where the hidden browser is of no use (no `agent-browser`, the window closed, no sign in time, the site refuses it, or the sign-in is lost headless), the user gets the step as a card with your `url` and `clicks`. A site that refuses it only later is the same: show that card with a `you` step added for it.
+
+A page that shows a new secret never reaches your context: no snapshot, screenshot or printed text of it. One `command` takes the value straight to its sink (`agent-browser get value <selector> | gh secret set NAME >/dev/null 2>&1`). If that cannot be done, the user copies it and pastes it in a pane (`secret` and `to`).
+
 ### Secrets
 
 Never ask for a secret in the chat, and never read the pane one is pasted in. It goes only through `wizard_run`'s `secret` and `to`: the user pastes it at a no-echo prompt and it reaches the sink on stdin, never your chat, the log or a command line. The sink is a command (`gh secret set NAME`, `pass insert -m path`) or `env:<file>` (absolute path). Limits:

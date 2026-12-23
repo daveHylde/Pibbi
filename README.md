@@ -108,7 +108,8 @@ and Pibbi leaves it alone.
   [status icons](#status-icons). Without one the marks render as plain Unicode,
   which still reads correctly.
 - **Optional, for language servers and debugging:** `gopls`, `dlv`, `debugpy`,
-  `lldb-dap`, `bash-language-server`, plus the servers Pi's bundled LSP profiles
+  `lldb-dap`, `bash-language-server`, `agent-browser` (the wizard's sign-in),
+  plus the servers Pi's bundled LSP profiles
   name (`typescript-language-server`, `rust-analyzer`,
   `lua-language-server`, `pyright-langserver`). `/pibbi doctor` reports which are
   present and installs the missing ones with your consent; nothing else depends
@@ -716,6 +717,14 @@ there is a plan, done steps of all steps not skipped
 (`Rotate the Brevo key  2/5`), until it is done or stopped; a long goal is cut
 in a narrow terminal. It is back after a reload and a resume. A client that
 takes only text lines gets it as text.
+
+What can be done in a browser without you, the agent does in a hidden one, with
+[`agent-browser`](https://www.npmjs.com/package/agent-browser). When that needs
+your sign-in, a window opens on your Go with a profile of the wizard's own,
+closes once you are in, and the agent goes on hidden. The profile is deleted
+when the wizard is done or stopped or its session ends; after a crash the next
+session removes it. Without the CLI, or where the hidden browser does not work,
+you get the step as a card for your own browser.
 
 ## Footer
 
@@ -1653,6 +1662,7 @@ of each:
 | `debugpy` | Python debugging (`pi-dap`) | `python3 -m pip install --user debugpy` |
 | `lldb-dap` | C/C++/Rust debugging (`pi-dap`) | the system package manager (`lldb`) |
 | `bash-language-server` | Bash language server (`pi-lsp`) | `npm install -g bash-language-server` |
+| `agent-browser` | Wizard sign-in and hidden browser | `npm install -g agent-browser` |
 
 **Nothing installs unless you say yes.** The command prints the report, names
 every command it would run, and asks once; pick no and nothing runs. Without a
