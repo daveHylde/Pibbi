@@ -380,22 +380,74 @@ func TestFiftyGBInASessionFolderIsARunaway(t *testing.T) {
 	o.stopped("TERM 200", "TERM 201")
 }
 
-func TestASessionFolderNobodyWritesInNamesItsOwnersOnlyCommand(t *testing.T) {
+// A command that is not seen writing is not stopped for being its session's only one.
+func TestASessionFolderNobodyIsSeenFillingStopsNothing(t *testing.T) {
 	o := folderOrg(t)
 	o.table = []proc{piProc, helper(110), makeIt, child(201, makeIt)}
 	o.folders["aaaaaa"] = 60 << 30
-	mails := o.write(30*time.Second, 5*time.Second)
-	has(t, mails, "`bash -c make leak`", "stopped at")
-
-	o = folderOrg(t)
-	o.table = []proc{piProc, makeIt, cmdProc(300, 100, "bun", "dev")}
-	o.folders["aaaaaa"] = 60 << 30
-	mails = o.write(5*time.Minute, 5*time.Second)
+	mails := o.write(5*time.Minute, 5*time.Second)
 	if len(mails) != 1 {
-		t.Fatalf("two commands: %q", mails)
+		t.Fatalf("mails %q", mails)
 	}
-	has(t, mails, "not clear which command", "session folder")
+	has(t, mails, "not clear which command", "session folder", "nothing is stopped")
 	o.stopped()
+	if msgs := mailbox(t, "spec7-owner"); len(msgs) != 0 {
+		t.Errorf("to the session %q", msgs)
+	}
+}
+
+// A command that writes a small file while somebody unseen fills the space does
+// not account for the growth.
+func TestACommandThatDoesNotAccountForTheGrowthIsNotStopped(t *testing.T) {
+	for name, c := range map[string]struct {
+		pct   uint64
+		reads int
+	}{"warned at 81%": {81, 28}, "at once at 96%": {96, 9}} {
+		t.Run(name, func(t *testing.T) {
+			o := newRunOrg(t)
+			o.pct = c.pct
+			var mails []string
+			for range c.reads {
+				o.grown += 100 << 20
+				s := o.sizes[leak]
+				o.sizes[leak] = [2]uint64{s[0] + 2<<20, s[1]}
+				o.level()
+				mails = append(mails, o.run(5*time.Second)...)
+			}
+			o.stopped()
+			if len(mails) != 1 {
+				t.Fatalf("mails %q", mails)
+			}
+			has(t, mails, "not clear which command", "nothing is stopped")
+			if msgs := mailbox(t, "spec7-owner"); len(msgs) != 0 {
+				t.Errorf("to the session %q", msgs)
+			}
+		})
+	}
+}
+
+// A test that copies and copies: most copies are done before anyone sees them
+// held, but they are named as the one that is being written.
+func TestACommandMakingCopyAfterCopyAccountsForTheGrowth(t *testing.T) {
+	o := newRunOrg(t)
+	o.pct = 96
+	n := 0
+	for range 6 {
+		var held string
+		for range 3 {
+			n++
+			held = fmt.Sprintf("copy-%06d", n)
+			o.names[held] = 0
+			o.sizes[held] = [2]uint64{100 << 20, 10}
+			o.grown += 100 << 20
+		}
+		o.table = []proc{piProc, helper(110), makeIt, child(201, makeIt, "/faked/tmp/"+held+"/f")}
+		o.level()
+		if o.run(5 * time.Second); len(o.signals) > 0 {
+			break
+		}
+	}
+	o.stopped("TERM 200", "TERM 201")
 }
 
 func TestAWarningIsSentOnceOverARestartAndSeveralBoards(t *testing.T) {
