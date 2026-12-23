@@ -5,7 +5,7 @@
 # it never passes needs-human or a PR that is not ready (a conflict, a draft included). --approved is the user's approval in a verify round, <change> the id that round's
 # `verify` line gave: it answers the merge mode's question, never a hold or a merge order, and is kept in the train's state dir. A PR that is
 # another change by then, or later, gets needs-human back. One stdout line, its first word the outcome, and an exit code:
-#   0 queued #N      ready, the mode allows it: `gh pr merge <N> --squash --auto` ran for the head whose CI is green, with a message that skips no CI; in a repo with auto-merge off
+#   0 queued #N      ready, the mode allows it: `forge pr merge <N> --squash --auto` ran for the head whose CI is green, with a message that skips no CI; in a repo with auto-merge off
 #                    that merged it at once, and the line says so
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh), the unresolved thread count, a
 #                    conflict with the base branch, that it is a draft, and, with auto-merge off in the repo, any
@@ -23,7 +23,7 @@
 #                    --yes, ends in another outcome; a failed run and a --yes run that does not queue keep it
 #   7 unread #N      it had to ask, and the sender's mailboxes hold unread mail (mail.sh, Unread mail): that mail follows
 #                    the outcome line and counts as delivered; nothing is queued or asked. Read it, run the gate again
-#   2                bad arguments, or gh, the queue or the mail failed, or the standing orders cannot be read
+#   2                bad arguments, or forge, the queue or the mail failed, or the standing orders cannot be read
 # The merge mode is merge_mode.mode in <agent dir>/herr-nilsson/<owner_repo>.decisions.json (<agent dir> is
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}); no file or no mode reads as none. safe-only's risky paths are built in
 # (risky below); deleted public API is not detected.
@@ -64,14 +64,14 @@ risky() {
 
 # change_of: a hash of the PR's diff without its line numbers: new work changes it; merging the base branch does so only
 # when that touched the lines around the PR's own.
-# GitHub sends no patch for a binary or very large file, so that file's blob counts instead.
+# A binary file, and on GitHub a very large one, comes with no patch: that file's blob counts instead.
 change_of() {
   listable "$pr" "$(jq -r '.changedFiles // 0' <<<"$view")"
   "$forge" api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | [.filename, .previous_filename, .status,
     (if .patch then [.patch | split("\n")[] | select(startswith("@@") | not)] else .sha end)] | tojson' | sha256sum | cut -c1-12
 }
 
-repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
+repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
 state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 # seen: an outcome that makes an earlier noted merge-order wait obsolete. A --yes run that does not queue is the user's,
 # so the owner, who has not seen it, keeps the note.
@@ -115,7 +115,7 @@ missing=()
 ci=$("$here/ci-green.sh" "$pr" 2>&1)
 case $? in
   0) head=${ci##*$'\n'} ;; # the commit judged: the merge takes no other
-  2) echo "${ci//$'\n'/, }" >&2; exit 2 ;; # gh failed: no verdict on CI
+  2) echo "${ci//$'\n'/, }" >&2; exit 2 ;; # forge failed: no verdict on CI
   *) missing+=("CI: ${ci//$'\n'/, }") ;;
 esac
 open=$(open_threads "$pr") || exit 2
@@ -124,8 +124,8 @@ read -r draft mergeable merge_state base < <(jq -r '"\(.isDraft) \(.mergeable) \
 conflict=0
 [ "$mergeable" != CONFLICTING ] && [ "$merge_state" != DIRTY ] || conflict=1
 [ $conflict = 0 ] || missing+=("it conflicts with $base: merge $base in, resolve, wait for green CI")
-[ "$draft" != true ] || missing+=("it is a draft: run gh pr ready $pr")
-# `gh pr merge --auto` merges at once only in these states, and otherwise turns auto-merge on, which the repo refuses.
+[ "$draft" != true ] || missing+=("it is a draft: run forge pr ready $pr")
+# `forge pr merge --auto` merges at once only in these states, and otherwise turns auto-merge on, which the repo refuses.
 if [ "$auto" = false ] && [ $conflict = 0 ] && [ "$draft" != true ]; then
   case $merge_state in
     CLEAN | HAS_HOOKS | UNSTABLE) ;;
@@ -210,7 +210,7 @@ fi
 # A message of its own: GitHub's default quotes the branch's commits, and a `[skip ci]` in one skips CI on the base branch.
 message=$("$forge" pr squash-message "$pr" 2>"$errors") && [ -n "$message" ] ||
   { cat "$errors" >&2; echo "cannot read #$pr's commits" >&2; exit 2; }
-"$forge" pr merge "$pr" --squash --auto --subject "${message%%$'\n'*}" --body-file - --match-head-commit "$head" <<<"${message#*$'\n\n'}" >/dev/null || { echo "gh pr merge $pr --squash --auto failed" >&2; exit 2; }
+"$forge" pr merge "$pr" --squash --auto --subject "${message%%$'\n'*}" --body-file - --match-head-commit "$head" <<<"${message#*$'\n\n'}" >/dev/null || { echo "forge pr merge $pr --squash --auto failed" >&2; exit 2; }
 # A green PR can merge before the train's next poll: this marker makes the train track it, and so report the merge.
 { mkdir -p "$state" && : >"$state/queued-$pr"; } || echo "cannot tell the merge train about #$pr: its merge may go unreported" >&2
 rm -f "$state/waiting-$pr"

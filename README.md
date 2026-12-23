@@ -1648,8 +1648,6 @@ directory pi installed the package in:
 ln -s <Pibbi>/scripts/bin/forge ~/.local/bin/forge
 ```
 
-Pibbi's other tools still call `gh`.
-
 The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
 else the git remote (`upstream`, then `github`, then `origin`):
 
@@ -1685,6 +1683,9 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
 `api` answers these and no other path, with `--jq`:
 
 - `zen`, the reachability call.
+- `repos/{owner}/{repo}`, of which only `allow_auto_merge`, always true on
+  Gitea, and `repos/{owner}/{repo}/pulls/<n>/files` (`--paginate`,
+  `per_page`). For these two the repository may be named, `repos/<owner>/<repo>`.
 - `repos/{owner}/{repo}/git/ref/heads/<branch>`, a branch's tip.
 - `repos/{owner}/{repo}/git/matching-refs/heads/<prefix>`, the branches under a
   prefix.
@@ -1693,12 +1694,14 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
 - `repos/{owner}/{repo}/commits/<sha>/statuses` (`--paginate`, `--slurp`,
   `per_page`).
 
-`ci-watch.sh` and the merge
-train's `ci-green.sh` call `forge`, so both work there.
+`ci-watch.sh` and the merge train (its ready gate, train order and train) call
+`forge`, so both work there. Pibbi's other tools still call `gh`.
 
-Four commands are `forge`'s own, on both forges. GitHub offers three only
+Five commands are `forge`'s own, on both forges. GitHub offers four only
 through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
-for every one), `pr reply <id> --body` and `pr resolve <id>`. The fourth, `pr
+for every one), `pr reply <id> --body`, `pr resolve <id>` and `pr work-issues <number>
+<branch>...` (for each pull request the issues it works on, as the merge train
+and the dispatcher match them to a session). The fifth, `pr
 squash-message <number>`, prints the message a squash merge gets: the title,
 and the commits' messages without what skips CI. It differs from `gh` where Gitea does:
 
@@ -1716,6 +1719,9 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
 - A draft is a `WIP:` title, which `forge` hides; a draft's `mergeable` is
   `UNKNOWN`. A thread is one review's comments on a line, and its `isOutdated`
   is `null`.
+- `mergeStateStatus` is `BLOCKED` when the base branch's protection wants a
+  status check or an approval the pull request does not have; Gitea's other
+  protection rules (a rejecting review, say) do not show there.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
 - A merge closes the issues the pull request closes, dependencies first. Where

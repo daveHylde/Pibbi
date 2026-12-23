@@ -1,13 +1,14 @@
 /**
  * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0005). The repo argument, else the git remote,
- * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named thread commands
- * `gh` does not have (lib/forge-threads.ts) and the repeated reads answered over REST (lib/forge-rest.ts); a host with a
+ * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named commands
+ * `gh` does not have (lib/forge-threads.ts, lib/forge-train.ts) and the repeated reads answered over REST (lib/forge-rest.ts); a host with a
  * tea login → Gitea (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts); outside one by the path
  * of scripts/bin/forge, or through a link to it (`pibbi-setup` offers one in ~/.local/bin).
  */
 import { spawn, spawnSync } from "node:child_process";
 import { type Address, hostnames, isGitHub, parseUrl } from "./lib/forge-address.ts";
 import { commandOf, read, runGitea } from "./lib/forge-gitea.ts";
+import { githubWorkIssues } from "./lib/forge-train.ts";
 import { runGitHubRest } from "./lib/forge-rest.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
 
@@ -63,6 +64,7 @@ function gh(args: string[]): void {
 
 function github(args: string[]): void {
 	try {
+		if (args[0] === "pr" && args[1] === "work-issues") return githubWorkIssues(args.slice(2));
 		if (runGitHubRest(args)) return;
 		if (!isThreadCommand(args)) return gh(args);
 		runGitHubThreads(args);

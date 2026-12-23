@@ -1,13 +1,14 @@
 /**
  * `forge api …` and `forge auth status` on Gitea. `api` answers the paths listed here and no other, in GitHub's shape;
- * `{owner}/{repo}` stands for the repository, as in `gh`.
+ * `{owner}/{repo}` stands for the repository, as in `gh`; the repository's own name does too.
  */
 import { type Api, type Call, type Command, HttpError, printJson } from "./forge-gitea.ts";
 import { tip } from "./forge-prs.ts";
 import { paged } from "./forge-runs.ts";
+import { files } from "./forge-train.ts";
 
 interface Route {
-	/** What follows `repos/{owner}/{repo}/`, without the query. */
+	/** What follows `repos/{owner}/{repo}/`, without the query; empty for the repository itself. */
 	path: RegExp;
 	/** The query parameters and the options it takes, besides `--jq` unless `plain`. */
 	query?: string[];
@@ -44,7 +45,16 @@ function branches({ api, repo }: Call, prefix: string): unknown {
 	}
 }
 
+/** A pull request's files, as the ready gate and the train order ask for them. */
+function pullFiles({ api, repo, options }: Call, number: string, query: URLSearchParams): unknown {
+	const all = files(api, repo, number);
+	return options.paginate ? all : all.slice(0, Number(query.get("per_page") ?? 30));
+}
+
 const ROUTES: Route[] = [
+	// Every Gitea repository can merge once the checks succeed; the ready gate asks no more about it.
+	{ path: /^$/, answer: () => ({ allow_auto_merge: true }) },
+	{ path: /^pulls\/(\d+)\/files$/, query: ["per_page"], options: ["paginate"], answer: pullFiles },
 	// A branch's tip, as ci-watch.sh asks for it.
 	{ path: /^git\/ref\/heads\/(.+)$/, answer: ({ api, repo }, name) => ({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }) },
 	{ path: /^git\/matching-refs\/heads\/(.+)$/, answer: branches },
@@ -67,7 +77,9 @@ function api(call: Call): void {
 		console.log(`Gitea ${call.api.request("GET", "/version").version} answers`);
 		return;
 	}
-	const rest = /^\/?repos\/\{owner\}\/\{repo\}\/(.*)$/.exec(path)?.[1];
+	const [, named, part = ""] = /^\/?repos\/(\{owner\}\/\{repo\}|[^/]+\/[^/]+)(?:\/(.*))?$/.exec(path) ?? [];
+	const here = named === "{owner}/{repo}" || named?.toLowerCase() === call.repo.toLowerCase();
+	const rest = here ? part : undefined;
 	const query = new URLSearchParams(search);
 	const route = rest === undefined ? undefined : ROUTES.find((r) => r.path.test(rest));
 	if (!route || [...query.keys()].some((key) => !route.query?.includes(key))) throw new Error(`\`forge api ${call.args[0] ?? ""}\` is not covered on Gitea`);

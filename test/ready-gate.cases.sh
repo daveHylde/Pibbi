@@ -811,7 +811,7 @@ test_a_draft_is_not_ready_and_stays_a_draft() {
     auto_merge $auto
     pr_is '.isDraft = true | .mergeStateStatus = "DRAFT"'
     run_gate --yes 12
-    not_ready "it is a draft: run gh pr ready 12"
+    not_ready "it is a draft: run forge pr ready 12"
   done
   grep -q '^pr ready' "$T/gh.log" && fail "marked it ready itself"
   true

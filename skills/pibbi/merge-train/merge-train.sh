@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Merge train for a GitHub repo whose main requires branches up to date and has no merge queue.
+# Merge train for a repo, on GitHub or Gitea, whose main requires branches up to date and has no merge queue.
 # Lands the open PRs that have auto-merge on, one at a time: brings the oldest BEHIND one level with
 # main only while no other queued PR has CI running, so each merges on its own green run.
 #   merge-train.sh [--notify <herdr agent>] [--interval <s>] [--hours <h>] [--once]
@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub repo checkout" >&2; exit 2; }
+repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
 state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 mkdir -p "$state"
 exec 9>"$state/lock"
@@ -101,7 +101,7 @@ owner() { # owner N [BRANCH]: the session that owns PR N (head BRANCH) on the bo
   # Its inbox when it has claimed one, else its agent name (mail.sh then prompts the agent), as tingfinn's tellerAt.
   [ -n "${box:-}" ] && [ -f "$mailroot/$box/pane" ] && name=$box
   # On no board: the implementation session of an issue the PR works on, the first that claimed its inbox (it lives and
-  # reads mail). The branch's own number first; GitHub is asked only when that one has none.
+  # reads mail). The branch's own number first; the forge is asked only when that one has none.
   if [ -z "$name" ]; then
     local issues='' n
     [[ ${2:-} =~ (^|/)([0-9]+)- ]] && issues=${BASH_REMATCH[2]}
@@ -149,7 +149,7 @@ check_waits() {
     [ -e "$f" ] || continue
     n=${f##*/waiting-} st="" branch=""
     { read -r st; read -r branch; } < <("$forge" pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
-    [ -n "$st" ] || continue # gh failed: keep the note
+    [ -n "$st" ] || continue # forge failed: keep the note
     if [ "$st" = OPEN ]; then
       if ! left=$(MERGE_TRAIN_REPO=$repo bash "$here/order.sh" --first "$n" 2>"$state/order.err"); then
         error=$(paste -sd ' ' "$state/order.err")
@@ -206,7 +206,7 @@ while :; do
     [ -z "$n" ] && continue
     grep -q "^$n " <<<"$queued" && continue
     { read -r st; read -r branch; } < <("$forge" pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
-    [ -n "${st:-}" ] || continue # gh failed: ask again next round
+    [ -n "${st:-}" ] || continue # forge failed: ask again next round
     if [ "$st" = MERGED ]; then
       report "$n" "merged #$n." "${branch:-}"
       last_merged=$(jq -nc --argjson pr "$n" --arg at "$(now)" '{pr: $pr, at: $at}')

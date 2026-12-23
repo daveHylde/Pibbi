@@ -7,7 +7,7 @@
 # A line that names no PR orders nothing. <pr> waits for an earlier PR of a line that can land soon (open, not a draft,
 # not needs-human, not conflicting, no failed check, no unresolved review thread) and shares a file with it, or whose
 # line says `live:`. One a `- hold:` line covers cannot land soon either, unless it has auto-merge on. Stdout: `after #A (shares <files>), #B (live: <system>)`, empty when there is nothing to wait for.
-# Exit 2 when the orders or GitHub cannot be read.
+# Exit 2 when the orders or the forge cannot be read.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/pr-lib.sh"
 first=0
@@ -15,7 +15,7 @@ first=0
 [[ $# -eq 1 && $1 =~ ^[0-9]+$ ]] || { echo "usage: order.sh [--first] <pr>" >&2; exit 2; }
 pr=$1
 
-repo=${MERGE_TRAIN_REPO:-$("$forge" repo view --json nameWithOwner -q .nameWithOwner)} && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
+repo=${MERGE_TRAIN_REPO:-$("$forge" repo view --json nameWithOwner -q .nameWithOwner)} && [ -n "$repo" ] || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
 orders="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}.orders.md"
 [ -e "$orders" ] || exit 0
 lines=$(sed -nE 's/^[-*] *order: *//p' "$orders") || { echo "cannot read the standing orders" >&2; exit 2; }

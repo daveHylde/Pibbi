@@ -17,7 +17,8 @@ const title = (pr: any): string => pr.title.replace(WIP, "");
 const branch = (pr: any): string => pr.head.label.replace(/^[^:]*:/, "");
 const state = (pr: any): string => (pr.merged ? "MERGED" : pr.state.toUpperCase());
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-export const tip = (api: Api, repo: string, name: string): string => api.request("GET", `/repos/${repo}/branches/${name.split("/").map(encodeURIComponent).join("/")}`).commit.id;
+const branchOf = (api: Api, repo: string, name: string): any => api.request("GET", `/repos/${repo}/branches/${name.split("/").map(encodeURIComponent).join("/")}`);
+export const tip = (api: Api, repo: string, name: string): string => branchOf(api, repo, name).commit.id;
 const pulls = (api: Api, repo: string, query = "state=all"): Iterable<any> => api.all(`/repos/${repo}/pulls?${query}`);
 
 function currentBranch(): string {
@@ -111,8 +112,19 @@ function mergeStateStatus(api: Api, repo: string, pr: any): string {
 	if (pr.state !== "open") return "UNKNOWN";
 	if (pr.draft) return "DRAFT";
 	if (mergeable(api, repo, pr) === "CONFLICTING") return "DIRTY";
-	if (api.request("GET", path(repo, pr)).merge_base !== tip(api, repo, pr.base.ref)) return "BEHIND";
-	return checks(api, repo, pr).some((c) => c.bucket !== "pass" && c.bucket !== "skipping") ? "UNSTABLE" : "CLEAN";
+	const base = branchOf(api, repo, pr.base.ref);
+	if (api.request("GET", path(repo, pr)).merge_base !== base.commit.id) return "BEHIND";
+	const found = checks(api, repo, pr);
+	if (blocked(api, repo, pr, base, found)) return "BLOCKED";
+	return found.some((c) => c.bucket !== "pass" && c.bucket !== "skipping") ? "UNSTABLE" : "CLEAN";
+}
+
+/** Whether the base branch's protection wants a check or an approval that `pr` does not have. */
+function blocked(api: Api, repo: string, pr: any, base: any, found: any[]): boolean {
+	const passed = found.filter((c) => c.bucket === "pass" || c.bucket === "skipping").map((c) => c.name);
+	const matches = (glob: string) => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+	if (base.enable_status_check && base.status_check_contexts.some((glob: string) => !passed.some((name) => matches(glob).test(name)))) return true;
+	return base.required_approvals > 0 && reviews(api, repo, pr).filter((r) => r.official && !r.dismissed && r.state === "APPROVED").length < base.required_approvals;
 }
 
 /** When and by whom auto-merge was turned on, if it still is. */
@@ -140,7 +152,7 @@ function reviewDecision(api: Api, repo: string, pr: any): string {
 }
 
 /** The issues merging `pr` closes: Gitea's closing keywords in its title and body, into the default branch only. */
-function closing(api: Api, repo: string, pr: any): any[] {
+export function closing(api: Api, repo: string, pr: any): any[] {
 	if (pr.base.ref !== api.request("GET", `/repos/${repo}`).default_branch) return [];
 	const web: string = pr.html_url.slice(0, pr.html_url.lastIndexOf(`/pulls/`));
 	const root = web.slice(0, web.lastIndexOf("/", web.lastIndexOf("/") - 1));
@@ -272,6 +284,23 @@ function closingOrder(api: Api, refs: any[]): string[] | undefined {
 	return linked ? order : undefined;
 }
 
+/** Gitea's 405 while it is still working out whether it can merge. */
+const later = (error: unknown): boolean => error instanceof HttpError && error.status === 405 && /try again later/i.test(error.message);
+
+/** Posts a merge, or the scheduling of one, anew while Gitea says to try later; `check` may end that by throwing. */
+function whenReady(post: () => void, check?: () => void): void {
+	for (let tries = 0; ; tries++) {
+		try {
+			post();
+			return;
+		} catch (error) {
+			if (!later(error) || tries >= 20) throw error;
+			sleep(500);
+			check?.();
+		}
+	}
+}
+
 function merge(call: Call): void {
 	const { api, repo, options } = call;
 	const methods = ["squash", "merge", "rebase"].filter((m) => options[m]);
@@ -285,34 +314,38 @@ function merge(call: Call): void {
 	}
 	const head: string | undefined = options["match-head-commit"];
 	const payload = { Do: methods[0], head_commit_id: head, merge_title_field: options.subject, merge_message_field: body(call) };
-	for (let tries = 0; ; tries++) {
-		try {
-			const refs = closing(api, repo, pr);
+	try {
+		let refs: any[] = [];
+		whenReady(() => {
+			refs = closing(api, repo, pr);
 			api.request("POST", at, payload);
-			closeIssues(api, refs);
-			console.error(`Merged pull request #${pr.number}`);
-			return;
-		} catch (error) {
-			if (!(error instanceof HttpError && error.status === 405)) throw error;
-			// Gitea is still working out whether it can merge.
-			const later = /try again later/i.test(error.message);
-			if (later && tries < 20) sleep(500);
-			else if (!options.auto || later || /work in progress|already merged/i.test(error.message)) throw error;
-			else break;
-		}
+		});
+		closeIssues(api, refs);
+		console.error(`Merged pull request #${pr.number}`);
+		return;
+	} catch (error) {
+		if (!(error instanceof HttpError && error.status === 405)) throw error;
+		if (!options.auto || later(error) || /work in progress|already merged/i.test(error.message)) throw error;
 	}
 	const moved = () => head !== undefined && tip(api, pr.head.repo.full_name, branch(pr)) !== head;
-	if (moved()) throw new Error(`the head of #${pr.number} moved: it is no longer ${head}; nothing was turned on`);
+	const unmoved = () => {
+		if (moved()) throw new Error(`the head of #${pr.number} moved: it is no longer ${head}; nothing was turned on`);
+	};
+	unmoved();
 	// Gitea closes what a scheduled merge closes in the order it is named, and an issue with open dependencies not at all.
 	// So the merge message names them again, in an order that works; a rebase has no merge message.
 	const order = closingOrder(api, closing(api, repo, pr));
 	if (order && methods[0] === "rebase")
 		throw new Error(`pr merge --auto --rebase: Gitea could leave ${order.join(" ")} open after it, as some depend on others: use --squash or --merge, or merge once the checks have passed`);
 	const message = order ? [order.map((ref) => `closes ${ref}`).join(", "), payload.merge_message_field].filter(Boolean).join("\n\n") : payload.merge_message_field;
+	const schedule = () => whenReady(() => api.request("POST", at, { ...payload, merge_message_field: message, merge_when_checks_succeed: true }), unmoved);
 	try {
-		api.request("POST", at, { ...payload, merge_message_field: message, merge_when_checks_succeed: true });
+		schedule();
 	} catch (error) {
 		if (!(error instanceof HttpError && error.status === 409 && /already/i.test(error.message))) throw error;
+		// Gitea keeps the message the first call gave: turned on anew, it takes this one's.
+		api.request("DELETE", at);
+		schedule();
 	}
 	let why: string;
 	try {
