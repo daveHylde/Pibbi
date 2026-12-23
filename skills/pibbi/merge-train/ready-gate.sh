@@ -30,7 +30,8 @@
 #   2                bad arguments, or forge, the queue or the mail failed, or the standing orders cannot be read
 # The merge mode is merge_mode.mode in <agent dir>/herr-nilsson/<owner_repo>.decisions.json (<agent dir> is
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}); no file or no mode reads as none. safe-only's risky paths are built in
-# (risky below); deleted public API is not detected.
+# (risky below); deleted public API is not detected. <owner_repo> here and in the train's state dir is what `forge repo key`
+# prints: a Gitea repo's has its host before it.
 # The standing orders are <owner_repo>.orders.md beside it. A hold's globs are its leading words with a `/`, `*` or inner
 # `.`; `*` crosses `/`, and a directory covers what is in it. A hold with no such word holds every PR.
 set -uo pipefail
@@ -78,7 +79,8 @@ change_of() {
 }
 
 repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
-state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
+key=$("$forge" repo key "$repo") && [ -n "$key" ] || { echo "cannot work out what $repo's files are named by" >&2; exit 2; }
+state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/$key"
 # seen: an outcome that makes an earlier noted merge-order wait obsolete. A --yes run that does not queue is the user's,
 # so the owner, who has not seen it, keeps the note.
 seen() { [ $yes = 1 ] || rm -f "$state/waiting-$pr"; }
@@ -171,7 +173,7 @@ if [ -n "$flagged" ]; then
   exit 4
 fi
 
-board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
+board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$key"
 decisions=$board.decisions.json
 if [ $yes = 0 ] && [ -e "$board.orders.md" ]; then
   holds=$(sed -nE 's/^[-*] *hold: */hold: /p' "$board.orders.md") || { echo "cannot read the standing orders" >&2; exit 2; }

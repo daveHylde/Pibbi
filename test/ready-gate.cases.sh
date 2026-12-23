@@ -1037,3 +1037,20 @@ test_for_takes_a_head_and_an_owner_and_no_override() {
   done
   ! queued 2>/dev/null || fail "queued"
 }
+
+test_the_gate_queues_nothing_when_the_repos_files_cannot_be_named() {
+  setup_gate
+  # A copy of the skill beside a forge that cannot say what the repo's files are named by.
+  local real=$(cd "$(dirname "$GATE")/../../../scripts/bin" && pwd)/forge
+  mkdir -p "$T/copy/skills/pibbi/merge-train" "$T/copy/scripts/bin"
+  cp "$(dirname "$GATE")"/*.sh "$T/copy/skills/pibbi/merge-train/"
+  printf '#!/bin/bash\n[ "$1 $2" != "repo key" ] || exit 1\nexec "%s" "$@"\n' "$real" >"$T/copy/scripts/bin/forge"
+  chmod +x "$T/copy/scripts/bin/forge"
+  GATE=$T/copy/skills/pibbi/merge-train/ready-gate.sh
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE: $OUT"
+  grep -q "cannot work out what o/r's files are named by" <<<"$OUT" || fail "$OUT"
+  queued && fail "queued it"
+  [ -e "$T/state/merge-train" ] && fail "wrote state: $(ls "$T/state/merge-train")"
+  true
+}

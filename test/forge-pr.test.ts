@@ -193,6 +193,22 @@ case $body in *merge_when_checks_succeed*) [ -e "$bin/refused" ] || { : >"$bin/r
 		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
 	});
 
+	test("when turning auto-merge on anew fails, the error says that it is now off", async () => {
+		const p = await project("lost");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+		p.forge("pr", "merge", "1", "--squash", "--auto");
+		// Every scheduling call after auto-merge was turned off fails.
+		const env = wrappedTea(`case "$*" in *DELETE*) : >"$bin/off" ;; esac
+case $body in *merge_when_checks_succeed*) [ ! -e "$bin/off" ] || { echo "HTTP/1.1 500 Internal Server Error" >&2; echo '{"message":"boom"}'; exit 0; } ;; esac`);
+		const done = run(p.dir, ["pr", "merge", "1", "--squash", "--auto"], env);
+
+		assert.notEqual(done.status, 0, done.stdout);
+		assert.match(done.stderr, /auto-merge is now off: .*HTTP 500.*boom/);
+		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
+	});
+
 	test("a head that moves while Gitea says to try later ends the retries", async () => {
 		const p = await project("later-moved");
 		await p.protect();

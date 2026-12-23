@@ -3,7 +3,7 @@
 #   order.sh [--first] <pr>
 # --first stops at the first PR to wait for. MERGE_TRAIN_REPO is the repo's owner/name when the caller has read it.
 # Run from the repo's checkout. An `- order: #A #B [live: <system>] <reason>` line in herr-nilsson's standing orders
-# (<agent dir>/herr-nilsson/<owner_repo>.orders.md) lands its PRs in that order: its leading `#n` words, commas allowed.
+# (<agent dir>/herr-nilsson/<owner_repo>.orders.md, <owner_repo> being what `forge repo key` prints) lands its PRs in that order: its leading `#n` words, commas allowed.
 # A line that names no PR orders nothing. <pr> waits for an earlier PR of a line that can land soon (open, not a draft,
 # not needs-human, not conflicting, no failed check, no unresolved review thread) and shares a file with it, or whose
 # line says `live:`. One a `- hold:` line covers cannot land soon either, unless it has auto-merge on. Stdout: `after #A (shares <files>), #B (live: <system>)`, empty when there is nothing to wait for.
@@ -16,7 +16,8 @@ first=0
 pr=$1
 
 repo=${MERGE_TRAIN_REPO:-$("$forge" repo view --json nameWithOwner -q .nameWithOwner)} && [ -n "$repo" ] || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
-orders="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}.orders.md"
+key=$("$forge" repo key "$repo") && [ -n "$key" ] || { echo "cannot work out what $repo's files are named by" >&2; exit 2; }
+orders="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$key.orders.md"
 [ -e "$orders" ] || exit 0
 lines=$(sed -nE 's/^[-*] *order: *//p' "$orders") || { echo "cannot read the standing orders" >&2; exit 2; }
 holds=$(sed -nE 's/^[-*] *hold: *//p' "$orders") || { echo "cannot read the standing orders" >&2; exit 2; }

@@ -347,7 +347,11 @@ function merge(call: Call): void {
 		if (!(error instanceof HttpError && error.status === 409 && /already/i.test(error.message))) throw error;
 		// Gitea keeps the message the first call gave: turned on anew, it takes this one's.
 		api.request("DELETE", at);
-		schedule();
+		try {
+			schedule();
+		} catch (error) {
+			throw new Error(`auto-merge is now off: it was on, and turning it on anew failed: ${(error as Error).message}`);
+		}
 	}
 	let why: string;
 	try {

@@ -6,11 +6,13 @@
 # Run from the repo's checkout. Writes one log line per round to stdout.
 # A PR is pulled from the train (auto-merge off) and reported when it:
 #   - fails a check twice on one head commit level with main (the first failure reruns the failed jobs once);
-#   - conflicts with main (DIRTY);
+#   - conflicts with main (DIRTY; on Gitea, which also says so while it is still checking, DIRTY two rounds in a row
+#     on one head);
 #   - stays BLOCKED with no check failing or running for 3 rounds (review or threads open);
 #   - is labelled needs-human: a human verifies it in a verify wizard first, then the label comes off.
 # Reports (pulled #N, merged #N) go to the PR's owner, read from the board files in
-# ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json: the sessions file's
+# ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json (<owner_repo> is what `forge repo key` prints: a Gitea repo's
+# has its host before it): the sessions file's
 # owners entry (one naming herr-nilsson only after the sessions below), then its kid with that pr or the PR's head
 # branch, then the decisions file's adopted session with that pr (a kid's or adopted session's inbox when it has claimed one, else its agent name); on none, the first
 # spec<n>-owner that has claimed its inbox, <n> being the number in the PR's branch (`<n>-…`), that issue's parent, an
@@ -50,7 +52,10 @@ while [ $# -gt 0 ]; do
 done
 
 repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
-state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
+key=$("$forge" repo key "$repo") && [ -n "$key" ] || { echo "cannot work out what $repo's files are named by" >&2; exit 2; }
+state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/$key"
+gitea=0
+[ "$key" = "${repo//\//_}" ] || gitea=1
 mkdir -p "$state"
 exec 9>"$state/lock"
 flock -n 9 || { echo "a train already runs for $repo" >&2; exit 3; }
@@ -91,7 +96,7 @@ trap 'write_status false' EXIT
 write_status true
 
 nilsson="herr-nilsson-${repo#*/}" nilsson=${nilsson,,}
-board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
+board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$key"
 mailroot="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 # owner_session N [BRANCH]: the session that owns PR N (head BRANCH) on the board; empty for none. Returns 1 when none is
 # found and the forge could not be asked.
@@ -274,7 +279,7 @@ run_gates() {
 
 pull() { # pull N REASON [UNTIL]: UNTIL ends the report's "queue it again once …" (default: fixed)
   "$forge" pr merge "$1" --disable-auto >/dev/null 2>&1
-  rm -f "$state/green-blocked-$1"
+  rm -f "$state/green-blocked-$1" "$state/dirty-$1"
   pulled[$1]=1
   jq -r --argjson n "$1" '.[] | select(.number == $n) | "\(.headRefOid) pulled"' <<<"$prs" >"$state/gated-$1"
   last_pulled=$(jq -nc --argjson pr "$1" --arg at "$(now)" --arg reason "$2" '{pr: $pr, at: $at, reason: $reason}')
@@ -369,6 +374,7 @@ while :; do
       # pulled it or the gate has run since.
       echo "$sha dequeued" >"$state/gated-$n"
     fi
+    rm -f "$state/dirty-$n"
     sed -i "/^$n\$/d" "$state/tracked"
   done <"$state/tracked"
 
@@ -376,9 +382,14 @@ while :; do
   while read -r n mss sha; do
     [ -z "$n" ] && continue
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
+    [ "$mss" = DIRTY ] || rm -f "$state/dirty-$n"
     if grep -qx "$n" <<<"$held"; then pull "$n" "it is labelled needs-human: a human verifies it first" "approved"; continue; fi
     if [ -n "${unread[$n]:-}" ]; then in_flight=1; continue; fi
-    if [ "$mss" = DIRTY ]; then pull "$n" "it conflicts with main"; continue; fi
+    if [ "$mss" = DIRTY ]; then
+      if [ $gitea = 0 ] || [ "$(cat "$state/dirty-$n" 2>/dev/null)" = "$sha" ]; then pull "$n" "it conflicts with main"
+      else echo "$sha" >"$state/dirty-$n"; log "#$n: a conflict, or Gitea still checking: pulled if the next round says so too"; fi
+      continue
+    fi
     # A BEHIND PR cannot merge: its checks are levelling's business, so they neither block nor count.
     if [ "$mss" = BEHIND ]; then behind+="$n"$'\n'; continue; fi
     # Checks that cannot be read say nothing about the PR: it counts as in flight, and is asked again next round.

@@ -1755,7 +1755,9 @@ both forges, and share the machine's slots and locks between them. There a
 GitHub repo is `owner/name`, and a Gitea repo `host[:port]/owner/name` with the
 login's web host, so two of one owner and name stay apart: give `--repo` that
 form for a Gitea repo, since a bare `owner/name` is GitHub's. Its standing
-orders are `herr-nilsson/<the same, with _ for />.orders.md`.
+orders are `herr-nilsson/<the same, with _ for />.orders.md`, its merge mode
+is in `.decisions.json` beside them and its merge train's state in a directory of
+that name.
 
 What does not work on Gitea yet, as it still calls `gh`: herr-nilsson (its
 dispatcher and board), tingfinn and the retro. On Windows the prompt's pull
