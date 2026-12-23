@@ -102,7 +102,7 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   heavy jobs, yellow when full, the part kept for S jobs (`S only 4 cores 4G`), and the
   limit on unfinished specs, as `unfinished <used>/<limit>` once the command counts them, else `unfinished limit
   <limit>`. Below, each running (`●`) and waiting (`◌`) heavy job with its size, repo and command (the local CI
-  runner's read `CI`), 6 at most, `+n more` past that. Without a room in the machine file, or from an older slot
+  runner's read `CI`), 6 at most, `+n more` and their sizes past that. Without a room in the machine file, or from an older slot
   command, the card shows used and total heavy slots instead, and no jobs. The `slots:` line of `--snapshot` gives
   the same, the jobs as their sizes. A command that fails or is missing is one `✘ error` line in the card; the slots it could still read and the
   last order stay. From 80% full, a `/tmp` line shows how full the temp directory's file system, or your quota on

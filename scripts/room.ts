@@ -111,11 +111,12 @@ function recordOf(dirs: string[], n: number): Job | Save | "pad" | undefined {
 		if (size === "pad") return "pad";
 		if (size === "save") return { pid: Number(pid), since: Number(cores) * 1000 };
 		if (!isSize(size)) continue;
-		let extra: Partial<Job> = {};
+		let extra: Partial<Record<keyof Job, unknown>> | null = null;
 		try {
 			extra = JSON.parse(second);
 		} catch {}
-		return { size, cores: Number(cores), memoryGb: Number(memoryGb), command: extra.command ?? null, repo: extra.repo ?? null, pid: Number(pid), ci: extra.ci ?? null };
+		const words = (value: unknown) => (typeof value === "string" ? value : null);
+		return { size, cores: Number(cores), memoryGb: Number(memoryGb), command: words(extra?.command), repo: words(extra?.repo), pid: Number(pid), ci: typeof extra?.ci === "boolean" ? extra.ci : null };
 	}
 	return undefined;
 }

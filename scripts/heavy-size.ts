@@ -114,7 +114,7 @@ function unwrap(argv: string[]): Command {
 			let inline = false;
 			for (; words[i]?.startsWith("-"); i++) {
 				if (/^-[a-z]*c[a-z]*$/.test(words[i]!)) inline = true;
-				else if (words[i] === "-o") i++;
+				if (/^-[a-z]*o[a-z]*$/.test(words[i]!)) i++; // its value: `-o pipefail`, `-euo pipefail`
 			}
 			const script = words[i];
 			if (!inline || script === undefined) return { words };

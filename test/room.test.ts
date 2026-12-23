@@ -266,3 +266,28 @@ test("a waiter that may not start yet, so is not among the open ones, waits thou
 	assert.equal(walk([{ size: "S" as const, since: now }], me, used([]), ROOM, now), "wait");
 	assert.equal(walk([me], me, used([]), ROOM, now), "go");
 });
+
+test("a second line that is JSON but no job, or with fields of another type, names nothing and stops nothing", async (t) => {
+	const m = machine();
+	for (const [n, second] of ["null", "7", '{"command":7,"repo":{},"ci":"yes"}'].entries()) {
+		const pid = sleeper(t);
+		writeFileSync(join(m.heavy, "sizes", `slot.${n + 1}`), `${pid} ${startTime(pid)} S 2 2\n${second}\n`);
+		await hold(t, m.heavy, n + 1);
+	}
+	assert.deepEqual(status(m.env).jobs.map((j) => [j.size, j.command, j.repo, j.ci]), Array(3).fill(["S", null, null, null]));
+});
+
+test("a living process's record with a size that is none counts as M", async (t) => {
+	const m = machine();
+	record(join(m.heavy, "sizes"), 1, sleeper(t), "HUGE", 1, 1);
+	await hold(t, m.heavy, 1);
+	assert.deepEqual(status(m.env).jobs.map((j) => [j.size, j.cores]), [["M", 4]]);
+});
+
+test("line wait ends when its job's process is gone", async (t) => {
+	const m = machine();
+	const job = waiter(t, m.env, "S");
+	await job.says(/^go /);
+	process.kill(job.pid, "SIGKILL");
+	assert.equal(await Promise.race([job.exited, new Promise((r) => setTimeout(() => r("still running"), 10_000).unref())]), 0);
+});
