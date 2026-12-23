@@ -15,7 +15,7 @@
  *
  * Every card has one shape ({@link cardText}): what and why, the clicks, and for a sign-off what is at stake; then Go or
  * Later, which stops the wizard. A step of the user's with no pane gets its page on a Go and then Done / It is not there /
- * Later. On a step with a sign-off every run asks the user first ({@link askRun}), with the command, or behind
+ * Later. On a step with a sign-off, or one that applies to prod, every run asks the user first ({@link askRun}), with the command, or behind
  * "Show the script" when it does not fit; a file that changes meanwhile stops it. No Go is kept for later; only a command the
  * agent marks `verify`, as it changes nothing, runs unasked. `signin` opens a sign-in window on a Go and leaves a hidden browser signed in (browser.ts), which later
  * commands of the wizard drive; where that does not work, the step is a card of the user's own. The profile lasts no
@@ -378,7 +378,7 @@ const StepFields = {
 	added: Type.Optional(Type.String({ description: `Why the step was added, ${max("added")}` })),
 	applies: Type.Optional(
 		Type.Array(Type.Object({ issue: Type.Integer({ description: "Issue number in this repository" }), stage: Type.Union(STAGES.map((s) => Type.Literal(s))) }), {
-			description: "The issues this step applies to a live system (an apply, deploy or migration; not a merge). Recorded when its verify passes: the board then clears the waits on them",
+			description: "The issues this step applies to a live system (an apply, deploy or migration; not a merge). Recorded when its verify passes: the board then clears the waits on them. A step that applies to prod asks the user before each run but a verify, whoever its actor is",
 		}),
 	),
 };
@@ -780,7 +780,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
 				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command, but a change that a touch approves runs in the script with its touch. The user says Go on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. It takes the focus only when this session's pane has it then: before the call, say in the chat which tab to type in; never move the user's focus. " +
 				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
-				"On a step with a sign-off this asks the user first, on a card with the command and what is at stake, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. A card is answered Go or Later: anything else runs nothing, and Later stops the wizard. " +
+				"On a step with a sign-off, or one that applies to prod, this asks the user first, on a card with the command and what is at stake, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. A card is answered Go or Later: anything else runs nothing, and Later stops the wizard. " +
 				"Anything that opens the password manager or asks for its master password is refused. " +
 				"A non-zero exit (a timeout is none) marks the step failed and stops the run: see wizard_plan op fix. A verify: true command that exits non-zero marks nothing: correct the check, or set the step failed.",
 			parameters: Type.Object({

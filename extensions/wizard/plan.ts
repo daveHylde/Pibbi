@@ -105,8 +105,8 @@ export const refusal = (plan: Plan, unrun?: string) =>
 	`The wizard's question ${plan.withdrawn!.question} was withdrawn by ${plan.withdrawn!.by}: ${plan.withdrawn!.reason}. The user did not answer it: this is neither a yes nor a no. ` +
 	`No step runs until the user approves a new plan (wizard_plan op set, then approve), or the redraft has the id of a new request that asks for it (op question); op stop leaves the wizard unfinished.${stillVerify(plan, unrun)}`;
 
-/** Whether the user is asked before each run of `step`. */
-export const needsSignoff = (step: Step): boolean => !!(step.signoff || step.risky);
+/** Whether the user is asked before each run of `step`: one that applies to prod counts as one with a sign-off, whoever its actor is. */
+export const needsSignoff = (step: Step): boolean => !!(step.signoff || step.risky || step.applies?.some((a) => a.stage === "prod"));
 
 /** Whether the failure that led from `before` to `after` was the last fix its step gets. */
 export const gaveUp = (before: Plan, after: Plan): boolean =>

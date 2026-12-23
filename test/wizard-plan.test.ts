@@ -95,7 +95,7 @@ test("a step names the issues it applies, each with a stage; a missing or unknow
 	assert.equal(set([]).steps[0].applies, undefined);
 	for (const applies of [[{ issue: 7 }], [{ issue: 7, stage: "production" }], [{ stage: "prod" }], [{ issue: 0, stage: "prod" }], [{ issue: 1.5, stage: "prod" }], [null], { issue: 7, stage: "prod" }])
 		assert.throws(() => set(applies), /step 1: applies names each issue by its number with a stage, staging or prod/);
-	assert.match(renderPlan(set([{ issue: 7, stage: "prod" }])), /· 1  Step 1  \[you\]  \(applies #7 prod\)/);
+	assert.match(renderPlan(set([{ issue: 7, stage: "prod" }])), /· 1  Step 1  \[you\]  \(asks you first\)  \(applies #7 prod\)/);
 });
 
 test("a step added later carries its reason and sits after the step it follows", () => {
