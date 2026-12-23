@@ -5,9 +5,11 @@ Worktree: `/home/david/repos/Pibbi.spec-614-one-full-check-last`, branch `spec/6
 
 ## State
 
-- In progress: #615 (code and tests committed at d2f4cc2, texts being written, worktree `/home/david/repos/Pibbi.615-targeted-check-then-full`)
-- Not started: #616, #617, #618 (blocked by #615)
-- Not started: #619 (blocked by #615, #616, #617)
+- Done: #615 (squashed here, local: not pushed, its box in PR #631 not ticked)
+- In progress: #616 (worktree `/home/david/repos/Pibbi.616-strict-group`; also: a targeted check that rewrites files must not end in go ahead)
+- In progress: #617 (worktree `/home/david/repos/Pibbi.617-open-pr-targeted-only`)
+- In progress: #618 (worktree `/home/david/repos/Pibbi.618-pibbi-targeted-check`)
+- Not started: #619 (blocked by #616, #617)
 
 ## Decisions
 
@@ -15,7 +17,8 @@ Worktree: `/home/david/repos/Pibbi.spec-614-one-full-check-last`, branch `spec/6
 - #549 compared: it changes how the check command is run (`heavy`), not when. No work redone; whoever lands second merges.
 - i731129 (herr-nilsson): no local full check outside `verify_gate`; a ticket runs its targeted test files only.
 - #616 and #617 both hook into `planCheck` in `extensions/verify-gate/index.ts`.
+- q731149 (stuck): GitHub login invalid on this machine. Push and tick #615 once it is back. Local copies of the spec and tickets: `/tmp/spec614/`.
 
 ## Next
 
-Merge #615, then #616, #617 and #618, then #619, `verify_gate`, CI, ready gate.
+Merge #616, #617, #618, then #619, `verify_gate`, CI, ready gate (after #523 is on `main`).
