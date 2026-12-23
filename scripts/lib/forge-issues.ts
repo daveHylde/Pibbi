@@ -1,9 +1,11 @@
 /**
  * `forge issue …` and `forge label …` on Gitea. Gitea ignores a label it does not know and knows names by their case, so
- * labels are looked up here first; its own label filter means "any of", so a list is filtered here to mean "all of".
+ * labels are looked up here first; its own label filter means "any of", so a list is filtered here to mean "all of". An
+ * issue has at most one Priority: a label `priority:…`, which Gitea does not keep exclusive (only names with a slash are).
  */
 import { readFileSync } from "node:fs";
 import { type Api, type Call, type Command, HttpError, json, type Option } from "./forge-gitea.ts";
+import { editLinks, linkFields, newLinks } from "./forge-links.ts";
 
 const lower = (s: string) => s.toLowerCase();
 /** A list option's values, each of which may be a comma list. */
@@ -40,6 +42,15 @@ export function labelIds(api: Api, repo: string, names: string[]): number[] {
 	});
 }
 
+const isPriority = (name: string) => /^priority:(urgent|high|medium|low)$/i.test(name);
+
+/** The Priority among these label names, at most one. */
+function priority(names: string[]): string | undefined {
+	const found = [...new Set(names.filter(isPriority).map(lower))];
+	if (found.length > 1) throw new Error(`an issue has one Priority, not ${found.join(" and ")}`);
+	return found[0];
+}
+
 /** The issue a call names, by number or URL, as its API path. */
 function issuePath({ repo, args }: Call): string {
 	const [ref] = args;
@@ -54,6 +65,7 @@ export const user = (u: any) => ({ login: u.login });
 
 export function issueFields(api: Api, repo: string): Record<string, (issue: any) => unknown> {
 	return {
+		...linkFields(api, repo),
 		number: (i) => i.number,
 		title: (i) => i.title,
 		body: (i) => i.body,
@@ -89,16 +101,21 @@ function setState(call: Call, state: "open" | "closed"): void {
 export const issueCommands: Record<string, Command> = {
 	"issue create": {
 		args: 0,
-		options: { title: { short: "t" }, ...BODY, label: { short: "l", many: true }, assignee: { short: "a", many: true } },
+		options: { title: { short: "t" }, ...BODY, label: { short: "l", many: true }, assignee: { short: "a", many: true }, parent: {}, "blocked-by": { many: true } },
 		run(call) {
 			const { api, repo, options } = call;
 			if (!options.title) throw new Error("issue create needs --title");
+			const names = values(options.label);
+			priority(names);
+			const ids = labelIds(api, repo, names);
+			const links = newLinks(api, repo, body(call) ?? "", options.parent, values(options["blocked-by"]));
 			const issue = api.request("POST", `/repos/${repo}/issues`, {
 				title: options.title,
-				body: body(call) ?? "",
-				labels: labelIds(api, repo, values(options.label)),
+				body: links.body,
+				labels: ids,
 				assignees: me(api, values(options.assignee)),
 			});
+			links.link(issue);
 			console.log(issue.html_url);
 		},
 	},
@@ -157,27 +174,44 @@ export const issueCommands: Record<string, Command> = {
 			"remove-label": { many: true },
 			"add-assignee": { many: true },
 			"remove-assignee": { many: true },
+			"add-blocked-by": { many: true },
+			"remove-blocked-by": { many: true },
+			"add-sub-issue": { many: true },
+			"remove-sub-issue": { many: true },
 		},
 		run(call) {
 			const { api, repo, options } = call;
 			const path = issuePath(call);
-			const add = labelIds(api, repo, values(options["add-label"]));
+			const added = values(options["add-label"]);
+			const ranked = priority(added);
+			const add = labelIds(api, repo, added);
 			const remove = labelIds(api, repo, values(options["remove-label"]));
 			const change: Record<string, unknown> = {};
 			if (options.title !== undefined) change.title = options.title;
-			const text = body(call);
-			if (text !== undefined) change.body = text;
 			const assign = me(api, values(options["add-assignee"]));
 			const unassign = me(api, values(options["remove-assignee"]));
 			let issue = api.request("GET", path);
+			const listed = (name: string) => (options[name] ? values(options[name]) : undefined);
+			const wanted = {
+				addBlockedBy: listed("add-blocked-by"),
+				removeBlockedBy: listed("remove-blocked-by"),
+				addSubIssue: listed("add-sub-issue"),
+				removeSubIssue: listed("remove-sub-issue"),
+			};
+			const linked = Object.values(wanted).some(Boolean);
+			const links = editLinks(api, repo, issue, wanted, body(call));
+			if (links.body !== undefined) change.body = links.body;
+			// The Priority it had goes when another is set.
+			const stale: number[] = ranked ? issue.labels.filter((l: any) => isPriority(l.name) && lower(l.name) !== ranked).map((l: any) => l.id) : [];
 			if (assign.length || unassign.length) {
 				const now: string[] = (issue.assignees ?? []).map((u: any) => u.login);
 				change.assignees = [...new Set([...now, ...assign])].filter((login) => !unassign.includes(login));
 			}
 			if (Object.keys(change).length) issue = api.request("PATCH", path, change);
-			else if (!add.length && !remove.length) throw new Error("issue edit: nothing to change");
+			else if (!add.length && !remove.length && !linked) throw new Error("issue edit: nothing to change");
+			links.link();
 			if (add.length) api.request("POST", `${path}/labels`, { labels: add });
-			for (const id of remove) api.request("DELETE", `${path}/labels/${id}`);
+			for (const id of [...remove, ...stale]) api.request("DELETE", `${path}/labels/${id}`);
 			console.log(issue.html_url);
 		},
 	},

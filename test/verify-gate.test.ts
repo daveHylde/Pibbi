@@ -645,7 +645,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	const refused = new Set<string>(); // agent types pi-subagents no longer knows, as after a package update
 	let gitFails = (_args: string[]) => false; // git calls that exit 128
 	const execs: { command: string; args: string[]; timeout?: number }[] = [];
-	// `gh` never reaches the network: each call is recorded and answered by `host.gh` (default: fails, as without auth).
+	// `forge` never reaches the network: each call is recorded and answered by `host.gh` (default: fails, as without auth).
 	const ghCalls: string[][] = [];
 	let gh: (args: string[]) => { code: number; stdout: string } = () => ({ code: 1, stdout: "" });
 	const order: string[] = []; // checks and reviewer spawns, in the order they started
@@ -689,7 +689,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		registerMessageRenderer: () => {},
 		sendMessage: (m: any) => messages.push(m.content),
 		exec: async (command: string, args: string[], opts: { cwd?: string; timeout?: number }) => {
-			if (command === "gh") {
+			if (command === "forge") {
 				ghCalls.push(args);
 				return { ...gh(args), stderr: "", killed: false };
 			}
@@ -892,13 +892,13 @@ test("the reviewers' prompts: Standards skips what tooling enforces, Spec quotes
 	}
 });
 
-// gh's answers for spec #12 ("Foo the bar", fitting a `12-foo` branch) with ticket #13, each with a decision posted as a comment.
+// forge's answers for spec #12 ("Foo the bar", fitting a `12-foo` branch) with ticket #13, each with a decision posted as a comment.
 const ghSpec = (args: string[]) => {
 	const view = (number: number, body: string, comment: string) => ({
 		code: 0,
 		stdout: JSON.stringify({ number, title: number === 12 ? "Foo the bar" : `Issue ${number}`, body, comments: [{ author: { login: "owner" }, body: comment }] }),
 	});
-	if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/issues/12/sub_issues") return { code: 0, stdout: "13\n" };
+	if (args.join(" ") === "issue view 12 --json subIssues --jq .subIssues.nodes[].number") return { code: 0, stdout: "13\n" };
 	if (args.slice(0, 3).join(" ") === "issue view 12") return view(12, "SPEC-BODY", "SPEC-DECISION");
 	if (args.slice(0, 3).join(" ") === "issue view 13") return view(13, "TICKET-BODY", "TICKET-DECISION");
 	return { code: 1, stdout: "" };
@@ -941,11 +941,11 @@ test("an issue whose title does not fit the branch's slug leaves the spec block 
 	expect(h.messages.at(-1)).toContain("passed");
 });
 
-test("a failing or missing gh leaves the spec block unchanged and the gate still runs", async () => {
+test("a failing or missing forge leaves the spec block unchanged and the gate still runs", async () => {
 	const failures: [string, (args: string[]) => { code: number; stdout: string }][] = [
 		["fails", () => ({ code: 1, stdout: "" })],
 		["missing", () => {
-			throw new Error("spawn gh ENOENT");
+			throw new Error("spawn forge ENOENT");
 		}],
 		["garbage", () => ({ code: 0, stdout: "not json" })],
 	];

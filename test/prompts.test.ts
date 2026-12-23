@@ -105,7 +105,7 @@ test("every prompt template routes to a shipped skill of the same name", () => {
 	}
 });
 
-test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", () => {
+test("/to-tickets is Matt's skill: no Pibbi template overrides it", () => {
 	assert.ok(!prompts().has("to-tickets"), "prompts/to-tickets.md still ships");
 });
 
@@ -269,14 +269,14 @@ test("/triage sets the issue type a repo maps a category role to, in place of a 
 	const body = prompts().get("triage")?.body ?? "";
 	assert.match(body, /Use the `triage` skill: read its `SKILL\.md` and follow it\./);
 	assert.match(body, /\*\*Category as issue type\.\*\* Where the repo's issue-tracker doc maps a category role to an issue type/);
-	assert.match(body, /`gh issue edit <n> --type <type>` and apply no category label/);
+	assert.match(body, /`forge issue edit <n> --type <type>` and apply no category label/);
 	assert.match(body, /A role without a mapped type stays a label/);
 });
 
 test("a ticket without a Priority is not in line, and a session that finds new work files a ticket and does not start it", () => {
 	const hn = HN();
 	assert.match(HN("SKILL"), /New work it finds outside its spec it files as a ticket and does not start/);
-	assert.match(prompts().get("implement-spec")!.body, /\*\*New work\.\*\* [^\n]*file a ticket \(`gh issue create --label needs-triage`, no parent, no Priority\)[^\n]*do not start it/);
+	assert.match(prompts().get("implement-spec")!.body, /\*\*New work\.\*\* [^\n]*file a ticket \(`forge issue create --label needs-triage`, no parent, no Priority\)[^\n]*do not start it/);
 });
 
 test("to-spec, its tickets and retro notes leave Priority unset", () => {
@@ -428,7 +428,7 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	assert.match(body, /settle it with whoever dispatched you before writing the first test: telling them is not settling it/);
 	assert.match(body, /Skip the skill's `code-review` step when the branch ships through `verify_gate`/);
 	assert.match(body, /Branch `<n>-<slug>`/);
-	assert.match(body, /`gh issue view <n> --json url`/);
+	assert.match(body, /`forge issue view <n> --json url`/);
 	// Sessions die mid-run (usage limits); state that lives only in context is lost.
 	assert.match(body, /\*\*RESUME\.md\.\*\* Write `docs\/wip\/[^`]+\/RESUME\.md` right after creating the worktree/);
 	assert.match(body, /`origin\/spec\/<spec-n>-…` when the ticket has a parent spec and that branch exists, else `origin\/main`/);
@@ -524,7 +524,7 @@ test("a spec the user verifies gets a verify wizard, and herr-nilsson takes the 
 	assert.match(spec, /Show the local env's URLs before the first check/);
 	const toSpec = prompts().get("to-spec")!.body.replace(/\s+/g, " ");
 	assert.match(toSpec, /\*\*Needs a human to verify\?\*\* Before publishing, ask the user whether a human must verify the result before it merges; recommend yes for any UI, visual or user-facing behaviour change/);
-	assert.match(toSpec, /`gh label create needs-human --color FBCA04 --description "Agents implement; a human verifies before merge"`/);
+	assert.match(toSpec, /`forge label create needs-human --color FBCA04 --description "Agents implement; a human verifies before merge"`/);
 	const hn = HN();
 	assert.match(HN("board"), /A `waiting: verify spec #<n> in tab <tab>, <k> checks` item is named the same way/);
 	assert.match(HN("work"), /\*\*Needs a human to verify\*\* → the user can flag any spec for verification before it merges, at any time: `gh issue edit <n> --add-label needs-human`/);
@@ -1242,7 +1242,7 @@ test("a needed sequence is a link with its reason, and live steps look at blocke
 	const body = prompts().get("implement-spec")!.body;
 	assert.match(body, /\*\*Sequence and live steps\.\*\* [^\n]*sets? it at once: a blocked-by link, as \*\*Comparing footprints\*\* sets one/);
 	assert.match(body, /An instruction may point to a link or merge order, never replaces it/);
-	assert.match(body, /Right before a step on a live system, not only when you start the ticket[^\n]*`gh issue view <ticket> --json blockedBy`[^\n]*`slots\.ts take <ticket>`/);
+	assert.match(body, /Right before a step on a live system, not only when you start the ticket[^\n]*`forge issue view <ticket> --json blockedBy`[^\n]*`slots\.ts take <ticket>`/);
 });
 
 test("herr-nilsson changes a sequence only after asking where its reason came from (#506)", () => {
@@ -1279,4 +1279,27 @@ test("herr-nilssons know their peers: the org chart path, the hello at start and
 	assert.match(HN("SKILL"), /From a peer: `hello: …` → record it in the ledger, send no reply; whether a wizard is open → answer, and mail it again once that one closes/);
 	assert.match(HN("SKILL"), /each peer's name, machine, repos and inbox/);
 	assert.match(HN("start"), /peers\.sh list --as herr-nilsson-<repo>.*into the ledger.*peers\.sh hello --as herr-nilsson-<repo>/);
+});
+
+test("the spec, ticket, triage and implement texts call the issue tracker through forge", () => {
+	const texts = ["prompts/to-spec.md", "prompts/triage.md", "prompts/implement.md", "prompts/implement-spec.md", "skills/engineering/to-tickets/SKILL.md", "skills/engineering/triage/AGENT-BRIEF.md"];
+	for (const file of texts) {
+		const text = fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+		assert.doesNotMatch(text, /`gh (issue (create|view|list)|label)\b/, file);
+		assert.match(text, /`forge (issue|label) /, file);
+	}
+});
+
+test("setup offers Gitea for a remote with a tea login and writes a tracker doc with what the GitHub one covers, and Priority", () => {
+	const dir = "../skills/engineering/setup-matt-pocock-skills/";
+	const read = (name: string) => fs.readFileSync(new URL(dir + name, import.meta.url), "utf8");
+	const skill = read("SKILL.md");
+	assert.match(skill, /`tea login list`[^\n]*propose Gitea/);
+	assert.match(skill, /\[issue-tracker-gitea\.md\]\(\.\/issue-tracker-gitea\.md\)/);
+	const doc = read("issue-tracker-gitea.md");
+	const headings = (text: string) => text.match(/^## .+$/gm)!;
+	for (const heading of headings(read("issue-tracker-github.md"))) assert.ok(headings(doc).includes(heading), heading);
+	assert.ok(headings(doc).includes("## Priority"));
+	for (const part of ["--parent <spec>", "--add-sub-issue", "--add-blocked-by", "--json subIssues,subIssuesSummary", "--add-label priority:high", "forge label create priority:urgent"]) assert.ok(doc.includes(part), part);
+	assert.doesNotMatch(doc, /`gh /);
 });

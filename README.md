@@ -1329,11 +1329,11 @@ request and your messages since the change began (answers to clarifying
 questions included). On a branch named `<n>-<slug>` or `spec/<n>-<slug>` (the
 `/implement` and `/implement-spec` conventions), it also holds issue `<n>` of
 the repo's origin and its sub-issues, each with its comments, read through
-`gh`: the published spec and tickets and the decisions posted on them. Each
+`forge`: the published spec and tickets and the decisions posted on them. Each
 issue is cut to 3000 characters (the newest comments kept), 20000 in all.
 Issue `<n>` must fit the branch: at least half the slug's words start (first 4
 letters) like a word of its title, so `2-column-layout` does not pull in an
-unrelated issue 2. Without `gh`, on another branch, when the issue does not
+unrelated issue 2. Without `gh` (in a Gitea repo, `tea`), on another branch, when the issue does not
 fit or when the read fails, the spec is your messages alone and the gate still
 runs.
 
@@ -1483,7 +1483,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 `forge` does what `gh` does, on the forge the repo lives on
 ([why it speaks `gh`'s language](docs/adr/0002-forge-speaks-gh.md)). A session
 has it on its `PATH`; a script outside one calls it by path,
-`<Pibbi>/scripts/bin/forge`. Pibbi's own tools still call `gh`.
+`<Pibbi>/scripts/bin/forge`. Pibbi's other tools still call `gh`.
 
 The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
 else the git remote (`upstream`, then `github`, then `origin`):
@@ -1497,12 +1497,22 @@ else the git remote (`upstream`, then `github`, then `origin`):
 
 On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
 `issue create`, `view`, `list`, `edit`, `comment`, `close` and `reopen`, and
-`label create` and `list`. Anything else, a command, an option or a `--json`
+`label create` and `list`; blocked-by and sub-issues through `gh`'s options
+(`--blocked-by`, `--parent`, `--add-blocked-by`, `--add-sub-issue` and their
+`--remove-` forms) and `--json` fields (`blockedBy`, `parent`, `subIssues`,
+`subIssuesSummary`). Anything else, a command, an option or a `--json`
 field, fails and names itself. It differs from `gh` where Gitea does:
 
 - A label that does not exist is an error, and nothing is changed.
 - `close` takes no `--reason` but `completed`: Gitea keeps none.
 - `--search` takes words and `in:title`, no other qualifiers.
+- Gitea has no sub-issues: a ticket carries `Part of #<spec>` and the spec
+  depends on it. A spec's own tickets are not listed as its blockers.
+- Priority is at most one of the labels `priority:urgent`, `priority:high`,
+  `priority:medium` and `priority:low`; setting one takes the old one off.
+
+The verify gate reads the branch's spec and tickets through `forge`, and
+`/setup-matt-pocock-skills` offers Gitea for a remote with a tea login.
 
 ## Skills
 

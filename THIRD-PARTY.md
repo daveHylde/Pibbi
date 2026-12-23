@@ -383,7 +383,7 @@ mislead the model. The commit is on main past the release
 because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
 `software-factory`); the drift check still compares the release.
 
-Five patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
+Six patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
 
 - `skills/engineering/wizard/`: `SKILL.md` and `openai.yaml` rewritten for wizard mode, `template.sh` deleted;
   `SKILL.md` also says when a step names the issues it applies (`applies`).
@@ -407,6 +407,14 @@ map notes for each skill's relative one, since the map is shared between machine
 - `skills/in-progress/`: the `SKILL.md` of the `*-handoff` skill and
   `setup-ts-deep-modules`, and `chief-of-staff`, whose paths to the engineering
   skills were broken.
+
+One for Gitea (`scripts/forge.ts`):
+
+- `skills/engineering/setup-matt-pocock-skills/`: `SKILL.md` offers Gitea, and
+  `issue-tracker-gitea.md` is added.
+- `skills/engineering/to-tickets/SKILL.md`: the `forge` command for a sub-issue
+  and its blockers.
+- `skills/engineering/triage/AGENT-BRIEF.md`: its example command is `forge`.
 
 One for a leaner system prompt:
 
@@ -447,6 +455,9 @@ patched=(   # every file or folder a patch above changes
 	skills/engineering/{ask-matt,grill-with-docs,implement,implement-spec}/SKILL.md
 	skills/engineering/{improve-codebase-architecture,prototype,retro,tdd,triage,wayfinder}/SKILL.md
 	skills/engineering/domain-modeling/ADR-FORMAT.md
+	skills/engineering/setup-matt-pocock-skills/{SKILL.md,issue-tracker-gitea.md}
+	skills/engineering/to-tickets/SKILL.md
+	skills/engineering/triage/AGENT-BRIEF.md
 	skills/engineering/wizard
 	skills/productivity/{grill-me,handoff}/SKILL.md
 	skills/in-progress/{chief-of-staff,*-handoff,setup-ts-deep-modules}/SKILL.md

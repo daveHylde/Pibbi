@@ -169,7 +169,10 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 		assert.match(fails(["issue", "list"], { cwd: other }), /no tea login for git\.ssh\.test/);
 		// Nor is an SSH host for a repository no login's Gitea has: the login cannot be told from it.
 		const absent = await gitea.repo("absent-here", () => `ssh://git@${SSH_HOST}:${SSH_PORT}/tester/absent.git`);
-		assert.match(fails(["issue", "list"], { cwd: absent }), /no tea login for git\.ssh\.test:2222\. Add it: tea login add/);
+		// The Gitea whose SSH address it is has a login, so the repository is what is missing.
+		const said = fails(["issue", "list"], { cwd: absent });
+		assert.ok(said.includes(`tester/absent not found on git.ssh.test:2222 (${gitea.url}, tea login tester)`), said);
+		assert.doesNotMatch(said, /no tea login|tea login add/);
 	});
 
 	test("an explicit repo argument with a host wins over the remote", () => {
@@ -198,10 +201,10 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 	test("an uncovered command, option or field fails and names itself", () => {
 		assert.match(fails(["pr", "list"]), /`forge pr list` is not covered on Gitea/);
 		assert.match(fails(["issue", "transfer", "1"]), /issue transfer/);
-		assert.match(fails(["issue", "create", "-t", "t", "-b", "b", "--parent", "1"]), /--parent/);
+		assert.match(fails(["issue", "create", "-t", "t", "-b", "b", "--milestone", "1"]), /--milestone/);
 		assert.match(fails(["issue", "view", "1", "--web"]), /--web/);
 		assert.match(fails(["issue", "close", "1", "--reason", "not planned"]), /not planned/);
-		assert.match(fails(["issue", "view", "1", "--json", "title,blockedBy"]), /blockedBy/);
+		assert.match(fails(["issue", "view", "1", "--json", "title,milestone"]), /milestone/);
 		assert.match(fails(["label", "list", "--json", "isDefault"]), /isDefault/);
 		assert.match(fails(["issue", "list", "--state", "merged"]), /merged/);
 		assert.match(fails(["issue", "list", "--limit"]), /--limit needs a value/);
