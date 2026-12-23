@@ -17,7 +17,9 @@
  * Later, which stops the wizard. A step of the user's with no pane gets its page on a Go and then Done / It is not there /
  * Later. On a step with a sign-off every run asks the user first ({@link askRun}), with the command, or behind
  * "Show the script" when it does not fit; a file that changes meanwhile stops it. No Go is kept for later; only a command the
- * agent marks `verify`, as it changes nothing, runs unasked. A non-zero exit marks the step failed, which stops the run
+ * agent marks `verify`, as it changes nothing, runs unasked. `signin` opens a sign-in window on a Go and leaves a hidden browser signed in (browser.ts), which later
+ * commands of the wizard drive; where that does not work, the step is a card of the user's own. The profile lasts no
+ * longer than a session runs the wizard, and one a crash left is removed by the next session to start. A non-zero exit marks the step failed, which stops the run
  * (see plan.ts) until its fix step is done; a `verify` command that fails marks nothing. The third failed fix of a step
  * stops the wizard. Adding, fixing and skipping steps asks nobody, but each keeps its reason in the plan.
  *
@@ -46,6 +48,7 @@ import { ASK_USER_ANSWER_EVENT } from "../../vendor/rpiv-ask-user-question/event
 import { ledgerDir, mailRoot } from "../nilsson-inbox.ts";
 import { idleSender } from "../send-when-idle.ts";
 import { record } from "./applied.ts";
+import { browserEnv, checkSignin, hasBrowserCli, removeBrowser, signIn, type Signin } from "./browser.ts";
 import { ask, askDone, askGo, askRun, cardText, isGo, visible, words, type Answer, type Ask } from "./ask.ts";
 import { goalLine } from "./goal-line.ts";
 import { applied, applyOp, checkLength, gaveUp, LIMITS, needsSignoff, newPlan, readPlan, refusal, refuseMasterPassword, renderPlan, runningStep, SIGNOFFS, slugify, STAGES, startedAt, stateDir, stillVerify, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
@@ -279,11 +282,27 @@ function reviveWizard(env: Env, slug: string): { dir: string; plan: Plan } {
 	return { dir, plan };
 }
 
-const wizardDirs = (env: Env) => {
+const allWizardDirs = (env: Env) => {
 	const root = dirname(stateDir("_", env));
 	const slugs = existsSync(root) ? readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort() : [];
-	return slugs.map((slug) => stateDir(slug, env)).filter((dir) => !existsSync(join(dir, "finished")));
+	return slugs.map((slug) => stateDir(slug, env));
 };
+
+const wizardDirs = (env: Env) => allWizardDirs(env).filter((dir) => !existsSync(join(dir, "finished")));
+
+/** Whether no process runs the wizard of `dir` any more; an owner file that cannot be read says nothing, so no. */
+function abandoned(dir: string): boolean {
+	if (!existsSync(join(dir, "owner"))) return true;
+	try {
+		const { pid, started } = JSON.parse(readFileSync(join(dir, "owner"), "utf8")) as Owner;
+		if (started) return startedAt(pid) !== started;
+		// where no start time can be read, a live pid is all there is
+		process.kill(pid, 0);
+		return false;
+	} catch (e) {
+		return (e as NodeJS.ErrnoException).code === "ESRCH";
+	}
+}
 
 /** Whether this process runs an unfinished wizard. */
 export const wizardOpenHere = (env: Env = process.env): boolean => wizardDirs(env).some((dir) => ownerOf(dir)?.pid === process.pid);
@@ -382,7 +401,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		registered = true;
 		line.draw();
 	};
-	const release = () => {
+	const release = async () => {
+		if (open) await removeBrowser(exec, open);
 		if (open) rmSync(join(open, "owner"), { force: true });
 		open = undefined;
 		line.draw();
@@ -417,6 +437,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	};
 
 	pi.on("session_start", async (_e, ctx) => {
+		// what a crash left signed in
+		for (const dir of allWizardDirs(env)) if (abandoned(dir)) await removeBrowser(exec, dir).catch(() => {});
 		if (!ctx.hasUI) return;
 		ui = ctx.ui;
 		line.place(ctx);
@@ -431,7 +453,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	pi.on("tool_execution_end", async () => line.draw());
 	// a crash leaves `owner` behind, whose process is gone
 	pi.on("session_shutdown", async (e) => {
-		if (e.reason !== "reload") release();
+		if (e.reason !== "reload") await release();
 	});
 
 	pi.registerCommand("wizard", {
@@ -493,7 +515,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	const stop = async (ctx: ExtensionToolContext, why: string): Promise<string> => {
 		const dir = current();
 		await showTodos(pi, ctx, basename(dir), []).catch(() => {});
-		release();
+		await release();
 		return `${why} Wizard ${basename(dir)} is not finished. Run nothing and propose nothing further unless the user asks. State: ${dir}. wizard_start with resume "${basename(dir)}" goes on with it.`;
 	};
 	const stopSpent = (ctx: ExtensionToolContext) => stop(ctx, "That was the third failed fix of one step, so the wizard is stopped: tell the user in the chat, with your diagnosis.");
@@ -535,7 +557,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	};
 
 	/** A step of the user's that needs no pane: its page on their Go, then what they found. */
-	const userStep = async (ctx: ExtensionToolContext, asked: Ask, dir: string, step: Step): Promise<string> => {
+	const userStep = async (ctx: ExtensionToolContext, asked: Ask, dir: string, step: Step, note?: string): Promise<string> => {
 		const later = () => stop(ctx, "The user said Later.");
 		mkdirSync(join(dir, "steps"), { recursive: true });
 		writeFileSync(join(dir, "asked"), `${step.id}\n`);
@@ -547,7 +569,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		}
 		let unopened: string | undefined;
 		if (step.url) {
-			const go = await askGo(asked, cardText(step), `Opens ${new URL(step.url).host} in your browser.`);
+			const go = await askGo(asked, [cardText(step), note].filter(Boolean).join("\n\n"), `Opens ${new URL(step.url).host} in your browser.`);
 			if (go.choice === "Later") return `${await later()}${go.said ? ` ${words(go)}` : ""}`;
 			if (!isGo(go)) return `No page was opened. ${words(go)}`;
 			if (!(await openPage(step.url))) unopened = `The page could not be opened: ${step.url}`;
@@ -558,6 +580,34 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		if (answer.choice !== "Done" || answer.said)
 			return `Step ${step.id} is not done and still runs. ${words(answer, "The user says it is not there: ask them what they see, or set it failed and add a fix step.")}`;
 		return `The user answered Done. Where a command can prove the result, that is no proof: run it with wizard_run (verify: true)${step.applies ? ", which a step with applies needs" : ""}, then set step ${step.id} done.`;
+	};
+
+	/** Signs the hidden browser in, on the user's Go; where that cannot be, the step is the user's card. */
+	const signinStep = async (ctx: ExtensionToolContext, asked: Ask, dir: string, step: Step, signin: Signin, seconds: number, signal?: AbortSignal): Promise<string> => {
+		const byHand = async (why: string) => {
+			const own = { ...step, url: signin.url, clicks: signin.clicks };
+			const result = await userStep(ctx, asked, dir, own, `The wizard's hidden browser cannot be used: ${why}. Do this in your own browser instead.`);
+			return `No hidden browser: ${why}. The step was handed to the user. ${result}`;
+		};
+		if (!(await hasBrowserCli(exec))) return byHand("agent-browser is not installed");
+		const go = await askGo(asked, cardText(step), `A sign-in window opens at ${new URL(signin.url).host}. It closes by itself once you are in.`);
+		if (go.choice === "Later") return `${await stop(ctx, "The user said Later. No window was opened.")}${go.said ? ` ${words(go)}` : ""}`;
+		if (!isGo(go)) return `No window was opened. ${words(go)}`;
+		let held: Plan | undefined;
+		const why = await waiting(() =>
+			signIn(exec, dir, signin, seconds, () => {
+				const plan = heed(dir);
+				if (plan?.withdrawn) held = plan;
+				return held ? "the wizard is withdrawn" : signal?.aborted ? "stopped waiting" : undefined;
+			}),
+		);
+		if (held) return `The sign-in window is closed. ${refused(dir, held)}${await sync(ctx)}`;
+		if (signal?.aborted) return "stopped waiting: the sign-in window is closed.";
+		if (why) return byHand(why);
+		return (
+			"The user signed in, and the window is closed. A hidden browser is signed in: drive it with wizard_run commands that call `agent-browser` with no " +
+			"session, profile or headed option. Never snapshot, screenshot or print a page that shows a secret: a script takes the value straight to its sink."
+		);
 	};
 
 	/** Shows the plan as todos; returns a note for the agent when that did not work, as the wizard goes on without. */
@@ -606,7 +656,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	const openPane = async (dir: string, cwd: string, args: string[]): Promise<() => Promise<boolean>> => {
 		// herdr types the command into the pane's shell, so a script of several lines goes through a file
 		const launcher = join(dir, "pane.sh");
-		writeFileSync(launcher, `exec bash ${args.map(quote).join(" ")}\n`, { mode: 0o600 });
+		const exports = Object.entries(browserEnv(dir) ?? {}).map(([name, value]) => `export ${name}=${quote(value)}\n`);
+		writeFileSync(launcher, `${exports.join("")}exec bash ${args.map(quote).join(" ")}\n`, { mode: 0o600 });
 		// a user who is elsewhere stays there; a herdr that does not say counts as elsewhere
 		const own = await herdr(exec, "pane", "get", env.HERDR_PANE_ID!).catch(() => undefined);
 		const { pane } = await herdr(exec, "pane", "split", env.HERDR_PANE_ID!, "--direction", "down", "--ratio", "0.6", "--cwd", cwd, own?.pane?.focused ? "--focus" : "--no-focus");
@@ -621,9 +672,12 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	};
 
 	/** Runs the helper in the background, on its own so that it outlives this session. */
-	const runDetached = (cwd: string, args: string[]): (() => Promise<boolean>) => {
+	const runDetached = (dir: string, cwd: string, args: string[]): (() => Promise<boolean>) => {
 		let gone = false;
-		const child = spawn("bash", args, { cwd, detached: true, stdio: "ignore" });
+		const browser = browserEnv(dir);
+		// an inherited setting could point the wizard's browser commands at the user's own Chrome
+		const own = browser && { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_BROWSER_"))), ...browser };
+		const child = spawn("bash", args, { cwd, detached: true, stdio: "ignore", env: own });
 		child.on("error", () => (gone = true));
 		child.on("exit", () => (gone = true));
 		child.unref();
@@ -713,7 +767,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			executionMode: "sequential",
 			label: "Wizard Run",
 			description:
-				"Run one thing for the open wizard's running step and wait for it. Give exactly one of command, interactive or secret, or only the id of a step of the user's that needs no pane. " +
+				"Run one thing for the open wizard's running step and wait for it. Give exactly one of command, interactive, secret or signin, or only the id of a step of the user's that needs no pane. " +
+				"signin: for work in a browser that needs the user's login, after an API or a command is ruled out: on their Go a window opens at url, closes once the sign is seen, and a hidden browser stays signed in for your `agent-browser` commands. Where that does not work, they get the step as a card with clicks. " +
 				"Only the id: the user gets the step's card. With a url, Go opens it in their browser and Done / It is not there / Later follows; without one that second card is the only one. " +
 				"command: a shell command of yours (the step's own, or its verify), run in the background with no input; the full output goes to the stage log and you get the exit code and the log tail. " +
 				"interactive: one small script you write for this one thing, which the user types into or touches a key for (sudo, gh auth login, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
@@ -732,19 +787,32 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				to: Type.Optional(Type.String({ description: "secret: the sink, a command reading stdin or env:<file>" })),
 				more: Type.Optional(Type.Array(Type.Object({ secret: Type.String(), to: Type.String() }), { description: "secret: further secrets for the same purpose, pasted in the same pane after one Go, each to its own sink" })),
 				tell: Type.Optional(Type.String({ description: `interactive, secret: shown at the top of the pane: what it does, and what to type, paste or touch. One or two lines, ${max("tell")}. Where to find a value goes in the chat, before this call` })),
-				timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300)" })),
+				signin: Type.Optional(
+					Type.Object(
+						{
+							url: Type.String({ description: "The http or https page to sign in at" }),
+							text: Type.Optional(Type.String({ description: "The sign that they are in: a text only a signed-in page has. Give text or address" })),
+							address: Type.Optional(Type.String({ description: "The sign that they are in: what the signed-in page's address starts with" })),
+							clicks: Type.Array(Type.String(), { description: `What the user does in their own browser if the hidden one is of no use, one to four lines, each ${max("click")}` }),
+						},
+						{ description: "Sign the hidden browser in" },
+					),
+				),
+				timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300); signin: for the sign (default 600)" })),
 			}),
 			async execute(call, params, signal, _onUpdate, ctx) {
 				const dir = current();
-				const { id, command, verify, interactive, secret, to, tell } = params;
-				const kinds = [command, interactive, secret].filter(Boolean).length;
-				if (kinds > 1 || !secret !== !to || (params.more?.length && !secret)) throw new Error("give exactly one of command, interactive or secret (secret with its sink in to), or none for the card of a step of the user's");
+				const { id, command, verify, interactive, secret, to, tell, signin } = params;
+				const kinds = [command, interactive, secret, signin].filter(Boolean).length;
+				if (kinds > 1 || !secret !== !to || (params.more?.length && !secret)) throw new Error("give exactly one of command, interactive or secret (secret with its sink in to) or signin, or none for the card of a step of the user's");
 				const secrets = secret ? [{ secret, to: to! }, ...(params.more ?? [])] : [];
-				if (kinds && !command && !tell?.trim()) throw new Error("tell is required: what the user must do in the pane");
+				if (signin) checkSignin(signin);
+				const pane = !!(interactive || secret);
+				if (pane && !tell?.trim()) throw new Error("tell is required: what the user must do in the pane");
 				for (const script of [interactive, ...secrets.map((x) => x.to)])
 					if (script && (script.trim().split("\n").length > SCRIPT_LINES || script.length > SCRIPT_CHARS))
 						throw new Error(`the pane's script is ${script.trim().split("\n").length} lines, ${script.length} characters; at most ${SCRIPT_LINES} lines and ${SCRIPT_CHARS} characters. A pane does one thing: run what needs no hands as command (a change a touch approves stays with its touch), and split the rest into steps`);
-				if (kinds && !command) checkLength(tell!.trim(), "tell", "tell", 2);
+				if (pane) checkLength(tell!.trim(), "tell", "tell", 2);
 				for (const { secret } of secrets)
 					if (!new RegExp(`^[\\w./-]{1,${LIMITS.secret}}$`).test(secret)) throw new Error(`secret is a name of at most ${LIMITS.secret} letters, digits, dots, slashes, dashes or underscores: it stands in the pane's prompt`);
 				const cwd = workDir(dir, ctx.cwd);
@@ -754,7 +822,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					refuseMasterPassword(value, where);
 					if (where === "command" || where === "interactive" || where === "to") for (const { file, code } of scriptsIn(value, cwd)) refuseMasterPassword(code, file);
 				}
-				if (kinds && !command && !env.HERDR_PANE_ID) throw new Error("This needs herdr, to open a pane: give the user the command to run in a terminal of their own, with its target, what it changes and whether it can be undone, and ask here when it is done.");
+				if (pane && !env.HERDR_PANE_ID) throw new Error("This needs herdr, to open a pane: give the user the command to run in a terminal of their own, with its target, what it changes and whether it can be undone, and ask here when it is done.");
 				await settle(dir, ctx);
 				const plan = heed(dir);
 				const found = plan?.steps.find((s) => s.id === id);
@@ -773,6 +841,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					if (found.check) throw new Error(`step ${id} must pass its verify first: run it with a command, or set it done, which asks the user`);
 					return text(`${await userStep(ctx, asking(ctx, call, signal), dir, found)}`);
 				}
+				if (signin) return text(await signinStep(ctx, asking(ctx, call, signal), dir, found, signin, params.timeout ?? 600, signal));
 				// a pane always asks, as it is for the user's hands
 				if (!command || (needsSignoff(found) && !verify)) {
 					const code = command ?? interactive ?? secrets.map((x) => x.to).join("\n");
@@ -799,7 +868,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					rmSync(join(dir, "verifying"), { force: true });
 					writeFileSync(ranFile(dir, id), "");
 				}
-				const gone = command ? runDetached(cwd, args) : await openPane(dir, cwd, args);
+				const gone = command ? runDetached(dir, cwd, args) : await openPane(dir, cwd, args);
 				// the user takes as long as they take: only a command times out
 				const limit = command ? (params.timeout ?? 300) : Infinity;
 				const deadline = Date.now() + limit * 1000;
@@ -871,7 +940,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const left = plan.steps.find((s) => s.status !== "done" && s.status !== "skipped");
 				if (left) throw new Error(`step ${left.id} is not done or skipped: finish and verify it first`);
 				writeFileSync(join(dir, "finished"), `${params.outcome}\n`);
-				release();
+				await release();
 				return text(`Wizard ${basename(dir)} is done: ${params.outcome}. State: ${dir}`);
 			},
 		});
