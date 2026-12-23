@@ -3,10 +3,11 @@
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# A fake gh answering from fixtures in $T/gh (view-N.json, runs.json, threads.json, files-N.txt, issue-N.json,
+# A fake gh answering from fixtures in $T/gh (view-N.json, settings.json, runs.json, threads.json, files-N.txt, issue-N.json,
 # issue-OWNER_REPO-N.json for -R OWNER/REPO),
 # applying -q/--jq as gh does, and logging every call to $T/gh.log. herr-nilsson-r's inbox is claimed, so
-# mail.sh delivers there; a fake herdr logs to $T/herdr.log.
+# mail.sh delivers there; a fake herdr logs to $T/herdr.log, a fake sleep logs to $T/sleep.log and returns at once.
+# view-N.later.json replaces view-N.json after the first view that asks for `mergeable`, as GitHub computes it late.
 setup_gate() {
   mkdir -p "$T/bin" "$T/gh" "$T/agent/herr-nilsson" "$T/state/herr-nilsson/mail/herr-nilsson-r/"{tmp,new,cur}
   echo w1:p1 >"$T/state/herr-nilsson/mail/herr-nilsson-r/pane"
@@ -25,7 +26,12 @@ case "$1 $2" in
   "pr view")
     [ -f "$T/gh/hint" ] && cat "$T/gh/hint" >&2
     [ -f "$T/gh/fail-view" ] && { echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1; }
-    f="view-$3.json" ;;
+    f="view-$3.json"
+    if [[ $* == *mergeable* ]] && [ -f "$T/gh/view-$3.later.json" ]; then
+      jq -r "$q" "$T/gh/$f"
+      exec mv "$T/gh/view-$3.later.json" "$T/gh/$f"
+    fi ;;
+  "api repos/o/r") [ -f "$T/gh/fail-settings" ] && { echo "HTTP 502" >&2; exit 1; }; f=settings.json ;;
   "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
   "pr checks") [ -f "$T/gh/fail-checks" ] && exit 1; f="checks-$3.json" ;;
   "api graphql") [ -f "$T/gh/fail-threads" ] && exit 1; f=threads.json ;;
@@ -42,7 +48,9 @@ esac
 [ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
 EOF
   printf '#!/bin/bash\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
-  chmod +x "$T/bin/gh" "$T/bin/herdr"
+  printf '#!/bin/bash\necho "$*" >>"$T/sleep.log"\n' >"$T/bin/sleep"
+  chmod +x "$T/bin/gh" "$T/bin/herdr" "$T/bin/sleep"
+  auto_merge true
   ready_pr 12
   mode all
 }
@@ -50,12 +58,13 @@ EOF
 # mode M: the decisions file's merge mode
 mode() { echo "{\"version\":1,\"merge_mode\":{\"mode\":\"$1\",\"set_at\":\"2026-12-20\"}}" >"$T/agent/herr-nilsson/o_r.decisions.json"; }
 
-# ready_pr N [branch] [label…]: PR N, CI green on its head, no unresolved thread, touching docs/a.md
+# ready_pr N [branch] [label…]: PR N, mergeable into main, CI green on its head, no unresolved thread, touching docs/a.md
 ready_pr() {
   local n=$1 branch=${2:-spec/7-thing}
   shift $(($# < 2 ? $# : 2))
   jq -n --argjson n "$n" --arg b "$branch" --args '{number: $n, title: "Thing", url: "https://github.com/o/r/pull/\($n)",
-    headRefOid: "sha\($n)", headRefName: $b, labels: [$ARGS.positional[] | {name: .}], closingIssuesReferences: []}' \
+    headRefOid: "sha\($n)", headRefName: $b, baseRefName: "main", isDraft: false, mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN", labels: [$ARGS.positional[] | {name: .}], closingIssuesReferences: []}' \
     "$@" >"$T/gh/view-$n.json"
   echo '[{"databaseId":1,"workflowName":"CI","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
   threads true true
@@ -750,4 +759,133 @@ test_shows_unread_mail_instead_of_asking() {
   [ ! -e "$T/state/merge-train/o_r/waiting-12" ] || fail "kept the obsolete wait"
   HERDR_PANE_ID=w1:p7 run_gate 12
   [ "$CODE" = 3 ] || fail "exit $CODE, not decide (3) once read: $OUT"
+}
+
+# auto_merge true|false|null: the repo's allow_auto_merge
+auto_merge() { echo "{\"allow_auto_merge\":$1}" >"$T/gh/settings.json"; }
+# pr_is FILTER: PR 12's view, changed by a jq filter
+pr_is() { jq "$1" "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"; }
+merge_ran() { grep -q '^pr merge ' "$T/gh.log"; }
+# not_ready REASON: the gate said exactly that and queued nothing
+not_ready() {
+  [ "$CODE" = 1 ] || fail "exit $CODE, not not-ready (1): $OUT"
+  [ "$OUT" = "not-ready #12: $1" ] || fail "said: $OUT"
+  merge_ran && fail "ran gh pr merge: $(cat "$T/gh.log")"
+  true
+}
+CONFLICT="it conflicts with main: merge main in, resolve, wait for green CI"
+
+test_a_conflicting_pr_is_not_ready() {
+  setup_gate
+  for auto in true false; do
+    auto_merge $auto
+    for state in '.mergeable = "CONFLICTING" | .mergeStateStatus = "UNKNOWN"' '.mergeStateStatus = "DIRTY"'; do
+      ready_pr 12
+      pr_is "$state"
+      run_gate 12
+      not_ready "$CONFLICT"
+    done
+  done
+}
+
+test_a_conflict_joins_the_other_reasons_and_yes_or_an_approval_does_not_pass_it() {
+  setup_gate
+  verify_round
+  pr_is '.mergeable = "CONFLICTING" | .baseRefName = "spec/7-thing"'
+  threads false
+  run_gate --yes 12
+  not_ready "1 unresolved review threads; it conflicts with spec/7-thing: merge spec/7-thing in, resolve, wait for green CI"
+  threads true
+  run_gate --approved "$ID" 12
+  not_ready "it conflicts with spec/7-thing: merge spec/7-thing in, resolve, wait for green CI"
+  pr_is '.mergeable = "MERGEABLE"'
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "the approval was lost ($CODE): $OUT"
+}
+
+test_a_draft_is_not_ready_and_stays_a_draft() {
+  setup_gate
+  for auto in true false; do
+    auto_merge $auto
+    pr_is '.isDraft = true | .mergeStateStatus = "DRAFT"'
+    run_gate --yes 12
+    not_ready "it is a draft: run gh pr ready 12"
+  done
+  grep -q '^pr ready' "$T/gh.log" && fail "marked it ready itself"
+  true
+}
+
+test_with_auto_merge_off_a_pr_that_cannot_merge_now_is_not_ready() {
+  setup_gate
+  auto_merge false
+  pr_is '.mergeStateStatus = "BEHIND"'
+  run_gate 12
+  not_ready "it is behind main and auto-merge is off in this repo, so the merge train cannot bring it level: merge main in, wait for green CI"
+  pr_is '.mergeStateStatus = "BLOCKED"'
+  run_gate --yes 12
+  not_ready "a branch rule blocks it (e.g. a missing review), and with auto-merge off it cannot wait in the train"
+  pr_is '.mergeStateStatus = "UNKNOWN" | .mergeable = "UNKNOWN"'
+  run_gate 12
+  not_ready "GitHub has not said it can merge (UNKNOWN) and auto-merge is off in this repo: run the gate again"
+}
+
+test_with_auto_merge_on_a_behind_or_blocked_pr_queues_for_the_train() {
+  setup_gate
+  for state in BEHIND BLOCKED UNKNOWN; do
+    pr_is ".mergeStateStatus = \"$state\""
+    run_gate 12
+    [ "$CODE" = 0 ] || fail "$state: exit $CODE, not queued (0): $OUT"
+    [ "$OUT" = "queued #12: auto-merge on; the merge train lands it" ] || fail "$state: said: $OUT"
+  done
+}
+
+test_with_auto_merge_off_a_mergeable_pr_is_queued_and_said_to_merge_at_once() {
+  setup_gate
+  auto_merge false
+  for state in CLEAN HAS_HOOKS UNSTABLE; do
+    pr_is ".mergeStateStatus = \"$state\""
+    : >"$T/gh.log"
+    rm -rf "$T/state/merge-train"
+    run_gate 12
+    [ "$CODE" = 0 ] || fail "$state: exit $CODE, not queued (0): $OUT"
+    queued || fail "$state: did not run gh pr merge"
+    [ "$OUT" = "queued #12: merged at once, as auto-merge is off in this repo; the merge train reports it" ] || fail "$state: said: $OUT"
+    [ -e "$T/state/merge-train/o_r/queued-12" ] || fail "$state: no marker for the train"
+  done
+}
+
+test_reads_an_unknown_mergeability_again() {
+  setup_gate
+  jq '.mergeable = "CONFLICTING" | .mergeStateStatus = "DIRTY"' "$T/gh/view-12.json" >"$T/gh/view-12.later.json"
+  pr_is '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN"'
+  run_gate 12
+  not_ready "$CONFLICT"
+  [ "$(cat "$T/sleep.log")" = 2 ] || fail "slept: $(cat "$T/sleep.log")"
+}
+
+test_gives_up_on_an_unknown_mergeability_after_three_more_reads() {
+  setup_gate
+  pr_is '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN"'
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  [ "$(grep -c '^pr view 12 .*mergeable' "$T/gh.log")" = 4 ] || fail "reads: $(cat "$T/gh.log")"
+}
+
+test_an_unreadable_auto_merge_setting_exits_2() {
+  setup_gate
+  touch "$T/gh/fail-settings"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"HTTP 502"*"cannot read whether o/r has auto-merge on"* ]] || fail "output: $OUT"
+  merge_ran && fail "ran gh pr merge"
+  true
+}
+
+test_an_auto_merge_setting_the_token_cannot_see_counts_as_on() {
+  setup_gate
+  auto_merge null
+  pr_is '.mergeStateStatus = "BEHIND"'
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  [ "$OUT" = "queued #12: auto-merge on; the merge train lands it" ] || fail "said: $OUT"
 }
