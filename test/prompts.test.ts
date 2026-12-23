@@ -113,11 +113,11 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 const HN_FILES = ["SKILL", "start", "mail", "work", "board", "orders"] as const;
 /** One file of herr-nilsson's skill, or the whole skill. */
 const HN = (...files: (typeof HN_FILES)[number][]) =>
-	flat((files.length ? files : HN_FILES).map((f) => fs.fs.readFileSync(new URL(`../skills/pibbi/herr-nilsson/${f}.md`, import.meta.url), "utf8")).join("\n"));
+	flat((files.length ? files : HN_FILES).map((f) => fs.readFileSync(new URL(`../skills/pibbi/herr-nilsson/${f}.md`, import.meta.url), "utf8")).join("\n"));
 
 test("herr-nilsson's skill is a short core that points to each part with when to read it; every section named in brackets exists (#416)", () => {
 	const dir = new URL("../skills/pibbi/herr-nilsson/", import.meta.url);
-	const raw = (f: string) => fs.fs.readFileSync(new URL(`${f}.md`, dir), "utf8");
+	const raw = (f: string) => fs.readFileSync(new URL(`${f}.md`, dir), "utf8");
 	const headings = (f: string) => [...raw(f).matchAll(/^## (?:\d+\. )?(.+)$/gm)].map((m) => m[1]);
 	assert.ok(Buffer.byteLength(raw("SKILL")) < 16_384, "the core, read after every compaction, stays short");
 	const rows = [...raw("SKILL").matchAll(/^\| \[(\w+)\.md\]\(\.\/\1\.md\) \| (.+) \| (.+) \|$/gm)];
@@ -252,7 +252,7 @@ test("herr-nilsson never asks for a Priority itself: the dispatcher's daily card
 });
 
 test("the daily Priority card asks in cards of at most 12 questions, offers the repo's own values and leaving unset, and sets only the user's picks", () => {
-	const card = fs.fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/priority-card.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+	const card = fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/priority-card.md", import.meta.url), "utf8").replace(/\s+/g, " ");
 	assert.match(card, /one of the field's `options` and no other, or "leave unset", with a reason/);
 	assert.match(card, /at most 12 questions of 2-4 options per call/);
 	assert.match(card, /\*\*One question per recommended value\*\*/);
@@ -299,7 +299,7 @@ test("herr-nilsson takes the user through their queue one item at a time and lea
 	assert.match(HN("board"), /\*\*Never ping the user\*\* \(no `herdr notification show`\): tingfinn does, when an item appears on Waiting on you and again about the top one while it waits, sooner when it is `red`\. Never change herdr.s notification settings\./);
 	assert.match(HN("board"), /The session that raised an item gets its answer directly, from its card or `a`; the item leaves `waiting` once you learn of it/);
 	assert.doesNotMatch(body, /`ask:`|answered:/);
-	assert.match(fs.fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab`: the place to act/);
+	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab`: the place to act/);
 });
 
 test("herr-nilsson starts tingfinn beside it with the merge train and the dispatcher, and no other orchestrator", () => {
@@ -367,12 +367,12 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(HN("mail"), /`user: merge mode <mode> \(set in the decisions file\)` \(`t`\): tingfinn already wrote it into the decisions file, which the ready gate reads\. Note it with the date in the ledger; nothing to relay/);
 	assert.match(HN("mail"), /`e` \(enqueue\) runs the ready gate with `--yes`; `x` \(dequeue\) turns auto-merge off and tells the PR's owner/);
 	assert.ok(fs.statSync(new URL("../skills/pibbi/herr-nilsson/mail.sh", import.meta.url)).mode & 0o100, "mail.sh is executable");
-	const schema = fs.fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
+	const schema = fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
 	for (const key of ['"version": 1', '"goal"', '"merge_mode"', '"waiting"', '"adopted"', '"kids"', '"owners"', '"tab"', '"inbox"', '"role": "implementation"', '"role": "spec"']) assert.ok(schema.includes(key), `board files lack ${key}`);
 	assert.match(schema, /\*\*The decisions file\*\* \(`<owner_repo>\.decisions\.json`\): herr-nilsson changes it with the board commands \(below\), and\ntingfinn's `t` sets its `merge_mode`/);
 	assert.match(schema, /\*\*The sessions file\*\* \(`<owner_repo>\.sessions\.json`\): the dispatcher, and only the dispatcher, writes it/);
 	assert.doesNotMatch(schema, /subagent <id>|"kind": "subagent"|\| `m` \|/);
-	const handoff = flat(fs.fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8"));
+	const handoff = flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8"));
 	assert.match(handoff, /after three failed attempts at one bug\. Anything else compacts on its own/);
 	assert.doesNotMatch(handoff, /130k/);
 	assert.match(handoff, /No such tool: call `enable_tools` for group `session`; still missing, call it again, end your turn, and call `handoff_session` when the prompt says the tools are ready\. Only if it is missing even then, or the result says none will come: tell the user to run `\/handoff-to <path>`\./);
@@ -542,7 +542,7 @@ test("/implement is internal to /implement-spec: only an implementation session 
 });
 
 test("auto-handoff kicks off /implement-spec with no herdr mode question", () => {
-	const skill = flat(fs.fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8"));
+	const skill = flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8"));
 	assert.doesNotMatch(skill, /herdr|HERDR_ENV|mode question|_New window_/);
 	assert.match(skill, /kickoff `\/implement-spec <n>`/);
 });
@@ -596,7 +596,7 @@ test("a spec's session compares its footprint again at its start and before a ne
 	assert.match(footprint, /No overlap, or only a harmless one → carry on and mail nobody/);
 	assert.match(footprint, /Overlap → build your other tickets first[^.]*`decide:`[^.]*recommendation/);
 
-	const work = fs.fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/work.md", import.meta.url), "utf8");
+	const work = fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/work.md", import.meta.url), "utf8");
 	const rule = /^- \*\*Two specs, one area\.\*\*[^\n]*$/m.exec(work)?.[0] ?? "";
 	assert.match(rule, /both have started, you decide who goes first/);
 	assert.match(rule, /with the reason/);
@@ -644,7 +644,7 @@ test("every chain template runs shipped templates and skills, has one arguments 
 	}
 });
 
-const shipFile = (name: string) => fs.fs.readFileSync(new URL(`../skills/pibbi/shippediduda/${name}`, import.meta.url), "utf8");
+const shipFile = (name: string) => fs.readFileSync(new URL(`../skills/pibbi/shippediduda/${name}`, import.meta.url), "utf8");
 
 test("shippediduda discloses its failure branches and cleanup mode in sibling files it points at", () => {
 	const skill = shipFile("SKILL.md");
@@ -709,7 +709,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.doesNotMatch(skill, /in the foreground|in one call with the longest timeout/);
 	assert.doesNotMatch(skill + failures, /gh pr checks[^`]*2>&1/);
 	assert.match(failures, /\*\*Network error\*\*[\s\S]{0,200}it is no CI result\. Rerun the reachability loop/);
-	const specBranch = flat(fs.fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8"));
+	const specBranch = flat(fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8"));
 	assert.match(specBranch, /`setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <spec-pr> >\/dev\/null 2>&1 &`; in a herdr pane running Pibbi's nilsson-inbox extension, end your turn then: its `ci #<spec-pr>: …` mail wakes you\. Without that wake \(a subagent, outside herdr, another harness\), start it with `HERDR_PANE_ID` unset and check in with `ci-watch\.sh --wait <spec-pr>` in calls of at most 5 minutes, as `shippediduda` 8\.1 says/);
 	assert.doesNotMatch(specBranch, /foreground/);
 	assert.doesNotMatch(specBranch, /--watch/);
@@ -941,7 +941,7 @@ test("shippediduda's overlap check dates the fork before a later merge of <defau
 
 test("shippediduda's ship commit deletes every resume doc under docs/wip, as Pibbi's no-wip CI job requires", () => {
 	assert.match(flat(shipFile("SKILL.md")), /Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs\/wip\/` in this commit/);
-	assert.match(fs.fs.readFileSync(new URL("../.github/workflows/smoke.yml", import.meta.url), "utf8"), /git ls-files docs\/wip/);
+	assert.match(fs.readFileSync(new URL("../.github/workflows/smoke.yml", import.meta.url), "utf8"), /git ls-files docs\/wip/);
 });
 
 test("shippediduda blocks a new PR only on hunks that overlap an open or freshly merged PR's", () => {
@@ -1197,7 +1197,7 @@ test("a question for the user opens in the tab of the session that owns the work
 	assert.match(HN("board"), /name only its tab/);
 	assert.doesNotMatch(body, /⚑|names your own tab|your own tab counts|Present only number 1/);
 	assert.match(HN("board"), /your own tab is refused/);
-	const spec = flat(fs.fs.readFileSync(new URL("../prompts/implement-spec.md", import.meta.url), "utf8"));
+	const spec = flat(fs.readFileSync(new URL("../prompts/implement-spec.md", import.meta.url), "utf8"));
 	assert.match(spec, /mail `waiting q<n>: <what> in tab <your tab's label>` \(`waiting:` when it has no id yet\) and then open the card \(`ask_user_question`\) in your own tab/);
 	assert.match(spec, /`decide:` is for what herr-nilsson can settle/);
 	assert.doesNotMatch(spec, /Never ask the user/);
@@ -1233,9 +1233,9 @@ test("messages are few: a session is mailed only what it must act on, the user g
 
 test("the rules say a question is withdrawn by mail, never closed with keys sent to another session's pane (#502)", () => {
 	assert.match(HN("mail"), /Never close a question with keys sent to another session's pane .*withdraw it\./);
-	assert.match(fs.fs.readFileSync(new URL("../prompts/implement-spec.md", import.meta.url), "utf8"), /`withdraw q17: <reason>` takes a question back, both ways.*Never close a question with keys sent to another session's pane\./);
+	assert.match(fs.readFileSync(new URL("../prompts/implement-spec.md", import.meta.url), "utf8"), /`withdraw q17: <reason>` takes a question back, both ways.*Never close a question with keys sent to another session's pane\./);
 	for (const script of ["dispatch.sh", "takeover.sh"])
-		assert.match(fs.fs.readFileSync(new URL(`../skills/pibbi/herr-nilsson/${script}`, import.meta.url), "utf8"), /keys sent to another pane never close one;/);
+		assert.match(fs.readFileSync(new URL(`../skills/pibbi/herr-nilsson/${script}`, import.meta.url), "utf8"), /keys sent to another pane never close one;/);
 });
 
 test("a needed sequence is a link with its reason, and live steps look at blockers and locks first (#506)", () => {
