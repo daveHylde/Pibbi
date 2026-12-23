@@ -4,5 +4,5 @@
 
 ### Fixed
 
-- **A merge no longer skips CI on main (#688).** The ready gate gives the squash commit a message of its own, without `[skip ci]` and its other spellings; GitHub's default quoted them from the branch's commits. Verified by `test/ready-gate.test.ts` and `test/forge-rest.test.ts`.
-- **The merge train leaves a PR alone when its checks cannot be read (#688).** It counted as having none running, and was pulled from the train after three rounds. Verified by `test/merge-train.test.ts`.
+- **A merge no longer skips CI on main (#688).** The ready gate, `/shippediduda` and the merge train's manual queueing give the squash commit a message of its own, without `[skip ci]` and its other spellings; GitHub's default quoted them from the branch's commits. The ready gate also merges only the head whose CI it read, so a push in between cannot merge untested. Verified by `test/ready-gate.test.ts` and `test/forge-rest.test.ts`.
+- **The merge train leaves a PR alone when its checks or merge state cannot be read (#688).** It counted as having none running, and was pulled from the train after three rounds. Verified by `test/merge-train.test.ts`.

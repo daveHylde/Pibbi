@@ -1669,9 +1669,11 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`), `run view`
 `repos/{owner}/{repo}/git/ref/heads/<branch>`. `ci-watch.sh` and the merge
 train's `ci-green.sh` call `forge`, so both work there.
 
-Three commands are `forge`'s own, on both forges, since GitHub offers them only
+Four commands are `forge`'s own, on both forges. GitHub offers three only
 through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
-for every one), `pr reply <id> --body` and `pr resolve <id>`. It differs from `gh` where Gitea does:
+for every one), `pr reply <id> --body` and `pr resolve <id>`. The fourth, `pr
+squash-message <number>`, prints the message a squash merge gets: the title,
+and the commits' messages without what skips CI. It differs from `gh` where Gitea does:
 
 - A commit's `run list` also has each check that is only a commit status, with
   no run behind it, as a run with `databaseId` 0, which cannot be rerun.
