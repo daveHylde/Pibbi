@@ -4,7 +4,7 @@
  * Third-party code is not Pibbi's to edit, so the check skips it: Matt Pocock's
  * skill snapshot (and the `prompts/` templates that repeat its descriptions),
  * the third-party trees under `vendor/` (see THIRD-PARTY.md), and history that
- * records what once shipped (CHANGELOG, specs and work-in-progress notes).
+ * records what once shipped (CHANGELOG and its `changelog.d/` fragments, specs and work-in-progress notes).
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -26,7 +26,7 @@ const POCOCK_SUITES = /^skills\/(engineering|productivity|misc|in-progress)\/([^
 const PIBBI_VENDOR = new Set(["pi-lsp", "pi-dap"]);
 /** `/account` exists to switch Claude Code's own `~/.claude-pi-<name>` profiles, so it cannot avoid the name. */
 const CLAUDE_ACCOUNT = new Set(["extensions/claude-account.ts", "extensions/claude-account-lib.ts", "test/claude-account.test.ts", "README.md", "package.json"]);
-const HISTORY = /^(CHANGELOG\.md$|docs\/(specs|wip)\/)/;
+const HISTORY = /^(CHANGELOG\.md$|changelog\.d\/(?!README\.md$)|docs\/(specs|wip)\/)/;
 
 function pocockSkill(file: string): string | undefined {
 	const match = POCOCK_SUITES.exec(file);

@@ -1,7 +1,8 @@
 /**
- * CHANGELOG.md merges with `merge=union` (.gitattributes), so concurrent branches never
- * conflict on it, but a merge keeps both sides of an entry one branch rewrote: the old and the
- * new text end up as two entries with one title. No release section may repeat an entry title.
+ * A change writes its entry in `changelog.d/`, but CHANGELOG.md still merges with `merge=union`
+ * (.gitattributes) for a branch that edits it: a local merge never conflicts, yet keeps both
+ * sides of an entry one branch rewrote, so the old and the new text end up as two entries with
+ * one title. No release section may repeat an entry title.
  * Nor may a blank line split one section's bullets: reviewers flagged both by hand.
  */
 import assert from "node:assert/strict";
