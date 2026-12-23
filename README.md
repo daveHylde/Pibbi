@@ -1545,10 +1545,20 @@ For pull requests it covers `pr create`, `view`, `list`, `edit`, `ready`,
 `repo view`, and `api zen` as the reachability call. Anything else, a command,
 an option or a `--json` field, fails and names itself.
 
+CI on Gitea is its Actions: `run list` (`--commit`, `--branch`), `run view`
+(`--log-failed`), `run rerun` (`--failed`), `run cancel`, `pr checks --watch`
+(`--fail-fast`, `--interval`) and the one `api` path for a branch's tip,
+`repos/{owner}/{repo}/git/ref/heads/<branch>`. `ci-watch.sh` and the merge
+train's `ci-green.sh` call `forge`, so both work there.
+
 Three commands are `forge`'s own, on both forges, since GitHub offers them only
 through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
 for every one), `pr reply <id> --body` and `pr resolve <id>`. It differs from `gh` where Gitea does:
 
+- A commit's `run list` also has each check that is only a commit status, with
+  no run behind it, as a run with `databaseId` 0, which cannot be rerun.
+- `run view --log-failed` prints a failed job's whole log: Gitea's is not cut
+  into steps.
 - A label that does not exist is an error, and nothing is changed.
 - `close` takes no `--reason` but `completed`: Gitea keeps none.
 - `issue list --search` takes words and `in:title`; `pr list --search` also
