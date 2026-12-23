@@ -97,6 +97,22 @@ test("installed under node_modules, as from npm, forge runs: Node strips no type
 	assertPassed(forge(repo({ origin: "https://github.com/o/r.git" }), ARGS, { bin: path.join(scripts, "bin/forge") }), ARGS);
 });
 
+test("an option's value is never read as the repository", () => {
+	const elsewhere = repo({ origin: "https://git.example.test/o/r.git" });
+	for (const args of [
+		["issue", "comment", "1", "--body", "-Rgithub.com/o/r"],
+		["issue", "create", "-b", "--repo=github.com/o/r"],
+		["issue", "comment", "1", "--body", "https://github.com/o/r/issues/1"],
+	]) {
+		const done = forge(elsewhere, args);
+		assert.equal(done.gh, undefined, args.join(" "));
+		assert.match(done.stderr, /git\.example\.test/);
+	}
+	// A URL among the arguments still names it, after options too.
+	const args = ["issue", "view", "--json", "title", "https://github.com/o/r/issues/1"];
+	assertPassed(forge(elsewhere, args), args);
+});
+
 test("a signal to forge reaches gh", async () => {
 	const child = spawn(FORGE, ["wait"], { cwd: repo({}), env: env(`${fake}:${bare}`), stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 });
 	let out = "";

@@ -336,6 +336,28 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		assert.deepEqual(p.json("issue", "list", "--state", "open", "--json", "number"), [{ number: 4 }]);
 	});
 
+	test("an option's value is taken as it is, and a flag's attached value is what gh would make of it", async () => {
+		const p = await project("options");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+		p.forge("pr", "comment", "1", "--body", "-Rename the file");
+		p.forge("pr", "comment", "1", "-b", "--repo=tester/other");
+		assert.deepEqual(p.view(1, "comments").comments.map((c: any) => c.body), ["-Rename the file", "--repo=tester/other"]);
+
+		for (const off of ["--auto=false", "--auto=0"]) assert.match(p.fails("pr", "merge", "1", "--squash", off), /status checks/);
+		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
+		assert.match(p.fails("pr", "merge", "1", "--squash", "--auto=maybe"), /--auto=maybe: --auto is true or false/);
+		assert.match(p.fails("pr", "merge", "1", "-sd"), /-d is not covered/);
+		assert.match(p.fails("pr", "merge", "1", "-s=false"), /needs one of/);
+		p.forge("pr", "edit", "1", "-tshort");
+		p.forge("pr", "ready", "1", "--undo=true");
+		p.forge("pr", "ready", "1", "--undo=false");
+		assert.deepEqual(p.view(1, "title,isDraft"), { title: "short", isDraft: false });
+		p.forge("pr", "merge", "1", "-s", "--auto=true");
+		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
+	});
+
 	test("repo view, the reachability call and what is not covered", async () => {
 		const p = await project("about");
 		assert.deepEqual(p.json("repo", "view", "--json", "nameWithOwner,squashMergeAllowed,defaultBranchRef,url"), {
