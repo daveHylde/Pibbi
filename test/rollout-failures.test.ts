@@ -8,7 +8,7 @@ import { describe, test } from "node:test";
 import rollout from "../extensions/rollout.ts";
 import { fleet, own, REPO, SCRIPTS, tick, until } from "./rollout-fleet.ts";
 
-// The tests wait more than they work, and each has its own install.
+// Each test has its own install. More at a time gains nothing in CI: they are limited by the CPU.
 describe("rollout failures", { concurrency: 2 }, () => {
 	test("the first failure stops the rollout, calls off drains, mails once, and the next green main starts with the session that failed", async (t) => {
 		const o = await fleet(t, [{ name: "herr-nilsson-x" }, { name: "spec1-owner" }, { name: "spec2-owner" }, { name: "spec3-owner", busy: true }, { name: "spec4-owner", busy: true }]);

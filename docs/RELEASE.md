@@ -56,7 +56,7 @@ Pushing the tag is the release: the `publish` workflow publishes to npm from
 the tag via trusted publishing — the job exchanges a short-lived OIDC token
 minted from the workflow's identity for a registry session, so nothing is
 stored (no `NPM_TOKEN` secret, no OTP) and each publish gets automatic
-provenance. It runs `npm ci`, `npm test`, refuses a version the registry
+provenance. It runs `npm ci`, `npm test`, `npm run test:go`, refuses a version the registry
 already has, then `npm publish`. The workflow must match the trusted publisher
 configured in the package's settings on npmjs.com (user `daveHylde`, repo
 `daveHylde/Pibbi`, file `publish.yml`); a configuration that never publishes

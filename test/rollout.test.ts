@@ -15,7 +15,7 @@ const wizardState = (T: string) => {
 	return { file, text: JSON.stringify({ pid: process.pid, started, pane: null, name: null, loaded: null, reasons: ["a wizard is open"] }) };
 };
 
-// The tests wait more than they work, and each has its own install.
+// Each test has its own install. More at a time gains nothing in CI: they are limited by the CPU.
 describe("rollout", { concurrency: 2 }, () => {
 	test("a green main is rolled out: Pibbi alone is updated, one idle session first, then the others drain at once, herr-nilsson and tingfinn last; others are left alone", async (t) => {
 		const o = await fleet(t, [

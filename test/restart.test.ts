@@ -217,7 +217,7 @@ async function until(check: () => boolean, ms = 60_000) {
 	}
 }
 
-// The tests wait more than they work, and each has its own pane, state and install.
+// Each test has its own pane, state and install. More at a time gains nothing in CI: they are limited by the CPU.
 describe("restart.sh", { concurrency: 3 }, () => {
 	test("restart.sh restarts a session on the same conversation, name, pane, directory and flags, never the prompt", async (t) => {
 		const flags = ["--mcp-project-servers", "allow", "--approve", "--model", "a b/c", "-e", "./x y.ts", "--api-key", "sk-secret", "--plan", "--thinking=low"];
