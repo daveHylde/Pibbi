@@ -224,9 +224,11 @@ function fakes(t: TestContext, scripts: Record<string, string>) {
 }
 
 const TRAIN_GH = `
+. "${path.join(path.dirname(fileURLToPath(import.meta.url)), "gh-rest.sh")}"
 case "$1 $2" in
-  "repo view") echo o/r ;;
+  "repo view") echo '{"nameWithOwner":"o/r"}' ;;
   "pr list") echo '[{"number":7,"title":"t","autoMergeRequest":{},"mergeStateStatus":"BEHIND","headRefOid":"abc","headRefName":"f","labels":[]}]'; touch "$FAKE/rounded" ;;
+  "pr view") echo '{"number":7,"mergeable":"MERGEABLE","mergeStateStatus":"BEHIND","headRefOid":"abc","headRefName":"f","autoMergeRequest":{}}' ;;
   "pr update-branch") touch "$FAKE/merging"; sleep 1; echo "$3" >>"$FAKE/merged" ;;
 esac
 `;

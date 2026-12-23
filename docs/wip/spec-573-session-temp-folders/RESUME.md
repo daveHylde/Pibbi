@@ -8,17 +8,44 @@
 ## State
 
 - Done: #574
-- In progress: #575 (worktree `../Pibbi.575-temp-cleaner`)
-- In progress: #577 (worktree `../Pibbi.577-runaway-command`)
+- In progress: #575 (worktree `../Pibbi.575-temp-cleaner`; closing the gaps below)
+- In progress: #577 (worktree `../Pibbi.577-runaway-command`; closing the gaps below)
 - Blocked: #576 (by #575)
 
 ## Open decisions
 
 None.
 
+## Resumed 24 December 2026
+
+`origin/main` is merged in; a fresh `Implementer` works in each ticket worktree. The gaps they close, from the stop on 23 December:
+
+Start nothing until herr-nilsson mails. No subagent or job is running. All three branches are pushed; draft PR #679 is open.
+
+The finishing subagents were stopped while reading and changed nothing. The gaps come from reading the code, not from a failing test: confirm each with a red test first.
+
+#575, last commit `a645eb4`, no test run since the reboot:
+
+- An owner record that exists but cannot be read counts as "no record", so a running session's folder could go. Must mean keep.
+- The owner record is read before the folder is walked: a session resumed during the walk can lose its folder. Read it after.
+- `startedAt` returns "" for an unreadable `stat`, which reads as "ended". Must mean keep.
+- Not looked at: the call site of `cleanTmpCmd` on the board, the CHANGELOG, the "every 10 minutes" claim (the timer is in dotfiles, #576).
+- Open files of other users' and protected processes cannot be seen; only their command lines, sockets and mounts are checked (README says so). Weigh against "whatever cannot be checked is kept".
+
+#577, last commit `cc35e5b`, targeted Go tests (`Runaway|TmpFull|Tmp|...` in `internal/dash`) and `go vet` pass:
+
+- A quiet command can be stopped when nobody is seen writing (folder fallback), or when it holds a small growing file while unseen writes fill the space. Unclear must stop nothing.
+- `grow` and `holdersOf` can follow a reused process number; `stop` does not recheck the session's start time or whether the writer is protected.
+- No mail to herr-nilsson when ownership turns unclear after a warning; a "not clear" mail for a folder can repeat after a board restart.
+- `usedBytes`/`usedFiles` seem to count quota use twice; the real-process test fakes disk growth apart from what it writes.
+- Not finished: the walk through the criteria, and the search of herr-nilsson's instructions and docs for old claims.
+
+Neither branch has the latest integration tip merged in.
+
 ## Next step
 
-1. Land #575 and #577 as one commit each.
+0. Claim the inbox (`spec573-owner`), read the standing orders. Fresh `Implementer` per ticket in the existing worktrees, from their commits; ticket texts are in `tickets/` here. Safety for both: tests use made-up roots under `t.TempDir()` only, never the real `/tmp`, `~/.cache` or `/run/user`, and signal only processes they started.
+1. Draft PR is open. Land #575 and #577 as one commit each.
 2. #576 in dotfiles, then `verify_gate`, CI and the ready gate.
 
 Instruction i731085: never hold a heavy slot with a placeholder; run `verify_gate` without a slot.
