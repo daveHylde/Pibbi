@@ -191,6 +191,17 @@ test("list names every other live herr-nilsson with machine, pane, inbox and rep
 		"herr-nilsson-widgets on laptop, pane w9:p2, inbox herr-nilsson-widgets: widgets\n");
 });
 
+test("list warns when it cannot tell who calls: the caller may be among the peers", (t) => {
+	const w = world(t);
+	w.agents("here", [["w5:p1", ME]]);
+	const moved = w.run(["list"], "w1:p1");
+	assert.equal(moved.code, 0);
+	assert.match(moved.err, /cannot tell which herr-nilsson calls.*--as herr-nilsson-<repo>/);
+	assert.match(moved.out, /^herr-nilsson-pibbi on here/);
+	const named = w.run(["list", "--as", ME], "w1:p1");
+	assert.deepEqual([named.out, named.err], ["", ""]);
+});
+
 test("an unreachable machine and an unreadable remote file are warned about and do not stop a take", (t) => {
 	const w = world(t);
 	w.agents("here", [["w1:p1", ME]]);
