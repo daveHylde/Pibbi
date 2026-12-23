@@ -10,13 +10,13 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 - Done: #592
 - Done: #593
 - In progress: #594 (built and pushed on 594-forge-merge-train, a27d76c; not merged here, no full check or review)
-- Blocked: #595 (#643; no code yet, findings in spec-588-notes/595.md)
+- To do: #595 (no code yet, findings in spec-588-notes/595.md)
 - Blocked: #596 (#594, #595)
 
 PR #612 (#590-#593) merged 23 Dec as 0fbcaa8; main's CI is green, its worktree and branch are gone.
-#594-#596 go on this branch, a second PR (Closes #588 there); Jobbi#3246 needs #594 and #595. #595 waits for #643.
+#594-#596 go on this branch, a second PR (Closes #588 there); Jobbi#3246 needs #594 and #595. #643 is merged, so #595 can be built after main is in.
 PAUSED 23 Dec 16:30 (i731369, David: focus on 640, 685, 686, 688, 689). Start nothing until told.
-Next then: merge main, merge 594-forge-merge-train here, #595 once #643 is in, #596. Low review leftovers: 593.md and the comment on #596.
+Next then: merge main, merge 594-forge-merge-train here, build #595, then #596. Low review leftovers: 593.md and the comment on #596.
 Every implementer reads brief.md in ~/.pi/agent/herr-nilsson/spec-588-notes. No local full check: only in verify_gate at the end.
 
 CI: run 51331059482 hung once on `pi latest` until the 30-minute cap, cause unknown. Run 51352946660 (ce253db, #590-#592 and
