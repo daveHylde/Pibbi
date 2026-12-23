@@ -99,3 +99,13 @@ test("a malformed record is an error for every reader and writer, and is left as
 		assert.equal(fs.readFileSync(s.file, "utf8"), text);
 	}
 });
+
+test("a command it does not know, one without an issue and a number that is none are refused with the usage", () => {
+	const s = store();
+	for (const args of [[], ["nonsense", "12"], ["approve"], ["withdraw", "#0"], ["finish", "x"], ["read", "12"]]) {
+		const r = s.run(...args);
+		assert.equal(r.code, 2, args.join(" "));
+		assert.match(r.err, /^usage: approvals\.ts/);
+	}
+	assert.equal(fs.existsSync(s.file), false);
+});
