@@ -31,6 +31,7 @@ jobs:
   tests:
     name: tests (pi ${{ matrix.pi }}, shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -62,6 +63,7 @@ jobs:
   go:
     name: go tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -80,6 +82,7 @@ jobs:
   smoke:
     name: load smoke (pi 1.7.0)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -99,6 +102,7 @@ jobs:
   latest:
     name: pi latest
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -121,6 +125,7 @@ jobs:
     needs: [tests, go, smoke]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Every needed job succeeded
         env:
