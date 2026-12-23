@@ -1820,7 +1820,7 @@ Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
-npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs (the verify gate)
+npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and
                 # verifies the shipped rules, skills, roles, profiles, tools and
@@ -1828,12 +1828,17 @@ npm run smoke   # package-load smoke: loads the manifest in an isolated agent
 npm run typecheck
 ```
 
+The verify gate's full check here is `typecheck`, `check:diff` and `smoke`, the
+same three CI runs. After a fix it runs the targeted check instead: `typecheck`,
+then the tests tied to the changed files (`scripts/targeted-check.ts`), or the
+whole suite when a changed code file is tied to none.
+
 `npm test` and `check:diff` run through `scripts/own-tmp.ts`: a test that leaves
 something in the temp directory fails the run, which names it. The run's
 directory is removed afterwards, and what a killed run left goes with the next
 run, once none of its processes is alive.
 
-Inside a `heavy` slot (`HEAVY_SLOT` set) both run 4 test processes at a time (in
+Inside a `heavy` slot (`HEAVY_SLOT` set) both, and the targeted check, run 4 test processes at a time (in
 Go, `-p` and `-parallel`); elsewhere node and Go keep their own default, one per
 hardware thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
 
