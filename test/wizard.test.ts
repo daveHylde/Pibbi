@@ -194,12 +194,11 @@ test("a second wizard for the same goal gets its own state directory", async () 
 	assert.deepEqual(readdirSync(root), ["same-goal", "same-goal-2"]);
 });
 
-/** A session with a wizard whose two-step plan is approved. */
+/** A session with a wizard whose two-step plan is drafted. */
 async function running(opts: Opts = {}, steps: object[] = [step("1"), step("2")]) {
 	const s = load(opts);
 	await s.call("wizard_start", { goal: "Goal" });
 	await s.call("wizard_plan", { op: "set", steps });
-	await s.call("wizard_plan", { op: "approve" });
 	const wdir = join(s.root, "goal");
 	const file = join(wdir, "plan.json");
 	// this machine holds the repo's board
@@ -213,7 +212,8 @@ async function running(opts: Opts = {}, steps: object[] = [step("1"), step("2")]
 const appliedFile = (s: { agentDir: string }) => join(s.agentDir, "herr-nilsson", "o_r.applied.jsonl");
 const decisionsFile = (s: { agentDir: string }) => join(s.agentDir, "herr-nilsson", "o_r.decisions.json");
 const records = (s: { agentDir: string }) => (existsSync(appliedFile(s)) ? readFileSync(appliedFile(s), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)) : []);
-const applying = [step("1", { applies: [{ issue: 7, stage: "prod" }, { issue: 8, stage: "staging" }] }), step("2")];
+const gate = { signoff: "production", target: "t", undo: "no" };
+const applying = [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }, { issue: 8, stage: "staging" }] }), step("2")];
 
 test("a step that applies an issue records it when its verify has passed, with the wizard's slug as source", async () => {
 	const s = await running({}, applying);
@@ -232,7 +232,7 @@ test("a step that applies an issue records it when its verify has passed, with t
 });
 
 test("a failed, skipped or unverified step records nothing", async () => {
-	const s = await running({}, [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	const s = await running({}, [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
 	await s.set("1", "running");
 	await s.call("wizard_run", { id: "1", command: "true", verify: true });
 	// something ran after the verify: it says nothing about what is there now
@@ -242,13 +242,13 @@ test("a failed, skipped or unverified step records nothing", async () => {
 	await s.set("1", "failed");
 	assert.deepEqual(records(s), []);
 
-	const skip = await running({}, [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
-	await skip.set("1", "skipped");
+	const skip = await running({}, [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	await skip.call("wizard_plan", { op: "status", id: "1", status: "skipped", reason: "done by hand" });
 	assert.deepEqual(records(skip), []);
 
 	const bad = await running({}, [step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] })]);
 	await bad.set("1", "running");
-	assert.match((await bad.call("wizard_run", { id: "1", command: "false", verify: true })).content[0].text, /step 1 failed/);
+	assert.match((await bad.call("wizard_run", { id: "1", command: "false", verify: true })).content[0].text, /step 1 is still running/);
 	assert.deepEqual(records(bad), []);
 });
 
@@ -270,7 +270,7 @@ test("a verify that passes again, as after a resume, gives no second record, and
 
 test("a record that cannot be written is told to the session, with how to record it, and the step is done", async () => {
 	for (const [opts, why] of [[{}, /EISDIR/], [{ repo: "" }, /not a git repository/]] as const) {
-		const s = await running(opts, [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+		const s = await running(opts, [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
 		mkdirSync(appliedFile(s), { recursive: true });
 		await s.set("1", "running");
 		await s.call("wizard_run", { id: "1", command: "true", verify: true });
@@ -283,7 +283,7 @@ test("a record that cannot be written is told to the session, with how to record
 });
 
 test("on a machine without the repo's board nothing is recorded, and the session is told", async () => {
-	const s = await running({}, [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	const s = await running({}, [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
 	rmSync(decisionsFile(s));
 	await s.set("1", "running");
 	await s.call("wizard_run", { id: "1", command: "true", verify: true });
@@ -294,44 +294,46 @@ test("on a machine without the repo's board nothing is recorded, and the session
 	assert.deepEqual(s.statuses(), ["1 done", "2 pending"]);
 });
 
-test("the cards show what a step applies: the plan's, a fix step's, and a step added later asks before it goes in", async () => {
-	const s = load();
-	await s.call("wizard_start", { goal: "Goal" });
-	await s.call("wizard_plan", { op: "set", steps: applying });
-	const cards: string[] = [];
-	const answer = (reply: string) => s.ctx((c) => (cards.push(c.question), reply));
-	await s.call("wizard_plan", { op: "approve" }, answer("Yes"));
-	assert.match(cards.at(-1)!, /1  Step 1  \[agent\]  \(applies #7 prod, #8 staging\)/);
-
-	const add = { op: "add", after: "1", step: step("1a", { added: "a", applies: [{ issue: 9, stage: "prod" }] }) };
-	assert.match((await s.call("wizard_plan", add, answer("No"))).content[0].text, /Step 1a is not added/);
-	assert.match(cards.at(-1)!, /Add step 1a: Step 1a\?[\s\S]*Applies: #9 prod/);
-	assert.doesNotMatch(readFileSync(join(s.root, "goal", "plan.json"), "utf8"), /1a/);
-	await s.call("wizard_plan", add, answer("Yes"));
-	assert.match(readFileSync(join(s.root, "goal", "plan.json"), "utf8"), /1a/);
-
-	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
-	await s.call("wizard_plan", { op: "status", id: "1", status: "failed" });
-	await s.call("wizard_plan", { op: "fix", after: "1", step: step("1f", { added: "f", applies: [{ issue: 9, stage: "staging" }] }) }, answer("Yes"));
-	assert.match(cards.at(-1)!, /Applies: #9 staging/);
-});
-
-test("the plan is a draft until the user's yes; then its steps are the session's todos", async () => {
-	const s = load();
+test("set starts the wizard: its steps are the session's todos, and an ordinary step runs without any card", async () => {
+	const s = load({ noCard: true });
 	await s.call("wizard_start", { goal: "Goal" });
 	const file = join(s.root, "goal", "plan.json");
-	assert.match((await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] })).content[0].text, /DRAFT[\s\S]*· 2 {2}Step 2/);
+	await assert.rejects(() => s.call("wizard_done", { outcome: "ok" }), /no plan/);
+	assert.match((await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] })).content[0].text, /Progress: 0\/2[\s\S]*· 2 {2}Step 2/);
+	assert.deepEqual(s.todos(), ["1 Step 1: pending", "2 Step 2: pending"]);
 	const before = readFileSync(file, "utf8");
 	await assert.rejects(() => s.call("wizard_plan", { op: "set", steps: [step("1"), step("1")] }), /duplicate step id "1"/);
-	await assert.rejects(() => s.call("wizard_plan", { op: "status", id: "1", status: "running" }), /not approved/);
-	await assert.rejects(() => s.call("wizard_done", { outcome: "ok" }), /not approved/);
-	const no = await s.call("wizard_plan", { op: "approve" }, s.ctx(() => "No"));
-	assert.match(no.content[0].text, /not approved/i);
+	await assert.rejects(() => s.call("wizard_plan", { op: "approve" }), /only a withdrawn wizard/);
 	assert.equal(readFileSync(file, "utf8"), before);
-	assert.deepEqual(s.todos(), []);
-	assert.match((await s.call("wizard_plan", { op: "approve" })).content[0].text, /Progress: 0\/2/);
-	assert.ok(readPlan(file)!.approved);
-	assert.deepEqual(s.todos(), ["1 Step 1: pending", "2 Step 2: pending"]);
+	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	assert.match((await s.call("wizard_run", { id: "1", command: "true" })).content[0].text, /^exit 0/);
+	await assert.rejects(() => s.call("wizard_plan", { op: "set", steps: [step("9")] }), /has run something/);
+});
+
+test("adding, fixing and skipping steps asks nobody and keeps the reason, also for a step that applies", async () => {
+	const s = load({ noCard: true });
+	await s.call("wizard_start", { goal: "Goal" });
+	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
+	const file = join(s.root, "goal", "plan.json");
+	const plan = () => readPlan(file)!.steps;
+	const prod = { ...gate, applies: [{ issue: 9, stage: "prod" }] };
+	await s.call("wizard_plan", { op: "add", after: "1", step: step("1a", { ...prod, added: "forgotten" }) });
+	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await s.call("wizard_run", { id: "1", command: "exit 4" });
+	const said = (await s.call("wizard_plan", { op: "fix", after: "1", step: step("1f", { ...prod, added: "disk full" }) })).content[0].text;
+	assert.match(said, /^Fix step 1f is added[\s\S]*\(applies #9 prod\) {2}\(added: disk full\)/);
+	await assert.rejects(() => s.call("wizard_plan", { op: "status", id: "2", status: "skipped" }), /step 1 failed/);
+	assert.deepEqual(plan().map((x) => x.id), ["1", "1f", "1a", "2"]);
+	await s.call("wizard_plan", { op: "status", id: "1f", status: "running" });
+	await s.call("wizard_plan", { op: "status", id: "1f", status: "failed" });
+	assert.deepEqual(plan().map((x) => x.status), ["failed", "failed", "pending", "pending"]);
+
+	const skip = await running();
+	await assert.rejects(() => skip.set("2", "skipped"), /reason/);
+	await skip.call("wizard_plan", { op: "status", id: "2", status: "skipped", reason: "already set" }, skip.ctx(() => assert.fail("not asked")));
+	assert.deepEqual(skip.statuses(), ["1 pending", "2 skipped"]);
+	assert.equal(readPlan(skip.file)!.steps[1].skipped, "already set");
+	assert.deepEqual(skip.todos(), ["1 Step 1: pending"]);
 });
 
 test("the todo tool is switched on for the plan, once, with the active tools kept", async () => {
@@ -385,7 +387,7 @@ test("without the todo tool the wizard goes on and says so", async () => {
 	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
 });
 
-const risky = { risky: true, title: "Apply prod", risk: "DNS moves", target: "the prod zone", undo: "yes, apply the old one" };
+const risky = { signoff: "production", title: "Apply prod", risk: "DNS moves", target: "the prod zone", undo: "yes, apply the old one" };
 
 test("a risky step asks the user before each run, its verify not: the command, the target, what changes and whether it can be undone", async () => {
 	const s = await running({}, [step("1", risky), step("2")]);
@@ -459,12 +461,13 @@ test("only a plain yes runs: a typed yes does, a note, other words or a dismisse
 	assert.match(await run({ said: "Yes" }), /^exit 0/);
 });
 
-test("without the card nothing is approved and nothing runs", async () => {
+test("without the card nothing that needs a yes runs", async () => {
 	const s = load({ noCard: true });
 	await s.call("wizard_start", { goal: "Goal" });
-	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
-	await assert.rejects(() => s.call("wizard_plan", { op: "approve" }), /card is not loaded, so the user was not asked/);
-	assert.equal(readPlan(join(s.root, "goal", "plan.json"))!.approved, undefined);
+	await s.call("wizard_plan", { op: "set", steps: [step("1", risky)] });
+	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await assert.rejects(() => s.call("wizard_run", { id: "1", command: "true" }), /card is not loaded, so the user was not asked/);
+	assert.ok(!existsSync(join(s.root, "goal", "stage.log")));
 });
 
 test("text too long for a card or a pane is refused, saying how long it is and how long it may be", async () => {
@@ -496,7 +499,7 @@ test("a script file that changes while the user is asked does not run on that ye
 	assert.match((await s.call("wizard_run", { id: "1", command: `bash ${file}` })).content[0].text, /^exit 0/);
 });
 
-test("a yes that comes after the call was stopped runs, approves and skips nothing", async () => {
+test("a yes that comes after the call was stopped runs nothing", async () => {
 	const s = await running({}, [step("1", risky), step("2")]);
 	await s.set("1", "running");
 	const stopped = (name: string, params: object) => {
@@ -506,14 +509,6 @@ test("a yes that comes after the call was stopped runs, approves and skips nothi
 	const ran = join(s.wdir, "ran");
 	await stopped("wizard_run", { id: "1", command: `touch ${ran}` });
 	assert.ok(!existsSync(ran));
-	await stopped("wizard_plan", { op: "status", id: "2", status: "skipped" });
-	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
-	const draft = load();
-	await draft.call("wizard_start", { goal: "Goal" });
-	await draft.call("wizard_plan", { op: "set", steps: [step("1")] });
-	const stop = new AbortController();
-	await assert.rejects(() => draft.call("wizard_plan", { op: "approve" }, draft.ctx(() => (stop.abort(), "Yes")), stop.signal), /stopped/);
-	assert.equal(readPlan(join(draft.root, "goal", "plan.json"))!.approved, undefined);
 });
 
 test("a step id and a secret's name cannot add lines to the card", async () => {
@@ -763,21 +758,10 @@ test("an abandoned wait leaves the step at its pane, and nothing else runs until
 	await assert.rejects(() => s.set("1", "done"), /step 1 failed/);
 	assert.deepEqual(s.statuses(), ["1 failed", "2 pending"]);
 	// once fixed it runs afresh: what the killed run left does not fail it again
-	await s.call("wizard_plan", { op: "fix", after: "1", step: fixStep }, s.ctx(user(["Yes"]).answer));
+	await s.call("wizard_plan", { op: "fix", after: "1", step: fixStep });
 	for (const [id, status] of [["1a", "running"], ["1a", "done"], ["1", "running"], ["1", "done"]]) await s.set(id, status);
 	assert.deepEqual(s.statuses(), ["1 done", "1a done", "2 pending"]);
 });
-
-/** The user's answers on the fix step cards, in order, and what the cards showed. */
-function user(answers: Reply[]) {
-	const shown: string[] = [];
-	const answer: User = ({ question, options }) => {
-		shown.push(question);
-		assert.deepEqual(options.map((o) => o.label), ["Yes", "Stop the wizard"]);
-		return answers.shift();
-	};
-	return { answer, shown };
-}
 
 const fixStep = { ...step("1a"), why: "free the disk", added: "1 failed: disk full" };
 
@@ -797,12 +781,10 @@ test("a non-zero exit marks the step failed and stops the run: nothing else runs
 	await assert.rejects(() => call("wizard_done", { outcome: "ok" }), /step 1/);
 });
 
-test("the user says yes to the proposed fix step: it is inserted with its reason, runs, and the failed step runs again", async () => {
+test("a fix step is added without a card, runs, and the failed step runs again", async () => {
 	const { call, ctx, statuses, wdir } = await failedSession();
-	const u = user(["Yes"]);
-	const result = await call("wizard_plan", { op: "fix", after: "1", step: fixStep }, ctx(u.answer));
-	assert.deepEqual(u.shown, ["Step 1 failed: Step 1. Run this fix step?\n\n1a: Step 1a (agent)\nWhy: 1 failed: disk full\nChanges: r"]);
-	assert.match(result.content[0].text, /^The user accepted fix step 1a: run it now, without asking again/);
+	const result = await call("wizard_plan", { op: "fix", after: "1", step: fixStep }, ctx(() => assert.fail("not asked")));
+	assert.match(result.content[0].text, /^Fix step 1a is added: run it now/);
 	assert.match(result.content[0].text, /· 1a {2}Step 1a {2}\[agent\] {2}\(added: 1 failed: disk full\)/);
 	assert.deepEqual(statuses(), ["1 failed", "1a pending", "2 pending"]);
 	assert.equal(readPlan(join(wdir, "plan.json"))!.steps[1].added, "1 failed: disk full");
@@ -814,30 +796,92 @@ test("the user says yes to the proposed fix step: it is inserted with its reason
 	assert.deepEqual(statuses(), ["1 done", "1a done", "2 pending"]);
 });
 
-test("the user types how to change the fix step: it is not added, and the agent gets their words to propose it again", async () => {
-	const { call, ctx, statuses } = await failedSession();
-	const risk = { risky: true, target: "disk 1", undo: "no" };
-	const u = user([{ said: "resize the disk instead" }, "Yes"]);
-	const fix = (more = {}) => call("wizard_plan", { op: "fix", after: "1", step: { ...fixStep, ...more } }, ctx(u.answer));
-	assert.match((await fix()).content[0].text, /not added and nothing runs\. The user answered: "resize the disk instead"/);
-	assert.deepEqual(statuses(), ["1 failed", "2 pending"]);
-	await fix(risk);
-	assert.match(u.shown[1], /\nTarget: disk 1\nChanges: r\nCan be undone: no$/);
-	assert.deepEqual(statuses(), ["1 failed", "1a pending", "2 pending"]);
-});
-
-test("a dismissed fix card changes nothing; stopping leaves the wizard resumable, out of this session and its todos", async () => {
-	const { call, ctx, file, statuses, todos, command } = await failedSession();
+test("stopping leaves the wizard resumable, out of this session and its todos", async () => {
+	const { call, file, statuses, todos, command } = await failedSession();
 	const before = readFileSync(file, "utf8");
-	const fix = (answer?: Reply) => call("wizard_plan", { op: "fix", after: "1", step: fixStep }, ctx(user([answer]).answer));
-	assert.match((await fix()).content[0].text, /closed without an answer\. This is neither a yes nor a no/);
-	await assert.rejects(() => call("wizard_run", { id: "1", command: "true" }), /step 1 failed/);
-	assert.match((await fix("Stop the wizard")).content[0].text, /stopped the wizard at step 1[\s\S]*not finished[\s\S]*resume "goal"/);
+	assert.match((await call("wizard_plan", { op: "stop" })).content[0].text, /^Stopped\.[\s\S]*not finished[\s\S]*resume "goal"/);
 	assert.equal(readFileSync(file, "utf8"), before);
 	assert.deepEqual(statuses(), ["1 failed", "2 pending"]);
 	assert.deepEqual(todos(), []);
 	await assert.rejects(() => call("wizard_run", { id: "1", command: "true" }), /no wizard is open/);
 	assert.match(await command("list"), /^goal {2}0\/2 {2}resumable/);
+});
+
+test("a failing verify marks no step failed, awaited or found later, and asks nobody", async () => {
+	const s = await running();
+	await s.set("1", "running");
+	const no = s.ctx(() => assert.fail("not asked"));
+	const said = (await s.call("wizard_run", { id: "1", command: "exit 7", verify: true }, no)).content[0].text;
+	assert.match(said, /^exit 7[\s\S]*still running/);
+	assert.doesNotMatch(said, /op fix/);
+	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
+	const slow = await s.call("wizard_run", { id: "1", command: "sleep 1.5; exit 3", verify: true, timeout: 0.5 });
+	assert.match(slow.content[0].text, /timed out/);
+	while (existsSync(join(s.wdir, "running"))) await new Promise((r) => setTimeout(r, 50));
+	await assert.rejects(() => s.call("wizard_run", { id: "2", command: "true" }), /not running/);
+	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
+	await s.set("1", "failed");
+	assert.deepEqual(s.statuses(), ["1 failed", "2 pending"]);
+});
+
+/** Runs the wizard's step 1 into the ground: it or its fixes fail three times. */
+async function failThrice(how: "fixes" | "again", last: (s: Awaited<ReturnType<typeof running>>, id: string) => Promise<unknown>) {
+	const s = await running();
+	const attempt = async (id: string, command: string) => {
+		await s.set(id, "running");
+		return (await s.call("wizard_run", { id, command })).content[0].text as string;
+	};
+	const fix = (after: string, id: string) => s.call("wizard_plan", { op: "fix", after, step: { ...step(id), added: "again" } });
+	await attempt("1", "false");
+	if (how === "fixes") {
+		await fix("1", "a");
+		await attempt("a", "false");
+		await fix("a", "b");
+		await attempt("b", "false");
+		await fix("b", "c");
+		return { s, out: await last(s, "c") };
+	}
+	for (const id of ["a", "b"]) {
+		await fix("1", id);
+		await attempt(id, "true");
+		await s.set(id, "done");
+		await attempt("1", "false");
+	}
+	await fix("1", "c");
+	await attempt("c", "true");
+	await s.set("c", "done");
+	return { s, out: await last(s, "1") };
+}
+
+const gaveUp = async (s: Awaited<ReturnType<typeof running>>) => {
+	assert.deepEqual(s.todos(), []);
+	assert.equal(existsSync(join(s.wdir, "finished")), false);
+	await assert.rejects(() => s.call("wizard_run", { id: "1", command: "true" }), /no wizard is open/);
+	assert.match(await s.command("list"), /^goal .*resumable/);
+};
+
+test("the third failed fix of a step stops the wizard, unfinished: the fix fails itself, or the step still fails after it", async () => {
+	for (const how of ["fixes", "again"] as const) {
+		const { s, out } = await failThrice(how, async (s, id) => {
+			await s.set(id, "running");
+			return (await s.call("wizard_run", { id, command: "false" })).content[0].text;
+		});
+		assert.match(out as string, /third[\s\S]*stopped[\s\S]*in the chat[\s\S]*diagnosis/i, how);
+		await gaveUp(s);
+	}
+});
+
+test("the third failed fix stops the wizard also when the agent says it failed, or its end is found later", async () => {
+	const said = await failThrice("fixes", async (s, id) => (await s.set(id, "running"), (await s.set(id, "failed")).content[0].text));
+	assert.match(said.out as string, /stopped/i);
+	await gaveUp(said.s);
+	const late = await failThrice("again", async (s, id) => {
+		await s.set(id, "running");
+		await s.call("wizard_run", { id, command: "sleep 1.5; exit 3", timeout: 0.5 });
+		while (existsSync(join(s.wdir, "running"))) await new Promise((r) => setTimeout(r, 50));
+		await assert.rejects(() => s.set(id, "running"), /stopped/i);
+	});
+	await gaveUp(late.s);
 });
 
 test("a verify that exits 0 but shows a failure is marked failed by the agent and stops the run the same way", async () => {
@@ -849,20 +893,11 @@ test("a verify that exits 0 but shows a failure is marked failed by the agent an
 	assert.deepEqual(statuses(), ["1 failed", "2 pending"]);
 });
 
-test("skipping a step needs the user's yes, and takes it off the todos", async () => {
-	const s = await running();
-	assert.match((await s.set("2", "skipped", s.ctx(() => "No"))).content[0].text, /not skipped/);
-	assert.deepEqual(s.statuses(), ["1 pending", "2 pending"]);
-	await s.set("2", "skipped");
-	assert.deepEqual(s.statuses(), ["1 pending", "2 skipped"]);
-	assert.deepEqual(s.todos(), ["1 Step 1: pending"]);
-});
-
 test("wizard_done refuses unfinished steps; then it records the outcome, and the session can start another", async () => {
 	const s = await running();
 	for (const status of ["running", "done"]) await s.set("1", status);
 	await assert.rejects(() => s.call("wizard_done", { outcome: "ok" }), /step 2/);
-	await s.set("2", "skipped");
+	await s.call("wizard_plan", { op: "status", id: "2", status: "skipped", reason: "not needed" });
 	assert.match((await s.call("wizard_done", { outcome: "VPN retired" })).content[0].text, /goal is done: VPN retired/);
 	assert.equal(readFileSync(join(s.wdir, "finished"), "utf8"), "VPN retired\n");
 	assert.deepEqual(s.todos(), ["1 Step 1: completed"]);
@@ -892,7 +927,7 @@ test("the run tool returns only once the step no longer counts as running, not a
 });
 
 /** A wizard whose session crashed, its plan as `ops` left it. */
-async function crashed(ops: object[], opts: { steps?: number; approve?: boolean } = {}) {
+async function crashed(ops: object[], opts: { steps?: number } = {}) {
 	const before = load();
 	const repo = tmpDir("wizard-repo-");
 	await before.call("wizard_start", { goal: "Goal" }, before.ctx(undefined, repo));
@@ -900,7 +935,7 @@ async function crashed(ops: object[], opts: { steps?: number; approve?: boolean 
 	const file = join(wdir, "plan.json");
 	let plan = readPlan(file)!;
 	const steps = Array.from({ length: opts.steps ?? 3 }, (_, i) => step(`${i + 1}`));
-	const all: any[] = [{ op: "set", steps }, ...(opts.approve === false ? [] : [{ op: "approve" }]), ...ops];
+	const all: any[] = [{ op: "set", steps }, ...ops];
 	for (const op of all) plan = applyOp(plan, op);
 	writePlan(file, plan);
 	/** Leaves the owner of a session that died: its pid is gone, or another process's since. */
@@ -959,7 +994,7 @@ test("after a resume, setting a step of the user's done asks them, as only they 
 test("after a resume, a command that is not the verify of a risky step asks first, showing the command", async () => {
 	const w = await crashed(ran("1"));
 	const plan = readPlan(w.file)!;
-	plan.steps[0].risky = true;
+	Object.assign(plan.steps[0], { risky: true });
 	writeFileSync(w.file, JSON.stringify(plan));
 	const a = await w.resume();
 	const run = { id: "1", command: `touch ${join(w.wdir, "ran")}` };
@@ -1016,7 +1051,9 @@ test("a risky step saved without target and undo still asks, saying what is miss
 	const s = await running({}, [step("1", risky)]);
 	const file = join(s.wdir, "plan.json");
 	const plan = readPlan(file)!;
-	for (const field of ["target", "undo"] as const) delete plan.steps[0][field];
+	// as an earlier version saved it
+	for (const field of ["signoff", "target", "undo"] as const) delete plan.steps[0][field];
+	Object.assign(plan.steps[0], { risky: true });
 	writeFileSync(file, JSON.stringify(plan));
 	await s.set("1", "running");
 	let shown = "";
@@ -1032,13 +1069,16 @@ test("/wizard resume takes it over in the session it is typed in", async () => {
 	assert.ok(s.tools.has("wizard_plan"));
 });
 
-test("a failed re-verify marks the step failed and takes the fix step flow", async () => {
+test("a failed re-verify leaves the step running; set failed, it takes the fix step flow", async () => {
 	const w = await crashed([...ran("1"), ...ran("2")]);
 	const a = await w.resume();
-	assert.match((await a.verify("2", "exit 7")).content[0].text, /^exit 7[\s\S]*op fix/);
+	const failing = await a.call("wizard_run", { id: "2", command: "exit 7", verify: true });
+	assert.match(failing.content[0].text, /^exit 7[\s\S]*still running/);
+	await assert.rejects(() => a.set("2", "done"), /verif/);
+	await a.set("2", "failed");
 	assert.deepEqual(w.statuses(), ["1 done", "2 failed", "3 pending"]);
 	await assert.rejects(() => a.set("3", "running"), /step 2 failed/);
-	await a.call("wizard_plan", { op: "fix", after: "2", step: { ...step("2a"), added: "gone" } }, a.ctx(user(["Yes"]).answer));
+	await a.call("wizard_plan", { op: "fix", after: "2", step: { ...step("2a"), added: "gone" } });
 	for (const id of ["2a", "2"]) {
 		await a.set(id, "running");
 		await a.verify(id);
@@ -1103,13 +1143,19 @@ test("resume of a failed step with an approved fix, cut off while it ran again: 
 	await a.set("2", "done");
 });
 
-test("resume of a plan still in draft runs nothing and asks for approval again", async () => {
-	const w = await crashed([], { approve: false });
-	const before = readFileSync(w.file, "utf8");
+test("a draft saved by an earlier version goes on when resumed, and its risky step asks for a sign-off", async () => {
+	const w = await crashed([]);
+	const plan = readPlan(w.file)!;
+	Object.assign(plan.steps[0], { risky: true, target: "the prod zone", undo: "no" });
+	writePlan(w.file, plan);
 	const a = await w.resume();
-	assert.match(a.told, /draft[\s\S]*approve/i);
-	assert.deepEqual(a.todos(), []);
-	assert.equal(readFileSync(w.file, "utf8"), before);
+	assert.doesNotMatch(a.told, /approve/i);
+	assert.deepEqual(a.todos(), ["1 Step 1: pending", "2 Step 2: pending", "3 Step 3: pending"]);
+	await a.set("1", "running");
+	let shown = "";
+	const said = await a.call("wizard_run", { id: "1", command: "true" }, a.ctx((card) => ((shown = card.question), "No")));
+	assert.match(said.content[0].text, /^Nothing ran/);
+	assert.match(shown, /Target: the prod zone/);
 });
 
 test("a wizard a live session runs, or whose last command still runs, is not resumed", async () => {
@@ -1178,11 +1224,53 @@ test("list shows every unfinished wizard with goal, progress and whether it runs
 	assert.match(await s.command("list"), /no running or resumable/i);
 });
 
-test("a closed wizard card is no no: the plan card left unanswered asks for no redraft", async () => {
-	const s = load();
-	await s.call("wizard_start", { goal: "Goal" });
-	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
-	const said = (await s.call("wizard_plan", { op: "approve" }, s.ctx(() => undefined))).content[0].text;
-	assert.match(said, /^The plan is not approved\. The card was closed without an answer\. This is neither a yes nor a no/);
-	assert.doesNotMatch(said, /Redraft|said no|what to change/);
+test("a verify that fails after one that passed leaves a resumed step unverified", async () => {
+	const w = await crashed([...ran("1")]);
+	const a = await w.resume();
+	const verify = (command: string) => a.call("wizard_run", { id: "1", command, verify: true });
+	await verify("true");
+	await verify("false");
+	await assert.rejects(() => a.set("1", "done"), /verif/);
+});
+
+for (const signoff of ["production", "irreversible"])
+	test(`given a ${signoff} step, when it is run, then its command runs only after a yes on a card with the command and the target, every time`, async () => {
+		const s = await running({}, [step("1", { signoff, target: "the prod zone", undo: "no" })]);
+		await s.set("1", "running");
+		const cards: string[] = [];
+		const run = (answer: string) => s.call("wizard_run", { id: "1", command: "echo gone-live" }, s.ctx((card) => (cards.push(card.question), answer)));
+		assert.match((await run("No")).content[0].text, /^Nothing ran/);
+		assert.match((await run("Yes")).content[0].text, /^exit 0/);
+		assert.match((await run("No")).content[0].text, /^Nothing ran/);
+		assert.equal(cards.length, 3);
+		assert.match(cards[0], /echo gone-live[\s\S]*Target: the prod zone/);
+	});
+
+test("the sign-off holds on a fix step, on the failed step run again and on a saved risky step re-verified, never on a verify", async () => {
+	const gate = { signoff: "irreversible", target: "the old key", undo: "no" };
+	const s = await running({}, [step("1", gate)]);
+	const cards: string[] = [];
+	const run = async (id: string, verify = false, command = "true") =>
+		(await s.call("wizard_run", { id, command, verify }, s.ctx((card) => (cards.push(card.question), "No")))).content[0].text as string;
+	await s.set("1", "running");
+	await s.set("1", "failed");
+	await s.call("wizard_plan", { op: "fix", after: "1", step: { ...step("1a", gate), added: "again" } });
+	await s.set("1a", "running");
+	assert.match(await run("1a"), /^Nothing ran/);
+	assert.match(await run("1a", true), /^exit 0/);
+	await s.set("1a", "done");
+	await s.set("1", "running");
+	assert.match(await run("1"), /^Nothing ran/);
+	assert.equal(cards.length, 2);
+
+	const w = await crashed([...ran("1")]);
+	const saved = readPlan(w.file)!;
+	Object.assign(saved.steps[0], { risky: true, target: "the prod zone", undo: "no" });
+	writePlan(w.file, saved);
+	const a = await w.resume();
+	let asked = 0;
+	const again = (verify: boolean) => a.call("wizard_run", { id: "1", command: "true", verify }, a.ctx(() => (asked++, "No")));
+	assert.match((await again(true)).content[0].text, /^exit 0/);
+	assert.match((await again(false)).content[0].text, /^Nothing ran/);
+	assert.equal(asked, 1);
 });

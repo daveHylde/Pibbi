@@ -40,15 +40,21 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(body, /never with `todo`/);
 	// plan rules
 	assert.match(body, /`title`, `actor` \(`you`, the user, or `agent`\), `why`, `verify` and `risk`/);
-	assert.match(body, /approves the whole plan before anything runs/);
+	assert.match(body, /Op `set` starts the wizard: put no plan before the user/);
+	// ask as little as possible (#522)
+	assert.match(body, /Count the user's actions before you draft, and cut them.*one pane, early.*One yes covers one decision.*going live and deleting the old credential are separate.*Your own checks are not steps/);
+	assert.match(body, /script there before you write one.*becomes a script in the repo, with tests/);
 	assert.match(body, /an `added` reason/);
 	assert.match(body, /Do every step you can yourself/);
-	assert.match(body, /preflight step of yours before it.*checks every input the change needs.*fast-forwards a clean worktree that is behind main/);
-	assert.match(body, /YubiKey touch or PIN authorizes one named action.*that is `risky`.*`title` names the command and the target/);
+	assert.match(body, /Before the change of a step with a sign-off, in that step:.*check every input the change needs.*fast-forward a clean worktree that is behind main/);
+	assert.match(body, /YubiKey touch or PIN authorizes one named action: the step's `title` names the command and the target/);
 	assert.match(body, /could they do it without thinking\?/);
 	// step rules
 	assert.match(body, /Ask for one action, in numbered lines of plain words.*A pane runs one small script you write on demand for that one thing, at most 20 lines.*`tell` is the pane's first one or two lines/);
-	assert.match(body, /is `risky`, with a `target`.*an `undo`.*asks the user before it runs anything of the step, on one card.*Never ask for the same yes in the chat/);
+	assert.match(body, /needs a \*\*sign-off\*\*: `signoff` \(`production` or `irreversible`\), with a `target`.*an `undo`.*asks the user right before each run of the step, on one card.*Never ask for the same yes in the chat/);
+	assert.match(body, /a `verify` that exits non-zero marks nothing/);
+	assert.match(body, /third failed fix of one step stops the wizard/);
+	assert.doesNotMatch(body, /`risky`|approves the whole plan|op `approve`\)\. A step/);
 	assert.match(body, /Never ask for a secret in the chat, and never read the pane one is pasted in/);
 	assert.match(body, /One small step at a time/);
 	assert.match(body, /`done` only once its verify has passed/);
@@ -79,7 +85,7 @@ test("the vendored skills patched for wizard mode are recorded, and a refresh do
 
 test("the wizard skill names the length limits the extension refuses at", () => {
 	const skill = read("skills/engineering/wizard/SKILL.md");
-	const { title, why, risk, added, target, undo, verify, goal, tell, secret } = LIMITS;
-	assert.ok(why === risk && risk === added && target === undo);
-	assert.ok(skill.includes(`\`title\` ${title} characters, \`why\`, \`risk\` and \`added\` ${why}, \`target\` and \`undo\` ${target}, \`verify\` ${verify}; the \`goal\` ${goal}, a pane's \`tell\` ${tell} and a \`secret\`'s name ${secret}.`));
+	const { title, why, risk, added, reason, target, undo, verify, goal, tell, secret } = LIMITS;
+	assert.ok(why === risk && risk === added && added === reason && target === undo);
+	assert.ok(skill.includes(`\`title\` ${title} characters, \`why\`, \`risk\`, \`added\` and \`reason\` ${why}, \`target\` and \`undo\` ${target}, \`verify\` ${verify}; the \`goal\` ${goal}, a pane's \`tell\` ${tell} and a \`secret\`'s name ${secret}.`));
 });
