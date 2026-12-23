@@ -242,9 +242,7 @@ func TestADiskWithLittleFreeIsMailedWithTheLargestSessionFolders(t *testing.T) {
 		}
 	}
 	o.disk = freeDisk(49)
-	o.later(time.Minute)
-	got := o.later(time.Minute)
-	all := strings.Join(got, "")
+	all := strings.Join(append(o.later(time.Minute), o.later(time.Minute)...), "")
 	want := "the disk with the session folders (" + o.root + ") has 49.0 GB free; largest session folders: bbbbbb 12.0 GB (session spec7-owner), aaaaaa 1.0 GB (session s-one)"
 	if !strings.Contains(all, want) {
 		t.Errorf("mails %q\nlack %q", all, want)
@@ -354,7 +352,7 @@ func TestTmpCountsTheUserQuotaWhenItIsFuller(t *testing.T) {
 	// no limit: nothing to count
 	o = newTmpOrg(t)
 	o.use.quota = quotaUse{inodes: 1000, space: 1000}
-	if got := o.later(time.Minute); len(got) != 0 || !strings.Contains(ansi.Strip(o.card()), " 0%") {
+	if got := o.later(time.Minute); len(got) != 0 || !strings.Contains(ansi.Strip(o.card()), " 10%") {
 		t.Errorf("no limit: %q, card %q", got, o.card())
 	}
 }

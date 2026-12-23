@@ -84,6 +84,7 @@ func main() {
 		rounds = append(rounds, train.NewStop("dispatcher"))                                                                 // coverage-ignore: main has no test
 		stopDispatch = runDispatch(*dispatch, name, dispatchArgs(*decisions, *sessions, *project), p, rounds[len(rounds)-1]) // coverage-ignore: main has no test
 		m.Watch = true                                                                                                       // coverage-ignore: main has no test; watch_test.go drives the watch
+		m.WatchTemp()                                                                                                        // coverage-ignore: main has no test; runaway_test.go drives it
 	}
 	m.StopRounds = func(cx context.Context) error { return train.Rounds(cx, rounds...) } // coverage-ignore: main has no test; train.Rounds is tested
 	m.ResumeRounds = func() {                                                            // coverage-ignore: main has no test

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -75,10 +76,18 @@ type Model struct {
 	readSessions func(cx context.Context, repo string, kids []nilsson.Kid, prev map[string]sessions.Log) sessions.Round
 	// TmpDir is the temp directory whose file system's fullness is read
 	// (tmpfull.go); "" = not read.
-	TmpDir  string
-	statTmp func(dir string) (fsUse, error)
-	listTmp func(dir string, each func(name string, mod time.Time)) error
-	tmp     tmpFull
+	TmpDir     string
+	statTmp    func(dir string) (fsUse, error)
+	measureTmp func(dir string, want func(name string) bool) ([]entryUse, error)
+	procs      func() []proc
+	tmp        tmpFull
+	// Set by WatchTemp: the folder for the boards' lock and what a runaway was
+	// told, the session folders' root and the sessions' state files. "" = the
+	// session folders are not looked at.
+	tmpState, sessionRoot, sessionStates string
+	folders                              folderSizes
+	tmpLock                              *os.File
+	leader                               bool // this board acts for the machine
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
 	ReadyGate string
 	// SlotsScript is Pibbi's scripts/slots.ts; "" = no slots card and no order.
@@ -96,7 +105,7 @@ type Model struct {
 func New(c *gh.Client, repo, decisions, kids string) *Model {
 	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
 	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1, field: newField(),
-		Remind: DefaultRemind, now: time.Now, slots: Slots, askJudge: askHaiku, statTmp: statFS, listTmp: listDir}
+		Remind: DefaultRemind, now: time.Now, slots: Slots, askJudge: askHaiku, statTmp: statFS, measureTmp: measureDir, procs: userProcs}
 }
 
 // applyMsg runs on the UI goroutine: background loads report through it.
