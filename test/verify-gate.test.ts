@@ -2592,6 +2592,24 @@ test("prove-it-works FAIL counts as a failing check: its evidence goes back, and
 	expect(h.spawned.filter((t) => t === "CombinedReviewer").length).toBe(1); // the review round is spent
 });
 
+for (const [call, run] of [
+	["task_done", (h: Awaited<ReturnType<typeof gateHost>>) => h.taskDone()],
+	["/verify", (h: Awaited<ReturnType<typeof gateHost>>) => h.verify("")],
+] as const) {
+	test(`an unchanged ${call} after a prove-it-works FAIL does not dismiss it: NOT VERIFIED, and no prover runs`, async () => {
+		const h = await gateHost(proving);
+		h.reply = proved("VERDICT: FAIL");
+		await h.write("a.ts", "2\n");
+		h.commit("change");
+		await h.verifyGate();
+		const spawned = h.spawned.length;
+		await run(h);
+		expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED");
+		expect(h.messages.at(-1)).not.toMatch(/round \d+: passed/);
+		expect(h.spawned.length).toBe(spawned);
+	});
+}
+
 test("prove-it-works FAIL loops back like a check until it passes; the passing round re-proves", async () => {
 	const h = await gateHost(proving);
 	h.reply = proved("VERDICT: FAIL");

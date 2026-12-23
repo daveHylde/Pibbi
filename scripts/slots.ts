@@ -81,7 +81,7 @@ const DEFAULTS: Machine = { spec: 5, agent: 12, heavy: 2, unfinishedSpecs: 10 };
 const FULL = 3;
 const RESERVED = /^herr-nilsson(-[\w.-]+)?$/;
 const USAGE =
-	"usage: slots.ts status [--json] | claim|release agent --pid <n> --id <s> | agent take|done --pid <n> --id <s> [--typed] [--main] [--lent] | claim|release spec --spec <n> | order [--json] | next|unnext <issue> | pause | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
+	"usage: slots.ts status [--json] | claim|release agent --pid <n> --id <s> | agent take|done --pid <n> --id <s> [--typed] [--main] [--lent] | claim|release spec --spec <n> | order [--json] [--cached] | next|unnext <issue> | pause | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
 
 export function machine(env: Env = process.env): Machine {
 	const file = env.SLOTS_MACHINE_FILE || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "slots", `${hostname()}.json`);

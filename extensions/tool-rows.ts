@@ -574,7 +574,8 @@ containerProto.render = function (width: number): string[] {
 		previousIsRow = isRow;
 		return part;
 	});
-	this.childLines = { width, children: [...this.children], parts, lines: parts.flat() };
+	const entries = parts.map((lines) => ({ kind: "lines", lines })); // coverage-ignore: pi-tui 1.11 reads these, 1.10 `parts`; tool-rows-mouse.test.ts runs it in a child process
+	this.childLines = { width, children: [...this.children], parts, entries, lines: parts.flat() }; // coverage-ignore: tool-rows-mouse.test.ts runs it in a child process
 	return this.childLines.lines;
 };
 

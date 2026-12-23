@@ -258,7 +258,7 @@ function fake(issues: unknown, branches: unknown = [branchPage([])]) {
 printf '%s\\n' "$*" >>"${dir}/gh.log"
 case "$*" in *'){field(name:'*|*' field(name:'*) echo "gh: Could not resolve to a Unions::ProjectV2FieldConfiguration with the name Priority" >&2; exit 1 ;; esac
 [ -f "${dir}/fail" ] && { echo "gh: HTTP 502" >&2; cat "${dir}/issues.json"; exit 1; }
-case "$*" in *"refs("*) cat "${dir}/branches.json" ;; *) cat "${dir}/issues.json" ;; esac
+case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;; *"refs("*) cat "${dir}/branches.json" ;; *) cat "${dir}/issues.json" ;; esac
 `,
 		{ mode: 0o755 },
 	);
@@ -431,7 +431,7 @@ test("slots.ts hands order, next and unnext to the command, and says so in its u
 	assert.match(slots("order", "--repo", "O/R").stdout, /^Order of O\/R\n 1\. #1 issue 1 — next /);
 	assert.equal(JSON.parse(slots("order", "--json").stdout).order.length, 1);
 	assert.match(slots("unnext", "1").stdout, /no longer next/);
-	assert.match(slots("bogus").stderr, /order \[--json\] \| next\|unnext <issue>/);
+	assert.match(slots("bogus").stderr, /order \[--json\] \[--cached\] \| next\|unnext <issue>/);
 });
 
 test("next and unnext store marks in the per-user file, and the order follows them", () => {
@@ -549,4 +549,129 @@ test("next refuses an item that has started", () => {
 	assert.equal(r.code, 1);
 	assert.match(r.err, /work-order: #2 of O\/R has started: a next mark ends when work starts/);
 	assert.deepEqual(readMarks(path.join(state, "pibbi", "next.json")), []);
+});
+
+/** The fake's `gh` calls so far, and the stored work of o/r with its age set in milliseconds. */
+function reads({ dir, state }: { dir: string; state: string }) {
+	const log = path.join(dir, "gh.log");
+	const file = path.join(state, "slots", "order", "o_r.json");
+	const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").match(/^api graphql/gm)!.length : 0);
+	const age = (ms: number) => fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), at: Date.now() - ms }));
+	return { file, calls, age };
+}
+const SIX_MINUTES = 6 * 60_000;
+
+test("order --cached answers from work stored under 6 minutes ago without calling gh, else reads once and stores it", async () => {
+	const gh = fake([issuePage([node(1), node(2)])]);
+	const { calls, age, file } = reads(gh);
+	const load = () => {
+		const r = gh.run("order", "--json", "--cached", "--repo", "o/r");
+		assert.equal(r.code, 0, r.err);
+		return JSON.parse(r.out);
+	};
+	assert.equal(gh.run("--json").code, 0);
+	const one = calls();
+	assert.equal(one, 2, "a read is the issues and the branches");
+
+	age(SIX_MINUTES - 30_000);
+	for (let i = 0; i < 3; i++) assert.deepEqual(load().order.map((i: { number: number }) => i.number), [1, 2]);
+	assert.equal(calls(), one, "three loads, no read");
+
+	age(SIX_MINUTES + 1000);
+	load();
+	load();
+	assert.equal(calls(), 2 * one, "one read, then what it stored");
+
+	fs.rmSync(file);
+	load();
+	assert.equal(calls(), 3 * one, "none stored");
+	fs.writeFileSync(file, "{");
+	load();
+	assert.equal(calls(), 4 * one, "an unreadable one");
+
+	// Old enough that the count of unfinished specs would read it again too, had this read not stored it first.
+	age(2 * 3_600_000);
+	load();
+	await new Promise((done) => setTimeout(done, 1500));
+	assert.equal(calls(), 5 * one, "no read in the background beside it");
+	assert.ok(!fs.existsSync(`${file}.try`));
+});
+
+test("order --cached reads marks, holds and the pause fresh, and drops no mark from what it stored", () => {
+	const gh = fake([issuePage([node(1), node(2), node(3)])], [branchPage([branch("spec/3-three", 0, 0)])]);
+	const { calls } = reads(gh);
+	const marks = path.join(gh.state, "pibbi", "next.json");
+	const load = () => JSON.parse(gh.run("--json", "--cached").out);
+	assert.equal(gh.run("--json").code, 0);
+
+	assert.equal(gh.run("next", "2").code, 0);
+	const after = calls();
+	assert.equal(load().order[0].number, 2);
+	assert.ok(load().order[0].next);
+
+	// #3 had started in what is stored; that may be outdated, and `next` asks GitHub itself.
+	addMark(marks, "o/r", 3, new Date(day(20)));
+	assert.equal(load().order.find((i: { number: number }) => i.number === 3).next, null);
+	assert.deepEqual(readMarks(marks).map((m) => m.issue), [2, 3]);
+
+	gh.orders("- pause: out of quota\n- hold-spec: #1 David's\n");
+	assert.equal(load().waiting.find((i: { number: number }) => i.number === 1).reason, "paused: out of quota; held by the standing orders: David's");
+	assert.equal(calls(), after, "none of this calls gh");
+
+	gh.orders("");
+	assert.equal(gh.run("--json").code, 0);
+	assert.deepEqual(readMarks(marks).map((m) => m.issue), [2], "a fresh read drops it");
+});
+
+test("--cached is for order only", () => {
+	const { run } = fake([issuePage([node(1)])]);
+	for (const args of [["next", "1"], ["unnext", "1"], ["pause"]]) {
+		const r = run(...args, "--cached");
+		assert.equal(r.code, 2, args.join(" "));
+		assert.match(r.err, /usage/);
+	}
+	assert.equal(run("--cached").code, 0, "without --json too");
+});
+
+test("order --cached reads the locks fresh over what it stored", () => {
+	const gh = fake([issuePage([node(1, { labels: labels("ready-for-agent", "lock:db") }), node(2)])]);
+	const { calls } = reads(gh);
+	assert.equal(gh.run("--json").code, 0);
+	const after = calls();
+
+	fs.writeFileSync(path.join(gh.state, "slots", "locks.json"), JSON.stringify({ holds: [held("db", 9)], waiting: [] }));
+	const r = gh.run("order", "--json", "--cached");
+	assert.equal(r.code, 0, r.err);
+	const result = JSON.parse(r.out);
+	assert.deepEqual(result.order.map((i: { number: number }) => i.number), [2]);
+	assert.deepEqual(result.waiting.map((i: { number: number; reason: string }) => [i.number, i.reason]), [[1, "lock db is held by o/r#9"]]);
+	assert.equal(calls(), after, "no read of the order");
+	assert.match(fs.readFileSync(path.join(gh.dir, "gh.log"), "utf8"), /^pr list /m, "whether the lock is released is asked");
+});
+
+test("order --cached does not take work stored at a time in the future as fresh", () => {
+	const gh = fake([issuePage([node(1)])]);
+	const { calls, age } = reads(gh);
+	assert.equal(gh.run("--json").code, 0);
+	const one = calls();
+
+	age(-60_000); // the clock was set back
+	assert.equal(gh.run("--json", "--cached").code, 0);
+	assert.equal(calls(), 2 * one);
+});
+
+test("order --cached finds what it stored under the name asked for, though GitHub answers another", () => {
+	const page = issuePage([node(1)]);
+	page.data.repository.nameWithOwner = "O/New"; // the repo was renamed
+	const gh = fake([page]);
+	const { calls } = reads(gh);
+	// The count of unfinished specs would read the new name in the background: it is left as just begun.
+	fs.mkdirSync(path.join(gh.state, "slots", "order"), { recursive: true });
+	fs.writeFileSync(path.join(gh.state, "slots", "order", "o_new.json.try"), "");
+
+	for (let i = 0; i < 2; i++) {
+		const r = gh.run("order", "--json", "--cached", "--repo", "o/r");
+		assert.equal(r.code, 0, r.err);
+	}
+	assert.equal(calls(), 2, "one read: the issues and the branches");
 });
