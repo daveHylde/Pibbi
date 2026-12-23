@@ -9,6 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { type Api, type Call, type Command, HttpError, json, printJson } from "./forge-gitea.ts";
 import { BODY, body, commentAfter, issueFields, JSON_OPTIONS, label, labelIds, LIMIT, me, take, user, values } from "./forge-issues.ts";
+import { squashMessage } from "./squash-message.ts";
 
 const lower = (s: string) => s.toLowerCase();
 const WIP = /^\s*(?:\[WIP\]|WIP:)\s*/i;
@@ -534,6 +535,15 @@ export const prCommands: Record<string, Command> = {
 				return;
 			}
 			console.log("PR branch updated");
+		},
+	},
+	"pr squash-message": {
+		args: 1,
+		options: {},
+		run(call) {
+			const pr = find(call);
+			const commits = [...call.api.all(`${path(call.repo, pr)}/commits`)].reverse(); // newest first here
+			console.log(squashMessage({ number: pr.number, title: title(pr) }, commits.map((c) => ({ message: c.commit.message, parents: c.parents ?? [] }))));
 		},
 	},
 	"pr threads": {

@@ -11,12 +11,13 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 - Done: #593
 - Done: #595
 - Done: #695
-- To do: #594 (built on 594-forge-merge-train, a27d76c, before #688; not merged here)
+- In progress: #594 (594-forge-merge-train; being rebuilt on #698)
 - Blocked: #596 (#594)
 
 PR #612 (#590-#593) merged 23 Dec as 0fbcaa8. The rest goes on this branch in PR #699 (Closes #588, #594-#596, #695).
-Go given 23 Dec (i731403): #595 and #695 first; #594 once spec688-owner's PR #698 (#688, #689; spec/688-pr-state-over-rest) is
-merged, as both change the merge train and the ready gate; then #596. Main taken in at c2f8f5b (#686).
+Go given 23 Dec (i731403). PR #698 (#688) is merged and taken in here; three tests in test/named-locks.test.ts fail since, their
+fake gh does not answer REST: #594's builder fixes them first. PR #700 (i731421, signal race in forge) is on its own branch
+fix/forge-signal-race, from main: CI, ready gate, then take it in.
 Low review leftovers: 593.md and the comment on #596.
 Every implementer reads brief.md in ~/.pi/agent/herr-nilsson/spec-588-notes. No local full check: only in verify_gate at the end.
 
