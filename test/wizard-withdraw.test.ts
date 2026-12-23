@@ -202,7 +202,7 @@ test("given an open wizard question, when it is withdrawn, then no step runs unt
 	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
 	await assert.rejects(() => status(s, "1", "running"), REFUSED);
 	const approval = await s.asking("wizard_plan", { op: "approve" });
-	assert.match(approval.shown(), /Withdrawn before by herr-nilsson: the plan changed/);
+	assert.match(approval.shown(), /herr-nilsson withdrew this wizard: the plan changed/);
 	approval.press(DOWN, ENTER);
 	await approval.done;
 	assert.equal(s.plan().withdrawn, undefined);
@@ -460,7 +460,7 @@ test("a risky apply whose Start card is withdrawn never ran: no verify, no done,
 test("the mail that withdraws an apply the user declined to start offers no verify", async () => {
 	const s = await applying(undefined, risky);
 	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
-	asked.press(DOWN, DOWN, ENTER);
+	asked.press(..."not now", ENTER);
 	await asked.done;
 	s.withdraw();
 	await s.idle();

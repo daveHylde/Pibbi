@@ -396,25 +396,26 @@ test("without the todo tool the wizard goes on and says so", async () => {
 	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
 });
 
-const risky = { signoff: "production", title: "Apply prod", risk: "DNS moves", target: "the prod zone", undo: "yes, apply the old one" };
+const risky = { signoff: "production", title: "Apply prod", target: "the prod zone", undo: "yes, apply the old one" };
+const riskyCard = "We need step 1.\n\nThis changes production: the prod zone.";
 
-test("a risky step asks the user before each run, its verify not: the command, the target, what changes and whether it can be undone", async () => {
+test("a risky step asks the user before each run, its verify not: what, the target and the command", async () => {
 	const s = await running({}, [step("1", risky), step("2")]);
 	const shown: string[] = [];
-	const answer = (yes: boolean) => s.ctx((card) => (shown.push(card.question), yes ? "Done" : { said: "no" }));
+	const answer = (yes: boolean) => s.ctx((card) => (shown.push(card.question), yes ? "Go" : { said: "no" }));
 	const ran = join(s.wdir, "ran");
 	const run = (ctx: any, command = `touch ${ran}`, id = "1") => s.call("wizard_run", { id, command }, ctx);
 	await s.set("1", "running", answer(false));
 	assert.deepEqual(shown, [], "setting it running asks nothing yet");
-	assert.match((await run(answer(false))).content[0].text, /^Nothing ran\. The user said no/);
+	assert.match((await run(answer(false))).content[0].text, /^Nothing ran\. The user answered: "no"/);
 	assert.ok(!existsSync(ran));
-	assert.equal(shown[0], `Run step 1: Apply prod?\n\nRuns: touch ${ran}\n\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one`);
+	assert.equal(shown[0], `${riskyCard}\n\ntouch ${ran}`);
 	assert.match((await run(answer(true))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(ran));
 	assert.match((await s.call("wizard_run", { id: "1", command: "true", verify: true }, answer(false))).content[0].text, /^exit 0/);
 	assert.equal(shown.length, 2, "its verify asks nothing");
 	await run(answer(false), "echo another change");
-	assert.match(shown[2], /Runs: echo another change/, "a yes is for the command it showed");
+	assert.match(shown[2], /\necho another change$/, "a yes is for the command it showed");
 	await s.set("1", "done");
 	await s.set("2", "running");
 	assert.match((await run(answer(false), "true", "2")).content[0].text, /^exit 0/, "a step that is not risky asks nothing");
@@ -430,8 +431,8 @@ test("a risky step that needs a pane asks one short question; what to do there i
 	assert.match((await s.call("wizard_run", { id: "1", interactive: "true", tell: "Signs the zone. Touch the key when it blinks." }, ctx)).content[0].text, /^exit 0/);
 	await s.call("wizard_run", { id: "1", command: "true", verify: true }, ctx);
 	assert.equal(shown.length, 1);
-	assert.equal(shown[0].question, "Run step 1: Apply prod?\n\nRuns: true\n\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one");
-	assert.deepEqual(shown[0].options.map((o) => o.label), ["Go", "No", "Show the script"]);
+	assert.equal(shown[0].question, `${riskyCard}\n\ntrue`);
+	assert.deepEqual(shown[0].options.map((o) => o.label), ["Go", "Later"]);
 	assert.doesNotMatch(JSON.stringify(shown[0]), /Touch the key/);
 	assert.match(user.shell.screen(), /Signs the zone\. Touch the key when it blinks\./);
 });
@@ -494,21 +495,21 @@ test("a long, risky script stays off the card, which says so, and is shown whole
 	const ran = join(s.wdir, "ran");
 	const command = [...Array.from({ length: 30 }, (_, i) => `echo line ${i}`), "echo \x1b[8mhidden\u202e", `bash ${file} ${ran}`].join("\n");
 	const shown: Card[] = [];
-	const replies: Reply[] = ["Show the script", "No", "Show the script", "Go"];
+	const replies: Reply[] = ["Show the script", { said: "no" }, "Show the script", "Go"];
 	const user = (card: Card) => (shown.push(card), assert.ok(!existsSync(ran)), replies.shift());
 	assert.match((await s.call("wizard_run", { id: "1", command }, s.ctx(user))).content[0].text, /^Nothing ran/);
 	assert.match((await s.call("wizard_run", { id: "1", command }, s.ctx(user))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(ran));
-	assert.match(shown[0].question, /\nRuns: a script of 32 lines, see "Show the script" \(runs a script file, see "Show the script"\)\n/);
+	assert.equal(shown[0].question, `${riskyCard}\n\nThe command is too long for this card: see "Show the script".`);
 	assert.ok(shown[0].question.split("\n").length <= 8 && !JSON.stringify(shown[0]).includes("line 7"));
 	assert.equal(shown[1].question, shown[0].question);
-	assert.deepEqual(shown[1].options.map((o) => o.label), ["Go", "No"]);
+	assert.deepEqual(shown[1].options.map((o) => o.label), ["Go", "Later"]);
 	const { preview } = shown[1].options[0];
 	for (const part of ["echo line 0\n", "echo line 29\n", "echo ␛[8mhidden<U+202E>\n", `# ${file}\n# applies \`\`\`\ntouch`]) assert.ok(preview!.includes(part), part);
 	assert.match(preview!, /\n````\n# .*apply\.sh\n[\s\S]*\n````$/, "a fence in the file does not end the box's");
 });
 
-test("only a plain yes runs: a typed yes does, a note, other words or a dismissed card do not, and the agent gets the words", async () => {
+test("only a plain Go runs: a note, own words (a typed Go too) or a dismissed card do not, and the agent gets the words", async () => {
 	const s = await running({}, [step("1", risky)]);
 	await s.set("1", "running");
 	const ran = join(s.wdir, "ran");
@@ -517,7 +518,9 @@ test("only a plain yes runs: a typed yes does, a note, other words or a dismisse
 	assert.match(await run({ said: "yes, but not today" }), /^Nothing ran\. The user answered: "yes, but not today"/);
 	assert.match(await run(undefined), /^Nothing ran\. The card was closed without an answer\. This is neither a yes nor a no/);
 	assert.ok(!existsSync(ran));
-	assert.match(await run({ said: "Go" }), /^exit 0/);
+	assert.match(await run({ said: "Go" }), /^Nothing ran\. The user answered: "Go"/);
+	assert.ok(!existsSync(ran));
+	assert.match(await run("Go"), /^exit 0/);
 });
 
 test("without the card nothing that needs a yes runs", async () => {
@@ -531,11 +534,12 @@ test("without the card nothing that needs a yes runs", async () => {
 
 test("text too long for a card or a pane is refused, saying how long it is and how long it may be", async () => {
 	const long = "x".repeat(301);
-	for (const [field, max] of [["title", 80], ["why", 200], ["verify", 300], ["risk", 200], ["target", 120], ["undo", 120], ["added", 200]] as const) {
+	await assert.rejects(() => running({}, [step("1", { actor: "you", clicks: [long] })]), /click 1 is 301 characters on 1 line, at most 80 on/);
+	for (const [field, max] of [["title", 80], ["intro", 240], ["verify", 300], ["target", 120], ["undo", 120], ["added", 200]] as const) {
 		await assert.rejects(() => running({}, [step("1", { ...risky, [field]: long })]), new RegExp(`step 1's ${field} is 301 characters on 1 line, at most ${max} on`));
 		await running({}, [step("1", { ...risky, [field]: "x".repeat(max) })]);
 	}
-	await assert.rejects(() => running({}, [step("1", { ...risky, risk: "a\nb" })]), /risk is 3 characters on 2 lines, at most 200 on 1/);
+	await assert.rejects(() => running({}, [step("1", { ...risky, target: "a\nb" })]), /target is 3 characters on 2 lines, at most 120 on 1/);
 	await assert.rejects(() => load().call("wizard_start", { goal: long }), /goal is 301 characters/);
 	const s = await running({ pane: () => assert.fail("no pane") });
 	await s.set("1", "running");
@@ -638,7 +642,7 @@ test("a secret: after the user's yes one pane opens below the session, closes wi
 	const params = { id: "1", secret: "API_TOKEN", to: "cat; cat >&2", tell: "1. Copy the token", timeout: 0.1 };
 	const result = await s.call("wizard_run", params, s.ctx((card) => (shown.push(card.question), "Go")));
 	assert.equal(result.content[0].text, "received API_TOKEN, 24 chars, sink exit 0");
-	assert.equal(shown[0], "Run step 1: Step 1?\n\nStores API_TOKEN, which you paste, with: cat; cat >&2");
+	assert.equal(shown[0], "We need step 1.");
 	assert.deepEqual(s.calls[0], ["herdr", "pane", "get", "w1:p0"]);
 	assert.deepEqual(s.calls[1], ["herdr", "pane", "split", "w1:p0", "--direction", "down", "--ratio", "0.6", "--cwd", "/tmp", "--focus"]);
 	assert.deepEqual(s.calls[2].slice(0, 4), ["herdr", "pane", "run", "w1:p1"]);
@@ -691,7 +695,7 @@ test("no pane opens when the user says no, tell is missing or there is no herdr"
 	const s = await running();
 	await s.set("1", "running");
 	const params = { id: "1", secret: "T", to: "cat", tell: "paste" };
-	assert.match((await s.call("wizard_run", params, s.ctx(() => ({ said: "no" })))).content[0].text, /^No pane was opened and nothing ran\. The user said no/);
+	assert.match((await s.call("wizard_run", params, s.ctx(() => ({ said: "no" })))).content[0].text, /^No pane was opened and nothing ran\. The user answered: "no"/);
 	await assert.rejects(() => s.call("wizard_run", { ...params, tell: "" }), /tell is required/);
 	assert.deepEqual(s.calls, []);
 	const bare = await running({ env: { HERDR_PANE_ID: undefined } });
@@ -1043,11 +1047,11 @@ test("after a resume, setting a step of the user's done asks them, as only they 
 	const asked: string[] = [];
 	const answer = (yes: boolean) => a.ctx((card) => (asked.push(card.question), yes ? "Done" : { said: "no" }));
 	const done = { op: "status", id: "1", status: "done" };
-	assert.match((await a.call("wizard_plan", done, answer(false))).content[0].text, /not done\. The user said no/);
+	assert.match((await a.call("wizard_plan", done, answer(false))).content[0].text, /not done\. The user answered: "no"/);
 	assert.equal(w.statuses()[0], "1 running");
 	await a.call("wizard_plan", done, answer(true));
 	assert.equal(w.statuses()[0], "1 done");
-	assert.deepEqual(asked, Array(2).fill("Is step 1 done: Step 1?\n\nVerified by: v"));
+	assert.deepEqual(asked, Array(2).fill("We need step 1."));
 });
 
 test("after a resume, a command that is not the verify of a risky step asks first, showing the command", async () => {
@@ -1059,9 +1063,10 @@ test("after a resume, a command that is not the verify of a risky step asks firs
 	const run = { id: "1", command: `touch ${join(w.wdir, "ran")}` };
 	let shown = "";
 	let asked = 0;
-	const answer = (yes: boolean) => a.ctx((card) => (asked++, (shown = card.question), yes ? "Done" : { said: "no" }));
+	const answer = (yes: boolean) => a.ctx((card) => (asked++, (shown = card.question), yes ? "Go" : { said: "no" }));
 	assert.match((await a.call("wizard_run", run, answer(false))).content[0].text, /^Nothing ran/);
-	assert.ok(shown.includes("Runs: ") && !existsSync(join(w.wdir, "ran")));
+	assert.ok(shown.includes(`\n${run.command}`) || shown.includes("Show the script"), shown);
+	assert.ok(!existsSync(join(w.wdir, "ran")));
 	assert.match((await a.call("wizard_run", run, answer(true))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(join(w.wdir, "ran")));
 	await a.call("wizard_run", { id: "1", command: "true", verify: true }, answer(false));
@@ -1106,7 +1111,7 @@ test("a pane on a risky step asks, also when it is called a verify", async () =>
 		assert.match((await s.call("wizard_run", { id: "1", verify: true, tell: "x", ...what }, no)).content[0].text, /^No pane was opened/);
 });
 
-test("a risky step saved without target and undo still asks, saying what is missing", async () => {
+test("a risky step saved without target and undo still asks, naming its title as the target", async () => {
 	const s = await running({}, [step("1", risky)]);
 	const file = join(s.wdir, "plan.json");
 	const plan = readPlan(file)!;
@@ -1117,7 +1122,7 @@ test("a risky step saved without target and undo still asks, saying what is miss
 	await s.set("1", "running");
 	let shown = "";
 	await s.call("wizard_run", { id: "1", command: "true" }, s.ctx((card) => ((shown = card.question), { said: "no" })));
-	assert.match(shown, /Target: Apply prod\n[\s\S]*Can be undone: not stated/);
+	assert.match(shown, /This changes production: Apply prod\./);
 });
 
 test("/wizard resume takes it over in the session it is typed in", async () => {
@@ -1214,7 +1219,7 @@ test("a draft saved by an earlier version goes on when resumed, and its risky st
 	let shown = "";
 	const said = await a.call("wizard_run", { id: "1", command: "true" }, a.ctx((card) => ((shown = card.question), { said: "no" })));
 	assert.match(said.content[0].text, /^Nothing ran/);
-	assert.match(shown, /Target: the prod zone/);
+	assert.match(shown, /This changes production: the prod zone\./);
 });
 
 test("a wizard a live session runs, or whose last command still runs, is not resumed", async () => {
@@ -1293,16 +1298,16 @@ test("a verify that fails after one that passed leaves a resumed step unverified
 });
 
 for (const signoff of ["production", "irreversible"])
-	test(`given a ${signoff} step, when it is run, then its command runs only after a yes on a card with the command and the target, every time`, async () => {
+	test(`given a ${signoff} step, when it is run, then its command runs only after a Go on a card with the command and the target, every time`, async () => {
 		const s = await running({}, [step("1", { signoff, target: "the prod zone", undo: "no" })]);
 		await s.set("1", "running");
 		const cards: string[] = [];
-		const run = (answer: string) => s.call("wizard_run", { id: "1", command: "echo gone-live" }, s.ctx((card) => (cards.push(card.question), answer)));
+		const run = (answer: Reply) => s.call("wizard_run", { id: "1", command: "echo gone-live" }, s.ctx((card) => (cards.push(card.question), answer)));
 		assert.match((await run({ said: "no" })).content[0].text, /^Nothing ran/);
 		assert.match((await run("Go")).content[0].text, /^exit 0/);
 		assert.match((await run({ said: "no" })).content[0].text, /^Nothing ran/);
 		assert.equal(cards.length, 3);
-		assert.match(cards[0], /echo gone-live[\s\S]*Target: the prod zone/);
+		assert.ok(cards[0].endsWith(signoff === "production" ? "This changes production: the prod zone.\n\necho gone-live" : "This cannot be undone.\n\necho gone-live"), cards[0]);
 	});
 
 test("the sign-off holds on a fix step, on the failed step run again and on a saved risky step re-verified, never on a verify", async () => {
