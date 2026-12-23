@@ -527,7 +527,7 @@ subagent, and waits in line when none is free. An idle one holds none. The
 machine file's `agent` number says how many there are (`scripts/slots.ts
 status`); `extensions/agent-slots.ts` takes and gives them back.
 
-- A session keeps its slot while its command runs or waits for a heavy slot, and
+- A session keeps its slot while its command runs, or waits as a heavy job, and
   gives it back when its run ends. A killed process's slots are free at once.
 - A session waiting for subagents (`Agent`, `get_subagent_result` with `wait`,
   `verify_gate`) lends its slot to the first of them, and waits in line when it
