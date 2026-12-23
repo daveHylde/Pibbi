@@ -1,7 +1,7 @@
 /**
  * slim's auto-sync, loaded from a throwaway copy of the extensions whose scripts/slim-sync only notes
- * that it was started: a subagent starts none and leaves the drift report alone, and every drift set
- * keeps its own cooldown.
+ * that it was started (and exits as told): a subagent starts none and leaves the drift report alone, every
+ * drift set keeps its own cooldown, and a copy that met the held lock (exit 2) does not count.
  */
 import { mock, test } from "node:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -22,7 +22,9 @@ mkdirSync(agent);
 cpSync(fileURLToPath(new URL("../extensions", import.meta.url)), join(root, "extensions"), { recursive: true });
 symlinkSync(fileURLToPath(new URL("../node_modules", import.meta.url)), join(root, "node_modules"));
 writeFileSync(join(root, "package.json"), '{"type":"module"}\n');
-writeFileSync(join(root, "scripts", "slim-sync"), `#!/bin/sh\necho start >> "${started}"\n`, { mode: 0o755 });
+/** What the fake runs before it exits: nothing, so exit 0, unless a test writes it. */
+const then = join(dir, "then");
+writeFileSync(join(root, "scripts", "slim-sync"), `#!/bin/sh\necho start >> "${started}"\n[ ! -f "${then}" ] || . "${then}"\n`, { mode: 0o755 });
 writeFileSync(join(dir, "slim-baseline.json"), "{}\n");
 process.env.PI_CODING_AGENT_DIR = agent;
 process.env.XDG_STATE_HOME = join(dir, "state");
@@ -40,10 +42,11 @@ function session(tool: string, customPrompt?: string) {
 	const handlers: Record<string, (event: any, ctx: any) => any> = {};
 	const notes: string[] = [];
 	const tools = [{ name: tool, description: `${tool}, upstream` }];
+	const commands: Record<string, (args: string, ctx: any) => any> = {};
 	slim({
 		on: (event: string, handler: (event: any, ctx: any) => any) => void (handlers[event] = handler),
 		registerTool() {},
-		registerCommand() {},
+		registerCommand: (name: string, command: { handler: (args: string, ctx: any) => any }) => void (commands[name] = command.handler),
 		appendEntry() {},
 		getAllTools: () => tools,
 		getActiveTools: () => [],
@@ -51,7 +54,7 @@ function session(tool: string, customPrompt?: string) {
 	} as any);
 	const ctx = { cwd: dir, hasUI: false, ui: { notify: (message: string) => notes.push(message) } };
 	handlers.before_agent_start({ messageType: "user", prompt: "hi", systemPromptOptions: { customPrompt, toolGuidelines: {}, selectedTools: [], skills: [] } }, ctx);
-	return { notes, request: (system: string) => handlers.before_provider_request({ payload: { system, messages: [] } }, ctx) };
+	return { notes, command: (name: string) => commands[name]("", ctx), request: (system: string) => handlers.before_provider_request({ payload: { system, messages: [] } }, ctx) };
 }
 
 const starts = () => (existsSync(started) ? readFileSync(started, "utf8").split("\n").filter(Boolean).length : 0);
@@ -61,7 +64,7 @@ async function untilStarts(count: number) {
 	expect(starts()).toBe(count);
 }
 const reset = () => {
-	for (const file of [drift, attempts, started]) rmSync(file, { force: true });
+	for (const file of [drift, attempts, started, then]) rmSync(file, { force: true });
 	writeFileSync(join(dir, "slim-baseline.json"), "{}\n");
 };
 
@@ -115,4 +118,43 @@ test("an attempt file of the old {key, at} shape still holds its drift set back"
 	reset();
 	writeFileSync(attempts, JSON.stringify({ key: "desc:Agent,rules:Agent", at: Date.now() }));
 	expect(session("Agent").notes.join()).toMatch(/last auto-sync did not clear it/);
+});
+
+/** Waits, at most 5 seconds, until `done` holds. */
+async function until(done: () => boolean) {
+	for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 25));
+}
+const entries = () => JSON.parse(readFileSync(attempts, "utf8"));
+
+test("a set whose copy met the held lock starts again in a later session; other sets' entries stay", async () => {
+	reset();
+	const other = Date.now();
+	writeFileSync(attempts, JSON.stringify({ "desc:ask_user_question": other }));
+	writeFileSync(then, "exit 2\n");
+	session("Agent");
+	await untilStarts(1);
+	await until(() => Object.keys(entries()).length === 1);
+	expect(entries()).toEqual({ "desc:ask_user_question": other });
+	session("Agent");
+	await untilStarts(2);
+	await until(() => Object.keys(entries()).length === 1);
+});
+
+test("an exit 2 leaves the entry another session has since made its own", async () => {
+	reset();
+	const newer = JSON.stringify({ "desc:Agent,rules:Agent": 1 });
+	writeFileSync(then, `printf %s '${newer}' > "${attempts}"\nexit 2\n`);
+	session("Agent");
+	await untilStarts(1);
+	await new Promise((r) => setTimeout(r, 300));
+	expect(readFileSync(attempts, "utf8")).toBe(newer);
+});
+
+test("/slim-sync says another run is active when its copy met the held lock", async () => {
+	reset();
+	writeFileSync(then, "exit 2\n");
+	const main = session("own_tool");
+	await main.command("slim-sync");
+	await until(() => main.notes.length > 1);
+	expect(main.notes.at(-1)).toBe("slim: another slim-sync run is active");
 });

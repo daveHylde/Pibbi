@@ -183,12 +183,12 @@ test("with the lock held, a second slim-sync exits at once and runs no pi, workt
 		const before = Date.now();
 		const result = fx.run();
 		expect(Date.now() - before).toBeLessThanOrEqual(10_000);
-		expect(result.status).toBe(0);
+		expect(result.status).toBe(2);
 		// The line /slim-sync shows: the log's last OK:/SKIP:/no drift one.
 		expect(fx.log()).toMatch(/^SKIP: another slim-sync run is active$/m);
 		expect(result.stderr).toMatch(/another slim-sync run is active/);
 
-		// A check that did not run says neither "no drift" nor "drift" (exit 0 and 1).
+		// A run that did not happen is not a success, and a check says neither "no drift" nor "drift" (exit 0 and 1).
 		const check = fx.run("--check-only");
 		expect(check.status).toBe(2);
 		expect(check.stderr).toMatch(/another slim-sync run is active/);
