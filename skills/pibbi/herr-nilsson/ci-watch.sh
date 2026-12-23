@@ -7,24 +7,26 @@
 #
 # Without that wake (outside herdr, a subagent or headless run, another harness), start it the same way with
 # HERDR_PANE_ID unset and check in with `ci-watch.sh --wait <pr> [secs]`: it blocks until there is a result or secs
-# pass (default 255: with its gh calls it stays under 270 s, inside the harness's 5-minute call limit), then prints
+# pass (default 255: with its forge calls it stays under 270 s, inside the harness's 5-minute call limit), then prints
 # the exit code and the errors and exits 0, or exits 3 when there is no result for the head the PR's branch now has.
 # Exit 3 is silent while the watch runs. With a result it cannot use, stderr says why: the result is for another head
-# (both are named; start a watch if none is running) or the head could not be looked up (gh's error). A green result
+# (both are named; start a watch if none is running) or the head could not be looked up (forge's error). A green result
 # that names no head is never used.
 #
-# The result is for the PR's current head (its branch's, which gh's PR view can lag): it waits up to 3 minutes for
-# the PR to show that head with a workflow run on it, then `gh pr checks <pr> --watch --fail-fast`, retrying gh's
+# The result is for the PR's current head (its branch's, which forge's PR view can lag): it waits up to 3 minutes for
+# the PR to show that head with a workflow run on it, then `forge pr checks <pr> --watch --fail-fast`, retrying its
 # "no checks reported" for about a minute (checks register a little after their run). Green also needs, 10 s later,
-# every check passed and every run on the head completed; a head that moved starts over. A failed check ends it at
-# once; a head whose checks have not settled after 30 minutes is red (exit 124). Every other gh call is cut off after
-# 60 s. A failed head lookup is retried for about a minute, then red with gh's error.
+# every check passed and every run on the head completed; a head that moved starts over. A cancelled check is
+# red once no run is unfinished, unless the latest run of each workflow passed (ci-green.sh). A failed check ends it at
+# once; a head whose checks have not settled after 30 minutes is red (exit 124). Every other forge call is cut off after
+# 60 s. A failed head lookup is retried for about a minute, then red with its error. `forge` is `gh` in a GitHub repo and
+# answers in the same words for a Gitea one.
 #
-# When it ends, gh's errors land in $CI_WATCH_DIR/ci-<pr>.err, the head the result is for in ci-<pr>.head and then
+# When it ends, forge's errors land in $CI_WATCH_DIR/ci-<pr>.err, the head the result is for in ci-<pr>.head and then
 # the exit code in ci-<pr>.exit (0 is green). The newest watch of a PR (ci-<pr>.pid, its PID and mailbox) owns these
 # files: an older one writes none of them, and still mails its own result unless both mail the same box.
 # Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane with the sibling mail.sh and
-# sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus `: <last error>` when gh wrote one,
+# sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus `: <last error>` when forge wrote one,
 # which Pibbi's nilsson-inbox extension delivers as a user message.
 # CI_WATCH_DIR defaults to /tmp.
 set -u
@@ -37,31 +39,35 @@ usage() {
 num='^[0-9]+$'
 dir=${CI_WATCH_DIR:-/tmp}
 
-# Each gh call is cut off after 60 s, or under --wait at its deadline (at least 5 s: by default two stay under 270 s).
-# `gh pr checks --watch` runs under its own timeout.
+# By path: this runs outside a session, where forge is not on PATH.
+forge_bin="$(dirname "$0")/../../../scripts/bin/forge"
+green="$(dirname "$0")/../merge-train/ci-green.sh"
+
+# Each forge call is cut off after 60 s, or under --wait at its deadline (at least 5 s: by default two stay under 270 s).
+# `forge pr checks --watch` runs under its own timeout.
 wait_end=""
-gh() {
+forge() {
   local n=60
   if [ -n "$wait_end" ]; then
     n=$((wait_end - $(now)))
     [ "$n" -gt 5 ] || n=5
   fi
-  timeout "$n" gh "$@" && return
+  timeout "$n" "$forge_bin" "$@" && return
   n=$?
-  [ "$n" != 124 ] || echo "ci-watch: gh $1 $2 timed out" >&2
+  [ "$n" != 124 ] || echo "ci-watch: forge $1 $2 timed out" >&2
   return "$n"
 }
 
-# The PR's head as pushed (tip: its branch) and as gh shows it (seen), which its checks are read from and which lags
-# a push. gh writes a usage hint on stderr when an agent calls `gh pr view`: a failure leaves gh's error in $try.
+# The PR's head as pushed (tip: its branch) and as forge shows it (seen), which its checks are read from and which lags
+# a push. gh writes a usage hint on stderr when an agent calls `gh pr view`: a failure leaves the error in $try.
 heads() {
   local view branch
-  view=$(gh pr view "$pr" --json headRefOid,headRefName,state,isCrossRepository \
+  view=$(forge pr view "$pr" --json headRefOid,headRefName,state,isCrossRepository \
     --jq 'if .state == "OPEN" and (.isCrossRepository | not) then "\(.headRefOid) \(.headRefName)" else .headRefOid end' \
     2>"$try") || return 1
   read -r seen branch <<<"$view"
   tip=$seen
-  [ -z "$branch" ] || tip=$(gh api "repos/{owner}/{repo}/git/ref/heads/$branch" --jq .object.sha 2>"$try")
+  [ -z "$branch" ] || tip=$(forge api "repos/{owner}/{repo}/git/ref/heads/$branch" --jq .object.sha 2>"$try")
 }
 # heads, retried 10 s apart for about a minute.
 lookup() {
@@ -132,19 +138,25 @@ owner=$dir/ci-$pr.pid
 echo "$$ $box" >"$owner" || exit 2
 rm -f "$exit_file" "$dir/ci-$pr.err" "$dir/ci-$pr.head"
 
+# blame: the failed and cancelled checks in forge's table on stdin; forge names them nowhere else.
+blame() { awk -F '\t' '$2 == "fail" || $2 == "cancel" {printf "%s%s: %s", sep, ($2 == "fail" ? "failed" : "cancelled"), $1; sep = ", "}'; }
+# only_cancelled: exit 0 when that table has cancelled checks and no failed one. forge is red on them at once on Gitea, and
+# not at all on GitHub, but a later run may have replaced them.
+only_cancelled() { awk -F '\t' '$2 == "fail" {f = 1} $2 == "cancel" {c = 1} END {exit !(c && !f)}'; }
+
 # Each head gets 30 minutes of rounds: waiting for it to show up, or a look at checks still unfinished. It stays red
 # (124) until the current head's checks settle or one fails.
 late="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
 watch() {
-  local deadline left running unlisted="" why=$late j waited
+  local deadline left running looked cancelled unlisted="" why=$late j waited
   rc=124
   lookup || return 1
   while :; do
     [ "$tip" = "$head" ] || { head=$tip waited=0 deadline=$(($(now) + 1800)); }
     [ "$(now)" -lt "$deadline" ] || break
-    # Up to 3 minutes for the PR to show the head and a run to register on it, else gh reads an older head's checks.
+    # Up to 3 minutes for the PR to show the head and a run to register on it, else forge reads an older head's checks.
     if [ "$waited" -lt 18 ] &&
-      ! { current && [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>"$err")" ]; }; then
+      ! { current && [ -n "$(forge run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>"$err")" ]; }; then
       waited=$((waited + 1))
       sleep 10
       lookup || return 1
@@ -153,23 +165,37 @@ watch() {
     for j in $(seq 7); do
       left=$((deadline - $(now)))
       [ "$left" -gt 0 ] || { rc=124 why=$late; break 2; }
-      timeout "$left" gh pr checks "$pr" --watch --fail-fast --interval 30 >/dev/null 2>"$try"
+      timeout "$left" "$forge_bin" pr checks "$pr" --watch --fail-fast --interval 30 >/dev/null 2>"$try"
       rc=$?
       grep -q 'no checks reported' "$try" && [ "$j" -lt 7 ] || break
       sleep 10
     done
     why=$(cat "$try")
     [ "$rc" != 124 ] || why=$late
+    if [ "$rc" = 1 ] && [ -z "$why" ]; then
+      # No failed check in the table: cancelled ones, perhaps replaced since. The second look below judges them.
+      looked=$(forge pr checks "$pr" 2>/dev/null)
+      if grep -q $'\tfail\t' <<<"$looked"; then why=$(blame <<<"$looked"); else rc=0; fi
+    fi
     lookup || return 1
     if current; then
       [ "$rc" = 0 ] || break
       # Checks and runs that register after the first ones passed show up here.
       sleep 10
-      gh pr checks "$pr" >/dev/null 2>"$try"
+      looked=$(forge pr checks "$pr" 2>"$try")
       rc=$?
       why=$(cat "$try")
-      running=$(gh run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") &&
+      if [ "$rc" = 1 ] && [ -z "$why" ]; then
+        if only_cancelled <<<"$looked"; then rc=0; else why=$(blame <<<"$looked"); fi
+      fi
+      cancelled=$(awk -F '\t' '$2 == "cancel" {printf "%s%s", sep, $1; sep = ", "}' <<<"$looked")
+      running=$(forge run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") &&
         unlisted="" || unlisted=$(cat "$try")
+      # gh passes a cancelled check, but it proved nothing, unless a later run of its workflow replaced it.
+      if [ "$rc" = 0 ] && [ -n "$cancelled" ] && [ -z "$unlisted" ] && [ "$running" = 0 ]; then
+        timeout 60 "$green" --look "$head" "$pr" >/dev/null 2>"$try"
+        case $? in 0) ;; 1) rc=1 why="cancelled: $cancelled" ;; *) unlisted=$(cat "$try") running="" ;; esac
+      fi
       lookup || return 1
       if current; then
         # 8: still pending; 124: the look timed out.
