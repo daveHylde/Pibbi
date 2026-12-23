@@ -1,1 +1,3 @@
+### Added
+
 - **Each heavy job gets a size from its records (#642, spec #640).** `slots.ts line size` reads the records `heavy` keeps and answers S to XXL: the smallest size that holds the cores and memory of the last 10 successful runs of the same command in the repo, else of the same kind of command (runner plus subcommand or script), else L. A failed run can only raise it, a job held back by its core limit for over a quarter of its run goes one size up (to XL at most), and `--min` states a smallest size. `heavy` shows the size and why, records it and takes `heavy --size <size> CMD`; the size decides how much room the job takes (#643). Verified by `test/heavy-size.test.ts`.
