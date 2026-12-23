@@ -96,11 +96,11 @@ function wanting(env: Env, now: number, held: Set<string>, counts: (waiter: Wait
 }
 
 /**
- * Whether `me` is next in `ranked`, its line in order, with `free` slots of the line's kind and `usable` saying who
- * could take one. A waiter whose spec has no spec slot and cannot take one is passed over; a `me` that is next takes it.
+ * Whether `me` is next in `ranked`, its line in order, with `usable` saying who could take a slot and `pick`, given those
+ * that may start and how many of them are before `me`, whether `me` does now. A waiter whose spec has no spec slot and cannot take one is passed over; a `me` that is next takes it.
  * A `lent` `me` has its agent slot already.
  */
-export function admit(ranked: Waiter[], me: Waiter, usable: (waiter: Waiter) => boolean, free: number, env: Env, now: number, lent = false): { next: boolean; ahead: number } {
+export function admit(ranked: Waiter[], me: Waiter, usable: (waiter: Waiter) => boolean, pick: (open: Waiter[], ahead: number) => boolean, env: Env, now: number, lent = false): { next: boolean; ahead: number } {
 	return withHeld(env, now, (held) => {
 		const has = new Set(held.map((h) => key(ref(h))));
 		const open = Math.max(0, machine(env).spec - held.length);
@@ -118,7 +118,7 @@ export function admit(ranked: Waiter[], me: Waiter, usable: (waiter: Waiter) => 
 		};
 		const ahead = ranked.slice(0, ranked.indexOf(me)).filter((w) => usable(w) && !blocked(w)).length;
 		const out = blocked(me);
-		const next = !out && ahead < free;
+		const next = !out && pick(ranked.filter((w) => usable(w) && !blocked(w)), ahead);
 		const spec = specFor(me);
 		if (next && spec && !has.has(key(spec))) held.push({ repo: spec.repo, spec: spec.number, at: now });
 		// Never "0 ahead" for one passed over: `heavy` would keep its gate as the head of the line.

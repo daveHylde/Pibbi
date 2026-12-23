@@ -16,9 +16,11 @@ export const REVIEW_LINES_STEP = 100;
 export const REVIEW_MAX_MS = 30 * 60_000;
 export const reviewTimeoutMs = (lines: number): number => Math.min(REVIEW_MAX_MS, REVIEW_TIMEOUT_MS + Math.floor(lines / REVIEW_LINES_STEP) * REVIEW_EXTRA_MS);
 // The repo's check: still running after its cap (CHECK_TIMEOUT_MS unless `pibbi.verifyGate.checkTimeoutMinutes` sets
-// one) it is killed (not verified); a failing one goes back to the agent for fixing until CHECK_ROUNDS rounds have
-// failed it, in any mode, unless the temp directory was full (`fullTmp`: not verified). The prove-it-works agent gets the same cap.
-export const CHECK_TIMEOUT_MS = 10 * 60_000;
+// one; through `heavy` it counts from the slot, not the gate's wait in line, or from the start for a command `heavy` runs
+// without a slot because it queues by itself) it is killed (not verified); a failing one goes back to the agent for
+// fixing until CHECK_ROUNDS rounds have failed it, in any mode, unless the temp directory was full (`fullTmp`), `heavy`
+// never started it or the round was cancelled (not verified). The prove-it-works agent gets the same cap.
+export const CHECK_TIMEOUT_MS = 20 * 60_000;
 export const CHECK_ROUNDS = 3;
 // The characters of a failing check's output kept in the report; the rest goes to a log file.
 export const CHECK_TAIL = 1500;
@@ -67,8 +69,40 @@ export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 	return !full && small ? ["CombinedReviewer"] : ["StandardsReviewer", "SpecReviewer"];
 }
 
+// The strict group (production, databases, login and access, secrets, deletion of data) gets the full check in every
+// round. Its built-in paths: the merge gate's risky list (`risky` in skills/pibbi/merge-train/ready-gate.sh) without
+// package manifests and lockfiles; a test holds the two together.
+export const STRICT_GLOBS = [
+	"*[Mm]igrat*",
+	".github/*", ".gitlab-ci.yml", ".circleci/*", ".buildkite/*", "*azure-pipelines*", "*Jenkinsfile",
+	"*infra/*", "*deploy*", "*Deploy*", "*terraform/*", "*.tf", "*.tfvars", "*.bicep", "*k8s/*", "*helm/*", "*charts/*", "*Dockerfile*", "*docker-compose*", "*compose.yml", "*compose.yaml",
+	"*[Aa]uth*", "*[Ss]ecret*", "*[Cc]redential*", "*[Pp]assword*", "*.env", "*.env.*", "*.pem", "*.key",
+];
+// A glob over a whole repo-relative path, as the merge gate's `case` reads it: `*` crosses `/`; `**/` also matches no
+// directory and `{a,b}` either of them. Throws on a glob that is no pattern.
+function globRegExp(glob: string): RegExp {
+	const source = (g: string): string =>
+		g.replace(/\*\*\/|\*+|\?|\[!?[^\]]+\]|\{([^{}]*)\}|[\\.+^$()|{}[\]]/g, (m, either?: string) => {
+			if (m === "**/") return "(?:.*/)?";
+			if (m[0] === "*") return ".*";
+			if (m === "?") return ".";
+			if (either !== undefined) return `(?:${either.split(",").map(source).join("|")})`;
+			return m.length > 1 ? m.replace(/^\[!/, "[^") : `\\${m}`;
+		});
+	return new RegExp(`^${source(glob)}$`, "s");
+}
+const BUILT_IN = STRICT_GLOBS.map(globRegExp);
+// The first of `files` (a rename listed by both its names) that puts its branch in the strict group: a built-in path or
+// one of the repo's own globs. Docs do not count; agent prompts do.
+export function strictPath(files: string[], own: string[] = []): string | undefined {
+	const patterns = [...BUILT_IN, ...own.map(globRegExp)];
+	return files.find((f) => f !== "" && !isDocs(f) && patterns.some((p) => p.test(f)));
+}
+
+export const STRICT_KEY = "pibbi.verifyGate.strictPaths";
 export const CHECK_KEY = "pibbi.verifyGate.check";
 export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
+export const TARGETED_KEY = "pibbi.verifyGate.targetedCheck";
 export const TIMEOUT_KEY = "pibbi.verifyGate.checkTimeoutMinutes";
 export const REREVIEW_KEY = "pibbi.verifyGate.rereviewLines";
 // A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review
@@ -100,9 +134,13 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 	return { mode: mode === "full" || mode === "off" ? mode : "on" };
 }
 
-// The repo's check command, run before any reviewer with the changed code files as its arguments (`"$@"`).
+// The repo's check command (the full check), with the changed code files as its arguments (`"$@"`).
+// `targeted`: `pibbi.verifyGate.targetedCheck`, the shorter command a round runs first; unset, every round runs the
+// full check, as it does for a value that is no command, which also adds a `warning`.
 // `pibbi.verifyGate.check` wins; the legacy `quickTest` (files appended) and `.pi/verify-gate.json` `{command}` still
 // work and name themselves in `deprecated`. A broken legacy file sets `error`, so the caller fails closed.
+// `strictPaths`: `pibbi.verifyGate.strictPaths`, globs a repo adds to the strict group's built-in paths. A value that is
+// no list of globs sets `strictInvalid` (every round runs the full check) and adds a `warning`.
 // `prove`: the skill named by `pibbi.verifyGate.proveItWorks`, which verify_gate has one agent follow once the check
 // passes; unset or empty, that stage is skipped.
 // `timeoutMs`: the check's and prove-it-works agent's cap from `pibbi.verifyGate.checkTimeoutMinutes`; unset, they
@@ -110,15 +148,25 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 // `warning`: past that, Node's setTimeout (2^31-1 ms) fires at once and would kill the check immediately.
 // `rereviewLines`: `pibbi.verifyGate.rereviewLines`, captured with the check so the branch cannot raise it; unset, the
 // gate uses REREVIEW_LINES. A value that is not a whole number of 0 or more keeps the default and adds a `warning`.
-export type CheckConfig = { command?: string; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; rereviewLines?: number; warning?: string };
+export type CheckConfig = { command?: string; targeted?: string; strictPaths?: string[]; strictInvalid?: boolean; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; rereviewLines?: number; warning?: string };
 export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
 	const cfg = verifyGateConfig(settings);
 	const prove = nonEmpty(cfg?.proveItWorks)?.trim();
 	const check = checkCommand(cfg, gateFile);
 	const timeout = checkTimeout(cfg?.checkTimeoutMinutes);
 	const rereview = rereviewLines(cfg?.rereviewLines);
-	const warning = [timeout.warning, rereview.warning].filter(Boolean).join("; ");
-	return { ...check, ...(prove ? { prove } : {}), ...timeout, ...rereview, ...(warning ? { warning } : {}) };
+	const targeted = nonEmpty(cfg?.targetedCheck);
+	const invalid = cfg?.targetedCheck !== undefined && !targeted ? `${TARGETED_KEY} must be a command; running the full check in every round` : undefined;
+	const strict = strictPaths(cfg?.strictPaths);
+	const warning = [timeout.warning, rereview.warning, invalid, strict.warning].filter(Boolean).join("; ");
+	return { ...check, ...(targeted ? { targeted } : {}), ...(prove ? { prove } : {}), ...timeout, ...rereview, ...strict, ...(warning ? { warning } : {}) };
+}
+function strictPaths(globs: unknown): Pick<CheckConfig, "strictPaths" | "strictInvalid" | "warning"> {
+	if (globs === undefined) return {};
+	try {
+		if (Array.isArray(globs) && globs.every(nonEmpty)) return globs.map(globRegExp), { strictPaths: globs as string[] };
+	} catch {}
+	return { strictInvalid: true, warning: `${STRICT_KEY} must be a list of path globs; running the full check in every round` };
 }
 function rereviewLines(lines: unknown): Pick<CheckConfig, "rereviewLines" | "warning"> {
 	if (lines === undefined) return {};
@@ -251,8 +299,15 @@ export function gateCommand(json: string | undefined): string | undefined {
 }
 
 // Result of running the repo's check; `ok` is the exit code's verdict, not a model's. `killed`: it ran past its time cap.
-// `tmpFull`: it failed because the temp directory is full (`fullTmp`), so it says nothing about the code.
-export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string };
+// `tmpFull`: it failed because the temp directory is full (`fullTmp`), so it says nothing about the code. `unstarted`:
+// `heavy` ended without running it, so `code` and `output` are heavy's and say nothing about the code either.
+// `cancelled`: the round was cancelled while it waited or ran. `moved`: the full check passed, but the working tree
+// changed while it waited or ran, so no state has the pass.
+// `kind`: which of the two it is, unset where the repo names no targeted check. `why`: why that one ran, or did not
+// run again (a pass on this exact state).
+export type CheckKind = "targeted" | "full";
+export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string; unstarted?: boolean; cancelled?: boolean; moved?: boolean; kind?: CheckKind; why?: string };
+export const checkName = (kind: CheckKind | undefined): string => (kind === "targeted" ? "Targeted check" : kind === "full" ? "Full check" : "Checks");
 
 // The temp directory's file system, as `statfs` gives it.
 export type Disk = { blocks: number; bfree: number; bavail: number; files: number; ffree: number };
@@ -275,7 +330,8 @@ export function fullTmp(disk: Disk | undefined, output: string): string | undefi
 export type Verdict = "passed" | "problems found" | "not verified";
 
 // checksOk: false when the check or the prove-it-works stage failed (undismissable); undefined when the prove-it-works
-// stage was not verified or the temp directory was full, so an earlier failure neither clears nor sticks.
+// stage was not verified, the temp directory was full, `heavy` never started the check or it was cancelled, so an
+// earlier failure neither clears nor sticks.
 // status: per launched reviewer, `clean`/`issues` or `not verified`. prove: the prove-it-works verdict word or
 // `not verified`, when it ran.
 export type Judgement = { verdict: Verdict; checksOk?: boolean; status: Partial<Record<Reviewer, string>>; prove?: string };
@@ -285,12 +341,15 @@ const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\
 // pi-subagents refused the spawn as an unknown agent type: it re-reads `agents/*.md` before each launch, but this
 // extension's reviewer names were loaded at session start, so Pibbi was updated under the session.
 export const staleAgent = (t: string) => /could not start: Unknown or disabled agent type/i.test(t);
-// A reviewer's verdict: the last line holding a `FINDINGS:` label holds only that label and `NONE` or a whole number
-// (markdown and punctuation aside). No earlier line counts, so a quoted or echoed label in prose is no verdict.
-const findingsVerdict = (t: string) => {
-	const line = t.split("\n").findLast((l) => /findings:/i.test(l));
-	return line === undefined ? undefined : /^\W*findings:\W*(none|\d+)\W*$/i.exec(line)?.[1].toUpperCase();
+// A reviewer's answer on a labelled line: the last line holding the `<label>:` holds only that label and one of
+// `values` (markdown and punctuation aside). No earlier line counts, so a quoted or echoed label in prose is no answer.
+const answer = (t: string, label: string, values: string) => {
+	const line = t.split("\n").findLast((l) => new RegExp(`${label}:`, "i").test(l));
+	return line === undefined ? undefined : new RegExp(`^\\W*${label}:\\W*(${values})\\W*$`, "i").exec(line)?.[1].toUpperCase();
 };
+const findingsVerdict = (t: string) => answer(t, "findings", "none|\\d+");
+// A reviewer's `STRICT:` line: whether the change is in the strict group; undefined when missing or unclear.
+export const strictAnswer = (report: string) => answer(report, "strict", "yes|no");
 // Timed out or throttled with no report at all: worth one retry with a fresh budget. A real report ends in its verdict
 // line, so one that merely mentions rate limits or timeouts is still judged on that line, and a refused spawn (a type
 // the update removed) is gone for good — neither is retried.
@@ -313,8 +372,8 @@ export function findingsOf(report: string): string[] {
 // without a verdict (a crash, a refused spawn, a timeout, `hasVerdict`) is `not verified`, never a pass. A
 // prove-it-works report without one finds problems (it reads UNKNOWN), unless the agent timed out, was throttled or
 // was refused as unknown: then it is `not verified`. The check must pass too: its failure, like a prove-it-works failure, is an
-// undismissable problem; its timeout, its absence (`unconfigured`) or a failure on a full temp directory leaves the
-// round not verified. No check at all
+// undismissable problem; its timeout or cancellation, its absence (`unconfigured`), a `heavy` that never started
+// it or a failure on a full temp directory leaves the round not verified. No check at all
 // (no code files changed) is no gap. Problems found beat not verified: there is something to fix.
 export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckResult, proveReport?: string): Judgement {
 	const status: Partial<Record<Reviewer, string>> = {};
@@ -342,11 +401,14 @@ export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckR
 			if (prove !== "PASS") checksOk = false;
 		}
 	}
-	if (typeof check === "object" && check.tmpFull) {
+	if (typeof check === "object" && (check.tmpFull || check.unstarted || check.cancelled)) {
 		missing = true;
 		checksOk = undefined;
-	} else if (check === "unconfigured" || check?.killed) missing = true;
-	else if (check && !check.ok) checksOk = false;
+	} else if (check === "unconfigured") missing = true;
+	else if (check?.killed) {
+		missing = true;
+		checksOk = undefined;
+	} else if (check && !check.ok) checksOk = false;
 	problems ||= checksOk === false;
 	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", checksOk, status, ...(prove && { prove }) };
 }
@@ -358,9 +420,13 @@ export type CheckResult = Gate | "unconfigured" | undefined;
 export function describeCheck(check: CheckResult): { note: string; status?: string } {
 	if (check === "unconfigured") return { note: "No checks are configured; run none.", status: "Checks not verified (none configured)" };
 	if (!check) return { note: "No tests ran; do not run any." };
-	const note = check.ok ? `The repo's checks \`${check.command}\` already ran on the changed files and passed; do not rerun them.` : `The repo's checks \`${check.command}\` did not pass.`;
+	const named = check.kind ? `${checkName(check.kind).toLowerCase()} \`${check.command}\`` : `checks \`${check.command}\``;
+	const note = check.ok ? `The repo's ${named} already ran on the changed files and passed; do not rerun ${check.kind ? "it" : "them"}.` : `The repo's ${named} did not pass.`;
+	if (check.cancelled) return { note, status: "NOT VERIFIED: the check was cancelled" };
 	if (check.tmpFull) return { note, status: `NOT VERIFIED: the temp directory is full (${check.tmpFull})` };
-	return { note, status: `Checks ${check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`}` };
+	if (check.unstarted) return { note, status: `NOT VERIFIED: heavy did not start the check (exit ${check.code})` };
+	const result = check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`;
+	return { note, status: `${checkName(check.kind)} ${result}${check.why ? ` (${check.why})` : ""}` };
 }
 
 // What a round reviews in one repo: `git diff <base> <state>` over `files`. `rereview`: the base is the branch's last
@@ -376,7 +442,7 @@ const fileList = (files: string[]): string => {
 const scopeText = (s: ReviewScope) =>
 	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. ${fileList(s.files)}` +
 	(s.rereview ? " This round re-reviews only the changes made since the branch's earlier review: judge just them, and do not report a spec item as missing that this diff leaves untouched. Report only defects worth another round, no nits: each fix is reviewed again. Conflict markers in the first tree are from merging the default branch into the reviewed state: judge whether the resolution lost anything of either side." : "");
-const FINDINGS = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
+const FINDINGS = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. Then one line `STRICT: yes` or `STRICT: no`: yes when the change touches production, databases, login and access, secrets or deletion of data. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
 const TOOLING = "Skip anything tooling enforces (type-check, lint, format, tests).";
 
 // Each reviewer's task. `request`: the user's prompt; `history`: their messages since the change began (`conversation`);
@@ -407,6 +473,12 @@ export const provePrompt = (skill: string, s: ReviewScope): string =>
 export function repoReport(r: {
 	root: string;
 	check: CheckResult;
+	// the targeted check, when `check` is the full one that followed it
+	targeted?: Gate;
+	// why the full check did not follow the targeted one
+	held?: string;
+	// why the branch is in the strict group
+	strict?: string;
 	reviewers: readonly Reviewer[];
 	reports: Partial<Record<Reviewer, string>>;
 	judgement: Judgement;
@@ -420,9 +492,12 @@ export function repoReport(r: {
 }): { line: string; text: string } {
 	const { status: checkStatus } = describeCheck(r.check);
 	const status = [
+		...(r.targeted ? [describeCheck(r.targeted).status] : []),
 		...(checkStatus ? [checkStatus] : []),
+		...(r.held ? [`Full check not run: ${r.held}`] : []),
 		...r.reviewers.map((who) => `${who} ${r.judgement.status[who]}`),
 		...(r.judgement.prove ? [`Prove-it-works ${r.judgement.prove}`] : []),
+		...(r.strict ? [`Strict branch: ${r.strict}`] : []),
 		...(r.why ? [r.why] : r.spent ? ["reviewed earlier"] : []),
 		...(r.coverage ? [r.coverage] : []),
 	].join(" · ");
@@ -430,7 +505,8 @@ export function repoReport(r: {
 		(r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "") +
 		(r.warning ? ` (${r.warning})` : "");
 	const ran = typeof r.check === "object" ? r.check : undefined;
-	const checkText = ran && !ran.ok ? `#### Checks \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
+	const heading = ran?.unstarted ? `heavy (exit ${ran.code}), ${checkName(ran.kind).toLowerCase()} \`${ran.command}\` not run` : `${checkName(ran?.kind)} \`${ran?.command}\` (exit ${ran?.code})`;
+	const checkText = ran && !ran.ok && !ran.cancelled ? `#### ${heading}\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
 	const sections = r.reviewers.map((who) => `#### ${who}\n${r.reports[who]}`).join("\n\n");
 	const proveText = r.proveReport === undefined ? "" : `\n\n#### Prove-it-works (\`${r.skill}\` skill)\n${r.proveReport}`;
 	return { line: `${r.root}: ${status}${notes}`, text: `### ${r.root}\n${status}${notes}\n\n${checkText}${sections}${proveText}` };
@@ -463,7 +539,7 @@ export function branchIssue(branch: string | undefined): number | undefined {
 	return m ? Number(m[1]) : undefined;
 }
 
-// Whether the issue (`gh issue view --json title` output) is the one the branch's `<n>-<slug>` names, not an unrelated
+// Whether the issue (`forge issue view --json title` output) is the one the branch's `<n>-<slug>` names, not an unrelated
 // issue n of a branch like `2-column-layout`: the slug is ≤5 words of the issue's title, possibly abridged, so at least
 // half its words must start (first 4 letters, or the whole shorter word) like a word of the title.
 export function issueFits(branch: string, raw: string): boolean {
@@ -480,7 +556,7 @@ export function issueFits(branch: string, raw: string): boolean {
 
 const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
-// Issues as the spec reviewer reads them, from `gh issue view --json number,title,body,comments` output: title, body,
+// Issues as the spec reviewer reads them, from `forge issue view --json number,title,body,comments` output: title, body,
 // then the comments oldest first. Each issue fits `perIssue` characters (body cut to half, then the newest comments
 // that fit), all of them `total`; issues past it, and output that is not such JSON, are dropped.
 export function issuesText(raw: string[], perIssue = 3000, total = 20000): string {
@@ -510,6 +586,20 @@ export function issuesText(raw: string[], perIssue = 3000, total = 20000): strin
 		size += text.length + 2;
 	}
 	return out.join("\n\n");
+}
+
+// The published spec of a `<n>-<slug>` or `spec/<n>-<slug>` branch: issue n of the repo's origin and its sub-issues,
+// with their comments. `forge` runs the command in the repo and gives its output, undefined when it fails. Empty on any
+// other branch, when issue n's title does not fit the branch's slug (`issueFits`), or when the read fails.
+export async function publishedSpec(branch: string, forge: (args: string[]) => Promise<string | undefined>): Promise<string> {
+	const n = branchIssue(branch);
+	if (n === undefined) return "";
+	const view = (i: number) => forge(["issue", "view", String(i), "--json", "number,title,body,comments"]);
+	const spec = await view(n);
+	if (spec === undefined || !issueFits(branch, spec)) return "";
+	const subs = ((await forge(["issue", "view", String(n), "--json", "subIssues", "--jq", ".subIssues.nodes[].number"])) ?? "").split("\n").filter((s) => /^\d+$/.test(s));
+	const tickets = await Promise.all(subs.map((s) => view(Number(s))));
+	return issuesText([spec, ...tickets.filter((t) => t !== undefined)]);
 }
 
 // Id of the entry before the latest user message: where the current task's requests start.

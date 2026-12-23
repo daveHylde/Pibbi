@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -93,6 +93,11 @@ function fleet() {
 	const state = path.join(T, "state");
 	fs.mkdirSync(bin);
 	fs.writeFileSync(path.join(bin, "herdr"), FAKE_HERDR, { mode: 0o755 });
+	for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/x.git"]]) spawnSync("git", args, { cwd: T });
+	const record = path.join(state, "herr-nilsson", "dispatch", "o_x.approvals.json");
+	fs.mkdirSync(path.dirname(record), { recursive: true });
+	const approve = (...issues: number[]) => fs.writeFileSync(record, JSON.stringify({ version: 1, repo: "o/x", entries: issues.map((issue) => ({ issue, approved: "2026-12-20T08:00:00.000Z", how: "test" })) }));
+	approve(7, 8);
 	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: T, XDG_STATE_HOME: state, PIBBI_START_WAIT: "2" };
 	const run = (name = "spec7-owner", prompt = "do it") =>
 		new Promise<{ code: number | null; err: string }>((done) => {
@@ -110,8 +115,41 @@ function fleet() {
 		fs.mkdirSync(path.join(state, "pibbi", "restarting"), { recursive: true });
 		fs.writeFileSync(path.join(state, "pibbi", "restarting", `${name}.json`), JSON.stringify({ name, expires }));
 	};
-	return { T, run, fault, calls, panes, messages, mark };
+	return { T, run, fault, calls, panes, messages, mark, approve, record };
 }
+
+test("start.sh starts no implementation session David has not approved (#686)", async () => {
+	const o = fleet();
+	const refused = async (name: string, message: RegExp) => {
+		const r = await o.run(name);
+		assert.equal(r.code, 1, r.err);
+		assert.match(r.err, message);
+		assert.deepEqual(o.calls(), []);
+	};
+	await refused("spec9-owner", /^refused: David has not approved the start of #9/);
+	await refused("spec9-tools-owner", /#9/);
+	fs.writeFileSync(o.record, "{");
+	await refused("spec7-owner", /^refused: .*is not an approval record/s);
+	fs.rmSync(o.record);
+	await refused("spec7-owner", /has not approved/);
+	assert.equal((await o.run("grill-search")).code, 0, "another session needs no yes");
+});
+
+test("start.sh lets an unapproved spec<n>-owner through only while the dispatcher is starting the proposal of exactly that issue (#686)", async () => {
+	const o = fleet();
+	const proposal = o.record.replace(".approvals.json", ".proposal.json");
+	for (const text of ["{", "{}", '{"issue":9}', '{"issue":8,"starting":true}', '{"issue":"9","starting":true}']) {
+		fs.writeFileSync(proposal, text);
+		const r = await o.run("spec9-owner");
+		assert.equal(r.code, 1, text);
+		assert.match(r.err, /has not approved the start of #9/, text);
+	}
+	fs.writeFileSync(proposal, '{"issue":9,"starting":true}');
+	assert.equal((await o.run("spec9-tools-owner")).code, 1, "the name the dispatcher gives, no other");
+	assert.deepEqual(o.calls(), []);
+	const r = await o.run("spec9-owner");
+	assert.equal(r.code, 0, r.err);
+});
 
 test("start.sh opens a tab without focus, starts the agent, prompts it once and succeeds when the turn is in the session file", async () => {
 	const o = fleet();

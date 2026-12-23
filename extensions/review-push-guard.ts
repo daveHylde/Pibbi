@@ -12,10 +12,11 @@ import { cdDirs } from "./shell-cd.ts";
 
 const run = promisify(execFile);
 
-// A `gh api` call (at the start of a command) that resolves a thread or replies to a review comment,
-// through GraphQL or the REST reply endpoint. Text that only names them (grep, commit messages) is not a call.
+// A `gh api` or `forge api` call (at the start of a command) that resolves a thread or replies to a review comment,
+// through GraphQL or the REST reply endpoint, or `forge`'s own `pr reply` and `pr resolve`, also run by its path.
+// Text that only names them (grep, commit messages) is not a call.
 const REVIEW_WRITE =
-	/(?:^|[;&|(\n]\s*)gh\s+api\b[^;&|]*?(?:\bresolveReviewThread\b|\baddPullRequestReviewThreadReply\b|\bpulls\/[^/\s]+\/comments\/[^/\s]+\/replies\b)/;
+	/(?:^|[;&|(\n]\s*)(?:gh\s+api\b|(?:"[^"\n]*\/forge"|(?:[^\s;&|"']*\/)?forge)\s+(?:api\b|pr\s+(?:reply|resolve)\b))(?:(?<=pr\s+(?:reply|resolve))|[^;&|]*?(?:\bresolveReviewThread\b|\baddPullRequestReviewThreadReply\b|\bpulls\/[^/\s]+\/comments\/[^/\s]+\/replies\b))/;
 
 /** The review write's index in the command, or -1 when it makes none. */
 export function reviewWriteAt(command: string): number {

@@ -142,7 +142,7 @@ func (m *Model) ovOnTick() tea.Cmd {
 	m.ov.ticks++
 	m.ovFiles(false)
 	m.ovRebuild() // relative times move
-	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.pingCmd(), m.watchCmd(), m.restartCmd(), m.tmpCmd())
+	return tea.Batch(m.ovTickCmd(), m.ovLoadEach(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovRemoteEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.pingCmd(), m.watchCmd(), m.restartCmd(), m.tmpCmd())
 }
 
 // nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.
