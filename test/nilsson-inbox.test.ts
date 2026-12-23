@@ -481,6 +481,20 @@ test("a mail a withdrawal holds is left alone; one that cannot be renamed, or is
 	assert.deepEqual(await deliver((from, to) => (rename(from, to), fs.rmSync(to))), []);
 });
 
+test("an urgent withdrawal of an instruction the session has read reaches it while it works", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { idle: false });
+	h.start();
+	const result = (toolCallId: string) => h.emit("tool_result", { toolCallId, content: [] }) as any;
+	mail(state, ["send", "spec12-owner", "from x: urgent: instruction: stop, because y"]);
+	const id = /instruction (i\d+):/.exec(result("a").content[0].text)?.[1];
+	h.emit("message_end", { message: { role: "toolResult", toolCallId: "a" } });
+	mail(state, ["send", "spec12-owner", `from x: urgent: withdraw ${id}: y is gone`]);
+	assert.deepEqual(result("b").content, [{ type: "text", text: `Mail that arrived while you worked:\n\nfrom x: urgent: withdraw ${id}: y is gone` }]);
+	h.stop();
+});
+
 test("urgent mail reaches the session once, whichever takes it first: the tool result or mail.sh take", async () => {
 	const state = tmpState();
 	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
