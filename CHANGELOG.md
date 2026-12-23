@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **A wizard runs without a plan approval and asks only for a sign-off (#561, spec #559).** A wizard with one real action of the user's showed three cards. A drafted plan now starts at once; adding, fixing and skipping steps ask nobody and keep their reason. `signoff` (`production` or `irreversible`) replaces `risky`, an agent step that applies to prod without one is refused, a failing `verify` marks no step failed, and the third failed fix of a step stops the wizard. A withdrawn wizard is held until its redraft is approved or carries a new question id. Verified by `test/wizard.test.ts`, `test/wizard-plan.test.ts` and `test/wizard-withdraw.test.ts`.
+
 ### Added
 
 - **A withdrawal stops the wizard's further steps (#505, spec #499).** A wizard takes an optional question id (`question` on `wizard_start`, or `wizard_plan` op `question`), which all its cards carry. Once that id is withdrawn, also between steps or while the wizard is closed, a running step finishes and is recorded, and `wizard_run`, fix steps and `wizard_done` are refused until the user approves a plan drafted anew, but for the verify of a running step with `applies`, so that it can be set done and its apply recorded; a step that asked the user before a run and never started gets neither. An answer given as the withdrawal arrives counts for nothing, the session gets the mail once and is told the user did not answer, and the tab's todos and a notice say who withdrew the wizard and why. `/implement-spec` has the id of the `waiting:` mail for a stopped or resumed wizard set on the wizard too. Verified by `test/wizard-withdraw.test.ts` and `test/prompts.test.ts`.

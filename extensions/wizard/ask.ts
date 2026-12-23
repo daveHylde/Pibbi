@@ -6,7 +6,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { ASK_USER_OPEN_EVENT, RPC_PREVIEW_CHARS, type AskUserOpenRequest } from "../../vendor/rpiv-ask-user-question/open-request.ts";
 import { CLOSED_MESSAGE } from "../../vendor/rpiv-ask-user-question/tool/response-envelope.ts";
 import type { Step } from "./plan.ts";
-import { applied } from "./plan.ts";
+import { needsSignoff } from "./plan.ts";
 
 interface Option {
 	label: string;
@@ -93,25 +93,10 @@ function whole({ code, files }: Run): string {
 /** Asks before a run of `step`. "Show the script" opens the same question again with its code under Yes. */
 export async function askRun(ask: Ask, step: Step, run: Run): Promise<Answer> {
 	const lines = [`Run step ${step.id}: ${step.title}?`, "", brief(run)];
-	if (step.risky) lines.push("", `Target: ${step.target ?? step.title}`, `Changes: ${step.risk}`, `Can be undone: ${step.undo ?? "not stated"}`);
+	if (needsSignoff(step)) lines.push("", `Target: ${step.target ?? step.title}`, `Changes: ${step.risk}`, `Can be undone: ${step.undo ?? "not stated"}`);
 	const yes = { label: "Yes", description: run.pane ? "A pane opens below this one and says what to do. It closes by itself." : "It runs now, in the background." };
 	const no = { label: "No", description: "Nothing runs." };
 	const question = lines.join("\n");
 	const answer = await ask(question, [yes, no, { label: "Show the script", description: "The command and the script files it names, not what those call. Nothing runs yet." }]);
 	return answer.choice === "Show the script" && !answer.said ? ask(question, [{ ...yes, preview: whole(run) }, no]) : answer;
-}
-
-export const STOP = "Stop the wizard";
-
-/** Asks whether `fix` may run, now that `failed` has failed. */
-export function askFix(ask: Ask, failed: Step, fix: Step): Promise<Answer> {
-	const lines = [`Step ${failed.id} failed: ${failed.title}. Run this fix step?`, "", `${fix.id}: ${fix.title} (${fix.actor})`, `Why: ${fix.added}`];
-	if (fix.risky) lines.push(`Target: ${fix.target}`);
-	lines.push(`Changes: ${fix.risk}`);
-	if (fix.risky) lines.push(`Can be undone: ${fix.undo}`);
-	if (fix.applies) lines.push(`Applies: ${applied(fix.applies)}`);
-	return ask(lines.join("\n"), [
-		{ label: "Yes", description: `The fix step is added${fix.risky ? "; it asks again before it runs" : ""}. To change it, type how instead.` },
-		{ label: STOP, description: "Nothing more runs. It can be resumed later." },
-	]);
 }
