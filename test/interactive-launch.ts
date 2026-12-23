@@ -109,5 +109,8 @@ export async function runInteractive(options: {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
 
+	// A Pi killed while it saves leaves its lock, and the next Pi then starts without its settings, packages included.
+	await fs.rm(path.join(options.agentDir, "settings.json.lock"), { recursive: true, force: true });
+
 	return { output: plainText(output), seen };
 }

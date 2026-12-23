@@ -139,7 +139,7 @@ func TestAParkedSessionsWorkHoldsOffNoStall(t *testing.T) {
 	readyWork(t, o.m)
 	o.m.ov.tabs[""] = nil
 	// The order's first ready item is the parked session's.
-	o.m.ov.order = &workOrder{Order: []orderItem{{Number: 7, Title: "a"}}}
+	o.m.ov.order = &workOrder{Order: []orderItem{{Number: 7, Title: "a", Approved: true}}}
 	if n, _ := o.m.readyToStart(); n != 1 {
 		t.Fatalf("ready = %d before it is parked", n)
 	}

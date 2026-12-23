@@ -1,0 +1,3 @@
+### Added
+
+- **Specs and tickets can be written in a Gitea repo (#591, spec #588).** `forge` sets and reads blocked-by and sub-issues there with `gh`'s options and `--json` fields (a ticket carries `Part of #<spec>` and its spec depends on it), and keeps at most one `priority:…` label on an issue. `/setup-matt-pocock-skills` offers Gitea and writes its tracker doc; `/to-spec`, `/to-tickets`, `/triage` and `/implement` call `forge`; the verify gate reads the branch's spec and tickets through it. Over SSH, a repository missing on a Gitea with a login no longer reports a missing login. Verified by `test/forge-links.test.ts`, `test/forge.test.ts`, `test/verify-gate.test.ts` and `test/prompts.test.ts`.

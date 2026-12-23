@@ -1,5 +1,6 @@
 # Cases for test/ready-gate.test.ts: the merge-train skill's ready gate decides what happens to a ready PR.
 # Each test_ function runs in its own bash with $T a fresh temp dir and $GATE the script.
+export GH_REST="${CASES%/*}/gh-rest.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -15,6 +16,7 @@ setup_gate() {
   echo '{"nameWithOwner":"o/r"}' >"$T/gh/repo.json"
   cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash
+. "$GH_REST"
 echo "$*" >>"$T/gh.log"
 q=. f=""
 args=("$@")
@@ -45,7 +47,7 @@ case "$1 $2" in
   "pr edit") [ -f "$T/gh/fail-edit" ] && exit 1; exit 0 ;;
   *) exit 0 ;;
 esac
-[ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
+[ -f "$T/gh/$f" ] && jq -rc "$q" "$T/gh/$f"
 EOF
   printf '#!/bin/bash\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
   printf '#!/bin/bash\necho "$*" >>"$T/sleep.log"\n' >"$T/bin/sleep"
@@ -75,7 +77,7 @@ ready_pr() {
 
 # threads RESOLVED…: the PR's review threads, true or false each
 threads() {
-  printf '%s\n' "$@" | jq -n '{data: {repository: {pullRequest: {reviewThreads: {nodes: [inputs | {isResolved: .}]}}}}}' >"$T/gh/threads.json"
+  printf '%s\n' "$@" | jq -n '{data: {repository: {pullRequest: {reviewThreads: {nodes: [inputs | {isResolved: ., comments: {nodes: []}}]}}}}}' >"$T/gh/threads.json"
 }
 
 # closes N [owner/repo]: PR 12 closes issue N, in the shape `gh pr view --json closingIssuesReferences` returns
@@ -92,7 +94,7 @@ run_gate() {
 }
 
 inbox() { cat "$T/state/herr-nilsson/mail/herr-nilsson-r/new/"*.msg 2>/dev/null; }
-queued() { grep -qx 'pr merge 12 --squash --auto' "$T/gh.log"; }
+queued() { grep -q '^pr merge 12 --squash --auto --subject ' "$T/gh.log"; }
 
 test_queues_a_green_pr_under_all() {
   setup_gate
@@ -878,7 +880,8 @@ test_gives_up_on_an_unknown_mergeability_after_three_more_reads() {
   pr_is '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN"'
   run_gate 12
   [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
-  [ "$(grep -c '^pr view 12 .*mergeable' "$T/gh.log")" = 4 ] || fail "reads: $(cat "$T/gh.log")"
+  # Four of the gate, one of ci-green.sh for the head, one for the squash message's title.
+  [ "$(grep -c '^pr view 12 .*mergeable' "$T/gh.log")" = 6 ] || fail "reads: $(cat "$T/gh.log")"
 }
 
 test_an_unreadable_auto_merge_setting_exits_2() {
@@ -898,4 +901,139 @@ test_an_auto_merge_setting_the_token_cannot_see_counts_as_on() {
   run_gate 12
   [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
   [ "$OUT" = "queued #12: auto-merge on; the merge train lands it" ] || fail "said: $OUT"
+}
+
+# PR #687, 2026-12-23: the default message quoted a commit's [skip ci], so CI on main was skipped after the merge.
+test_the_squash_message_never_skips_ci() {
+  setup_gate
+  sed -i 's/^echo "\$\*" >>"\$T\/gh.log"$/&\n[ "$1 $2" != "pr merge" ] || cat >"$T\/body"/' "$T/bin/gh"
+  jq '.title = "Fix it [ci skip]"' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE: $OUT"
+  grep -qF 'pr merge 12 --squash --auto --subject Fix it (#12) --body-file - ' "$T/gh.log" || fail "subject: $(cat "$T/gh.log")"
+  [ "$(cat "$T/body")" = $'* feat: a thing\n\nWhy.' ] || fail "body: $(cat "$T/body")"
+}
+
+test_the_merge_matches_the_head_whose_ci_was_judged() {
+  setup_gate
+  jq '.headRefOid = "judged"' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  # A push lands once ci-green.sh has read the head's runs.
+  sed -i '2a [ "$1 $2" != "run list" ] || { jq ".headRefOid = \\"pushed\\"" "$T/gh/view-12.json" >"$T/v" \&\& mv "$T/v" "$T/gh/view-12.json"; }' "$T/bin/gh"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE: $OUT"
+  grep -q '^pr merge 12 .* --match-head-commit judged$' "$T/gh.log" || fail "merge: $(cat "$T/gh.log")"
+}
+
+test_an_unreadable_squash_message_merges_nothing() {
+  setup_gate
+  sed -i '1a [[ $2 != */pulls/12/commits* ]] || { echo "HTTP 502" >\&2; exit 1; }' "$T/bin/gh"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"HTTP 502"*"cannot read #12's commits"* ]] || fail "output: $OUT"
+  merge_ran && fail "ran gh pr merge"
+  true
+}
+
+# `forge` answering nothing: the scripts find it by their own path, so a copy of the skill gets one of its own.
+test_an_empty_squash_message_merges_nothing() {
+  setup_gate
+  mkdir -p "$T/copy/skills" "$T/copy/scripts/bin"
+  cp -r "${GATE%/*}/.." "$T/copy/skills/pibbi"
+  printf '#!/bin/sh\n[ "$1 $2" != "pr squash-message" ] || exit 0\nexec "%s" "$@"\n' "${GATE%/skills/*}/scripts/bin/forge" >"$T/copy/scripts/bin/forge"
+  chmod +x "$T/copy/scripts/bin/forge"
+  GATE="$T/copy/skills/pibbi/merge-train/ready-gate.sh"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read #12's commits"* ]] || fail "output: $OUT"
+  merge_ran && fail "ran gh pr merge"
+  true
+}
+
+test_unreadable_linked_issues_exit_2() {
+  setup_gate
+  sed -i '2a [[ $* != *closingIssuesReferences* ]] || { echo "HTTP 502" >\&2; exit 1; }' "$T/bin/gh"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"HTTP 502"*"cannot read the issues #12 closes"* ]] || fail "output: $OUT"
+  merge_ran && fail "ran gh pr merge"
+  true
+}
+
+gated() { cat "$T/state/merge-train/o_r/gated-12" 2>/dev/null; }
+
+test_notes_an_outcome_that_needs_no_second_look_at_the_head() {
+  setup_gate
+  mode none
+  run_gate 12
+  [ "$(gated)" = 'sha12 decide' ] || fail "decide: $(gated)"
+  mode all
+  run_gate 12
+  [ "$(gated)" = 'sha12 queued' ] || fail "queued: $(gated)"
+}
+
+test_notes_nothing_while_the_head_can_still_become_ready() {
+  setup_gate
+  echo '[{"databaseId":1,"workflowName":"CI","status":"in_progress","conclusion":null,"createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
+  run_gate 12
+  [ -z "$(gated)" ] || fail "running CI: $(gated)"
+  ready_pr 12
+  run_gate --for sha11 spec7-owner 12
+  [ -z "$(gated)" ] && grep -q 'its head is now sha12' <<<"$OUT" || fail "another head: $OUT $(gated)"
+  touch "$T/gh/fail-threads"
+  run_gate 12
+  [ -z "$(gated)" ] || fail "a failed run: $(gated)"
+}
+
+# The manual queueing of merge-train's SKILL.md, step 1, as an agent runs it.
+test_the_skills_queue_snippet_pins_the_head_and_skips_no_ci() {
+  setup_gate
+  local dir snippet
+  dir=$(dirname "$GATE")
+  snippet=$(sed -n '/^head=\$(<this dir>/,/^```$/p' "$dir/SKILL.md" | sed '$d; s/<N>/12/g')
+  [ -n "$snippet" ] || fail "no snippet in SKILL.md"
+  snippet=${snippet//<this dir>/$dir}
+  queue() { PATH="$T/bin:$dir/../../../scripts/bin:$PATH" bash -c "$snippet" >/dev/null 2>&1; }
+  queue || fail "failed: $(cat "$T/gh.log")"
+  grep '^pr merge 12 --squash --auto' "$T/gh.log" | grep -q -- '--match-head-commit sha12' || fail "not pinned: $(cat "$T/gh.log")"
+  grep '^pr merge' "$T/gh.log" | grep -qi 'skip ci' && fail "quotes [skip ci]"
+  : >"$T/gh.log"; echo '[]' >"$T/gh/runs.json"
+  queue && fail "went on with no CI run"
+  grep -q '^pr merge' "$T/gh.log" && fail "merged a PR that is not green"
+  true
+}
+
+test_a_question_that_was_not_sent_or_noted_is_asked_again() {
+  setup_gate
+  mode none
+  mkdir -p "$T/state/merge-train/o_r/gated-12"
+  run_gate 12
+  [ $CODE = 2 ] && [ -z "$(inbox)" ] || fail "asked without a note: $CODE $OUT"
+  rmdir "$T/state/merge-train/o_r/gated-12"
+  mv "$T/state/herr-nilsson" "$T/away"; : >"$T/state/herr-nilsson" # no mail can be written
+  run_gate 12
+  [ $CODE = 2 ] && [ -z "$(gated)" ] || fail "counts as asked: $CODE $OUT $(gated)"
+}
+
+test_a_refused_yes_run_and_a_draft_note_nothing() {
+  setup_gate
+  threads false
+  run_gate --yes 12
+  [ $CODE = 1 ] && [ -z "$(gated)" ] || fail "--yes: $CODE $(gated)"
+  threads true
+  jq '.isDraft = true' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_gate 12
+  [ $CODE = 1 ] && [ -z "$(gated)" ] || fail "draft: $CODE $(gated)"
+  auto_merge false; ready_pr 12
+  jq '.mergeStateStatus = "UNKNOWN"' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_gate 12
+  [ $CODE = 1 ] && [ -z "$(gated)" ] || fail "unknown merge state: $CODE $OUT $(gated)"
+}
+
+test_for_takes_a_head_and_an_owner_and_no_override() {
+  setup_gate
+  for args in '--yes --for sha12 spec7-owner 12' '--approved 0123456789ab --for sha12 spec7-owner 12' '--for sha12' '--for'; do
+    run_gate $args
+    [ $CODE = 2 ] && grep -q '^usage' <<<"$OUT" || fail "$args: $CODE $OUT"
+  done
+  ! queued 2>/dev/null || fail "queued"
 }

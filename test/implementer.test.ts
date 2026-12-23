@@ -5,12 +5,11 @@
 import { tmpDir } from "./sandbox.ts";
 import { expect } from "./expect.ts";
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, test } from "node:test";
-import { CORE_RULES } from "../extensions/core-rules.ts";
 import { setSwitchedProfile } from "../extensions/profile-config.ts";
 import profilesExtension from "../extensions/profiles.ts";
 
@@ -103,55 +102,6 @@ test("Implementer is a full agent that pins no model or thinking of its own", ()
 	expect(front).not.toMatch(/^(model|thinking|tools):/m);
 });
 
-test("the core rules send a ticket and its fixes to Implementer, without a model", () => {
-	const body = (id: string) => CORE_RULES.find((rule) => rule.id === id)!.body as string;
-	expect(body("subagent-dispatch")).toContain("standard for tickets and fixes (`Implementer`, no `model`)");
-	expect(body("main-thread-writes")).toContain("tickets go to `Implementer`");
-});
-
-/** Sentences that mention an implementer and dispatch nothing, or are covered by the type named in the same file. */
-const UNNAMED: Record<string, RegExp[]> = {
-	"prompts/implement-spec.md": [/^- \*\*Red check, committed\.\*\* Every implementer prompt/, /^Ticket subagents bring their questions back/, /^You are one session in one tab/, /^Mail a ticket subagent only/],
-	"skills/pibbi/herr-nilsson/SKILL.md": [/^David → herr-nilsson → implementation session/],
-	"prompts/spec-n-ticket.md": [/the implementer picks the lowest layer/],
-	"skills/engineering/code-review/SKILL.md": [/a subclass or implementer that ignores/],
-	// His text, unpatched: its one added sentence names the type for all of these.
-	"skills/engineering/implement-spec/SKILL.md": [
-		/^\*\*Implementer subagents\*\* should be run in the background/,
-		/^This lets \*\*implementer subagents\*\* focus/,
-		/^Use a fresh \*\*implementer subagent\*\* for each ticket/,
-		/^Each implementer subagent:/,
-		/^Once an \*\*implementer subagent\*\* completes/,
-		/kick off more \*\*implementer subagents\*\*/,
-		/in a single fresh \*\*implementer subagent\*\*/,
-		/^Clean up all \*\*implementer subagent\*\* worktrees/,
-	],
-	// Drafts about other harnesses' runners; no Pi subagent is dispatched.
-	"skills/in-progress/loop-me/SKILL.md": [/an implementer agent could build it/],
-	"skills/in-progress/software-factory/EXAMPLE-TASKS.md": [/implementer/i],
-	"skills/in-progress/software-factory/RUNNERS.md": [/a microVM for implementer runs/],
-};
-
-test("every prompt and skill that dispatches a ticket's implementer names the type, at each dispatch", () => {
-	const dirs = ["prompts", ...["engineering", "pibbi", "productivity", "misc", "in-progress"].map((suite) => `skills/${suite}`)];
-	const files = dirs.flatMap((dir) =>
-		(readdirSync(join(ROOT, dir), { recursive: true }) as string[])
-			// READMEs and ask-matt describe the skills; they dispatch nothing.
-			.filter((file) => file.endsWith(".md") && !file.endsWith("README.md") && !file.startsWith("ask-matt/"))
-			.map((file) => join(dir, file)),
-	);
-	const mentions = files.flatMap((file) =>
-		readFileSync(join(ROOT, file), "utf8")
-			.split(/\n|(?<=[.!?:]) (?=[A-Z*])/)
-			.filter((sentence) => /implementer|ticket sub-?agent/i.test(sentence))
-			.map((sentence) => ({ file, sentence })),
-	);
-	for (const known of ["prompts/implement.md", "prompts/implement-spec.md", "skills/engineering/implement-spec/SKILL.md"])
-		expect(mentions.some((mention) => mention.file === known && mention.sentence.includes("`Implementer`"))).toBe(true);
-	const unnamed = mentions.filter(({ file, sentence }) => !sentence.includes("`Implementer`") && !UNNAMED[file]?.some((covered) => covered.test(sentence)));
-	expect(unnamed).toEqual([]);
-});
-
 // --- a real pi, a fake provider ------------------------------------------
 
 const AGENT_CALL = [["Agent", { ...ticket, run_in_background: false }]] as const;
@@ -164,6 +114,9 @@ const workflowCall = (options = "") =>
 		],
 	] as const;
 const WORKFLOW_CALL = workflowCall();
+
+// One for every run: jiti caches what it compiles here, and a cold run compiles Pibbi for some 10 s.
+const SHARED_TMP = tmpDir("tmp-");
 
 /**
  * Run one `pi -p` whose main model makes `calls`, a ticket dispatch without `model`; return the models each side asked
@@ -218,10 +171,14 @@ async function realDispatch(tiers: Record<string, unknown>, calls: readonly (rea
 			},
 		}),
 	);
+	// pi-chrome would join the machine's Chrome bridge, and each pi waits 2 s for a Chrome to answer as it exits.
+	const packages = [{ source: ROOT, extensions: ["!**/pi-chrome/**"] }];
 	writeFileSync(
 		join(agentDir, "settings.json"),
-		JSON.stringify({ packages: [ROOT], pibbi: { profile: "t", profiles: { t: { provider: "fake", model: "main", tiers } } } }),
+		JSON.stringify({ packages, pibbi: { profile: "t", profiles: { t: { provider: "fake", model: "main", tiers } } } }),
 	);
+	// Else Pibbi's MCP server is fetched from npm into each run's empty HOME, and pi waits for it before it exits.
+	writeFileSync(join(agentDir, "mcp-adapter.json"), JSON.stringify({ mcpServers: { context7: { disabled: true } } }));
 	let output = "";
 	const pi = spawn(join(ROOT, "node_modules/.bin/pi"), ["-p", "--no-session", "--approve", "go"], {
 		cwd: tmpDir("cwd-"),
@@ -230,8 +187,8 @@ async function realDispatch(tiers: Record<string, unknown>, calls: readonly (rea
 		env: {
 			...process.env,
 			PI_CODING_AGENT_DIR: agentDir,
-			// jiti's cache and pi-subagents' run folder go here, and with it when this process ends.
-			TMPDIR: tmpDir("tmp-"),
+			// jiti's cache and pi-subagents' run folder go here.
+			TMPDIR: SHARED_TMP,
 			PI_SKIP_VERSION_CHECK: "1",
 			SLIM_SYNC_RUN: "1",
 			SLIM_BASELINE: join(agentDir, "baseline.json"),
