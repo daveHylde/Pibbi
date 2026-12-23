@@ -175,9 +175,10 @@ function endLeftover(tree: string): boolean {
 	const marks = [`${tree}.now`, `${tree}.pid`];
 	const [boot, leader, start] = existsSync(marks[1]!) ? readFileSync(marks[1]!, "utf8").split(" ") : [];
 	const pid = Number(leader);
-	// After another boot, or with its number on a later process, nothing below it is the job's.
+	// After another boot, or with its number on a later process, nothing below it is the job's; a scope's name may come
+	// again after a boot too.
 	const pids = boot === bootId() && (startTime(pid) ?? start) === start ? family(pid) : new Map<number, string>();
-	const scope = scopeIn(marks[0]!);
+	const scope = boot === undefined || boot === bootId() ? scopeIn(marks[0]!) : undefined;
 	const gone = () => [...pids].every(([of, at]) => startTime(of) !== at) && !(scope && scopeRuns(scope));
 	const nap = new Int32Array(new SharedArrayBuffer(4));
 	if (!gone()) {

@@ -123,6 +123,17 @@ test("a worktree whose scope still runs is passed over and not deleted", { timeo
 	assert.ok(existsSync(join(m.cache, "2", "job.js")), "the job ran in another");
 });
 
+test("a scope named before a reboot is not the job's: it may be another's now", { timeout: 60_000 }, async (t) => {
+	const m = machines(t, { unit: 20 });
+	succeeded(await m.run());
+	write(join(m.cache, "1.now"), "heavy-away-test-other.scope\n");
+	write(join(m.cache, "1.pid"), "another-boot 1 1");
+	write(join(m.there, "bin", "systemctl"), `#!/bin/sh\n[ "$2" != kill ] || touch '${m.base}/killed'\n[ "$2" != show ] || echo active\n`, 0o755);
+	succeeded(await m.run());
+	assert.ok(!existsSync(join(m.base, "killed")), "killed another's scope");
+	assert.ok(!existsSync(join(m.cache, "2")), "in the same worktree");
+});
+
 const EARLY: Record<string, (sent: Sent) => void> = {
 	...Object.fromEntries((["SIGTERM", "SIGINT", "SIGHUP"] as const).map((signal) => [signal, (sent: Sent) => void sent.child.kill(signal)])),
 	"a closed descriptor 4": (sent) => sent.hangUp(),
