@@ -7,10 +7,11 @@
  * The tests "without a scope" run everywhere and have a setsid child still in the tree.
  */
 import assert from "node:assert/strict";
+import { existsSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { alive, machines, SCOPES, type Sent, write } from "./away-fake.ts";
+import { alive, machines, SCOPES, type Sent, succeeded, write } from "./away-fake.ts";
 
 /** A job that ignores TERM, with a child in a session of its own; `orphan`: one whose parent has ended too. */
 const job = (orphan: boolean) => `process.on("SIGTERM", () => {});
@@ -86,4 +87,36 @@ test("a silent or a broken connection while the job runs is lost, and never `don
 				process.kill(pid, "SIGKILL");
 			} catch {}
 	}
+});
+
+/** The next job: says where it runs, and which of the earlier job's processes it still finds. */
+const next = (pids: number[]) => `const runs = (pid) => { try { return !/\\) [ZX]/.test(fs.readFileSync("/proc/" + pid + "/stat", "utf8")); } catch { return false; } };
+console.log("in " + process.cwd() + " beside " + JSON.stringify([${pids}].filter(runs)));`;
+
+for (const scope of [true, false])
+	test(`what a killed serve left running is ended before its worktree is used again, ${scope ? "in its scope" : "without a scope"}`, { skip: scope && !SCOPES, timeout: 60_000 }, async (t) => {
+		const { m, sent, pids } = await running(t, scope);
+		process.kill(Number(m.read(join(m.base, "serve.pids")).trim().split("\n").at(-1)), "SIGKILL");
+		await sent.until("lost");
+		assert.ok(pids.every(alive), "the job lives on");
+		m.job(next(pids));
+		const second = await m.run();
+		assert.equal(second.code, 0, second.stderr);
+		assert.ok(second.stdout.endsWith(`in ${m.checkout} beside []\n`), second.stdout);
+		assert.ok(existsSync(join(m.cache, "1", "job.js")) && !existsSync(join(m.cache, "2")), "in the same worktree");
+	});
+
+test("a worktree whose scope still runs is passed over and not deleted", { timeout: 60_000 }, async (t) => {
+	const m = machines(t, { unit: 20 });
+	succeeded(await m.run());
+	// What a `serve` that could not end its job leaves: the scope's name, and here a systemd that says it runs.
+	write(join(m.cache, "1.now"), "heavy-away-test-stuck.scope\n");
+	write(join(m.there, "bin", "systemctl"), "#!/bin/sh\n[ \"$2\" != show ] || echo active\n", 0o755);
+	const old = new Date(Date.now() - 8 * 86_400_000);
+	utimesSync(join(m.cache, "1.lock"), old, old);
+	m.job(`console.log("in " + process.cwd());`);
+	const second = await m.run();
+	succeeded(second);
+	assert.ok(existsSync(join(m.cache, "1", "job.js")), "not deleted");
+	assert.ok(existsSync(join(m.cache, "2", "job.js")), "the job ran in another");
 });
