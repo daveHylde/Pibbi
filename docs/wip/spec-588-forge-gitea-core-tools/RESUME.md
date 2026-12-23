@@ -10,7 +10,7 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-core-tools
 - Blocked: #592 (#590)
 - Blocked: #593 (#592)
 - Blocked: #594 (#591, #593)
-- Blocked: #595 (#591, #592, and #584: a started spec that changes the same work-order code)
+- Blocked: #595 (#591, #592; #584 has landed)
 - Blocked: #596 (#594, #595)
 
 Next: a fresh Implementer finishes #590 in /home/david/repos/Pibbi.590-forge-issues ("Left to do" in
