@@ -43,25 +43,25 @@ func boardModel(t *testing.T) *Model {
 
 // The screen is board-centric: per Priority level, top first, custom levels
 // after Low, then unset, each open top-level issue on one line with its
-// progress as done/total, its session, its PR's icon and what it waits on; a
-// spec's sub-issues with a session, PR or wait nest under it, the rest only
+// progress as done/total, its session and its PR's icon; what it waits on is
+// in i. A spec's sub-issues with a session, PR or wait nest under it, the rest only
 // count in its progress. Off board keeps what maps to no board issue.
 func TestPriorityBoard(t *testing.T) {
 	m := boardModel(t)
 	rows := m.ovRows(130, false)
 	got := section(rows, "Priority board")
 	want := []string{
-		"Priority board                done  session    PR",
+		"Priority board                done  session  PR",
 		"Urgent · 1",
-		"  #3117 Keycloak admin apply        ○ 4 r      ✘",
+		"  #3117 Keycloak admin apply        [4] ○    ✘",
 		"High · 1",
-		"  #2481 Secrets spec          5/12  ! 1 Remot  ⏸   unaccounted: no owner",
-		"  ├─ #3174 Gitea node apply         ● 3 r      ◌",
-		"  └─ #3097 rw keys                             ✘   your window",
+		"  #2481 Secrets spec          5/12  [1] !    ⏸",
+		"  ├─ #3174 Gitea node apply         [3] ●    ◌",
+		"  └─ #3097 rw keys                           ✘",
 		"Medium · 1",
-		"  #3068 Sops key                    ✓ 2 r          finished, close the tab",
+		"  #3068 Sops key                    [2] ✓",
 		"Low · 1",
-		"  #4000 Stray fix                              ✓",
+		"  #4000 Stray fix                            ✓",
 		"Someday · 1",
 		"  #4100 Odd level",
 		"No priority · 1",
@@ -103,9 +103,31 @@ func TestPriorityBoard(t *testing.T) {
 			t.Errorf("line %q lacks %q", l, part)
 		}
 	}
+	lipgloss.SetColorProfile(old)
+	for n, want := range map[int]string{2481: "unaccounted: no owner", 3097: "your window", 3068: "finished, close the tab"} {
+		if got := iText(t, m, n); !strings.Contains(got, want) {
+			t.Errorf("i on #%d lacks %q: %s", n, want, got)
+		}
+	}
 }
 
-// A waiting row marks its issue ▶ with what it asks; one a PR closes is
+// iText is what i shows on issue n's line, on one line.
+func iText(t *testing.T, m *Model, n int) string {
+	t.Helper()
+	m.w, m.h = 200, 60
+	m.ovRebuild()
+	k := slices.IndexFunc(m.rows, func(r ovRow) bool { return r.key == "board:"+strconv.Itoa(n) })
+	if k < 0 {
+		t.Fatalf("no line for #%d", n)
+	}
+	m.cur = k
+	key(t, m, "i")
+	s := strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(m.View()), "│", " ")), " ")
+	key(t, m, "i")
+	return s
+}
+
+// A waiting row marks its issue ▶ and i says what it asks; one a PR closes is
 // found through the PR, and a sub-issue it names nests under its parent.
 // A session's ticket ties it to a board issue even without a kid.
 func TestPriorityBoardWaitingAndNesting(t *testing.T) {
@@ -118,10 +140,10 @@ func TestPriorityBoardWaitingAndNesting(t *testing.T) {
 	m.ov.board = append(m.ov.board, forge.Issue{Number: 2967, Title: "GH secrets", Priority: "Low", Open: true})
 	got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n")
 	for _, want := range []string{
-		"▶ #4000 Stray fix", "with you: merge it?",
+		"▶ #4000 Stray fix",
 		"  └─ #3097 rw keys", "0/1",
-		"▶    └─ #2970 OS key rotation", "with you: rotate now?",
-		"#2967 GH secrets", "✘   ← #3097 merged",
+		"▶    └─ #2970 OS key rotation",
+		"#2967 GH secrets",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("board lacks %q:\n%s", want, got)
@@ -130,16 +152,21 @@ func TestPriorityBoardWaitingAndNesting(t *testing.T) {
 	if strings.Contains(got, "#3999") {
 		t.Errorf("an untouched sub-issue is nested:\n%s", got)
 	}
+	for n, want := range map[int]string{4000: "with you: merge it?", 2970: "with you: rotate now?", 2967: "← #3097 merged"} {
+		if got := iText(t, m, n); !strings.Contains(got, want) {
+			t.Errorf("i on #%d lacks %q: %s", n, want, got)
+		}
+	}
 }
 
-// Two sessions on one issue show the first, and "+1" after the columns; a closed sub-issue with
+// Two sessions on one issue show the first, and i lists both; a closed sub-issue with
 // a session nests dimmed; a narrow pane cuts titles and keeps lines to the pane.
 func TestPriorityBoardMoreSessionsClosedSubNarrow(t *testing.T) {
 	m := boardModel(t)
 	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t6", Pos: 6, Label: "#3117 second look", Status: "working", Agents: []string{"x"}})
 	m.ov.board[1].Open = false
 	got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n")
-	if !strings.Contains(got, "○ 4 r      ✘   +1") || !strings.Contains(got, "├─ #3174 Gitea node apply") {
+	if !strings.Contains(got, "[4] ○    ✘") || strings.Contains(got, "+1") || !strings.Contains(got, "├─ #3174 Gitea node apply") {
 		t.Errorf("board:\n%s", got)
 	}
 	old := lipgloss.ColorProfile()
@@ -155,6 +182,9 @@ func TestPriorityBoardMoreSessionsClosedSubNarrow(t *testing.T) {
 		if ansi.StringWidth(l) > 59 {
 			t.Errorf("line wider than the pane: %q", l)
 		}
+	}
+	if got := iText(t, m, 3117); !strings.Contains(got, "spec3117-owner [4]") || !strings.Contains(got, "x [6]") {
+		t.Errorf("i lacks a session: %s", got)
 	}
 }
 
@@ -174,7 +204,7 @@ func TestPriorityBoardSessionMapping(t *testing.T) {
 		}
 	}
 	board := strings.Join(section(rows, "Priority board"), "\n")
-	if !strings.Contains(board, "#4100 Odd level") || !strings.Contains(board, "? no tab") || strings.Contains(board, "#3117") {
+	if !strings.Contains(board, "#4100 Odd level") || !strings.Contains(board, "no tab ?") || strings.Contains(board, "#3117") {
 		t.Errorf("board:\n%s", board)
 	}
 	if got := branchNums("agent/3097-keys/12"); len(got) != 2 || got[0] != 3097 || got[1] != 12 {
@@ -195,22 +225,104 @@ func TestPriorityBoardSubIssueLoop(t *testing.T) {
 	}
 }
 
-// On a wide pane a long title is cut to the issue column's cap, so what it
-// waits on keeps its room.
-func TestPriorityBoardTitleCap(t *testing.T) {
+// The title column takes all the pane the done, session and PR columns leave:
+// a long title is cut only there, one that fits is whole, and a narrow pane
+// keeps the three cells.
+func TestPriorityBoardTitleFillsThePane(t *testing.T) {
 	m := boardModel(t)
-	m.ov.board[9].Title = strings.Repeat("word ", 30)
-	found := false
-	for _, l := range section(m.ovRows(200, false), "Priority board") {
-		if strings.HasPrefix(l, "  #4200 ") {
-			found = true
-			if ansi.StringWidth(l) != maxBoardTitle || !strings.HasSuffix(l, "…") {
-				t.Errorf("long title not cut to %d: %q (%d)", maxBoardTitle, l, ansi.StringWidth(l))
+	line := func(w int) string {
+		t.Helper()
+		for _, l := range section(m.ovRows(w, false), "Priority board") {
+			if ansi.StringWidth(l) > w-1 {
+				t.Errorf("w=%d: line wider than the pane: %q", w, l)
+			}
+			if strings.HasPrefix(l, "  #2481 ") {
+				return l
 			}
 		}
+		t.Fatalf("w=%d: no #2481 line", w)
+		return ""
 	}
-	if !found {
-		t.Error("no #4200 line")
+	m.ov.board[0].Title = strings.Repeat("word ", 60)
+	for _, w := range []int{60, 130, 200} {
+		// The PR icon is one cell of its column's two, and the row keeps 2 free.
+		if l := line(w); !strings.HasSuffix(l, "…  5/12  [1] !    ⏸") || ansi.StringWidth(l) != w-3 {
+			t.Errorf("w=%d: line = %q (%d), want it cut before the cells and %d wide", w, l, ansi.StringWidth(l), w-3)
+		}
+	}
+	whole := strings.Repeat("word ", 16) + "end"
+	m.ov.board[0].Title = whole
+	if l := line(130); !strings.Contains(l, "#2481 "+whole+"  5/12") {
+		t.Errorf("a title that fits is cut: %q", l)
+	}
+}
+
+// The session cell is the tab index in brackets, then the state mark in its
+// colour, the marks aligned; no repository, workspace or machine. A session
+// with no tab reads "no tab" before its mark.
+func TestPriorityBoardSessionCell(t *testing.T) {
+	m := boardModel(t)
+	m.ov.doc.Repo = "o/jobbi-web"
+	m.ov.doc.Kids[3].Branch = "spec/4100-odd-level" // grill-search, no tab
+	m.ov.tabs[""][2].Pos = 12                       // #3174's tab
+	m.ov.tabs["Remote"][0].Status = "idle"          // an unaccounted tab not done: red
+	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "you: ask", What: "#4000 merge it?"}}
+	got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n")
+	for _, want := range []string{" [4] ○", "[12] ●", " [1] !", "no tab ?", "▶ #4000"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("board lacks %q:\n%s", want, got)
+		}
+	}
+	for _, gone := range []string{"jobbi", "Remot"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("board shows %q:\n%s", gone, got)
+		}
+	}
+	old := lipgloss.ColorProfile()
+	defer lipgloss.SetColorProfile(old)
+	lipgloss.SetColorProfile(termenv.ANSI)
+	var all []string
+	for _, r := range sectionRows(m.ovRows(130, false), "Priority board") {
+		all = append(all, r.lines[0])
+	}
+	for _, want := range []string{"[1] " + errSt.Render("!"), warnSt.Render("▶")} {
+		if !strings.Contains(strings.Join(all, "\n"), want) {
+			t.Errorf("board lacks %q:\n%q", want, all)
+		}
+	}
+}
+
+// i has what the line leaves out: every session with its tab and machine, and
+// each thing a line waits on.
+func TestPriorityBoardFullTextHasWhatTheLineDropped(t *testing.T) {
+	m := boardModel(t)
+	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t6", Pos: 6, Label: "#3117 second look", Status: "working", Agents: []string{"x"}})
+	m.ov.tabs[""][2].Status = "idle" // #3174's session, idle with no open PR
+	m.ov.doc.Kids[1].PR = 0
+	m.ov.prs = slices.DeleteFunc(m.ov.prs, func(p gh.OpenPR) bool { return p.Number == 3210 })
+	m.ov.doc.Upcoming = append(m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 4200, Gate: "a slot", After: []nilsson.After{{Issue: 3117, On: "merge"}}})
+	m.ov.board = append(m.ov.board, forge.Issue{Number: 2967, Title: "GH secrets", Priority: "Low", Open: true})
+	withSlots(t, m, &fakeSlots{
+		status: `{"spec":{"used":8,"total":8},"agent":{"used":12,"total":12}}`,
+		order:  `{"order":[{"number":4200,"tickets":0,"reason":"High · unblocks 2"}]}`,
+	})
+	for _, c := range []struct {
+		n    int
+		want []string
+	}{
+		{2481, []string{"Remote [1]", "unaccounted: no owner"}},
+		{3174, []string{"idle, not in Waiting on you"}},
+		{3068, []string{"finished, close the tab"}},
+		{3117, []string{"spec3117-owner [4]", "x [6]"}},
+		{4200, []string{"a slot · after #3117", "no free agent slot (12/12) · High · unblocks 2"}},
+		{2967, []string{"← #3097 merged"}},
+	} {
+		got := iText(t, m, c.n)
+		for _, want := range c.want {
+			if !strings.Contains(got, want) {
+				t.Errorf("i on #%d lacks %q: %s", c.n, want, got)
+			}
+		}
 	}
 }
 
@@ -398,28 +510,6 @@ func TestPriorityBoardPRIcons(t *testing.T) {
 	}
 }
 
-// The session cell is the state mark, the tab index and the repo's workspace
-// (a remote tab: its machine) cut to 5 characters, indexes aligned; a session
-// with no tab reads "no tab". The freed width goes to the titles.
-func TestPriorityBoardSessionCellAndTitles(t *testing.T) {
-	m := boardModel(t)
-	m.ov.doc.Repo = "o/jobbi-web"
-	m.ov.doc.Kids[3].Branch = "spec/4100-odd-level" // grill-search, no tab
-	m.ov.tabs[""][2].Pos = 12                       // #3174's tab
-	m.ov.board[9].Title = strings.Repeat("word ", 30)
-	got := strings.Join(section(m.ovRows(90, false), "Priority board"), "\n")
-	for _, want := range []string{"○  4 jobbi", "● 12 jobbi", "!  1 Remot", "? no tab"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("board lacks %q:\n%s", want, got)
-		}
-	}
-	for _, l := range strings.Split(got, "\n") {
-		if strings.HasPrefix(l, "  #4200 ") && ansi.StringWidth(l) != maxBoardTitle {
-			t.Errorf("title column = %d wide, want %d: %q", ansi.StringWidth(l), maxBoardTitle, l)
-		}
-	}
-}
-
 // i on a board line shows what its narrow cells leave out: the issue, each
 // session's name (a tab without an agent: its ticket and title) and tab, and
 // the PR's number and state.
@@ -500,9 +590,9 @@ func TestPriorityBoardAllLandedSaysWhatIsLeft(t *testing.T) {
 		p := c.pr
 		p.Number, p.HeadRefName, p.Landed = 9000, "spec/2481-secrets", []int{3174, 3097, 3999}
 		m.ov.prs = append(m.ov.prs, p)
-		got := boardLineOf(t, m, 2481)
-		if !strings.Contains(got, "3/3") || !strings.Contains(got, c.left+" · ← a key") {
-			t.Errorf("%+v: line = %q, want 3/3 and %q before what is upcoming", c.pr, got, c.left)
+		got := iText(t, m, 2481)
+		if !strings.Contains(boardLineOf(t, m, 2481), "3/3") || !strings.Contains(got, c.left+" · ← a key") {
+			t.Errorf("%+v: i = %q, want 3/3 on the line and %q before what is upcoming", c.pr, got, c.left)
 		}
 	}
 }
@@ -525,9 +615,9 @@ func TestPriorityBoardCountsLandedTickets(t *testing.T) {
 			m.ov.board[0].Done, m.ov.board[1].Open = 1, false
 		}
 		m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 9000, HeadRefName: c.head, Landed: c.landed})
-		got := boardLineOf(t, m, 2481)
-		if !strings.Contains(got, c.want) || strings.Contains(got, "left:") {
-			t.Errorf("%s: line = %q, want %s and nothing left", c.name, got, c.want)
+		got := iText(t, m, 2481)
+		if !strings.Contains(boardLineOf(t, m, 2481), c.want) || !strings.Contains(got, "done "+c.want) || strings.Contains(got, "left:") {
+			t.Errorf("%s: i = %q, want %s and nothing left", c.name, got, c.want)
 		}
 	}
 }
@@ -537,8 +627,8 @@ func TestPriorityBoardLoneIssueWithSpecPR(t *testing.T) {
 	m := activityModel(t)
 	m.ov.board = []forge.Issue{{Number: 49, Title: "Lone", Open: true}}
 	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 9000, HeadRefName: "spec/49-x"})
-	if got := boardLineOf(t, m, 49); strings.Contains(got, "left:") || strings.Contains(got, "0/0") {
-		t.Errorf("line = %q, want no count and nothing left", got)
+	if got := iText(t, m, 49); !strings.Contains(got, "#49 Lone") || strings.Contains(got, "left:") || strings.Contains(got, "0/0") {
+		t.Errorf("i = %q, want no count and nothing left", got)
 	}
 }
 
@@ -548,8 +638,8 @@ func TestPriorityBoardDoneNeverExceedsTotal(t *testing.T) {
 	m := boardModel(t)
 	m.ov.board[0].Done, m.ov.board[0].Total = 3, 3
 	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 9000, HeadRefName: "spec/2481-secrets", Landed: []int{3174}})
-	if got := boardLineOf(t, m, 2481); !strings.Contains(got, "3/3") || !strings.Contains(got, "left:") {
-		t.Errorf("line = %q, want 3/3 and what is left", got)
+	if got := iText(t, m, 2481); !strings.Contains(got, "done 3/3") || !strings.Contains(got, "left:") {
+		t.Errorf("i = %q, want 3/3 and what is left", got)
 	}
 }
 
@@ -567,7 +657,7 @@ func TestPriorityBoardSpecPRByWholeNumber(t *testing.T) {
 		if got := boardLineOf(t, m, c.spec); !strings.Contains(got, "1/1") {
 			t.Errorf("own spec #%d: %q", c.spec, got)
 		}
-		if got := boardLineOf(t, m, c.other); !strings.Contains(got, "0/1") || strings.Contains(got, "left:") {
+		if got := iText(t, m, c.other); !strings.Contains(got, "done 0/1") || strings.Contains(got, "left:") {
 			t.Errorf("#%d takes #%d's PR: %q", c.other, c.spec, got)
 		}
 	}
@@ -581,5 +671,38 @@ func TestPriorityBoardDesignerCountsLandedTickets(t *testing.T) {
 	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 9000, HeadRefName: "spec/2481-secrets", Landed: []int{3174}})
 	if got := boardLineOf(t, m, 2481); !strings.Contains(got, "1/3") {
 		t.Errorf("line = %q", got)
+	}
+}
+
+// The snapshot, herr-nilsson's view, keeps the capped title, the session cell
+// with its workspace or machine and the last column after it.
+func TestPriorityBoardSnapshotSessionAndLastColumn(t *testing.T) {
+	m := boardModel(t)
+	m.ov.doc.Repo = "o/jobbi-web"
+	m.ov.doc.Kids[3].Branch = "spec/4100-odd-level" // grill-search, no tab
+	m.ov.tabs[""][2].Pos = 12                       // #3174's tab
+	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t6", Pos: 6, Label: "#3117 second look", Status: "working", Agents: []string{"x"}})
+	m.ov.board[9].Title = strings.Repeat("word ", 30)
+	withSlots(t, m, &fakeSlots{status: statusJSON, order: `{"order":[{"number":3117,"reason":"REASON"}]}`})
+	got := strings.Join(section(m.ovRows(snapshotWidth, true), "Priority board"), "\n")
+	want := strings.Join([]string{
+		"Priority board                                   done  session     PR",
+		"Urgent · 1",
+		"1   #3117 Keycloak admin apply                         ○  4 jobbi  ✘   spec3117-owner [4] · x [6] · #3205 CI ✗ · REASON",
+		"High · 1",
+		"    #2481 Secrets spec                           5/12  !  1 Remot  ⏸   spec #2481 drafts PR #3090 Remote [1] · #3090 held for verify · unaccounted: no owner",
+		"    ├─ #3174 Gitea node apply                          ● 12 jobbi  ◌   spec3174-owner [12] · #3210 draft",
+		"    └─ #3097 rw keys                                               ✘   #3098 conflict · your window",
+		"Medium · 1",
+		"    #3068 Sops key                                     ✓  2 jobbi      spec3068-owner [2] · finished, close the tab",
+		"Low · 1",
+		"    #4000 Stray fix                                                ✓   #3301 CI ✓",
+		"Someday · 1",
+		"    #4100 Odd level                                    ? no tab        grill-search no tab",
+		"No priority · 1",
+		"    #4200 word word word word word word word w…",
+	}, "\n")
+	if got != want {
+		t.Errorf("snapshot board =\n%s\nwant\n%s", got, want)
 	}
 }

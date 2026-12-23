@@ -159,30 +159,35 @@ ones with a Priority are started by the dispatcher in the calculated order.
   no parent on the board are grouped by their **Priority**, the issue field, else the project's
   single-select field named `Priority`: `Urgent`, `High`, `Medium`, `Low`, any other value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
   under `done`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's `short`
-  when it has one; cut to its column, which gets the room the other columns leave, up to 46 cells); its sub-issue
+  when it has one; it gets all the room the other columns leave and is cut only where they need it); its sub-issue
   progress as `done/total` in purple (`20/33`; done is the closed sub-issues, plus the open ones ticked
-  (`- [x] #<t> …`) in the body of the spec's open PR, head `spec/<n>-…`); its session: its agent's herdr state mark (as below, done `✓`), its tab
-  index and its workspace cut to 5 characters (`● 12 jobbi`: the repo's name, as the board reads only the repo's
-  workspace on each machine, or for a tab on another machine the machine's label), `no tab` without one; its PR as one
-  icon: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⏸` held for verification, `⇶`
-  queued, `◐` CI running, `↓` behind main, `✓` CI passed, `·` no CI state known, `?` not open (or not loaded yet); then
-  dimmed `+n` for more sessions on it and what it waits on: `with you: <action>` (and a yellow `▶` before it) when a
-  waiting row is about it, `not ready for you: <action>` when that row is not ready, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
-  `unaccounted: no owner` for a tab without an owner (Watch); for a spec whose sub-issues are all done while its PR is
-  still open, `left:` and the stages outstanding: `review` (draft, changes requested, a review required or open
-  threads), `CI` (draft or not passed) and `merge` (always), e.g. `left: review, merge`; and its `upcoming` item's gate and afters, else
-  `← <waits_for>` (not once its last `after` is over). A sub-issue with a session, a PR, a waiting row or a place in the order, or one under it with these, nests under its
+  (`- [x] #<t> …`) in the body of the spec's open PR, head `spec/<n>-…`); its session: its tab index in square
+  brackets, then its agent's herdr state mark (as below, done `✓`): `[5] ●`, or `no tab` and the mark without one; its
+  PR as one icon: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⏸` held for
+  verification, `⇶` queued, `◐` CI running, `↓` behind main, `✓` CI passed, `·` no CI state known, `?` not open (or not
+  loaded yet). A yellow `▶` stands before the number when a waiting row is about it, and a tab without an owner (Watch)
+  has a red `!` as its state mark (dimmed once its tab is done).
+
+  Nothing follows the `PR` column: `i` and `snapshot` say what a line waits on and has besides. That is its further
+  sessions; `with you: <action>` when a waiting row is about it, `not ready for you: <action>` when that row is not
+  ready, `parked: <reason>`, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not
+  in Waiting on you` or `unaccounted: no owner` (Watch); for a spec whose sub-issues are all done while its PR is still
+  open, `left:` and the stages outstanding: `review` (draft, changes requested, a review required or open threads), `CI`
+  (draft or not passed) and `merge` (always), e.g. `left: review, merge`; and its `upcoming` item's gate and afters,
+  else `← <waits_for>` (not once its last `after` is over).
+
+  A sub-issue with a session, a PR, a waiting row or a place in the order, or one under it with these, nests under its
   parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in its progress. `i` shows a line
-  in full: the issue and title, its progress, every session's name and tab, the PR's number and state, what it waits
-  on and its place's reason; `M` quotes the same to herr-nilsson.
+  in full: the issue and title, its progress, every session's name and tab (`Remote [1]` for one on another machine),
+  the PR's number and state, what it waits on and its place's reason; `M` quotes the same to herr-nilsson.
 
   **The order** (with the slots) is on the same lines, so nothing is listed twice. A first column has each issue's
-  place, `1` first, or `–` when it waits (for a full slot too; the others keep their numbers), and the dimmed text starts with `slots.ts`'s own reason: why it stands there,
-  or what it waits for (a slot, a lock and its holder, a blocker, a hold, a missing Priority or the limit on
-  unfinished specs, as far as the command says them; an item in line that is not started, and has no live session of
-  its own, also says `no free spec slot (8/8)`, for a spec only, or `no free agent slot (12/12)` while that kind is
-  full); on a line with `▶`, what waits on you comes first. Within a level
-  the issues stand in the order's sequence. Those marked next stand first, under **Next**, their number yellow (a
+  place, `1` first, or `–` when it waits (for a full slot too; the others keep their numbers), and `i` and `snapshot`
+  give `slots.ts`'s own reason: why it stands there, or what it waits for (a slot, a lock and its holder, a blocker, a
+  hold, a missing Priority or the limit on unfinished specs, as far as the command says them; an item in line that is
+  not started, and has no live session of its own, also says `no free spec slot (8/8)`, for a spec only, or `no free
+  agent slot (12/12)` while that kind is full); `snapshot` writes it before what else the line waits on, but on a line
+  with `▶` what waits on you comes first. Within a level the issues stand in the order's sequence. Those marked next stand first, under **Next**, their number yellow (a
   marked sub-issue stays under its parent). An issue of the order that is not on the project board is listed under the
   Priority the order counts for it.
 
@@ -242,9 +247,11 @@ A session may have several open PRs, stacked drafts say: they are those the Open
 (sessions of the same name on two machines are told apart), and the one it works on (its `pr`, else its branch's or
 its tab's) when that section names no session for it. Each counts.
 
-Anything else shows on the board with a note, and goes to herr-nilsson once it outstays its grace:
+Anything else gets a note, and goes to herr-nilsson once it outstays its grace. Off board and `snapshot` show the note
+on the session's line; a Priority board line shows only the session's state mark (a red `!` for no owner) and leaves
+the note to `i`:
 
-| Board | Grace | Mail |
+| Note | Grace | Mail |
 |---|---|---|
 | red `!`, `unaccounted: no owner` (no session, no Waiting row, not yours) | 7 min | `unaccounted tab "<label>"[ on <machine>]: agent <name>` (or `no agent`) |
 | `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, unless nothing is open in it, or a blocked agent, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`) |
@@ -544,7 +551,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
     that raised it, so a stale item can be traced.
 - `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in
   `snapshot`'s **Upcoming** section, its count in the heading, one line per item that is cut to the pane, never
-  wrapped (on the screen, an item's `short`, gate and afters show on its issue's Priority board line): the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
+  wrapped (on the screen, an item's `short` shows on its issue's Priority board line, its gate and afters in `i` on that line): the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
   ready. `what` (required) and `waits_for` are text; the rest is optional:
   - `issue`: its ticket, shown as `#<issue>` (else a leading `#n` in `what`). `also`: more tickets it
     covers, shown as `+#53`. `short`: 1-3 words shown after the ticket in place of `what`.
