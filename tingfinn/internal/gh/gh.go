@@ -336,6 +336,18 @@ const landedQuery = `query($owner:String!,$name:String!,$n:Int!){repository(owne
 // Landed reports whether issue n is closed or a PR that closes it is merged; n
 // may be a PR, then whether it is merged.
 func (c *Client) Landed(ctx context.Context, n int) (bool, error) {
+	done, _, err := c.landedOrDropped(ctx, n)
+	return done, err
+}
+
+// Finished is Landed, or n is a PR closed without merging.
+func (c *Client) Finished(ctx context.Context, n int) (bool, error) {
+	done, dropped, err := c.landedOrDropped(ctx, n)
+	return done || dropped, err
+}
+
+// landedOrDropped is Landed, and whether n is a PR closed without merging.
+func (c *Client) landedOrDropped(ctx context.Context, n int) (done, dropped bool, err error) {
 	var data struct {
 		Repository struct {
 			Item *struct {
@@ -350,17 +362,17 @@ func (c *Client) Landed(ctx context.Context, n int) (bool, error) {
 		} `json:"repository"`
 	}
 	if err := c.graphQL(ctx, landedQuery, &data, "-F", "n="+strconv.Itoa(n)); err != nil {
-		return false, err
+		return false, false, err
 	}
 	i := data.Repository.Item
 	if i == nil {
-		return false, nil
+		return false, false, nil
 	}
-	done := i.IssueState == "CLOSED" || i.PRState == "MERGED"
+	done = i.IssueState == "CLOSED" || i.PRState == "MERGED"
 	for _, p := range i.ClosedBy.Nodes {
 		done = done || p.State == "MERGED"
 	}
-	return done, nil
+	return done, i.PRState == "CLOSED", nil
 }
 
 // needsHuman says which of the issues with these ids are labelled needs-human.

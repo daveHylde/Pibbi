@@ -669,7 +669,7 @@ func (m *Model) offBoardRows(b *ovBuilder, ps *prSet, lines []actLine, snap bool
 		if m.ov.doc != nil {
 			who = m.prOwner(p, ps)
 			if who == "" {
-				l.g, who = glyph{"!", errSt}, "dangling: no owner"
+				l.g, who = glyph{"!", errSt}, "needs an owner"
 			} else {
 				who = "owner " + who
 			}

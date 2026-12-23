@@ -14,22 +14,25 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
 // The board commands: how herr-nilsson changes the decisions file, each change
 // made under its lock (nilsson.EditDecisions), so no writer loses another's. The
-// board, running or not, reads it from the file. Two do not: reply files an
+// board, running or not, reads it from the file. Three do not: reply files an
 // answer in the messages file (field.go), applied adds a record to the applied
-// records (applied.go).
+// records (applied.go), close closes a finished row's tab (close.go).
 
 // CommandUsage lists the board commands.
 const CommandUsage = `tingfinn waiting add|done|move, upcoming add|drop,
-         adopted add|drop, yours add|drop, set, reply, applied add  (all with --decisions <file>)`
+         adopted add|drop, yours add|drop, set, reply, applied add, close  (all with --decisions <file>)`
 
 // Commands runs the board commands.
 type Commands struct {
 	Herdr nilsson.Herdr
+	// GitHub is the client of repo, which close reads.
+	GitHub func(repo string) *gh.Client
 	// Repo is the current directory's repository, asked only when neither
 	// --repo nor the decisions file names one.
 	Repo func(context.Context) (string, error)
@@ -38,7 +41,7 @@ type Commands struct {
 
 // IsCommand reports whether name is the first word of a board command.
 func IsCommand(name string) bool {
-	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "set", "reply", "applied"}, name)
+	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "set", "reply", "applied", "close"}, name)
 }
 
 // list is a repeatable flag.
@@ -135,6 +138,9 @@ func (c Commands) Run(cx context.Context, args []string) (string, error) {
 	}
 	if name == "applied" {
 		return c.applied(rest)
+	}
+	if name == "close" {
+		return c.close(cx, rest)
 	}
 	if name != "set" && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]

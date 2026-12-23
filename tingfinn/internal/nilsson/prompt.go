@@ -41,7 +41,7 @@ func polls(wchan string) bool {
 // ReadPrompts sets Prompt on those of tabs, all on machine ("" = this one),
 // whose id is in want. A tab it cannot read stays PromptUnknown.
 func (h Herdr) ReadPrompts(ctx context.Context, machine string, tabs []Tab, want map[string]bool) {
-	var panes map[string][]herdrPane
+	var panes map[string][]Pane
 	for i := range tabs {
 		t := &tabs[i]
 		switch {
@@ -54,13 +54,13 @@ func (h Herdr) ReadPrompts(ctx context.Context, machine string, tabs []Tab, want
 		if panes == nil {
 			var pl struct {
 				Result struct {
-					Panes []herdrPane `json:"panes"`
+					Panes []Pane `json:"panes"`
 				} `json:"result"`
 			}
 			if h.run(ctx, machine, &pl, "pane", "list") != nil {
 				return
 			}
-			panes = map[string][]herdrPane{}
+			panes = map[string][]Pane{}
 			for _, p := range pl.Result.Panes {
 				panes[p.TabID] = append(panes[p.TabID], p)
 			}
@@ -80,20 +80,35 @@ func (h Herdr) ReadPrompts(ctx context.Context, machine string, tabs []Tab, want
 	}
 }
 
-type herdrPane struct {
+// Pane is one herdr pane: the agent it runs ("" = none) and herdr's status of it.
+type Pane struct {
 	ID     string `json:"pane_id"`
 	TabID  string `json:"tab_id"`
 	Agent  string `json:"agent"`
 	Status string `json:"agent_status"`
 }
 
+// Panes lists this machine's panes.
+func (h Herdr) Panes(ctx context.Context) ([]Pane, error) {
+	var pl struct {
+		Result struct {
+			Panes []Pane `json:"panes"`
+		} `json:"result"`
+	}
+	err := h.run(ctx, "", &pl, "pane", "list")
+	return pl.Result.Panes, err
+}
+
+// PanePrompt is whether pane p of this machine has something open for the user.
+func (h Herdr) PanePrompt(ctx context.Context, p Pane) Prompt { return h.panePrompt(ctx, "", p) }
+
 // AgentPrompt is whether the agent's pane id on machine, with herdr's status,
 // has something open for the user: text typed there now would answer it.
 func (h Herdr) AgentPrompt(ctx context.Context, machine, id, status string) Prompt {
-	return h.panePrompt(ctx, machine, herdrPane{ID: id, Agent: "agent", Status: status})
+	return h.panePrompt(ctx, machine, Pane{ID: id, Agent: "agent", Status: status})
 }
 
-func (h Herdr) panePrompt(ctx context.Context, machine string, p herdrPane) Prompt {
+func (h Herdr) panePrompt(ctx context.Context, machine string, p Pane) Prompt {
 	if p.Status == "blocked" {
 		return PromptOpen
 	}

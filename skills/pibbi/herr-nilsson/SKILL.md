@@ -74,6 +74,13 @@ Something that needs a spec (a new feature, a change whose decisions are not mad
 
 An ask about a running session's work (a change to its spec, a question for it) goes to that session **verbatim**: `<mail> send <its inbox> 'from herr-nilsson: user asks: <their words, unchanged>'`, with only context after it (the issue link, the row it concerns); never reword, summarise or translate the ask. What came of it reaches you in its `done:` summary. Every relay of the user's words, an ask or an answer to a `decide:`, quotes them unchanged; never a paraphrase. Assert no fact you have not looked up, least of all about the user's network, machines or places (what an IP is, whose line it is): say what you saw and where, or ask.
 
+**Rows by number** (the user names an issue or PR):
+
+- **Close** → `<dash> close --decisions <decisions file> --issue <n>` (or `--pr <n>`), never `herdr tab close` for a row's tab. It refuses unfinished work, a tab that works or asks, and more: tell the user why, and close nothing another way.
+- **Open** `#<n>` → put it next (`<skill dir>/../../../scripts/slots.ts next <n> --repo <owner/name>`); when it cannot start, tell them what it waits for.
+- **Move** → its Priority (Issues) or next; nothing else.
+- **Never move their focus** (no `herdr` focus command): name the tab instead.
+
 Slots, locks, blockers, holds and pauses are code's: nothing you order passes them, or a session's context limits.
 
 ## Files

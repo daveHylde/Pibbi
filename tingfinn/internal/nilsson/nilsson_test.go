@@ -376,11 +376,15 @@ func TestOtherTabsAndFindTab(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("OtherTabs = %+v, %v\nwant %+v", got, err, want)
 	}
-	for label, id := range map[string]string{"NOTES": "b0", "kid": "b1", "gone": ""} {
+	for label, id := range map[string]string{"NOTES": "b0", "kid": "b1", "c1": "c1", "gone": ""} {
 		f := FindTab(got, label)
 		if (f == nil) != (id == "") || f != nil && f.ID != id {
 			t.Errorf("FindTab(%q) = %+v, want %q", label, f, id)
 		}
+	}
+	// The exact herdr id comes before another tab's label.
+	if f := FindTab([]Tab{{ID: "w:t1", Label: "w:t2"}, {ID: "w:t2", Label: "x"}}, "w:t2"); f == nil || f.ID != "w:t2" {
+		t.Errorf("FindTab by id = %+v", f)
 	}
 	// A list that cannot be read is an error, never "no tabs".
 	for k, v := range replies {
@@ -414,5 +418,19 @@ func TestBootTime(t *testing.T) {
 	}
 	if b := BootTime(); b.IsZero() || !b.Before(time.Now()) {
 		t.Errorf("boot time = %v", b)
+	}
+}
+
+func TestPanesAndPanePrompt(t *testing.T) {
+	var calls []string
+	h := fake(map[string]string{
+		"pane list": `{"result":{"panes":[{"pane_id":"p1","tab_id":"t1","agent":"pi","agent_status":"idle"}]}}`,
+	}, &calls)
+	panes, err := h.Panes(context.Background())
+	if want := []Pane{{ID: "p1", TabID: "t1", Agent: "pi", Status: "idle"}}; err != nil || !reflect.DeepEqual(panes, want) {
+		t.Fatalf("Panes = %+v, %v, want %+v", panes, err, want)
+	}
+	if got := h.PanePrompt(context.Background(), panes[0]); got != PromptUnknown {
+		t.Errorf("a screen that cannot be read: %v, want unknown", got)
 	}
 }

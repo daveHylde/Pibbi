@@ -432,7 +432,7 @@ func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
 
 // prOwner names who has open PR p: its session, else a waiting item about it,
 // the user's verification, or the merge train when it is queued. "" when
-// nobody does: the PR dangles.
+// nobody does: the PR needs an owner.
 func (m *Model) prOwner(p gh.OpenPR, ps *prSet) string {
 	d := m.ov.doc
 	if d == nil {
@@ -556,6 +556,13 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
+	if d != nil {
+		for i := range d.Waiting {
+			if t, _ := m.waitTab(d.Waiting[i]); t != nil {
+				d.Waiting[i].Label = t.Label
+			}
+		}
+	}
 	ps := m.prSet()
 	act := m.activity(d, ps)
 
@@ -627,7 +634,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			switch owner := m.prOwner(p, ps); {
 			case d == nil:
 			case owner == "":
-				g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
+				g, states = glyph{"!", errSt}, append([]string{"needs an owner"}, states...)
 			default:
 				states = append(states, "owner "+owner)
 			}

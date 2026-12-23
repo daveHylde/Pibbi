@@ -45,9 +45,15 @@ type Tab struct {
 	Prompt    Prompt // whether it asks the user something; read only for the tabs ReadPrompts was given
 }
 
-// FindTab is the tab labelled label (any case), else the one an agent of that
-// name runs in: pi renames a tab after its session title. nil when none is.
+// FindTab is the tab whose herdr id is exactly label, else the one labelled
+// label (any case), else the one an agent of that name runs in: pi renames a tab
+// after its session title. nil when none is.
 func FindTab(tabs []Tab, label string) *Tab {
+	for _, t := range tabs {
+		if t.ID == label {
+			return &t
+		}
+	}
 	for _, t := range tabs {
 		if strings.EqualFold(t.Label, label) {
 			return &t

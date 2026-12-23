@@ -112,7 +112,8 @@ func runCommand(args []string) { // coverage-ignore: main has no test; dash's co
 	cx, cancel := context.WithTimeout(context.Background(), time.Minute)            // coverage-ignore: main has no test
 	defer cancel()                                                                  // coverage-ignore: main has no test
 	c := dash.Commands{Herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, Now: time.Now, // coverage-ignore: main has no test
-		Repo: func(cx context.Context) (string, error) { return gh.New(gh.ExecRunner{}, "").ResolveRepo(cx) }} // coverage-ignore: main has no test
+		GitHub: func(repo string) *gh.Client { return gh.New(gh.ExecRunner{}, repo) },                           // coverage-ignore: main has no test
+		Repo:   func(cx context.Context) (string, error) { return gh.New(gh.ExecRunner{}, "").ResolveRepo(cx) }} // coverage-ignore: main has no test
 	out, err := c.Run(cx, args) // coverage-ignore: main has no test
 	if err != nil {             // coverage-ignore: main has no test
 		fmt.Fprintln(os.Stderr, "tingfinn:", err) // coverage-ignore: main has no test

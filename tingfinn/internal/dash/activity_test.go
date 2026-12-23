@@ -348,7 +348,7 @@ func TestSnapshotOpenPRStates(t *testing.T) {
 		}
 	}
 	m.ov.prsErr, m.ov.prs, m.ov.doc = "", []gh.OpenPR{{Number: 5, Title: "t", Author: "a"}}, nil
-	if got := strings.Join(section(m.ovRows(130, true), "Open PRs"), "\n"); !strings.Contains(got, "#5 t (a) · ready") || strings.Contains(got, "dangling") {
+	if got := strings.Join(section(m.ovRows(130, true), "Open PRs"), "\n"); !strings.Contains(got, "#5 t (a) · ready") || strings.Contains(got, "needs an owner") {
 		t.Errorf("without a decisions file:\n%s", got)
 	}
 }

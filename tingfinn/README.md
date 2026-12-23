@@ -215,7 +215,7 @@ ones with a Priority are started by the dispatcher in the calculated order.
   the session whose branch it comes from, or whose issue it closes or names in its branch (stacked drafts too; in its
   title only for a session with no PR yet), `waiting on you` (a waiting item names it), `verification` (it or its issue
   is labelled `needs-human`) or `merge train` (queued). A PR
-  with none of these is **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises
+  with none of these has a red `!` and `needs an owner`. None should be left so; herr-nilsson raises
   every one with you. Missing when nothing is off the board.
 
 `snapshot` prints the Priority board without Off board, each line also naming after its columns its sessions and its
@@ -492,7 +492,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
     `grey` (holds up nothing). Anything else shows no dot.
   - `issue`: the ticket or spec it is tied to; without it, the `#n` that `what` leads with, else its tab's session's
     issue, else the one its PR closes. `pr`: the PR the item holds, if any (it then owns that PR).
-  - `tab`: the place to act, where the question or prompt is open (without one the item is not ready), in any workspace: its label (a `[N] ` prefix is ignored), or the name of an agent running in
+  - `tab`: the place to act, where the question or prompt is open (without one the item is not ready), in any workspace: its herdr id (`tab_id`; the board then shows the label), its label (a `[N] ` prefix is ignored), or the name of an agent running in
     it, which still finds the tab after pi renames it after the session title (the kid's tab, a `wizard:<slug>` or
     `you: <task>` tab; never herr-nilsson's own). `machine`: the herdr machine it is on.
   - `since`: when it was raised; the table, the full text and `snapshot` show the age, without it since the board
@@ -539,7 +539,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
 
 ## Board commands
 
-herr-nilsson's way to change the decisions file and to record an apply, whether or not the board runs (the board picks the change up from the
+herr-nilsson's way to change the decisions file, to record an apply and to close a finished row's tab, whether or not the board runs (the board picks the change up from the
 file). Each takes `--decisions <file>`, and `--repo owner/name` when neither the file nor the current directory names
 one. A command that refuses changes nothing, exits 1 and says why on stderr.
 
@@ -550,12 +550,19 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 | `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply\|apply:staging`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
 | `tingfinn applied add --issue <n> --stage staging\|prod` | Appends an applied record (below), source `by hand`; a missing or unknown stage is refused |
 | `tingfinn adopted add --name <n>` (`--tab`, `--machine`, `--issue`, `--pr`, `--title`, `--inbox`) · `adopted drop --name <n>` | Records or forgets an adopted session |
+| `tingfinn close --issue <n>` or `--pr <n>` | Closes the one tab of that row (below) |
 | `tingfinn yours add` · `yours drop`, `--label <label>` | Marks a tab the user's own, or no longer |
 | `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--priority-at <HH:MM>`) | Sets the goal, merge mode (dated today) or daily Priority card's time |
 
 `waiting add` reads herdr and refuses an item the user cannot act on: its tab must exist and have its agent blocked or
 a question or prompt open in it, or be a `wizard:` or `you:` tab; herr-nilsson's own tab is refused. When
 herdr cannot be read, or cannot tell whether something is open, it refuses.
+
+`close` closes the tab of an issue's or PR's row when the issue is closed or its PR merged, or the PR named is
+merged or closed, and no PR of the row is open. Each pane of the tab must be safe by the state its session
+publishes (written within the last minute by a process still running), else, with none, herdr must say it neither
+works nor asks. It also refuses a tab marked as yours, herr-nilsson's, one on another machine, a row with no tab
+and a row with several, which it lists. Whatever it cannot read (GitHub, herdr, a published state) refuses too.
 
 ## Develop
 

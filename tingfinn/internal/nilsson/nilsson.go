@@ -85,6 +85,7 @@ type Waiting struct {
 	Unblocks string    `json:"unblocks"`
 	Since    time.Time `json:"since"`
 	Mail     string    `json:"mail,omitempty"` // the mail that raised it (sender, date, subject), so a stale row is traceable
+	Label    string    `json:"-"`              // the label of its live tab, which Tab may name by herdr id
 }
 
 // Text is the item in full: What, else Action.

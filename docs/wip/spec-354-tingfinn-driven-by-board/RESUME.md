@@ -10,7 +10,7 @@
 - Done: #513
 - Done: #514
 - Done: #455
-- In progress: #512
+- Done: #512
 - Done: #511
 
 ## How work runs
