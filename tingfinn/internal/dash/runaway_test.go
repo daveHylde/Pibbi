@@ -344,6 +344,97 @@ func TestAPidTheCommandHadIsNotTheCommand(t *testing.T) {
 	}
 }
 
+// A group's number is free again when the group is empty: who has it then is
+// not the command's. While a process seen in the tree is in it, it is the same group.
+func TestAGroupNumberUsedAgainIsNotTheCommands(t *testing.T) {
+	stranger := child(300, cmdProc(200, 1, "editor"))
+	stranger.PPID = 1
+	tree := map[int]string{200: "s200", 201: "s201"}
+	grow([]proc{stranger}, 200, tree)
+	if len(tree) != 2 {
+		t.Errorf("an empty group's number: tree %v", tree)
+	}
+	member := child(201, makeIt)
+	member.PPID = 1
+	grow([]proc{member, stranger}, 200, tree)
+	if tree[300] != "s300" {
+		t.Errorf("a group still held: tree %v", tree)
+	}
+}
+
+func TestAWarnedCommandsNumberUsedAgainIsNotTheCommand(t *testing.T) {
+	o := newRunOrg(t)
+	daemon := cmdProc(202, 200, "server")
+	daemon.Files = []string{"/faked/tmp/" + leak + "/f"}
+	o.table = []proc{piProc, makeIt, daemon}
+	o.write(15*time.Second, 5*time.Second)
+	// the command ends and its number goes to another process; the daemon writes on
+	daemon.PPID = 1
+	other := cmdProc(200, 1, "editor")
+	other.Start = "another"
+	o.table = []proc{piProc, other, daemon}
+	o.fill(96)
+	o.write(5*time.Second, 5*time.Second)
+	o.stopped("TERM 202")
+}
+
+// What is read right before the signal counts, not what was read when the
+// command was found.
+func TestTheStopChecksAgainRightBeforeTheSignal(t *testing.T) {
+	// between returns a board whose processes and sessions change after the look
+	// that finds the command to stop.
+	between := func(t *testing.T, change func(o *runOrg, table []proc) []proc) *runOrg {
+		o := newRunOrg(t)
+		o.write(15*time.Second, 5*time.Second)
+		o.fill(96)
+		looks := 0
+		o.m.procs = func() []proc {
+			if looks++; looks == 2 {
+				o.table = change(o, slices.Clone(o.table))
+			}
+			return o.table
+		}
+		o.write(5*time.Second, 5*time.Second)
+		return o
+	}
+	t.Run("the session's number is another process's", func(t *testing.T) {
+		o := between(t, func(o *runOrg, table []proc) []proc {
+			o.reused[100] = "another process"
+			return table
+		})
+		o.stopped()
+	})
+	t.Run("the session is now a herr-nilsson", func(t *testing.T) {
+		o := between(t, func(o *runOrg, table []proc) []proc {
+			writeSessionState(t, o.states, 100, "s100", "herr-nilsson-r", "w:p1")
+			return table
+		})
+		o.stopped()
+	})
+	t.Run("a process became a session", func(t *testing.T) {
+		o := between(t, func(o *runOrg, table []proc) []proc {
+			i := slices.IndexFunc(table, func(p proc) bool { return p.PID == 201 })
+			if i >= 0 {
+				table[i].Comm = "pi"
+			}
+			return table
+		})
+		o.stopped()
+		has(t, sent(o.h), "nothing is stopped")
+	})
+	t.Run("a process became a wizard's step", func(t *testing.T) {
+		o := between(t, func(o *runOrg, table []proc) []proc {
+			i := slices.IndexFunc(table, func(p proc) bool { return p.PID == 201 })
+			if i >= 0 {
+				table[i].Argv = []string{"bash", "/pibbi/extensions/wizard/step.sh"}
+			}
+			return table
+		})
+		o.stopped()
+		has(t, sent(o.h), "wizard", "nothing is stopped")
+	})
+}
+
 // A session without a mailbox of its own is told through its pane's, as ci-watch.sh tells it.
 func TestASessionWithoutAMailboxIsToldInItsPanes(t *testing.T) {
 	o := newRunOrg(t)
