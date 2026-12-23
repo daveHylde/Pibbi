@@ -20,10 +20,11 @@ func TestSaysSinceWhenAndWhyTheTrainIsDown(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	now := time.Now().Truncate(time.Second)
 	m.now = func() time.Time { return now }
-	boot := nilsson.BootTime()
-	if boot.IsZero() {
-		t.Skip("no /proc/stat")
-	}
+	// Not the machine's own: a CI runner booted less than a minute ago.
+	boot := now.Add(-time.Hour)
+	bootTime := nilsson.BootTime
+	nilsson.BootTime = func() time.Time { return boot }
+	defer func() { nilsson.BootTime = bootTime }()
 	lock := filepath.Join(filepath.Dir(m.ov.trainPath), "lock")
 	f, err := os.Create(lock)
 	if err != nil {
