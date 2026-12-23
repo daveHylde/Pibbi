@@ -1,3 +1,4 @@
 ### Fixed
 
 - **The ready gate and the merge train read a Gitea repo's standing orders (#588).** Its orders file, merge mode and train state are named with the host, as the work order names them (`forge repo key`), so holds and merge orders stop a pull request there and a GitHub repo of the same owner and name shares nothing with it. GitHub repos keep their names. Verified by `test/forge-merge-train.test.ts` and `test/ready-gate.test.ts`.
+- **The train no longer pulls a pull request Gitea is still checking (#588).** Gitea says "does not merge" for a conflict and while it has not yet worked it out, so there the train pulls a conflicting pull request only when two rounds in a row say so for one head. In a GitHub repo nothing changes. Verified by `test/merge-train.test.ts` and `test/forge-merge-train.test.ts`.

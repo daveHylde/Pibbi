@@ -157,6 +157,6 @@ parent (this repo's issues only); the forge is asked for the last three only whe
   reason, who owns the branch again until they report it ready and you queue it again (step 1). The reasons:
   - a check failed twice on one head commit level with main (the train already reran the failed jobs once, so a
     flake does not get here): the author fixes it;
-  - it conflicts with main: the author merges main and resolves;
+  - it conflicts with main (on Gitea, seen in two rounds in a row, as it says the same while still checking): the author merges main and resolves;
   - blocked with no check failing or running for 3 rounds: a required review or an unresolved thread. Look before
     handing back; a missing approval may be yours or the user's to give.

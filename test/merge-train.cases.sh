@@ -1014,3 +1014,38 @@ test_a_pr_pushed_to_and_taken_off_before_the_next_list_stays_off() {
   grep -qx 'sha8 dequeued' "$(S gated-7)" || fail "not noted as taken off: $(cat "$(S gated-7)")"
   [ "$(merges)" = 1 ] || fail "queued a head pushed before the PR was taken off"
 }
+
+# A Gitea repo as the train tells one: `forge repo key` puts a host before the name. The rest is the fake gh's.
+setup_gitea_train() {
+  setup_train
+  local skill=$(dirname "$TRAIN") real
+  real=$(cd "$skill/../../../scripts/bin" && pwd)/forge
+  mkdir -p "$T/copy/skills/pibbi" "$T/copy/scripts/bin"
+  cp -r "$skill" "$T/copy/skills/pibbi/"
+  cp -r "$skill/../herr-nilsson" "$T/copy/skills/pibbi/"
+  printf '#!/bin/bash\n[ "$1 $2" != "repo key" ] || { echo git.example_o_r; exit; }\nexec "%s" "$@"\n' "$real" >"$T/copy/scripts/bin/forge"
+  chmod +x "$T/copy/scripts/bin/forge"
+  TRAIN=$T/copy/skills/pibbi/merge-train/merge-train.sh
+}
+taken_off() { grep -qx 'pr merge 9 --disable-auto' "$T/gh.log"; }
+
+test_on_gitea_a_conflict_is_pulled_only_once_two_rounds_say_so() {
+  setup_gitea_train
+  echo "[$(pr 9 DIRTY)]" >"$T/gh/prs.json"
+  run_train
+  taken_off && fail "pulled at the first DIRTY"
+  run_train
+  taken_off || fail "not pulled at the second DIRTY: $OUT"
+}
+
+test_on_gitea_another_state_or_head_starts_the_conflict_count_again() {
+  setup_gitea_train
+  checks 9 pass
+  echo "[$(pr 9 DIRTY)]" >"$T/gh/prs.json"; run_train
+  echo "[$(pr 9 CLEAN)]" >"$T/gh/prs.json"; run_train
+  echo "[$(pr 9 DIRTY)]" >"$T/gh/prs.json"; run_train
+  taken_off && fail "pulled though the DIRTY rounds were not in a row"
+  echo "[$(pr 9 DIRTY | jq -c '.headRefOid = "new"')]" >"$T/gh/prs.json"; run_train
+  taken_off && fail "pulled for another head's DIRTY"
+  true
+}

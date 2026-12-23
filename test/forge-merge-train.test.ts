@@ -173,6 +173,9 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		await settled(other);
 		forge("pr", "merge", `${other}`, "--squash");
 		assert.match(gate(n).out, /it conflicts with main/);
+		// Once is not enough: Gitea says the same while it is still checking.
+		round();
+		assert.ok(view(n, "autoMergeRequest"));
 		await rounds("the PR is pulled", () => status().last_pulled?.pr === n);
 		assert.equal(status().last_pulled.reason, "it conflicts with main");
 		assert.equal(view(n, "autoMergeRequest"), null);
