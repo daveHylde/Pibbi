@@ -8,9 +8,9 @@ Lone ticket, spec and ticket in one: https://github.com/daveHylde/Pibbi/issues/6
 
 ## State
 
-- Not started: #620 (code read, nothing written, no tests run)
+- In progress: #620 (implementer dispatched)
 
-Paused by herr-nilsson, i731257: David wants far fewer sessions at once. Start nothing until he mails.
+Resumed by i731548 (the pause i731257 no longer holds). Also in scope: slim-sync must never move the installed checkout.
 
 ## Next step
 
