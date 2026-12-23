@@ -6,7 +6,7 @@
 - Standing orders: ~/.pi/agent/herr-nilsson/daveHylde_Pibbi.orders.md
 - Next step: build the first ticket below that is not done, merge it here, then the next; after #583 `verify_gate`, CI, ready gate
 - Changed by David 23 Dec 2026: specs, not tickets, on the board; in the spec and #580-#583, built in #580
-- Tests through `heavy`, never a placeholder holding a slot; `verify_gate` without a slot
+- Tickets run only their targeted test files, through `heavy`, never a placeholder; the full check runs once, in `verify_gate` (no slot) before ship, and in CI (i731127)
 - Open decisions: none
 
 ## State
