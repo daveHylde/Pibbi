@@ -185,3 +185,9 @@ test("the records are found beside heavy's log, and wrong arguments are refused"
 	for (const args of [["--repo", REPO], ["--repo", REPO, "--min", "XS", "--", "true"], ["--", "true"], ["--repo", REPO, "--bad", "1", "--", "true"]])
 		assert.equal(run(args).status, 2, args.join(" "));
 });
+
+test("a lost run on the other machine, without an exit code, says nothing", () => {
+	const lost = '{"run_s":30,"exit":null,"repo":"acme/one","cwd":"/home/u/repos/one","cmd":["bun","run","check"],"cores":12,"mem_bytes":17179869184,"size":"L","held_back":null}';
+	assert.equal(size([{ cmd: job, mem: 3 }, lost], job), "M command");
+	assert.equal(size([lost], job), "L none");
+});
