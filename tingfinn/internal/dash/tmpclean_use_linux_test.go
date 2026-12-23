@@ -4,6 +4,7 @@ package dash
 // made-up temp directory.
 
 import (
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -166,4 +168,61 @@ func TestTmpCleanChecksUseAgainBeforeEachRemoval(t *testing.T) {
 	}
 	o.there(o.entry("a"), false)
 	o.there(o.entry("b", "f"), true)
+}
+
+// init turns the test binary into a process that may not be looked into, as
+// ssh-agent is, when TMPCLEAN_HIDDEN names a file for it to lock.
+func init() {
+	path := os.Getenv("TMPCLEAN_HIDDEN")
+	if path == "" {
+		return
+	}
+	f, err := os.Open(path)
+	if err == nil {
+		err = errors.Join(unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0), unix.Flock(int(f.Fd()), unix.LOCK_SH))
+	}
+	if err != nil {
+		os.Exit(1)
+	}
+	os.Stdout.WriteString("ready\n")
+	io.Copy(io.Discard, os.Stdin)
+	os.Exit(0)
+}
+
+func TestTmpCleanKeepsAFileLockedByAProcessThatCannotBeLookedInto(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root looks into every process")
+	}
+	o := newCleanOrg(t)
+	o.ahead = 8 * 24 * time.Hour
+	entry := o.file(o.entry("locked", "f"), "x")
+	cached := o.file(o.cached("pibbi", "shared", "jiti", "f"), "x")
+	for _, p := range []string{entry, cached} {
+		cmd := exec.Command(os.Args[0])
+		cmd.Dir, cmd.Env = t.TempDir(), []string{"TMPCLEAN_HIDDEN=" + p}
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { in.Close(); cmd.Wait() })
+		if _, err := io.ReadFull(out, make([]byte, len("ready\n"))); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.ReadDir("/proc/" + strconv.Itoa(cmd.Process.Pid) + "/fd"); err == nil {
+			t.Fatal("its open files can be seen")
+		}
+	}
+	if l := line(o.run("-n"), o.entry("locked")); !strings.Contains(l, "in use: a file lock") {
+		t.Errorf("%q", l)
+	}
+	o.run()
+	o.there(entry, true)
+	o.there(cached, true)
 }

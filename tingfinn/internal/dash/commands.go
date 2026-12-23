@@ -49,6 +49,7 @@ type Commands struct {
 	unlink  func(dirfd int, name string, flags int) error
 	proc    string
 	fresh   time.Duration
+	walked  func(path string) // after an entry is walked
 	uid     int
 }
 

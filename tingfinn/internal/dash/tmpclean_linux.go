@@ -367,6 +367,9 @@ func (r *cleaning) judge(dirfd int, name, path string, session bool) (verdict, b
 	} else if err != nil {
 		t.cannot(err)
 	}
+	if r.walked != nil {
+		r.walked(path)
+	}
 	now := r.Now()
 	since := t.changed
 	if known && ended {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -149,6 +150,62 @@ func TestTmpCleanKeepsAFolderWhoseRecordCannotBeRead(t *testing.T) {
 		if l := line(o.run("-n"), dir); !strings.HasPrefix(l, "keep ") || !strings.Contains(l, "cannot be checked: its owner record") {
 			t.Errorf("%s: %q", name, l)
 		}
+	}
+}
+
+func TestTmpCleanKeepsAFolderResumedWhileItIsWalked(t *testing.T) {
+	o := newCleanOrg(t)
+	dir := o.folder("back00", gone(t), "1")
+	o.run() // sees it ended
+	o.ahead += 25 * time.Hour
+	walks := 0
+	o.c.walked = func(path string) {
+		// the second walk is the one right before the removal
+		if path == dir {
+			if walks++; walks == 2 {
+				o.owner(dir, os.Getpid(), startedAt(os.Getpid()))
+			}
+		}
+	}
+	o.run()
+	if walks != 2 {
+		t.Fatalf("walked %d times", walks)
+	}
+	o.there(dir+"/work/f", true)
+}
+
+// A made-up /proc says what the run can read of the sessions' processes.
+func TestTmpCleanEndsOnlyASessionWhoseProcessIsKnownToBeGone(t *testing.T) {
+	o := newCleanOrg(t)
+	proc := t.TempDir()
+	for _, f := range []string{"net/unix", "mountinfo"} {
+		o.file(filepath.Join(proc, "self", f), "")
+	}
+	o.file(filepath.Join(proc, "locks"), "")
+	o.file(filepath.Join(proc, "self", "stat"), "1 (self) S"+strings.Repeat(" 7", 30))
+	stat := func(pid int) string { return filepath.Join(proc, strconv.Itoa(pid), "stat") }
+	line := func(state, started string) string {
+		return "1 (a) b) " + state + strings.Repeat(" 7", 18) + " " + started + " 7 7\n"
+	}
+	// a stat that is there and fails to read
+	if err := os.MkdirAll(stat(11), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	o.file(stat(12), "12 (cut off) S 1")
+	o.file(stat(13), line("S", "500"))
+	o.file(stat(14), line("Z", "500"))
+	o.file(stat(15), line("S", "600"))
+	keep := map[string]bool{"unread": true, "cutoff": true, "runs00": true, "zombie": false, "reused": false, "gone00": false}
+	dirs := map[string]string{}
+	for i, name := range []string{"unread", "cutoff", "runs00", "zombie", "reused", "gone00"} {
+		dirs[name] = o.folder(name, 11+i, "500")
+	}
+	o.c.proc = proc
+	o.run()
+	o.ahead += 25 * time.Hour
+	o.run()
+	for name, want := range keep {
+		o.there(dirs[name], want)
 	}
 }
 
