@@ -157,4 +157,14 @@ describe("forge on Gitea: blockers, sub-issues and Priority", { skip: noDocker }
 		for (const s of ["Read by the gate", "TICKET-BODY", "TICKET-DECISION"]) assert.ok(read.includes(s), `${s}: ${read}`);
 		assert.doesNotMatch(read, /BLOCKER-BODY/);
 	});
+	test("an issue that is created but cannot be linked is still named, and the failure with it", async () => {
+		const dir = await gitea.repo("nodeps");
+		await gitea.api("PATCH", "/repos/tester/nodeps", { has_issues: true, internal_tracker: { enable_issue_dependencies: false } });
+		await gitea.api("POST", "/repos/tester/nodeps/issues", { title: "blocker" });
+		const done = spawnSync("forge", ["issue", "create", "--title", "t", "--body", "", "--blocked-by", "1"], { cwd: dir, env: gitea.env, encoding: "utf8", timeout: 60_000 });
+		assert.equal(done.status, 1, done.stderr);
+		assert.equal(done.stdout, `${gitea.url}/tester/nodeps/issues/2\n`);
+		assert.match(done.stderr, /#2 was created, but not linked: POST \/repos\/tester\/nodeps\/issues\/2\/dependencies: HTTP 404/);
+	});
+
 });
