@@ -765,7 +765,9 @@ asserted by `npm test` and the smoke):
 - **a status keeps its extension's colour** — upstream strips the escape codes
   from every status, so the context budget gauge drew yellow and red as plain
   text; the first foreground colour in a status now becomes its style, unless
-  `[extension_status.styles]` styles that key.
+  `[extension_status.styles]` styles that key;
+- **the pull request segment asks [`forge`](#forge)**, so it shows a Gitea
+  repository's PR too (not on Windows, where it still runs `gh`).
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
 requirement as the [status icons](#status-icons). Without one the glyphs render

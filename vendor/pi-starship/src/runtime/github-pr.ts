@@ -41,7 +41,7 @@ export function ghPrViewInvocation(platform: NodeJS.Platform = process.platform)
   args: string[];
 } {
   return {
-    command: platform === "win32" ? "gh.exe" : "gh",
+    command: platform === "win32" ? "gh.exe" : "forge",
     args: ["pr", "view", "--json", GH_PR_FIELDS.join(",")],
   };
 }

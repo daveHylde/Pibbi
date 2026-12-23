@@ -3,7 +3,7 @@
  * `{owner}/{repo}` stands for the repository, as in `gh`; the repository's own name does too.
  */
 import { type Api, type Call, type Command, HttpError, printJson } from "./forge-gitea.ts";
-import { tip } from "./forge-prs.ts";
+import { pulls, tip } from "./forge-prs.ts";
 import { paged } from "./forge-runs.ts";
 import { files } from "./forge-train.ts";
 
@@ -51,10 +51,20 @@ function pullFiles({ api, repo, options }: Call, number: string, query: URLSearc
 	return options.paginate ? all : all.slice(0, Number(query.get("per_page") ?? 30));
 }
 
+/** The pull requests of one of the repository's own branches, as the verify gate asks for them: `head=<owner>:<branch>`. */
+function branchPulls({ api, repo }: Call, _: string, query: URLSearchParams): unknown {
+	const [owner, ...branch] = (query.get("head") ?? "").split(":");
+	if (!branch.length) throw new Error("`forge api …/pulls` on Gitea needs `head=<owner>:<branch>`");
+	if (owner !== "{owner}" && owner.toLowerCase() !== repo.split("/")[0].toLowerCase()) return [];
+	const found = [...pulls(api, repo, `state=${encodeURIComponent(query.get("state") ?? "open")}`)];
+	return found.filter((pr) => pr.head.ref === branch.join(":") && pr.head.repo?.full_name === pr.base.repo.full_name);
+}
+
 const ROUTES: Route[] = [
 	// Every Gitea repository can merge once the checks succeed; the ready gate asks no more about it.
 	{ path: /^$/, answer: () => ({ allow_auto_merge: true }) },
 	{ path: /^pulls\/(\d+)\/files$/, query: ["per_page"], options: ["paginate"], answer: pullFiles },
+	{ path: /^pulls$/, query: ["state", "head"], answer: branchPulls },
 	// A branch's tip, as ci-watch.sh asks for it.
 	{ path: /^git\/ref\/heads\/(.+)$/, answer: ({ api, repo }, name) => ({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }) },
 	{ path: /^git\/matching-refs\/heads\/(.+)$/, answer: branches },

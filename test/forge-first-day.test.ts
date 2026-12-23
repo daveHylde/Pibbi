@@ -123,7 +123,7 @@ describe("a spec's first day on Gitea", { skip: noDocker, timeout: 15 * 60_000 }
 			Date.now(),
 			{ environment: env },
 		);
-		assert.equal(segment?.number, pr);
+		assert.equal(Number(segment?.number), pr);
 
 		// The wizard names the repository from its URL, and the board and the work order must mean the same one.
 		assert.equal(forge("repo", "view", "--json", "url", "-q", ".url").replace(/^https?:\/\//, ""), before.repo);
