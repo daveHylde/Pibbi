@@ -22,7 +22,7 @@ fs.writeFileSync(
 	path.join(fake, "gh"),
 	`#!/bin/sh
 printf '%s\\0' "$@" >"$HOME/args"
-[ "$1" = wait ] && { trap 'echo stopped; exit 7' TERM; echo ready; while :; do /bin/sleep 0.1; done; }
+[ "$1" = wait ] && { trap 'echo stopped; exit 7' TERM; echo ready $$; while :; do /bin/sleep 0.1; done; }
 /bin/cat >"$HOME/stdin"
 printf 'out\\n\\001'
 echo err >&2
@@ -135,15 +135,29 @@ test("a link to scripts/bin/forge, as in ~/.local/bin, runs it", () => {
 	for (const bin of [link, again]) assertPassed(forge(repo({}), ARGS, { bin }), ARGS);
 });
 
-test("a signal to forge reaches gh", async () => {
-	const child = spawn(FORGE, ["wait"], { cwd: repo({}), env: env(`${fake}:${bare}`), stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 });
+for (const held of [false, true]) test(`a signal to forge reaches gh${held ? ", right after gh started" : ""}`, async () => {
+	// Holds forge for a second right after it started gh, so the signal comes then.
+	const hold = `import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module";
+		const { spawn } = cp;
+		cp.spawn = (...args) => { const child = spawn(...args); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); return child; };
+		syncBuiltinESMExports();`;
+	const more: Record<string, string> = held ? { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hold)}` } : {};
+	const child = spawn(FORGE, ["wait"], { cwd: repo({}), env: env(`${fake}:${bare}`, more), stdio: ["ignore", "pipe", "ignore"] });
 	let out = "";
 	const exit = new Promise((done) => child.on("close", done));
-	// A child that ends without saying so, at its timeout at the latest, ends the wait too.
-	await Promise.race([exit, new Promise<void>((ready) => child.stdout.on("data", (d) => (out += d).includes("ready") && ready()))]);
+	// A gh that forge left running holds the output open, so at the limit it is killed as well.
+	const limit = setTimeout(() => {
+		child.kill("SIGKILL");
+		const gh = /ready (\d+)/.exec(out)?.[1];
+		if (gh) process.kill(Number(gh), "SIGKILL");
+	}, 30_000);
+	await Promise.race([exit, new Promise<void>((ready) => child.stdout.on("data", (d) => /ready \d+\n/.test((out += d)) && ready()))]);
+	if (!held) await new Promise((r) => setTimeout(r, 300)); // forge is waiting for gh by now
 	child.kill("SIGTERM");
-	assert.equal(await exit, 7);
-	assert.match(out, /stopped/);
+	const code = await exit;
+	clearTimeout(limit);
+	assert.match(out, /stopped/, "gh got the signal");
+	assert.equal(code, 7);
 });
 
 test("gh missing is said", () => {

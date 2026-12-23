@@ -46,10 +46,11 @@ function remoteAddress(): Address | undefined {
 }
 
 function gh(args: string[]): void {
-	const child = spawn("gh", args, { stdio: "inherit" });
 	const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
 	const forward = (signal: NodeJS.Signals) => child.kill(signal);
+	// Before gh starts: a signal without a handler ends forge at once and would leave gh running.
 	for (const signal of signals) process.on(signal, forward);
+	const child = spawn("gh", args, { stdio: "inherit" });
 	child.on("error", (error: NodeJS.ErrnoException) => {
 		console.error(error.code === "ENOENT" ? "forge: gh is not installed: https://cli.github.com" : `forge: ${error.message}`);
 		process.exitCode = 1;
