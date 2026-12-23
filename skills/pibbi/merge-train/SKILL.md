@@ -87,7 +87,7 @@ the 2 minutes over. Every refusal of the gate holds.
   `waiting` once the turn has come.
 - **Who hears of it.** `queued` and `waiting`: nobody, the train's usual reports follow. `not-ready`, `verify` and `held`: the owner.
   `decide`: asked in the owner's name, so the answer goes to it. An owner that is no live agent in herdr, or stopped on a usage limit: herr-nilsson
-  stands in for it. After 5 rounds of failed calls the owner is told once, after 5 of unread mail herr-nilsson.
+  stands in for it. The limit is seen only where herdr knows the session's file, as for Pi. After 5 rounds of failed calls the owner is told once, after 5 of unread mail herr-nilsson.
 - **A PR no session owns** is not queued: herr-nilsson is told of it once.
 
 ## 2. Start the train

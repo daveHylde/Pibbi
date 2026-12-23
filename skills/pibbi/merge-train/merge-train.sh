@@ -182,6 +182,16 @@ cannot_act() {
   echo "stopped on a usage limit"
 }
 
+# stand_in N: herr-nilsson takes the place of $who when that session cannot act; $stopped then says so in a mail.
+stand_in() {
+  local why
+  stopped=""
+  [ -n "$agents" ] || agents=$(timeout 10 herdr agent list 2>/dev/null) || agents=null
+  why=$(cannot_act "$who") || return 0
+  log "#$1: $who is $why, so $nilsson stands in"
+  stopped=" You hear this because its session, $who, is $why." who=$nilsson
+}
+
 # handed_over: the open PRs run_gates looks at, as `number head branch` lines.
 handed_over() {
   jq -r '.[] | select(.autoMergeRequest == null and (.isDraft | not) and (.isCrossRepository | not)
@@ -217,7 +227,12 @@ run_gates() {
     case $? in
       0) works "$n" look ;;
       1) works "$n" look; works "$n" gate; rm -f "$state/green-since-$n"; continue ;;
-      *) fails "$n" look "cannot read its CI: $(paste -sd ' ' "$state/gate.err")" && tell "$(owner "$n" "$branch")" "#$n waits: its CI could not be read for 5 rounds. The train keeps trying."
+      *)
+        if fails "$n" look "cannot read its CI: $(paste -sd ' ' "$state/gate.err")"; then
+          who=$(owner "$n" "$branch")
+          stand_in "$n"
+          tell "$who" "#$n waits: its CI could not be read for 5 rounds. The train keeps trying.$stopped"
+        fi
         continue ;;
     esac
     seen="" since=0
@@ -234,12 +249,7 @@ run_gates() {
       : >"$state/unowned-$n"
       continue
     fi
-    [ -n "$agents" ] || agents=$(timeout 10 herdr agent list 2>/dev/null) || agents=null
-    stopped=""
-    if why=$(cannot_act "$who"); then
-      log "#$n: $who is $why, so $nilsson stands in"
-      stopped=" You hear this because its session, $who, is $why." who=$nilsson
-    fi
+    stand_in "$n"
     out=$("$here/ready-gate.sh" --for "$sha" "$who" "$n" 2>"$state/gate.err")
     rc=$?
     out=${out%%$'\n'*}

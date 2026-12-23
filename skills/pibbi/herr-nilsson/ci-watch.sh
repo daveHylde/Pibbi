@@ -173,8 +173,9 @@ watch() {
     why=$(cat "$try")
     [ "$rc" != 124 ] || why=$late
     if [ "$rc" = 1 ] && [ -z "$why" ]; then
+      # No failed check in the table: cancelled ones, perhaps replaced since. The second look below judges them.
       looked=$(forge pr checks "$pr" 2>/dev/null)
-      if only_cancelled <<<"$looked"; then rc=0; else why=$(blame <<<"$looked"); fi
+      if grep -q $'\tfail\t' <<<"$looked"; then why=$(blame <<<"$looked"); else rc=0; fi
     fi
     lookup || return 1
     if current; then

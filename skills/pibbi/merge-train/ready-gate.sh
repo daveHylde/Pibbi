@@ -191,6 +191,7 @@ if [ $yes = 0 ]; then
   wait=$("$here/order.sh" "$pr") || exit 2
   if [ -n "$wait" ]; then
     { mkdir -p "$state" && echo "$wait" >"$state/waiting-$pr"; } || { echo "cannot note #$pr's wait" >&2; exit 2; }
+    rm -f "$state/gated-$pr" # an older outcome on this head would keep the train from it once its turn has come
     kept=""
     [ -z "$approved" ] || kept="its approval is kept, "
     echo "waiting #$pr: $wait; ${kept}nothing was queued"

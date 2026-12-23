@@ -467,6 +467,11 @@ test("ci-watch.sh on Gitea waits for the run that replaces a cancelled one", () 
 	assert.deepEqual([replaced.exit, replaced.err], ["0", ""]);
 });
 
+test("ci-watch.sh on Gitea looks on when the cancelled check was replaced before its table was read", () => {
+	const r = run("cancel ok", undefined, { gitea: true, snapshot: "ok" });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+});
+
 test("ci-watch.sh on Gitea names a cancelled check nothing replaced, also one that shows up in the second look", () => {
 	for (const answers of ["cancel", "ok"]) {
 		const r = run(answers, "w1:p3", { gitea: true, snapshot: "cancel" });

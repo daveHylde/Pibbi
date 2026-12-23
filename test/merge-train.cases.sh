@@ -891,3 +891,34 @@ test_ci_green_refuses_a_look_at_no_head() {
   PATH="$T/bin:$PATH" bash "$(dirname "$TRAIN")/ci-green.sh" --look "" 7 >/dev/null 2>"$T/err"
   [ $? = 2 ] && grep -q '^usage' "$T/err" || fail "took an empty head: $(cat "$T/err")"
 }
+
+test_a_pr_refused_before_its_wait_is_queued_after_its_turn() {
+  setup_green
+  threads '{"isResolved":false,"comments":{"nodes":[]}}'
+  gate_round
+  grep -q '^sha7 not-ready' "$(S gated-7)" || fail "not refused: $OUT"
+  threads ''
+  echo '- order: #9 #7 live: prod' >"$T/agent/herr-nilsson/o_r.orders.md"
+  view 9 OPEN; checks 9 pass
+  (cd "$T" && PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$(dirname "$TRAIN")/ready-gate.sh" 7) | grep -q '^waiting #7' || fail "the owner's run does not wait"
+  view 9 MERGED
+  run_train; later; run_train
+  [ "$(merges)" = 1 ] || fail "waits with nobody told: $OUT"
+}
+
+test_red_ci_ends_a_row_of_failed_gates() {
+  setup_green
+  rm "$T/gh/threads.json"
+  gate_round; run_train; run_train
+  runs failure; run_train; runs success
+  gate_round; run_train; run_train
+  [ -z "$(mails)" ] || fail "told though the row was broken: $(mails)"
+}
+
+test_unreadable_ci_of_a_gone_owner_is_told_to_herr_nilsson() {
+  setup_green
+  agents other
+  : >"$T/gh/fail-runs"
+  for _ in 1 2 3 4 5; do run_train; done
+  grep -q 'agent prompt herr-nilsson-r .*#7 waits: its CI could not be read.*spec7-owner, is gone' "$T/herdr.log" || fail "herr-nilsson not told: $(cat "$T/herdr.log")"
+}
