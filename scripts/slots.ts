@@ -128,7 +128,7 @@ export const storeDir = (env: Env) => join(env.XDG_STATE_HOME || join(homedir(),
 /** The running heavy jobs, then this user's waiting ones. */
 function heavyJobs(running: Job[], env: Env, at: Date, room?: Room): Status["jobs"] {
 	const pids = new Set(running.map((job) => job.pid));
-	const waiting = readLine(env).filter((w) => w.kind === "heavy" && !w.running && at.getTime() - w.seen < SILENT && !pids.has(w.pid) && startTime(w.pid) === w.start);
+	const waiting = readLine(env).filter((w) => w.kind === "heavy" && !w.running && at.getTime() - w.seen < SILENT && !pids.has(w.pid) && startTime(w.pid) === w.start).sort((a, b) => a.since - b.since);
 	return [
 		...running.map((job) => ({ state: "running" as const, size: job.size, cores: job.cores, memoryGb: job.memoryGb, command: job.command, repo: job.repo, pid: job.pid, ci: job.ci })),
 		...waiting.map((w) => {
