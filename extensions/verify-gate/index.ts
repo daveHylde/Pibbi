@@ -544,8 +544,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		if (!tree) {
 			if (ok) targetedPassed.set(c.root, c.state);
 		} else if (ok) {
-			await writeLine(c.root, { tree, fork: await forkPoint(c.root) }, FULL_PASS);
-			await writeLine(c.root, undefined, FULL_OWED);
+			// a tree that changed while the check waited for its slot or ran is not the one it passed on
+			if ((await snap(c.root)) === tree) {
+				await writeLine(c.root, { tree, fork: await forkPoint(c.root) }, FULL_PASS);
+				await writeLine(c.root, undefined, FULL_OWED);
+			}
 		}
 		// a timeout, a full temp directory or a check `heavy` never started disproves nothing
 		else if (!r.killed && !tmpFull && !unstarted) {

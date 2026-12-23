@@ -3684,6 +3684,13 @@ test("a new session knows the branch's full pass: the same state gets no check a
 	expect(commands(h)).toEqual(["targeted", "full", "targeted", "full"]);
 });
 
+test("a full pass is not recorded when the tree changed while the check waited or ran", async () => {
+	const h = await targetedHost({ ...both, check: "echo late >> a.ts # full" });
+	await h.verifyGate();
+	expect(commands(h).some((c) => c.endsWith("# full"))).toBe(true);
+	expect(existsSync(fullPassFile(h))).toBe(false);
+});
+
 test("the targeted check gets the code files changed since the last full pass, without what the default branch brought in", async () => {
 	const h = await targetedHost();
 	await h.write("notes.md", "docs\n");
