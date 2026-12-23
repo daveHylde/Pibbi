@@ -9,7 +9,7 @@ Worktree: `/home/david/repos/Pibbi.spec-614-one-full-check-last`, branch `spec/6
 - In progress: #616 (written, tests to be confirmed; worktree `/home/david/repos/Pibbi.616-strict-group`)
 - In progress: #617 (written, tests to be confirmed, conflicts with #616; worktree `/home/david/repos/Pibbi.617-open-pr-targeted-only`, one implementer takes both)
 - In progress: #618 (written, tests to be confirmed; worktree `/home/david/repos/Pibbi.618-pibbi-targeted-check`)
-- In progress: #619 (started early for i731296: the spec fixes the behaviour; worktree `/home/david/repos/Pibbi.619-instructions-new-order`)
+- Done: #619
 
 ## Decisions
 
@@ -20,6 +20,7 @@ Worktree: `/home/david/repos/Pibbi.spec-614-one-full-check-last`, branch `spec/6
 - #616 and #617 both hook into `planCheck` in `extensions/verify-gate/index.ts`.
 - q731149, i731211 (herr-nilsson): the machine is repaired, `gh` and push work again.
 - Copies of the spec, tickets and implementer rules: `~/.local/state/spec614/` (outside `/tmp`, survives a reboot; delete at the end).
+- For the fix round: `runCheck` takes the full pass's tree before the wait for a `heavy` slot, so a tree changed during that wait could be recorded as passed. Record only when the tree is still the same after the run.
 
 ## Next
 
