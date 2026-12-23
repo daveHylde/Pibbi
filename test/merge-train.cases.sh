@@ -1005,3 +1005,12 @@ test_a_note_made_while_the_train_lists_its_prs_is_kept() {
   run_train
   [ -e "$(S waiting-7)" ] || fail "a wait newer than the list is lost"
 }
+
+test_a_pr_pushed_to_and_taken_off_before_the_next_list_stays_off() {
+  setup_green
+  own_gate queued
+  unqueued '.headRefOid = "sha8"' # never listed as queued
+  run_train; gate_round; gate_round
+  grep -qx 'sha8 dequeued' "$(S gated-7)" || fail "not noted as taken off: $(cat "$(S gated-7)")"
+  [ "$(merges)" = 1 ] || fail "queued a head pushed before the PR was taken off"
+}

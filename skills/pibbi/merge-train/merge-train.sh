@@ -364,8 +364,9 @@ while :; do
       last_merged=$(jq -nc --argjson pr "$n" --arg at "$(now)" '{pr: $pr, at: $at}')
     elif [ "$listed" = 0 ]; then
       continue # without the list, an open PR may still be queued
-    elif [ "$st" = OPEN ] && [ ! -e "$state/waiting-$n" ] && [ ! -e "$state/gated-$n" ]; then
-      # Somebody took it off: that head stays off. With a note, the train pulled it or the gate has run since.
+    elif [ "$st" = OPEN ] && [ ! -e "$state/waiting-$n" ] && { [ ! -e "$state/gated-$n" ] || grep -q ' queued$' "$state/gated-$n"; }; then
+      # Somebody took it off: that head stays off. Any note but `queued`, which put it on the train, is newer: the train
+      # pulled it or the gate has run since.
       echo "$sha dequeued" >"$state/gated-$n"
     fi
     sed -i "/^$n\$/d" "$state/tracked"
