@@ -4,14 +4,14 @@
 - Worktree: /home/david/repos/Pibbi.spec-640-heavy-job-sizes, branch `spec/640-heavy-job-sizes`
 - `heavy` and its tests are in ~/dotfiles (`bin/.local/bin/heavy`, `tests/heavy/`), pushed straight to `main`
 - ADR of this spec is 0003 (0002 belongs to #588)
-- Next: build #641 (dotfiles), then #642 and #644, #643, #645, #646 (also needs #549)
+- Next: merge #642, #643, #644 (contract /tmp/640-contract.md; branches 642-…, 643-…; dotfiles clones /tmp/dotfiles-<ticket>, not pushed); then #645; #646 needs #549
 
 ## State
 
-- In progress: #641
-- Not started: #642
-- Not started: #643
-- Not started: #644
+- Done: #641 (live in the dotfiles)
+- In progress: #642
+- In progress: #643
+- In progress: #644
 - Not started: #645
 - Not started: #646
 
