@@ -258,3 +258,11 @@ test("a waiter saved for that does not fit is not told to save while an older sa
 	assert.equal(walk(line, line[0], running("M"), ROOM, NOW, true), "wait");
 	assert.equal(walk(line, line[1], running("M"), ROOM, NOW, true), "go");
 });
+
+test("a waiter that may not start yet, so is not among the open ones, waits though there is room", () => {
+	const now = Date.now();
+	const me = { size: "S" as const, since: now };
+	assert.equal(walk([], me, used([]), ROOM, now), "wait");
+	assert.equal(walk([{ size: "S" as const, since: now }], me, used([]), ROOM, now), "wait");
+	assert.equal(walk([me], me, used([]), ROOM, now), "go");
+});
