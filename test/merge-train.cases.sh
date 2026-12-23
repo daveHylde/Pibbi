@@ -945,3 +945,63 @@ test_a_notify_given_as_a_live_pane_is_not_gone() {
   for _ in 1 2 3 4 5; do run_train --notify w1:spec7-owner; done
   grep -q 'agent prompt w1:spec7-owner .*#7 waits: its CI could not be read' "$T/herdr.log" || fail "not told: $(cat "$T/herdr.log")"
 }
+
+own_gate() { # own_gate OUTCOME: the owner runs the gate on #7
+  (cd "$T" && PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$(dirname "$TRAIN")/ready-gate.sh" 7) | grep -q "^$1 #7" || fail "the owner's run is not $1"
+}
+wait_for_9() { echo '- order: #9 #7 live: prod' >"$T/agent/herr-nilsson/o_r.orders.md"; view 9 OPEN; checks 9 pass; }
+
+test_a_waiting_pr_queued_by_hand_and_taken_off_stays_off() {
+  setup_green
+  wait_for_9; own_gate waiting
+  unqueued '.autoMergeRequest = {}'; checks 7 pass
+  run_train
+  unqueued; run_train
+  view 9 MERGED
+  gate_round; gate_round
+  [ "$(merges)" = 0 ] || fail "queued a PR that was taken off"
+}
+
+test_a_pr_held_right_after_leaving_the_train_is_queued_once_the_hold_is_gone() {
+  for lift in empty delete; do
+    setup_green
+    rm -rf "$T/state/merge-train"; : >"$T/gh.log"
+    unqueued '.autoMergeRequest = {}'; checks 7 pass
+    run_train
+    unqueued
+    echo '- hold: docs/** release' >"$T/agent/herr-nilsson/o_r.orders.md"
+    own_gate held
+    gate_round
+    if [ $lift = delete ]; then rm "$T/agent/herr-nilsson/o_r.orders.md"
+    else : >"$T/agent/herr-nilsson/o_r.orders.md"; touch -d '1 minute' "$T/agent/herr-nilsson/o_r.orders.md"; fi
+    gate_round
+    [ "$(merges)" = 1 ] || fail "not queued once the hold was gone ($lift): $OUT"
+  done
+}
+
+test_a_failed_look_at_a_pr_that_left_the_train_loses_no_wait() {
+  setup_green
+  unqueued '.autoMergeRequest = {}'; checks 7 pass
+  run_train
+  unqueued
+  wait_for_9; own_gate waiting
+  view 9 MERGED
+  # Only the look for a PR that left the train asks forge for all three.
+  sed -i '1a [ "$1" = api ] \&\& [ -e "$T/gh/fail-left" ] \&\& tr "\\0" " " <"/proc/$PPID/cmdline" | grep -q "pr view 7 --json state,headRefName,headRefOid" \&\& { echo hit >>"$T/gh/left-hits"; exit 1; }' "$T/bin/gh"
+  : >"$T/gh/fail-left"; run_train
+  [ -e "$T/gh/left-hits" ] || fail "the look did not fail"
+  [ -e "$(S waiting-7)" ] || fail "the wait is lost"
+  rm "$T/gh/fail-left"
+  run_train; gate_round
+  [ "$(merges)" = 1 ] || fail "waits with nobody told: $OUT"
+}
+
+test_a_note_made_while_the_train_lists_its_prs_is_kept() {
+  setup_green
+  unqueued '.autoMergeRequest = {}'; checks 7 pass
+  run_train
+  sed -i '2a [ "$1 $2" = "pr list" ] \&\& { sleep 0.05; echo "after #9" >"$T/state/merge-train/o_r/waiting-7"; }' "$T/bin/gh"
+  view 9 OPEN; wait_for_9
+  run_train
+  [ -e "$(S waiting-7)" ] || fail "a wait newer than the list is lost"
+}

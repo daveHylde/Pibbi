@@ -221,7 +221,7 @@ run_gates() {
     f=$state/gated-$n seen="" why=""
     read -r seen why 2>/dev/null <"$f"
     if [ "$seen" = "$sha" ]; then
-      [ "$why" = held ] && [ "$board.orders.md" -nt "$f" ] || continue
+      [ "$why" = held ] && { [ ! -e "$board.orders.md" ] || [ "$board.orders.md" -nt "$f" ]; } || continue
     fi
     "$here/ci-green.sh" --look "$sha" "$n" >/dev/null 2>"$state/gate.err"
     case $? in
@@ -289,6 +289,7 @@ check_waits() {
   for f in "$state"/waiting-*; do
     [ -e "$f" ] || continue
     n=${f##*/waiting-} st="" branch=""
+    ! grep -qx "$n" "$state/tracked" || continue # just off the train, and not looked at yet: next round
     { read -r st; read -r branch; } < <("$forge" pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
     [ -n "$st" ] || continue # gh failed: keep the note
     if [ "$st" = OPEN ]; then
@@ -326,13 +327,14 @@ while :; do
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
     rm -f "$f"
   done
+  : >"$state/listing"
   if prs=$("$forge" pr list --state open --limit 100 --json number,title,autoMergeRequest,headRefOid,headRefName,labels,isDraft,isCrossRepository); then
     # A list does not say whether each can merge: the queued ones are asked, one at a time. No answer is UNKNOWN,
     # and one that cannot be asked is left alone this round.
     states="" unread=()
     for n in $(jq -r '.[] | select(.autoMergeRequest != null) | .number' <<<"$prs"); do
-      # Queued again after a pull: from here on, taking it off is somebody's decision.
-      ! grep -q ' pulled$' "$state/gated-$n" 2>/dev/null || rm -f "$state/gated-$n"
+      # Queued: what was noted before this list is over, so a note found once it has left the train is newer than that.
+      for f in "$state/gated-$n" "$state/waiting-$n"; do [ "$f" -nt "$state/listing" ] || rm -f "$f"; done
       if mss=$("$forge" pr view "$n" --json mergeStateStatus -q .mergeStateStatus 2>"$state/view.err"); then
         works "$n" view
       else
@@ -362,8 +364,8 @@ while :; do
       last_merged=$(jq -nc --argjson pr "$n" --arg at "$(now)" '{pr: $pr, at: $at}')
     elif [ "$listed" = 0 ]; then
       continue # without the list, an open PR may still be queued
-    elif [ "$st" = OPEN ] && [ ! -e "$state/waiting-$n" ] && ! grep -q ' pulled$' "$state/gated-$n" 2>/dev/null; then
-      # Somebody took it off: that head stays off. A pull noted its own head, and a wait is newer: the gate ran since.
+    elif [ "$st" = OPEN ] && [ ! -e "$state/waiting-$n" ] && [ ! -e "$state/gated-$n" ]; then
+      # Somebody took it off: that head stays off. With a note, the train pulled it or the gate has run since.
       echo "$sha dequeued" >"$state/gated-$n"
     fi
     sed -i "/^$n\$/d" "$state/tracked"
