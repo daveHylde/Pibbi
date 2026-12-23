@@ -16,7 +16,8 @@
 # The result is for the PR's current head (its branch's, which forge's PR view can lag): it waits up to 3 minutes for
 # the PR to show that head with a workflow run on it, then `forge pr checks <pr> --watch --fail-fast`, retrying its
 # "no checks reported" for about a minute (checks register a little after their run). Green also needs, 10 s later,
-# every check passed and every run on the head completed; a head that moved starts over. A failed check ends it at
+# every check passed and every run on the head completed; a head that moved starts over. A cancelled check is
+# red once no run is unfinished, unless the latest run of each workflow passed (ci-green.sh). A failed check ends it at
 # once; a head whose checks have not settled after 30 minutes is red (exit 124). Every other forge call is cut off after
 # 60 s. A failed head lookup is retried for about a minute, then red with its error. `forge` is `gh` in a GitHub repo and
 # answers in the same words for a Gitea one.
@@ -40,6 +41,7 @@ dir=${CI_WATCH_DIR:-/tmp}
 
 # By path: this runs outside a session, where forge is not on PATH.
 forge_bin="$(dirname "$0")/../../../scripts/bin/forge"
+green="$(dirname "$0")/../merge-train/ci-green.sh"
 
 # Each forge call is cut off after 60 s, or under --wait at its deadline (at least 5 s: by default two stay under 270 s).
 # `forge pr checks --watch` runs under its own timeout.
@@ -164,6 +166,9 @@ watch() {
     done
     why=$(cat "$try")
     [ "$rc" != 124 ] || why=$late
+    # forge says which check failed only in its table.
+    [ "$rc" != 1 ] || [ -n "$why" ] || why=$(forge pr checks "$pr" 2>/dev/null |
+      awk -F '\t' '$2 == "fail" || $2 == "cancel" {printf "%s%s: %s", sep, ($2 == "fail" ? "failed" : "cancelled"), $1; sep = ", "}')
     lookup || return 1
     if current; then
       [ "$rc" = 0 ] || break
@@ -172,11 +177,14 @@ watch() {
       looked=$(forge pr checks "$pr" 2>"$try")
       rc=$?
       why=$(cat "$try")
-      # gh passes a cancelled check, but it proved nothing.
       cancelled=$(awk -F '\t' '$2 == "cancel" {printf "%s%s", sep, $1; sep = ", "}' <<<"$looked")
-      [ "$rc" != 0 ] || [ -z "$cancelled" ] || rc=1 why="cancelled: $cancelled"
       running=$(forge run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") &&
         unlisted="" || unlisted=$(cat "$try")
+      # gh passes a cancelled check, but it proved nothing, unless a later run of its workflow replaced it.
+      if [ "$rc" = 0 ] && [ -n "$cancelled" ] && [ -z "$unlisted" ] && [ "$running" = 0 ]; then
+        timeout 60 "$green" --look "$head" "$pr" >/dev/null 2>"$try"
+        case $? in 0) ;; 1) rc=1 why="cancelled: $cancelled" ;; *) unlisted=$(cat "$try") running="" ;; esac
+      fi
       lookup || return 1
       if current; then
         # 8: still pending; 124: the look timed out.

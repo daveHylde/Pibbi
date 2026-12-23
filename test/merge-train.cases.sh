@@ -587,3 +587,200 @@ test_a_pr_whose_view_fails_is_left_for_the_next_round() {
   grep -qE 'disable-auto|update-branch|run rerun|pr checks 9' "$T/gh.log" && fail "judged it without knowing: $(cat "$T/gh.log")"
   grep -q '#9: cannot read its merge state: .*HTTP 502' <<<"$OUT" || fail "not logged: $OUT"
 }
+
+test_a_queued_pr_that_cannot_be_read_is_reported_once_after_five_rounds() {
+  setup_train
+  echo "[$(pr 9 CLEAN), $(pr 12 BEHIND)]" >"$T/gh/prs.json"
+  sed -i '2a [ "$1 $2 $3" = "pr view 9" ] \&\& { echo "gh: HTTP 502" >\&2; exit 1; }' "$T/bin/gh"
+  for _ in 1 2 3 4; do run_train; done
+  [ ! -e "$T/herdr.log" ] || fail "told early: $(cat "$T/herdr.log")"
+  for _ in 5 6 7; do run_train; done
+  [ "$(grep -c '#9 could not be read for 5 rounds.*HTTP 502' "$T/herdr.log")" = 1 ] || fail "not told once: $(cat "$T/herdr.log")"
+}
+
+# A green PR nobody queued: the train runs the ready gate for its owner, spec7-owner, once it has been green 2 minutes.
+S() { echo "$T/state/merge-train/o_r/$1"; }
+BOX() { echo "$T/state/herr-nilsson/mail/spec7-owner"; }
+unqueued() { # unqueued [JQ]: PR 7 on spec/7-x, green, handed over; JQ changes it
+  jq -nc '{number: 7, title: "Thing", url: "https://github.com/o/r/pull/7", headRefOid: "sha7", headRefName: "spec/7-x", baseRefName: "main",
+    isDraft: false, isCrossRepository: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", labels: [], state: "OPEN",
+    changedFiles: 1, closingIssuesReferences: [], autoMergeRequest: null}' | jq -c "${1:-.}" >"$T/gh/view-7.json"
+  jq -c '[.]' "$T/gh/view-7.json" >"$T/gh/prs.json"
+}
+threads() { echo "{\"data\":{\"repository\":{\"pullRequest\":{\"reviewThreads\":{\"nodes\":[$1]}}}}}" >"$T/gh/threads.json"; }
+mode() { echo "{\"version\":1,\"merge_mode\":{\"mode\":\"$1\"}}" >"$T/agent/herr-nilsson/o_r.decisions.json"; }
+agents() { # agents NAME…: the live ones
+  printf '%s\n' "$@" | jq -Rn '{result: {agents: [inputs | select(. != "") | {name: ., pane_id: "w1:\(.)"}]}}' >"$T/agents.json"
+}
+setup_green() {
+  setup_train
+  # The gate also asks for the repo's settings, an issue's labels and the PR's files.
+  sed -i '/^  "repo view") f=repo.json ;;$/a\  "api repos/o/r") f=settings.json ;;\n  "issue view") f=issue.json ;;\n  "api --paginate") echo "${FILES:-docs/a.md}"; exit ;;' "$T/bin/gh"
+  sed -i 's#^case "$1 $2" in "agent list"|#case "$1 $2" in "agent list") cat "$T/agents.json"; exit ;; #; s#; "machine list")#; "machine list")#' "$T/bin/herdr"
+  echo '{"allow_auto_merge":true}' >"$T/gh/settings.json"
+  echo '{"labels":[]}' >"$T/gh/issue.json"
+  mkdir -p "$T/agent/herr-nilsson" "$(BOX)/"{tmp,new,cur}
+  echo w1:spec7-owner >"$(BOX)/pane"
+  agents spec7-owner
+  mode all; threads ''; unqueued
+  runs success
+}
+runs() { echo "[{\"databaseId\":3,\"workflowName\":\"ci\",\"status\":\"completed\",\"conclusion\":\"$1\",\"createdAt\":\"2026-12-20T10:00:00Z\"}]" >"$T/gh/runs.json"; }
+later() { sed -i -E 's/ [0-9]+$/ 1000/' "$(S green-since-7)" 2>/dev/null; true; } # the 2 minutes pass
+gate_round() { run_train; later; run_train; }
+merges() { grep -c '^pr merge 7 --squash --auto' "$T/gh.log"; }
+mails() { cat "$(BOX)/new/"*.msg 2>/dev/null; }
+
+test_queues_a_green_pr_nobody_queued_after_two_minutes_and_reports_only_its_merge() {
+  setup_green
+  run_train; run_train
+  [ "$(merges)" = 0 ] || fail "did not wait 2 minutes"
+  later; run_train
+  [ "$(merges)" = 1 ] || fail "not queued: $OUT"
+  grep -q '^pr merge 7 .*--match-head-commit sha7' "$T/gh.log" || fail "not pinned to its head"
+  later; run_train; later; run_train
+  [ "$(merges)" = 1 ] || fail "queued again on the same head"
+  [ -z "$(mails)" ] && [ ! -e "$T/herdr.log" ] || fail "mailed: $(mails) $(cat "$T/herdr.log")"
+}
+
+test_a_new_head_starts_the_two_minutes_over() {
+  setup_green
+  run_train; later
+  unqueued '.headRefOid = "sha8"'
+  run_train; run_train
+  [ "$(merges)" = 0 ] || fail "queued a head that was just pushed"
+  later; run_train
+  [ "$(merges)" = 1 ] || fail "new head not queued: $OUT"
+}
+
+test_leaves_alone_a_pr_that_is_not_handed_over_or_not_green() {
+  setup_green
+  for change in '.isDraft = true' '.isCrossRepository = true' '.labels = [{name: "Merge-Later"}]'; do
+    unqueued "$change"; gate_round; later; run_train
+    [ "$(merges)" = 0 ] || fail "queued with $change"
+  done
+  unqueued
+  for ci in failure cancelled; do runs $ci; gate_round; done
+  [ "$(merges)" = 0 ] || fail "queued a PR that is not green"
+  grep -q 'run rerun' "$T/gh.log" && fail "a look re-ran a run"
+  [ -z "$(mails)" ] || fail "mailed: $(mails)"
+}
+
+test_a_refusal_of_the_gate_is_told_to_the_owner_once_per_head() {
+  setup_green
+  threads '{"isResolved":false,"comments":{"nodes":[]}}'
+  gate_round; later; run_train
+  [ "$(merges)" = 0 ] || fail "queued with an open thread"
+  [ "$(mails | grep -c '#7 is green but not queued: not-ready #7: 1 unresolved')" = 1 ] || fail "not told once: $(mails)"
+  threads ''
+  unqueued '.headRefOid = "sha8" | .labels = [{name: "needs-human"}]'
+  gate_round; later; run_train
+  [ "$(merges)" = 0 ] || fail "queued a needs-human PR"
+  mails | grep -q 'not queued: verify #7' || fail "verify not told: $(mails)"
+  unqueued '.headRefOid = "sha9" | .mergeable = "CONFLICTING"'
+  gate_round
+  [ "$(merges)" = 0 ] || fail "queued a conflicting PR"
+  mails | grep -q 'conflicts with main' || fail "conflict not told: $(mails)"
+}
+
+test_a_held_pr_is_tried_again_once_the_standing_orders_change() {
+  setup_green
+  echo '- hold: docs/** release' >"$T/agent/herr-nilsson/o_r.orders.md"
+  touch -d '1 hour ago' "$T/agent/herr-nilsson/o_r.orders.md"
+  gate_round; later; run_train
+  [ "$(merges)" = 0 ] || fail "queued a held PR"
+  [ "$(mails | grep -c 'held #7')" = 1 ] || fail "hold not told once: $(mails)"
+  : >"$T/agent/herr-nilsson/o_r.orders.md"
+  touch -d '1 minute' "$T/agent/herr-nilsson/o_r.orders.md"
+  later; run_train
+  [ "$(merges)" = 1 ] || fail "not queued once the hold was lifted: $OUT"
+}
+
+test_a_pr_waiting_for_a_merge_order_is_queued_after_its_turn() {
+  setup_green
+  echo '- order: #9 #7 live: prod' >"$T/agent/herr-nilsson/o_r.orders.md"
+  view 9 OPEN; checks 9 pass
+  gate_round; later; run_train
+  [ "$(merges)" = 0 ] && [ -e "$(S waiting-7)" ] || fail "did not wait for #9: $OUT"
+  view 9 MERGED
+  run_train; later; run_train
+  [ "$(merges)" = 1 ] || fail "not queued after its turn: $OUT"
+}
+
+test_asks_about_a_merge_once_in_the_owners_name() {
+  setup_green
+  mode none
+  gate_round; later; run_train
+  [ "$(merges)" = 0 ] || fail "queued without the yes"
+  [ "$(grep -cE 'agent prompt herr-nilsson-r from spec7-owner: decide q[0-9]+: merge #7' "$T/herdr.log")" = 1 ] || fail "not asked once: $(cat "$T/herdr.log")"
+}
+
+test_unread_mail_of_the_owner_holds_the_question_back_and_stays_unread() {
+  setup_green
+  mode none
+  echo 'from herr-nilsson: instruction i1: do not merge' >"$(BOX)/new/1.msg"
+  gate_round
+  [ -e "$T/herdr.log" ] && fail "asked anyway: $(cat "$T/herdr.log")"
+  mails | grep -q 'do not merge' || fail "took the owner's mail"
+  for _ in 2 3 4 5 6; do later; run_train; done
+  [ "$(grep -c 'herr-nilsson-r .*#7 is green and waits: spec7-owner has had unread mail' "$T/herdr.log")" = 1 ] || fail "herr-nilsson not told once: $(cat "$T/herdr.log")"
+  rm "$(BOX)/new/1.msg"
+  later; run_train
+  grep -q 'decide q[0-9]*: merge #7' "$T/herdr.log" || fail "not asked once the mail was read: $OUT"
+}
+
+test_a_gone_owner_does_not_keep_a_green_pr_waiting() {
+  setup_green
+  agents other
+  gate_round
+  [ "$(merges)" = 1 ] || fail "not queued without its owner: $OUT"
+  unqueued '.headRefOid = "sha8" | .mergeable = "CONFLICTING"'
+  rm "$(S queued-7)" # not the queued PR above
+  gate_round
+  grep -q 'agent prompt herr-nilsson-r .*#7 is green but not queued: not-ready #7' "$T/herdr.log" || fail "herr-nilsson not told: $(cat "$T/herdr.log")"
+  [ -z "$(mails)" ] || fail "told the gone owner: $(mails)"
+}
+
+test_a_pr_no_session_owns_is_not_queued_and_told_of_once() {
+  setup_green
+  echo '{"data":{"repository":{"nameWithOwner":"o/r","p7":{"closingIssuesReferences":{"nodes":[]}}}}}' >"$T/gh/issues.json"
+  unqueued '.headRefName = "colleague"'
+  gate_round
+  unqueued '.headRefName = "colleague" | .headRefOid = "sha8"'
+  gate_round
+  [ "$(merges)" = 0 ] || fail "queued a PR no session owns"
+  [ "$(grep -c 'agent prompt herr-nilsson-r .*#7 is green and not queued, and no session owns it' "$T/herdr.log")" = 1 ] || fail "not told once: $(cat "$T/herdr.log")"
+}
+
+test_a_refused_call_is_tried_again_once_github_answers() {
+  setup_green
+  rm "$T/gh/threads.json"
+  sed -i '2a [ "$1 $2" = "api graphql" ] \&\& [ ! -f "$T/gh/threads.json" ] \&\& { echo "gh: API rate limit already exceeded" >\&2; exit 1; }' "$T/bin/gh"
+  gate_round; run_train
+  [ "$(merges)" = 0 ] || fail "queued without reading the threads"
+  grep -q 'ready gate failed: .*#7' <<<"$OUT" || fail "not logged: $OUT"
+  threads ''
+  run_train
+  [ "$(merges)" = 1 ] || fail "not tried again: $OUT"
+  # Whose PR it is cannot be read either.
+  setup_green
+  : >"$T/gh.log"; rm -rf "$T/state/merge-train"
+  unqueued '.headRefName = "fix/x"'
+  gate_round
+  grep -q 'no session owns' "$T/herdr.log" 2>/dev/null && fail "took a failed lookup for no owner"
+  [ ! -e "$(S gated-7)" ] || fail "taken as handled"
+}
+
+test_a_pr_the_owner_had_gated_or_somebody_took_off_the_train_is_left_alone() {
+  setup_green
+  mkdir -p "$T/state/merge-train/o_r"
+  echo 'sha7 decide' >"$(S gated-7)"
+  gate_round
+  [ "$(merges)" = 0 ] || fail "ran the gate again after the owner had"
+  rm "$(S gated-7)"
+  unqueued '.autoMergeRequest = {}'; checks 7 pass
+  run_train
+  unqueued
+  run_train; gate_round
+  [ "$(merges)" = 0 ] || fail "queued a PR that was taken off the train"
+}

@@ -48,6 +48,7 @@ checks() {
     fail) echo "some check failed" >&2; exit 1 ;;
     silent|pending) exit 8 ;;
     cancel) echo '[{"bucket":"pass"},{"bucket":"cancel"}]' ;;
+    named) [ -z "$2" ] || exit 1; echo '[{"bucket":"pass"},{"bucket":"fail"},{"bucket":"cancel"}]' ;;
     hang) pass "$LIMIT"; exit 124 ;;
     slow) [ "$LIMIT" -ge 1700 ] || { pass "$LIMIT"; exit 124; }; pass 1700; exit 0 ;;
     newer) HERDR_PANE_ID=$(cat "$FAKE/newerPane") LIMIT= bash "$SCRIPT" 7; echo "some check failed" >&2; exit 1 ;;
@@ -84,10 +85,13 @@ case "$1 $2" in
           hang) pass "$LIMIT"; exit 124 ;;
           *) echo "$n" ;;
         esac ;;
+      "run list --commit "*" --json databaseId,workflowName,status,conclusion,createdAt")
+        echo '[{"databaseId":1,"workflowName":"ci","status":"completed","conclusion":"cancelled","createdAt":"2026-12-20T09:00:00Z"}]' |
+          jq -c --arg c "$(read_or "$FAKE/latest" cancelled)" '. + [.[0] | .databaseId = 2 | .conclusion = $c | .createdAt = "2026-12-20T10:00:00Z"]' ;;
       *) echo "bad run list: $*" >&2; exit 1 ;;
     esac ;;
   "pr checks")
-    case "$*" in *--watch*) checks "$(next answers)" ;; *) checks "$(next snapshot)" ;; esac ;;
+    case "$*" in *--watch*) checks "$(next answers)" watch ;; *) checks "$(next snapshot)" ;; esac ;;
 esac
 `;
 
@@ -432,6 +436,22 @@ test("ci-watch.sh is red when a check was cancelled, which forge does not count 
 	const r = run("ok", undefined, { snapshot: "cancel" });
 	assert.equal(r.exit, "1");
 	assert.match(r.err, /cancelled: check 1$/m);
+});
+
+test("ci-watch.sh judges a cancelled check only once no run is unfinished", () => {
+	const r = run("ok", undefined, { snapshot: "cancel ok", running: "1 0" });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+});
+
+test("ci-watch.sh is green when a later run of its workflow replaced the cancelled one", () => {
+	const r = run("ok", undefined, { snapshot: "cancel", files: { latest: "success" } });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+});
+
+test("ci-watch.sh names the failed and cancelled checks when forge gives no error", () => {
+	const r = run("named", "w1:p3", { snapshot: "named" });
+	assert.equal(r.exit, "1");
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): failed: check 1, cancelled: check 2"]);
 });
 
 test("ci-watch.sh starts no further watch once the 30 minutes are up", () => {

@@ -958,3 +958,46 @@ test_unreadable_linked_issues_exit_2() {
   merge_ran && fail "ran gh pr merge"
   true
 }
+
+gated() { cat "$T/state/merge-train/o_r/gated-12" 2>/dev/null; }
+
+test_notes_an_outcome_that_needs_no_second_look_at_the_head() {
+  setup_gate
+  mode none
+  run_gate 12
+  [ "$(gated)" = 'sha12 decide' ] || fail "decide: $(gated)"
+  mode all
+  run_gate 12
+  [ "$(gated)" = 'sha12 queued' ] || fail "queued: $(gated)"
+}
+
+test_notes_nothing_while_the_head_can_still_become_ready() {
+  setup_gate
+  echo '[{"databaseId":1,"workflowName":"CI","status":"in_progress","conclusion":null,"createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
+  run_gate 12
+  [ -z "$(gated)" ] || fail "running CI: $(gated)"
+  ready_pr 12
+  run_gate --for sha11 spec7-owner 12
+  [ -z "$(gated)" ] && grep -q 'its head is now sha12' <<<"$OUT" || fail "another head: $OUT $(gated)"
+  touch "$T/gh/fail-threads"
+  run_gate 12
+  [ -z "$(gated)" ] || fail "a failed run: $(gated)"
+}
+
+# The manual queueing of merge-train's SKILL.md, step 1, as an agent runs it.
+test_the_skills_queue_snippet_pins_the_head_and_skips_no_ci() {
+  setup_gate
+  local dir snippet
+  dir=$(dirname "$GATE")
+  snippet=$(sed -n '/^head=\$(<this dir>/,/^```$/p' "$dir/SKILL.md" | sed '$d; s/<N>/12/g')
+  [ -n "$snippet" ] || fail "no snippet in SKILL.md"
+  snippet=${snippet//<this dir>/$dir}
+  queue() { PATH="$T/bin:$dir/../../../scripts/bin:$PATH" bash -c "$snippet" >/dev/null 2>&1; }
+  queue || fail "failed: $(cat "$T/gh.log")"
+  grep '^pr merge 12 --squash --auto' "$T/gh.log" | grep -q -- '--match-head-commit sha12' || fail "not pinned: $(cat "$T/gh.log")"
+  grep '^pr merge' "$T/gh.log" | grep -qi 'skip ci' && fail "quotes [skip ci]"
+  : >"$T/gh.log"; echo '[]' >"$T/gh/runs.json"
+  queue && fail "went on with no CI run"
+  grep -q '^pr merge' "$T/gh.log" && fail "merged a PR that is not green"
+  true
+}

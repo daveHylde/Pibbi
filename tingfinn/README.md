@@ -29,7 +29,8 @@ it by hand.
   failing) is tried 30 s later, after three refusals in a row every 5 minutes; one that cannot start at all, every 5
   minutes. It is never given up on. While it is down, the board says since when, why and when the next try is (see
   Pull requests). Its
-  output goes to `train.log` in its state dir. Quitting the dashboard stops it. `e` runs `ready-gate.sh` from beside the same script; without
+  output goes to `train.log` in its state dir. Quitting the dashboard stops it. The train also runs the ready gate, without `--yes`, on a PR that has been green and unqueued for 2 minutes
+  (merge-train's skill, A green PR nobody queued), unless it is a draft or labelled `merge-later`. `e` runs `ready-gate.sh` from beside the same script; without
   `--train`, `e` says so and does nothing.
 - `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
   dashboard run the repo's dispatcher, which starts the work of the calculated order (`slots.ts order`)
