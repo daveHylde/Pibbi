@@ -695,6 +695,47 @@ test("Later, on the card before a page or after it, stops the wizard to be resum
 	}
 });
 
+const APPLIES = { url: PAGE, applies: [{ issue: 7, stage: "prod" }] };
+/** Another go at the same step, after the wizard was stopped. */
+async function resumed(s: Awaited<ReturnType<typeof theirs>>) {
+	await s.call("wizard_start", { resume: "goal" });
+	await s.set("1", "running");
+}
+
+test("anything but a Go on the first card of a step that applies opens nothing: no trace, and a resume shows the card again", async () => {
+	for (const no of ["Later", undefined, { said: "not now" }] as Reply[]) {
+		const s = await theirs({}, APPLIES);
+		await s.run(no);
+		assert.ok(!existsSync(join(s.wdir, "steps", "1.ran")), JSON.stringify(no));
+		if (no !== "Later") await s.call("wizard_plan", { op: "stop" });
+		await resumed(s);
+		s.shown.length = 0;
+		await s.run("Later");
+		assert.deepEqual(s.shown.map((c) => c.options.map((o) => o.label)), [["Go", "Later"]], JSON.stringify(no));
+	}
+	const verified = await theirs({}, APPLIES);
+	await verified.call("wizard_run", { id: "1", command: "true", verify: true });
+	await verified.run("Later");
+	assert.equal(readPlan(join(verified.wdir, "plan.json"))!.steps[0].passed, true, "an earlier pass stands");
+});
+
+test("once the step could have been acted on, a resume wants the verify first, and one that fails brings the card back", async () => {
+	for (const [more, replies] of [[APPLIES, ["Go", "Later"]], [{ applies: APPLIES.applies }, ["Later"]]] as const) {
+		const s = await theirs({}, more);
+		await s.run(...replies);
+		await resumed(s);
+		await assert.rejects(() => s.run("Later"), /must pass its verify first/);
+		await s.call("wizard_run", { id: "1", command: "false", verify: true });
+		await assert.rejects(() => s.set("1", "done"), /verify/);
+		s.shown.length = 0;
+		assert.match(await s.run(...(replies.length > 1 ? ["Go", "Done"] : ["Done"])), /no proof/);
+		assert.equal(s.shown.length, replies.length);
+		await assert.rejects(() => s.set("1", "done"), /verify/);
+		await s.call("wizard_run", { id: "1", command: "true", verify: true });
+		await s.set("1", "done");
+	}
+});
+
 test("one Go covers one pane that takes several secrets, each to its own sink, and none is anywhere else", async () => {
 	const dir = tmpDir("wizard-sinks-");
 	const pane = (command: string) => {

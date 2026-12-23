@@ -565,18 +565,18 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		mkdirSync(join(dir, "steps"), { recursive: true });
 		writeFileSync(join(dir, "asked"), `${step.id}\n`);
 		const acted = () => writeFileSync(ranFile(dir, step.id), "");
-		// what they apply may be live before they answer
+		if (step.url) {
+			const go = await askGo(asked, [cardText(step), note].filter(Boolean).join("\n\n"), `Opens ${new URL(step.url).host} in your browser.`);
+			if (go.choice === "Later") return `${await later()}${go.said ? ` ${words(go)}` : ""}`;
+			if (!isGo(go)) return `No page was opened. ${words(go)}`;
+		}
+		// what they apply may be live before they answer: from here on, not from a card that opened nothing
 		if (step.applies) {
 			if (step.passed) writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "passed", id: step.id, passed: false }));
 			acted();
 		}
 		let unopened: string | undefined;
-		if (step.url) {
-			const go = await askGo(asked, [cardText(step), note].filter(Boolean).join("\n\n"), `Opens ${new URL(step.url).host} in your browser.`);
-			if (go.choice === "Later") return `${await later()}${go.said ? ` ${words(go)}` : ""}`;
-			if (!isGo(go)) return `No page was opened. ${words(go)}`;
-			if (!(await openPage(step.url))) unopened = `The page could not be opened: ${step.url}`;
-		}
+		if (step.url && !(await openPage(step.url))) unopened = `The page could not be opened: ${step.url}`;
 		const answer = await askDone(asked, step, unopened);
 		if (answer.choice === "Later") return `${await later()}${answer.said ? ` ${words(answer)}` : ""}`;
 		if (answer.choice === "It is not there" || (answer.choice === "Done" && !answer.said)) acted();
@@ -843,7 +843,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${logFile} before running anything else`);
 				if (!kinds) {
 					if (found.actor !== "you") throw new Error("give exactly one of command, interactive or secret (secret with its sink in to): only a step of the user's has a card without them");
-					if (found.check) throw new Error(`step ${id} must pass its verify first: run it with a command, or set it done, which asks the user`);
+					// a verify that has failed since the resume leaves the card theirs, to do the step again
+					if (found.check && found.passed !== false) throw new Error(`step ${id} must pass its verify first: run it with a command, or set it done, which asks the user`);
 					return text(`${await userStep(ctx, asking(ctx, call, signal), dir, found)}`);
 				}
 				if (signin) return text(await signinStep(ctx, asking(ctx, call, signal), dir, found, signin, params.timeout ?? 600, signal));
