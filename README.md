@@ -1664,6 +1664,13 @@ else the git remote (`upstream`, then `github`, then `origin`):
 - **Any other host** is an error. Add the login with
   `tea login add --url https://<host>`; the token stays in tea's own file.
 
+A repo on Gitea needs:
+
+- [`tea`](https://gitea.com/gitea/tea) on the `PATH`, and a login for the
+  repo's host (above). The login's token needs `write:repository`,
+  `write:issue`, `read:organization` and `read:user`.
+- `jq` for `--jq`, and `unzip` for `run download`.
+
 On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
 `issue create`, `view`, `list`, `edit`, `comment`, `close` and `reopen`, and
 `label create` and `list`; blocked-by and sub-issues through `gh`'s options
@@ -1688,6 +1695,8 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
 - `repos/{owner}/{repo}`, of which only `allow_auto_merge`, always true on
   Gitea, and `repos/{owner}/{repo}/pulls/<n>/files` (`--paginate`,
   `per_page`). For these two the repository may be named, `repos/<owner>/<repo>`.
+- `repos/{owner}/{repo}/pulls?head=<owner>:<branch>` (`state`), the pull
+  requests of one of the repository's own branches.
 - `repos/{owner}/{repo}/git/ref/heads/<branch>`, a branch's tip.
 - `repos/{owner}/{repo}/git/matching-refs/heads/<prefix>`, the branches under a
   prefix.
@@ -1696,8 +1705,11 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
 - `repos/{owner}/{repo}/commits/<sha>/statuses` (`--paginate`, `--slurp`,
   `per_page`).
 
-`ci-watch.sh` and the merge train (its ready gate, train order and train) call
-`forge`, so both work there. Pibbi's other tools still call `gh`.
+A pull request is named by number, URL or branch, a fork's as `owner:branch`.
+
+`ci-watch.sh`, the merge train (its ready gate, train order and train), the
+verify gate, the wizard, the prompt's pull request segment and `/implement-spec`
+call `forge`, so they work there.
 
 Five commands are `forge`'s own, on both forges. GitHub offers four only
 through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
@@ -1742,8 +1754,11 @@ both forges, and share the machine's slots and locks between them. There a
 GitHub repo is `owner/name`, and a Gitea repo `host[:port]/owner/name` with the
 login's web host, so two of one owner and name stay apart: give `--repo` that
 form for a Gitea repo, since a bare `owner/name` is GitHub's. Its standing
-orders are `herr-nilsson/<the same, with _ for />.orders.md`. The dispatcher and
-tingfinn do not work there yet.
+orders are `herr-nilsson/<the same, with _ for />.orders.md`.
+
+What does not work on Gitea yet, as it still calls `gh`: herr-nilsson (its
+dispatcher and board), tingfinn and the retro. On Windows the prompt's pull
+request segment shows only GitHub's.
 
 ## Skills
 
