@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
 import path from "node:path";
 import { test as nodeTest } from "node:test";
@@ -55,8 +55,8 @@ type Card = { render(width: number): string[]; handleInput(key: string): void };
 const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r", ...more });
 
 /** A session in pane w1:p1 reading mailbox spec1-owner, with the wizard, the inbox and the card; busy until `idle()`. */
-function session(state = tmpDir("wizard-withdraw-")) {
-	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PIBBI_WIZARD_STATE: path.join(state, "wizards") };
+function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> = async () => "o/r") {
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PIBBI_WIZARD_STATE: path.join(state, "wizards"), PI_CODING_AGENT_DIR: path.join(state, "agent") };
 	const mail = (args: string[], pane = "") => execFileSync("bash", [MAIL, ...args], { env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: pane }, encoding: "utf8" });
 	mail(["claim", "spec1-owner"], "w1:p1");
 	// The tests withdraw ids they never sent: record them as asked, with no asker.
@@ -76,7 +76,7 @@ function session(state = tmpDir("wizard-withdraw-")) {
 		getAllTools: () => [],
 		getActiveTools: () => active,
 		setActiveTools: (names: string[]) => (active = names),
-		exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+		exec: async (cmd: string) => ({ code: 0, stdout: cmd === "gh" ? await gh() : "", stderr: "" }),
 	} as never;
 	registerAskUserQuestionTool(pi);
 	inbox(pi, { intervalMs: 10, env });
@@ -334,5 +334,105 @@ test("wizard_start refuses an id that is none", async () => {
 test("the question is saved in the plan's own field, not in its text", async () => {
 	const s = await running();
 	assert.equal(JSON.parse(readFileSync(path.join(s.state, "wizards", "goal", "plan.json"), "utf8")).question, "q17");
+	s.stop();
+});
+
+/** The repo's board on this machine, and what it has on record as applied. */
+const ledger = (s: { state: string }) => path.join(s.state, "agent", "herr-nilsson");
+const records = (s: { state: string }) => {
+	const file = path.join(ledger(s), "o_r.applied.jsonl");
+	return existsSync(file) ? readFileSync(file, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)) : [];
+};
+
+/** A wizard whose first step, which applies #7 to prod, is running. */
+async function applying(gh?: () => Promise<string>) {
+	const s = session(undefined, gh);
+	fs.mkdirSync(ledger(s), { recursive: true });
+	writeFileSync(path.join(ledger(s), "o_r.decisions.json"), "{}\n");
+	await s.call("wizard_start", { goal: "Goal", question: "q17" });
+	await s.call("wizard_plan", { op: "set", steps: [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")] });
+	await s.yes("wizard_plan", { op: "approve" });
+	await status(s, "1", "running");
+	return s;
+}
+
+const verify = (s: ReturnType<typeof session>, command = "true") => s.call("wizard_run", { id: "1", command, verify: true });
+const STILL = /Step 1 is still running and applies #7 prod: [^\n]*wizard_run with command and verify: true[^\n]*done/;
+
+/** Waits for `run`, started just before, to be under way, then withdraws the wizard. */
+async function withdrawDuring(s: ReturnType<typeof session>, run: Promise<string>) {
+	await tick();
+	s.withdraw();
+	return run;
+}
+
+test("given an apply running, when the wizard is withdrawn, then its verify and done record it, and nothing else runs", async () => {
+	const s = await applying();
+	const result = await withdrawDuring(s, s.call("wizard_run", { id: "1", command: "sleep 0.5; echo applied" }));
+	assert.match(result, /exit 0[\s\S]*^applied$/m);
+	assert.match(result, REFUSED);
+	assert.match(result, STILL);
+	for (const [name, params] of [
+		["wizard_run", { id: "1", command: "touch ran" }],
+		["wizard_run", { id: "1", command: "touch ran", verify: false }],
+		["wizard_run", { id: "1", interactive: "touch ran", tell: "t", verify: true }],
+		["wizard_run", { id: "1", secret: "x", to: "env:ran", tell: "t", verify: true }],
+		["wizard_run", { id: "2", command: "touch ran", verify: true }],
+		["wizard_plan", { op: "status", id: "1", status: "running" }],
+		["wizard_plan", { op: "status", id: "2", status: "running" }],
+		["wizard_plan", { op: "add", after: "1", step: step("1a", { added: "a" }) }],
+		["wizard_plan", { op: "approve" }],
+		["wizard_done", { outcome: "ok" }],
+	] as const)
+		await assert.rejects(() => s.call(name, params), STILL, `${name} ${JSON.stringify(params)}`);
+	assert.ok(!existsSync(path.join(s.state, "ran")));
+	await assert.rejects(() => status(s, "1", "done"), /run its verify/);
+
+	assert.match(await verify(s), STILL);
+	// a verify run again, as after one that said nothing yet
+	assert.match(await verify(s), /exit 0/);
+	assert.match(await status(s, "1", "done"), /Recorded as applied: #7 prod/);
+	assert.deepEqual(records(s).map((r) => r.issue), [7]);
+	assert.equal(s.plan().withdrawn?.by, "herr-nilsson", "done lifts no hold");
+	await assert.rejects(() => status(s, "2", "running"), REFUSED);
+	await assert.rejects(() => verify(s), (e: Error) => REFUSED.test(e.message) && !STILL.test(e.message));
+	s.stop();
+});
+
+test("a withdrawal during the verify of an apply leaves it to be set done and recorded", async () => {
+	const s = await applying();
+	assert.match(await withdrawDuring(s, verify(s, "sleep 0.5")), STILL);
+	await status(s, "1", "done");
+	assert.equal(records(s).length, 1);
+	assert.ok(s.plan().withdrawn);
+	s.stop();
+});
+
+test("a verify that fails after one that passed, the wizard withdrawn, records nothing", async () => {
+	const s = await applying();
+	await verify(s);
+	s.withdraw();
+	assert.match(await verify(s, "false"), /step 1 failed/);
+	await assert.rejects(() => status(s, "1", "done"), /not running/);
+	await assert.rejects(() => verify(s), REFUSED);
+	assert.deepEqual(records(s), []);
+	s.stop();
+});
+
+test("an apply that cannot be recorded while the wizard is withdrawn is left to the board's command", async () => {
+	const s = await applying(async () => "");
+	s.withdraw();
+	await verify(s);
+	const said = await status(s, "1", "done");
+	assert.match(said, /NOT RECORDED as applied: #7 prod[^\n]*applied add --issue <n> --stage <stage>/);
+	assert.doesNotMatch(said, /Set step 1 running/);
+	s.stop();
+});
+
+test("a running step that applies nothing gets no verify once the wizard is withdrawn", async () => {
+	const s = await running();
+	await status(s, "1", "running");
+	s.withdraw();
+	await assert.rejects(() => verify(s), REFUSED);
 	s.stop();
 });
