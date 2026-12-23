@@ -61,7 +61,7 @@ function machines(t: { after(fn: () => void): void }, agents: Record<string, str
 	return {
 		T,
 		read,
-		send: (to: string, text: string) => spawnSync("bash", [MAIL, "send", to, text], { env, encoding: "utf8" }),
+		send: (to: string, text: string, script = MAIL) => spawnSync("bash", [script, "send", to, text], { env, encoding: "utf8" }),
 		claim: (label: string, name: string) => {
 			for (const d of ["tmp", "new", "cur"]) fs.mkdirSync(path.join(box(label, name), d), { recursive: true });
 			fs.writeFileSync(path.join(box(label, name), "pane"), "w9:p9\n");
@@ -147,4 +147,25 @@ test("a hanging machine is given 5 seconds a lookup and 10 to take the mail", (t
 	assert.equal(m.send("kid", "one").status, 0);
 	assert.deepEqual(m.read("timeout.log").trim().split("\n"), ["5 herdr", "5 herdr", "5 herdr", "10 ssh"]);
 	assert.match(m.read("ssh.log"), /ConnectTimeout=5 /);
+});
+
+test("run from an installed Pibbi, it asks for the mail.sh at the same place there", (t) => {
+	const m = machines(t, { here: [], desktop: ["kid"] });
+	const rest = ".pi/agent/git/example.com/fork/Pibbi/skills/pibbi/herr-nilsson";
+	for (const label of ["here", "desktop.internal"]) {
+		fs.mkdirSync(path.join(m.T, label, rest), { recursive: true });
+		fs.symlinkSync(MAIL, path.join(m.T, label, rest, "mail.sh"));
+	}
+	const r = m.send("kid", "one", path.join(m.T, "here", rest, "mail.sh"));
+	assert.equal(r.status, 0, r.stderr);
+	assert.match(m.read("ssh.log"), /\$HOME\/\.pi\/agent\/git\/example\.com\/fork\/Pibbi\/skills\/pibbi\/herr-nilsson\/mail\.sh/);
+});
+
+test("a pane ID or a name with shell characters is never forwarded or passed to ssh", (t) => {
+	const names = ["w1:p2", "kid;touch pwned", "kid$(id)", "Kid"];
+	const m = machines(t, { here: [], desktop: names });
+	for (const name of names) m.send(name, "one");
+	assert.equal(m.read("ssh.log"), "");
+	assert.doesNotMatch(m.read("herdr.log"), /--machine|machine list/);
+	assert.equal(m.read("here/prompts.log"), names.map((n) => `${n}: one\n`).join(""));
 });

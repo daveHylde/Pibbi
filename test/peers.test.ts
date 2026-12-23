@@ -82,6 +82,8 @@ function world(t: TestContext) {
 			return lines;
 		},
 		sshArgs: () => fs.readFileSync(path.join(fake, "ssh.log"), "utf8"),
+		/** herdr answers nothing from here on: the file it reads is gone. */
+		fail: (name: string) => fs.rmSync(path.join(fake, name)),
 		own: (name: string) => (fs.existsSync(file("here", name)) ? fs.readFileSync(file("here", name), "utf8") : ""),
 		file,
 		/** A published session state of this test process, which lives. */
@@ -233,6 +235,38 @@ test("a hanging machine is given 5 seconds a lookup and 10 to read a file", (t) 
 	assert.equal(w.run(["list"]).code, 0);
 	assert.deepEqual(w.timeouts(), ["5 herdr", "5 herdr", "5 herdr", "10 ssh"]);
 	assert.match(w.sshArgs(), /ConnectTimeout=5 /);
+});
+
+test("without the list of machines, take checks this one and says so", (t) => {
+	const w = world(t);
+	w.agents("here", [["w1:p1", ME], ["w2:p1", "herr-nilsson-jobbi"]]);
+	w.fail("machines.json");
+	const held = w.run(["take", "jobbi/jobbi"]);
+	assert.equal(held.code, 3);
+	assert.match(held.err, /cannot list the machines: checking only this one/);
+	assert.equal(w.run(["take", "daveHylde/Pibbi"]).code, 0);
+});
+
+test("without this machine's agents, take dies and records nothing", (t) => {
+	const w = world(t);
+	w.fail("agents-here.json");
+	const r = w.run(["take", "daveHylde/Pibbi", "--as", ME]);
+	assert.equal(r.code, 1);
+	assert.match(r.err, /herdr agent list failed/);
+	assert.equal(w.own(ME), "");
+});
+
+test("--as without a value or with a name that is no herr-nilsson's is refused", (t) => {
+	const w = world(t);
+	for (const as of [["--as"], ["--as", "impl-12"], ["--as", "herr-nilsson-../x"]]) assert.equal(w.run(["take", "daveHylde/Pibbi", ...as]).code, 2, as.join(" "));
+});
+
+test("drop without a file is done, and makes none", (t) => {
+	const w = world(t);
+	w.agents("here", [["w1:p1", ME]]);
+	const r = w.run(["drop", "daveHylde/Pibbi"]);
+	assert.deepEqual([r.code, r.err], [0, ""]);
+	assert.ok(!fs.existsSync(w.file("here", ME)));
 });
 
 const hello = (to: string, repos: string) =>
