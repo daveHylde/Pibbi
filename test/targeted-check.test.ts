@@ -25,6 +25,9 @@ const FILES: Record<string, string> = {
 	"extensions/gadget/index.ts": "export {};",
 	"extensions/widget/index.ts": "export {};",
 	"extensions/untested.ts": "export {};",
+	"extensions/parted.ts": "export {};",
+	"test/parted.test.ts": 'import "../extensions/parted.ts";',
+	"test/parted.part2.test.ts": 'await import("./parted.test.ts");',
 	"skills/suite/sprocket/SKILL.md": "",
 	"skills/suite/cog/SKILL.md": "",
 	"agents/flange.md": "",
@@ -101,6 +104,7 @@ for (const [name, args, expected] of [
 	["a changed skill text runs the tests that name it, also with its folder in a constant", ["skills/suite/sprocket/SKILL.md"], tied("sprocket", "sprocket-folder")],
 	["a changed agent file also runs the test that reads its whole directory", ["agents/flange.md"], tied("agents", "flange")],
 	["several files run the tests of each", ["extensions/alpha.ts", "extensions/beta.ts"], tied("alpha", "beta")],
+	["a file only a parted test names runs each of its parts", ["extensions/parted.ts"], tied("parted", "parted.part2")],
 ] as const) {
 	test(`given ${name}`, () => assert.deepEqual(ran([...args]), expected));
 }

@@ -1,7 +1,7 @@
 // Pibbi's targeted check, after the type check (`pibbi.verifyGate.targetedCheck` in .pi/settings.json): the tests tied
 // to the changed code files given as arguments. Run at the repo root.
 //   - a changed test, and every test that names a changed file (an import is a name), itself or through a helper under
-//     test/ that it names
+//     test/ that it names, and every part of a test file run in parts
 //   - the Go tests of a changed file's package under tingfinn/ (every package for go.mod or go.sum)
 //   - a test that lists the repo (`ls-files`), and one that reads a directory the file is in (`readdir`); neither ties
 //     the file, as they name no file
@@ -23,11 +23,13 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const names = (text: string, pattern: string) => new RegExp(pattern).test(text);
 const shared = (name: string) => files.filter((f) => basename(f) === name).length > 1;
 
-// Each test's text, with that of the helpers it names.
+// Each test's text, with that of the helpers it names; a part of a test file (test/parts.ts) has that file's too.
 const helpers = files.filter((f) => f.startsWith("test/") && !tests.includes(f));
 const texts = new Map(
 	tests.map((test) => {
 		let text = readFileSync(test, "utf8");
+		const whole = /^await import\("\.\/([\w.-]+\.test\.ts)"\);$/m.exec(text)?.[1];
+		if (whole) text += `\n${readFileSync(`test/${whole}`, "utf8")}`;
 		const left = new Set(helpers);
 		for (let grew = true; grew; ) {
 			grew = false;

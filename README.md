@@ -1829,6 +1829,10 @@ npm run smoke   # package-load smoke: loads the manifest in an isolated agent
 npm run typecheck
 ```
 
+A test file too slow for one process runs in parts (`test/parts.ts`): the
+`<name>.part<n>.test.ts` files beside `<name>.test.ts` run the rest of its tests,
+so run one whole as `node --experimental-strip-types --test "test/<name>*.test.ts"`.
+
 The verify gate's full check here is `typecheck`, `check:diff` and `smoke`. CI
 (`.github/workflows/smoke.yml`) runs the same, split over jobs:
 
