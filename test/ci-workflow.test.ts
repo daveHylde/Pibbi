@@ -88,7 +88,8 @@ test("each shard records every test's time and its coverage, and uploads both al
 test("the Go job uploads its cover profile", () => {
 	const go = job("go tests");
 	assert.match(runs(go), /^npm run test:go$/m);
-	assert.match(scripts["test:go"], /own-tmp\.ts go test .*-coverprofile=\.\.\/go\.cover/);
+	// -vet=all: all of `go vet`, where plain `go test` runs only a few of its checks.
+	assert.match(scripts["test:go"], /own-tmp\.ts go test -vet=all .*-coverprofile=\.\.\/go\.cover/);
 	const [upload] = uses(go, "upload-artifact");
 	assert.deepEqual([upload.with?.name, upload.with?.path], ["go-cover", "go.cover"]);
 });

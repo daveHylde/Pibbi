@@ -8,7 +8,7 @@ and the `git:` source load the same package.
 ## Every change
 
 1. Land the change on a ticket branch with its tests. The package-load smoke
-   (`npm run smoke`) and the unit suite (`npm test`) must pass against the
+   (`npm run smoke`) and the unit suites (`npm test`, and the Go tests and vet, `npm run test:go`) must pass against the
    pinned Pi release and `latest`. On a push CI runs the smoke on both and the
    unit suite on the pinned release only; its daily or hand-started run
    (`gh workflow run smoke.yml --ref <branch>`) runs the suite on both.
@@ -27,7 +27,7 @@ never describe a version that was never written.
 
 ```bash
 git switch main && git pull --ff-only
-npm test && npm run smoke
+npm test && npm run test:go && npm run smoke
 git tag -a v1.0.0 -m "Pibbi v1.0.0"
 git push origin v1.0.0
 ```

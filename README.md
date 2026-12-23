@@ -1820,6 +1820,7 @@ Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
+npm run test:go # tingfinn's Go tests and vet, with coverage
 npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs
                     # (unsplit; CI runs the same parts as test:shard, test:go and a final job)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
@@ -1839,7 +1840,7 @@ The verify gate's full check here is `typecheck`, `check:diff` and `smoke`. CI
 | Jobs | Run |
 |---|---|
 | `tests (pi …, shard i/4)` | the node tests, split over 4 jobs (`npm run test:shard`, `SHARD=i/4`), with coverage |
-| `go tests` | the Go tests with coverage (`npm run test:go`); fails without Go |
+| `go tests` | the Go tests and vet with coverage (`npm run test:go`); fails without Go |
 | `load smoke (pi 1.7.0)`, `pi latest` | the type check and the load smoke, on the pinned pi and on `latest` |
 | `pi 1.7.0` | the final job: fails unless the shards, the Go tests and the 1.7.0 smoke succeeded, then judges diff coverage once on all shards and Go, and the "Verified by" and changelog checks |
 
