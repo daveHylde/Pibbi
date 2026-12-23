@@ -168,6 +168,56 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
 	});
 
+	test("when the branch cannot be looked up after auto-merge is turned on, it is turned off again", async () => {
+		const p = await project("lookup");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+
+		// A `tea` that can no longer read a branch once the merge is scheduled, and with `$stuck` cannot unschedule it.
+		const bin = tmpDir("failing-tea-");
+		const real = spawnSync("sh", ["-c", "command -v tea"], { env: gitea.env, encoding: "utf8", timeout: 60_000 }).stdout.trim();
+		fs.writeFileSync(
+			path.join(bin, "tea"),
+			`#!/bin/sh
+body=$(cat)
+case $body in *merge_when_checks_succeed*) : >"${bin}/scheduled" ;; esac
+case "$*" in
+*/branches/*) [ -e "${bin}/scheduled" ] && { echo "branch lookup broke" >&2; exit 1; } ;;
+*DELETE*) [ -n "$stuck" ] && { echo "delete broke" >&2; exit 1; } ;;
+esac
+printf %s "$body" | ${real} "$@"
+`,
+			{ mode: 0o755 },
+		);
+		const env = { ...gitea.env, PATH: gitea.env.PATH.replace(path.delimiter, `${path.delimiter}${bin}${path.delimiter}`) };
+		const merge = (more: Record<string, string> = {}) => {
+			fs.rmSync(path.join(bin, "scheduled"), { force: true });
+			const done = run(p.dir, ["pr", "merge", "1", "--squash", "--auto", "--match-head-commit", head], { ...env, ...more });
+			assert.notEqual(done.status, 0, done.stdout);
+			return done.stderr;
+		};
+
+		assert.match(merge(), /branch lookup broke.*it is off again/s);
+		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
+		assert.match(merge({ stuck: "1" }), /branch lookup broke.*still on.*delete broke/s);
+		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
+	});
+
+	test("a branch names this repository's own pull request, not a fork's of the same name", async () => {
+		const p = await project("forked");
+		await gitea.api("PUT", `${p.at}/collaborators/reviewer`, { permission: "read" });
+		await gitea.api("POST", `${p.at}/forks`, {}, "reviewer");
+		await gitea.api("POST", "/repos/reviewer/forked/contents/a", { content: "YQ==", message: "a", branch: "main", new_branch: "feat" }, "reviewer");
+		await gitea.api("POST", `${p.at}/pulls`, { head: "reviewer:feat", base: "main", title: "theirs" }, "reviewer");
+		assert.match(p.fails("pr", "view", "feat"), /no pull request found for branch "feat"/);
+
+		await p.commit("feat", "b", "main");
+		p.forge("pr", "create", "--head", "feat", "--title", "ours", "--body", "");
+		p.forge("pr", "close", "2");
+		assert.equal(p.json("pr", "view", "feat", "--json", "number").number, 2, "closed, and still found");
+	});
+
 	test("PRs are edited, listed, commented on, closed and reopened", async () => {
 		const p = await project("edit");
 		await p.commit("spec/1-x", "a", "main");
