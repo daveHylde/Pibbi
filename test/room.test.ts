@@ -217,12 +217,13 @@ test("a save held by a waiter of another line keeps its room: only S jobs within
 	record(join(m.heavy, "sizes"), 1, other, "save", now - 700, 0);
 	assert.deepEqual(status(m.env).room.cores.used, 0, "a save is no running job");
 	assert.deepEqual(status(m.env).jobs, []);
-	await waiter(t, m.env, "M").says(/^wait 4 0 4 4 16 32 4 4$/);
+	const m4 = waiter(t, m.env, "M");
+	await m4.says(/^wait 4 0 4 4 16 32 4 4$/);
 	await waiter(t, m.env, "S").says(/^go 4 2 2 16 32 4 4$/);
 	// one that began to wait before the save did does not give way to it
 	await waiter(t, m.env, "L", ["--waited", "800"]).says(/^go 4 8 8 16 32 4 4$/);
 	free();
-	await waiter(t, m.env, "M").says(/^go /);
+	await m4.says(/^go /);
 });
 
 test("a waiter saved for that does not fit is not told to save while an older save holds", () => {

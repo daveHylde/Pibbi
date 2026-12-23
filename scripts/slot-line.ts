@@ -28,7 +28,7 @@ import { type Size, sizeCommand } from "./heavy-size.ts";
 import { locked } from "./lock.ts";
 import { machine, startTime, storeDir } from "./slots.ts";
 import { admit } from "./spec-slots.ts";
-import { cost, isSize, LONG_WAIT, runningJobs, used, walk } from "./room.ts";
+import { cost, isSize, LONG_WAIT, runningJobs, saves, used, walk } from "./room.ts";
 import { inOrder, type Item, marksFile, orderWork, originRepo, readMarks, readWork } from "./work-order.ts";
 
 export type LineKind = "heavy" | "agent";
@@ -287,9 +287,14 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 	// An earlier `heavy` states no size, and takes a slot only while fewer are held than the number.
 	const earlier = !!room && !question.size;
 	let save = false as boolean;
+	// Another user's waiter that saves (one of this line is walk's own to see). Of two, the one that began to wait first
+	// keeps its save: by their records, as `heavy` compares them.
+	const saving = room ? saves(env) : [];
+	const mine = saving.find((s) => s.pid === pid)?.since ?? Math.floor(me.since / 1000) * 1000;
+	const elsewhere = saving.some((s) => !line.some((w) => w.pid === s.pid) && (s.since - mine || s.pid - pid) < 0);
 	const pick = (open: Waiter[], ahead: number) => {
 		if (!room) return ahead < free;
-		const turn = walk(open, me, used(jobs), room, now);
+		const turn = walk(open, me, used(jobs), room, now, elsewhere);
 		save = turn === "save";
 		return turn === "go" && !(earlier && held >= slots);
 	};

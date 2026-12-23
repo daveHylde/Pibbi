@@ -6,6 +6,10 @@
  * Beside them `heavy` writes `slot.<n>`, what holds that slot: `<pid> <start> <size|pad> <cores> <memoryGb>`, then for
  * the job's first slot a line of JSON {command, repo, ci}. It is in `sizes/` of the lock folder, or where that cannot
  * be written, in the user's store (`heavy/`). A held slot without the record of a living process counts as M.
+ *
+ * A waiting job that must save room holds one slot with `<pid> <start> save <since, epoch seconds> 0`: it is no job, and
+ * a line that does not hold that waiter (another user's) lets only S jobs within the part for S start, unless its own
+ * waiter began to wait first.
  */
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -82,8 +86,13 @@ function lockedSlots(dir: string): number[] {
 	});
 }
 
+export interface Save {
+	pid: number;
+	since: number;
+}
+
 /** The record of who holds the slot now; "pad" for one that only counts beside the job's first. */
-function recordOf(dirs: string[], n: number): Job | "pad" | undefined {
+function recordOf(dirs: string[], n: number): Job | Save | "pad" | undefined {
 	for (const dir of dirs) {
 		let text: string;
 		try {
@@ -95,6 +104,7 @@ function recordOf(dirs: string[], n: number): Job | "pad" | undefined {
 		const [pid, start, size, cores, memoryGb] = first.split(" ");
 		if (!start || startTime(Number(pid)) !== start) continue;
 		if (size === "pad") return "pad";
+		if (size === "save") return { pid: Number(pid), since: Number(cores) * 1000 };
 		if (!isSize(size)) continue;
 		let extra: Partial<Job> = {};
 		try {
@@ -105,13 +115,19 @@ function recordOf(dirs: string[], n: number): Job | "pad" | undefined {
 	return undefined;
 }
 
-/** The running jobs, of every user. */
-export function runningJobs(env: Env): (Job & { slot: number })[] {
+function heldRecords(env: Env) {
 	const dir = heavyDir(env);
 	const records = [join(dir, "sizes"), join(storeDir(env), "heavy")];
-	return lockedSlots(dir).flatMap((n) => {
-		const record = recordOf(records, n);
-		if (record === "pad") return [];
+	return lockedSlots(dir).map((slot) => ({ slot, record: recordOf(records, slot) }));
+}
+
+/** The waiters that save room now, of every user. */
+export const saves = (env: Env): Save[] => heldRecords(env).flatMap(({ record }) => (typeof record === "object" && "since" in record ? [record] : []));
+
+/** The running jobs, of every user. */
+export function runningJobs(env: Env): (Job & { slot: number })[] {
+	return heldRecords(env).flatMap(({ slot: n, record }) => {
+		if (record === "pad" || (record && "since" in record)) return [];
 		return [{ ...(record ?? { size: "M" as const, ...SIZES.M, command: null, repo: null, pid: null, ci: null }), slot: n }];
 	});
 }
@@ -135,12 +151,12 @@ export interface Asker {
 /**
  * Whether `me` of `open`, the waiters that may start, first in line first, starts now: every one that fits beside those
  * before it does. Once one has waited 10 minutes and does not fit, only S jobs within the part for S pass it; `save`
- * says `me` is that one, so that `heavy` keeps other users' jobs from its room too.
+ * says `me` is that one, so that `heavy` keeps other users' jobs from its room too. `saved`: a waiter outside this line
+ * saves already.
  */
-export function walk<W extends Asker>(open: W[], me: W, taken: Used, room: Room, now: number): "go" | "save" | "wait" {
+export function walk<W extends Asker>(open: W[], me: W, taken: Used, room: Room, now: number, saved = false): "go" | "save" | "wait" {
 	const sum = { cores: taken.cores, memoryGb: taken.memoryGb, big: { ...taken.big } };
 	const keys = ["cores", "memoryGb"] as const;
-	let saved = false;
 	for (const waiter of open) {
 		const size = waiter.size ?? "M"; // an earlier `heavy` states none
 		const takes = cost(size, room);
