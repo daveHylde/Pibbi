@@ -2,11 +2,14 @@
  * Run a command in its own process group and kill the whole group on timeout.
  * `pi.exec` signals only the direct child, so a timed-out `bash -c` leaves its
  * children running; here a timeout takes every process of the group with it.
+ * The timeout counts from spawn, or with `startSignal` from the command's signal,
+ * so that a wait in line before the work starts has no cap.
  *
  * Not an extension: verify-gate and the doctor import it.
  */
 
 import { spawn } from "node:child_process";
+import type { Readable } from "node:stream";
 
 export interface GroupResult {
 	code: number;
@@ -22,23 +25,34 @@ const OUTPUT_CAP = 64 * 1024;
 export function execGroup(
 	command: string,
 	args: string[],
-	options: { cwd?: string; timeout: number; env?: NodeJS.ProcessEnv },
+	// `startSignal`: the command gets a pipe on fd 3 and the timeout starts at its first write there, not at spawn.
+	options: { cwd?: string; timeout: number; env?: NodeJS.ProcessEnv; startSignal?: boolean },
 ): Promise<GroupResult> {
 	return new Promise((resolve) => {
 		let stdout = "";
 		let stderr = "";
 		let killed = false;
-		const child = spawn(command, args, { cwd: options.cwd, env: options.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-		const timer = setTimeout(() => {
-			killed = true;
-			try {
-				if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-			} catch {
-				// The group is already gone.
-			}
-		}, options.timeout);
-		child.stdout.on("data", (d: Buffer) => (stdout = (stdout + d.toString()).slice(-OUTPUT_CAP)));
-		child.stderr.on("data", (d: Buffer) => (stderr = (stderr + d.toString()).slice(-OUTPUT_CAP)));
+		const child = spawn(command, args, { cwd: options.cwd, env: options.env, detached: true, stdio: ["ignore", "pipe", "pipe", ...(options.startSignal ? ["pipe" as const] : [])] });
+		let timer: NodeJS.Timeout | undefined;
+		const startTimer = () => {
+			timer = setTimeout(() => {
+				killed = true;
+				try {
+					if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+				} catch {
+					// The group is already gone.
+				}
+			}, options.timeout);
+		};
+		const signal = options.startSignal ? (child.stdio[3] as Readable) : undefined;
+		if (!signal) startTimer();
+		// Our end is dropped at once: a background child holding fd 3 must not keep `close` waiting.
+		signal?.once("data", () => {
+			startTimer();
+			signal.destroy();
+		});
+		child.stdout!.on("data", (d: Buffer) => (stdout = (stdout + d.toString()).slice(-OUTPUT_CAP)));
+		child.stderr!.on("data", (d: Buffer) => (stderr = (stderr + d.toString()).slice(-OUTPUT_CAP)));
 		child.on("error", (error) => {
 			clearTimeout(timer);
 			resolve({ code: 1, stdout, stderr: `${stderr}${String(error)}`, killed });
