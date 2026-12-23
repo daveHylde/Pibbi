@@ -7,7 +7,6 @@ import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
 	type Base,
-	branchIssue,
 	carried,
 	CHECK_KEY,
 	CHECK_TAIL,
@@ -27,14 +26,13 @@ import {
 	gateSettings,
 	hasVerdict,
 	isCode,
-	issueFits,
-	issuesText,
 	judge,
 	mergeAdjusted,
 	nextStep,
 	overall,
 	PROVE_KEY,
 	provePrompt,
+	publishedSpec,
 	REREVIEW_LINES,
 	retryable,
 	repoReport,
@@ -117,8 +115,8 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // longer knows (Pibbi updated under the session), reported as "restart pi" rather than as findings.
 // The spec the SpecReviewer and CombinedReviewer judge against: the user's requests since the repo's base was taken or
 // checkpointed (for verify_gate all of the session's, as it reviews the whole branch), plus, on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n and its sub-issues with their comments
-// (the published spec and tickets and the decisions posted on them), read through `gh` and bounded per issue; without
-// gh, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
+// (the published spec and tickets and the decisions posted on them), read through `forge` and bounded per issue; without
+// gh or tea, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
 // user's requests alone.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check. A repo whose last
 // reviewing round lacked a verdict (`silentRounds`) keeps its base whichever way the task ends (its check is read again
@@ -240,23 +238,14 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		if (reviewing) return { note: `reviewers got ${got}; whole branch: ${all}; the rest was reviewed earlier` };
 		return { note: since?.diff.length ? `no reviewer read ${unread}; whole branch: ${all}; the rest was reviewed earlier` : `whole branch: ${all}` };
 	};
-	// The spec reviewer's published spec: on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n of the repo's origin
-	// and its sub-issues, with their comments (`issuesText`). Empty without gh, on any other branch, when issue n's title
-	// does not fit the branch's slug (`issueFits`), or when gh fails.
+	// The spec reviewer's published spec (`publishedSpec`), read through `forge` in the repo.
 	const issueSpec = async (root: string): Promise<string> => {
 		const branch = await branchOf(root);
-		const n = branchIssue(branch);
-		if (n === undefined || branch === undefined) return "";
-		const gh = async (args: string[]) => {
-			const r = await pi.exec("gh", args, { cwd: root, timeout: 30_000 }).catch(() => undefined);
+		if (branch === undefined) return "";
+		return publishedSpec(branch, async (args) => {
+			const r = await pi.exec("forge", args, { cwd: root, timeout: 30_000 }).catch(() => undefined);
 			return r?.code === 0 ? r.stdout : undefined;
-		};
-		const view = (i: number) => gh(["issue", "view", String(i), "--json", "number,title,body,comments"]);
-		const spec = await view(n);
-		if (spec === undefined || !issueFits(branch, spec)) return "";
-		const subs = ((await gh(["api", `repos/{owner}/{repo}/issues/${n}/sub_issues`, "--jq", ".[].number"])) ?? "").split("\n").filter((s) => /^\d+$/.test(s));
-		const tickets = await Promise.all(subs.map((s) => view(Number(s))));
-		return issuesText([spec, ...tickets.filter((t) => t !== undefined)]);
+		});
 	};
 	// A name that stays the same across worktrees and clones: the origin remote's repo name, else the main worktree's folder.
 	const repoName = async (root: string) => {

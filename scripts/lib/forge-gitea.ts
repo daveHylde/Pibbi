@@ -99,6 +99,9 @@ function locate(address: Address, names: string[], repo: string | undefined): { 
 	if (address.ssh && new Set(sameHost.map((l) => l.url)).size !== 1) found = known.find((l) => servesOverSsh(l.name, address, names, repo));
 	if (!found) {
 		const host = address.port ? `${address.hostname}:${address.port}` : address.hostname;
+		// Over SSH the repository may be what is missing, on a Gitea whose SSH address this is.
+		const there = address.ssh ? known.find((l) => hasSshAddress(l.name, address, names)) : undefined;
+		if (there) throw new Error(`${repo ?? address.path} not found on ${host} (${there.url}, tea login ${there.name}), or that login cannot see it`);
 		throw new Error(`no tea login for ${host}. Add it: ${howToLogIn(host)}${address.ssh ? " (the Gitea's web address, where it differs)" : ""}`);
 	}
 	let path = address.path;
@@ -107,8 +110,17 @@ function locate(address: Address, names: string[], repo: string | undefined): { 
 }
 
 function servesOverSsh(login: string, address: Address, names: string[], repo: string | undefined): boolean {
+	return sshAddressOf(address, names, () => new Api(login).request("GET", `/repos/${repo ?? address.path}`));
+}
+
+/** Whether that Gitea's SSH address is this one, as any repository the login sees says. */
+function hasSshAddress(login: string, address: Address, names: string[]): boolean {
+	return sshAddressOf(address, names, () => new Api(login).request("GET", "/repos/search?limit=1").data[0]);
+}
+
+function sshAddressOf(address: Address, names: string[], repository: () => any): boolean {
 	try {
-		const ssh = new URL(new Api(login).request("GET", `/repos/${repo ?? address.path}`).ssh_url.replace(/^ssh:/, "http:"));
+		const ssh = new URL(repository().ssh_url.replace(/^ssh:/, "http:"));
 		return names.includes(ssh.hostname) && (!address.port || address.port === (ssh.port || "80"));
 	} catch {
 		return false; // not on that Gitea, or it does not answer
