@@ -17,11 +17,13 @@ None.
 
 ## Next step
 
-1. Fresh `Implementer` in `../Pibbi.574-session-temp-folder`: `restart.test.ts` "a quit request left behind never quits" failed once in the full run (ENOENT on `answer.json`, 34-character `TMPDIR`): load or path length is unknown, find out. Then the full check through heavy (Go tests, diff coverage and the changelog check have not run green).
+1. Fresh `Implementer` in `../Pibbi.574-session-temp-folder`: `restart.test.ts` "a quit request left behind never quits" failed once in the full run (ENOENT on `answer.json`, 34-character `TMPDIR`): load or path length is unknown, find out. Targeted test files only, Go included.
 2. Land #574, open the draft PR.
 3. #575 and #577 in parallel. Contract: `docs/session-temp-folders.md`.
 
 Instruction i731085: never hold a heavy slot with a placeholder; run `verify_gate` without a slot.
+
+Instruction i731125: no local full check outside `verify_gate`, subagents included; a ticket runs its targeted test files only.
 
 ## Settled
 
