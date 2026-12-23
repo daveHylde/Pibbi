@@ -121,17 +121,18 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // (the published spec and tickets and the decisions posted on them), read through `gh` and bounded per issue; without
 // gh, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
 // user's requests alone.
-// A round whose check or prove-it-works stage failed does not mark its state checked, so the next call runs that stage
-// again, unchanged or not (a flaky test or a loaded machine fails from outside the branch), as a failed repo does in
-// another repo's round. Such a re-run is a round like any other: a failure counts toward CHECK_ROUNDS, a pass goes on as
-// any pass does.
+// A round whose check failed does not mark its state checked, so the next call runs the check again, unchanged or not (a
+// flaky test or a loaded machine fails from outside the branch), as it does in another repo's round. A prove-it-works
+// FAIL stays checked, since only verify_gate runs that stage: an unchanged verify_gate runs check and prove-it-works
+// again, while an unchanged task_done or /verify ends NOT VERIFIED (below). Such a re-run is a round like any other: a
+// failure counts toward CHECK_ROUNDS, a pass goes on as any pass does.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check. A repo whose last
 // reviewing round lacked a verdict (`silentRounds`) keeps its base whichever way the task ends (its check is read again
 // then, as for a new base), and a passed check does not mark its state checked, until a round's reviewers all give a
 // verdict or a /verify or verify_gate round on it passes.
 // Reviewer findings can be dismissed by an unchanged call (unless a reviewer gave no verdict, above); a check or prove-it-works failure cannot — a call
-// that gets no new result for one (its changes reverted, the gate switched off, a prove-it-works agent that timed out)
-// ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
+// that gets no new result for one (its changes reverted, the gate switched off, a prove-it-works agent that timed out, an
+// unchanged task_done or /verify after a prove-it-works FAIL) ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
 // failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
 // shortcut: work never verified (no gate run passed) keeps its snapshots, so the next gate run or /verify reviews it too; add a reset command if that bites.
 // The prove-it-works agent: it must load skills and run the app, so the general agent, told to modify no files.
@@ -156,7 +157,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	let running = false;
 	let done = false; // set by task_done when the gate should auto-run, consumed when the agent settles
 	const bases = new Map<string, Base>(); // repo root -> working-tree snapshot (and HEAD) when first seen or last passed
-	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on and is done with (not after a failed or unverified round)
+	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on and is done with (not after a failed check or an unverified round)
 	const failing = new Set<string>(); // repo roots whose last check or prove-it-works run did not pass
 	const silentRounds = new Set<string>(); // repo roots still owed a reviewer's verdict: they keep their base however the task ends
 	const sentBack = new Set<string>(); // repo roots whose ship already sent findings beside a missing verdict back to be fixed
@@ -505,10 +506,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 				checked.delete(root);
 				shipping.set(root, undefined);
 			}
-			// Only the ship's own rounds count as done: a task_done round in between ran no reviewer.
+			// Only the ship's own rounds count as done: a task_done round in between ran no reviewer. A failed repo is never done
+			// here: only this call runs prove-it-works again.
 			const last = shipping.get(root);
-			if (checked.get(root) !== last) checked.delete(root);
-			// Not so after a round with a failed check, without a reviewer's verdict or not verified: its state is to be run again.
+			if (checked.get(root) !== last || failing.has(root)) checked.delete(root);
+			// Not so after a round with a failed check or prove-it-works stage, without a reviewer's verdict or not verified: its state is to be run again.
 			const settled = checked.has(root);
 			const result = await gate(ctx, false, root);
 			if (result !== undefined) return text(result);
@@ -675,8 +677,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// Not verified: a later /verify checks the same state again. A review round its reviewers did complete stays
 					// spent, so without a check the later rounds review only what changed since. Without every verdict, too, an
 					// unchanged state is not done: the next call launches the reviewers again.
-					// Nor is a state owed a verdict, or one whose check or prove-it-works failed: the next call runs it again.
-					if (j.verdict === "not verified" || silent || silentRounds.has(c.root) || j.checksOk === false) checked.delete(c.root);
+					// Nor is a state owed a verdict, or one whose check failed: the next call runs it again. A prove-it-works FAIL
+					// stays: only verify_gate can run that stage again, and it drops `checked` itself.
+					if (j.verdict === "not verified" || silent || silentRounds.has(c.root) || failed) checked.delete(c.root);
 					if (j.checksOk === true) failing.delete(c.root);
 					else if (j.checksOk === false) {
 						failing.add(c.root);
