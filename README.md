@@ -1305,10 +1305,26 @@ the rest; a passing check adds nothing but its status line.
 On a machine with a `heavy` command on `PATH` (an executable that runs its
 arguments once one of the machine's heavy-job slots is free), the gate runs the
 check through it, so checks of several sessions do not run side by side beyond
-those slots. Every check takes a slot, a quick `task_done` one too. The wait in
-line has no cap, and the check's cap starts when the slot is granted. A `heavy`
-call inside the check runs in the same slot. Without `heavy` the check runs
-directly and its cap counts from the start.
+those slots. A check takes a slot, a quick `task_done` one too. The wait in line
+has no cap, and the check's cap starts when the slot is granted. A `heavy` call
+inside the check runs in the same slot. Without `heavy` the check runs directly
+and its cap counts from the start.
+
+A `heavy` may run a command that queues by itself at once, without a slot (this
+machine's does so for, e.g., Jobbi's `check:fast`, which calls `heavy` further
+in). The cap then counts from the check's start, its own wait included, so such a
+check needs a `checkTimeoutMinutes` that covers that wait.
+
+The wait can be cancelled: cancelling a `verify_gate` call, or closing the session
+(a check of `task_done` and `/verify` too), kills the check, waiting or running,
+so no job stays in line. A cancelled check leaves the round not verified, launches
+no reviewer and counts as none of the 3 rounds; the next `verify_gate` or
+`/verify` runs it again.
+
+A `heavy` that ends without ever starting the check (it cannot read its lock
+files, say) says nothing about the code either: the round reports `NOT VERIFIED:
+heavy did not start the check` with its output, launches no reviewer and counts as
+none of the 3 rounds.
 
 A check that fails because the temp directory is full is no fault in the code:
 when its file system is at 98% or more of inodes or space right after a failed
@@ -1451,7 +1467,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 - `check`: a shell command run before any reviewer, with the changed code
   files (deleted files and docs left out) as its arguments, `"$@"`; it may
   ignore them. Capped at 20 minutes (`checkTimeoutMinutes` changes it), not
-  counting a wait for a `heavy` slot (above); past that its whole process group
+  counting the gate's wait for a `heavy` slot (above); past that its whole process group
   is killed and the round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
   change it; `verify_gate` reads it as committed at the branch's fork point
@@ -1464,8 +1480,9 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   it and screenshots the changed page. Read when the task starts, like
   `check`. Unset or empty: no prove-it-works stage.
 - `checkTimeoutMinutes`: the cap for `check` and the prove-it-works agent, in
-  minutes (default 20), e.g. `30` for a slow full test suite (a wait for a
-  `heavy` slot does not count). Read with `check`. A value that is not a positive number up to 35791
+  minutes (default 20), e.g. `30` for a slow full test suite. The gate's wait for
+  a `heavy` slot does not count; a wait inside the check does, as for one that
+  queues by itself (above). Read with `check`. A value that is not a positive number up to 35791
   (Node's timer limit, about 24 days) keeps 20 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.
 - `rereviewLines`: how many changed lines of non-test code since the branch's
   review one reviewer may take alone (tests and docs beside them do not count); over it, a later `verify_gate` or

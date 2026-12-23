@@ -66,8 +66,9 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // at all, so checks do not fill the agent's context. A timed-out one or none
 // configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
 // are all deletions runs it with no arguments). With an executable `heavy` on PATH the check runs through it, waiting
-// in line for one of the machine's slots; the wait has no cap, and the check's cap starts when the slot is granted. A check that fails on a full temp directory (`fullTmp`) is not verified
-// either: the report says `NOT VERIFIED: /tmp is full`, and the round counts neither way. So is a `heavy` that ends
+// in line for one of the machine's slots; the wait has no cap, and the check's cap starts when the slot is granted
+// (at once for a command `heavy` runs without a slot because it queues by itself: its own wait counts). A check that
+// fails on a full temp directory (`fullTmp`) is not verified either: the report says `NOT VERIFIED: /tmp is full`, and the round counts neither way. So is a `heavy` that ends
 // without starting the check: the report says so and shows its output.
 // The check is cancelled by an abort of verify_gate's signal or a session shutdown: not verified the same way; after a
 // shutdown the round posts nothing.

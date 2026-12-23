@@ -16,8 +16,10 @@ export const REVIEW_LINES_STEP = 100;
 export const REVIEW_MAX_MS = 30 * 60_000;
 export const reviewTimeoutMs = (lines: number): number => Math.min(REVIEW_MAX_MS, REVIEW_TIMEOUT_MS + Math.floor(lines / REVIEW_LINES_STEP) * REVIEW_EXTRA_MS);
 // The repo's check: still running after its cap (CHECK_TIMEOUT_MS unless `pibbi.verifyGate.checkTimeoutMinutes` sets
-// one; through `heavy` it counts from the slot, not the wait in line) it is killed (not verified); a failing one goes back to the agent for fixing until CHECK_ROUNDS rounds have
-// failed it, in any mode, unless the temp directory was full (`fullTmp`), `heavy` never started it or the round was cancelled (not verified). The prove-it-works agent gets the same cap.
+// one; through `heavy` it counts from the slot, not the gate's wait in line, or from the start for a command `heavy` runs
+// without a slot because it queues by itself) it is killed (not verified); a failing one goes back to the agent for
+// fixing until CHECK_ROUNDS rounds have failed it, in any mode, unless the temp directory was full (`fullTmp`), `heavy`
+// never started it or the round was cancelled (not verified). The prove-it-works agent gets the same cap.
 export const CHECK_TIMEOUT_MS = 20 * 60_000;
 export const CHECK_ROUNDS = 3;
 // The characters of a failing check's output kept in the report; the rest goes to a log file.
