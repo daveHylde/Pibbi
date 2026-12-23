@@ -135,6 +135,22 @@ test("start.sh starts no implementation session David has not approved (#686)", 
 	assert.equal((await o.run("grill-search")).code, 0, "another session needs no yes");
 });
 
+test("start.sh lets an unapproved spec<n>-owner through only while the dispatcher is starting the proposal of exactly that issue (#686)", async () => {
+	const o = fleet();
+	const proposal = o.record.replace(".approvals.json", ".proposal.json");
+	for (const text of ["{", "{}", '{"issue":9}', '{"issue":8,"starting":true}', '{"issue":"9","starting":true}']) {
+		fs.writeFileSync(proposal, text);
+		const r = await o.run("spec9-owner");
+		assert.equal(r.code, 1, text);
+		assert.match(r.err, /has not approved the start of #9/, text);
+	}
+	fs.writeFileSync(proposal, '{"issue":9,"starting":true}');
+	assert.equal((await o.run("spec9-tools-owner")).code, 1, "the name the dispatcher gives, no other");
+	assert.deepEqual(o.calls(), []);
+	const r = await o.run("spec9-owner");
+	assert.equal(r.code, 0, r.err);
+});
+
 test("start.sh opens a tab without focus, starts the agent, prompts it once and succeeds when the turn is in the session file", async () => {
 	const o = fleet();
 	const r = await o.run();

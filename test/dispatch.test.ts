@@ -109,6 +109,10 @@ esac
 	const dispatched = path.join(state, "herr-nilsson", "dispatch");
 	const record = (repo = "o/x") => path.join(dispatched, `${repo.replace("/", "_")}.approvals.json`);
 	const taken = path.join(dispatched, `${NILSSON}.taken`);
+	// The open or last proposal. A test starts with one that keeps the next back; `room` takes it away.
+	const proposal = path.join(dispatched, "o_x.proposal.json");
+	const proposed = () => (fs.existsSync(proposal) ? JSON.parse(fs.readFileSync(proposal, "utf8")) : undefined);
+	const room = () => fs.rmSync(proposal, { force: true });
 	const entries = (repo = "o/x"): Entry[] => (fs.existsSync(record(repo)) ? JSON.parse(fs.readFileSync(record(repo), "utf8")).entries : []);
 	const writeRecord = (list: Entry[], repo = "o/x") => fs.writeFileSync(record(repo), JSON.stringify({ version: 1, repo, entries: list }));
 	// David's yes, long before any PR of these tests, for each issue that has no entry yet.
@@ -193,6 +197,7 @@ esac
 	work([]);
 	writeRecord([]);
 	fs.writeFileSync(taken, "");
+	fs.writeFileSync(proposal, JSON.stringify({ opened: "2999-01-01T00:00:00.000Z", issue: 999 }));
 	const started = () => herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
 	const slots = (...args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", SLOTS, ...args], { cwd: repo, env: env(), encoding: "utf8" });
 	const specSlots = () => {
@@ -218,7 +223,7 @@ esac
 		fs.writeFileSync(path.join(T, "issues.json"), JSON.stringify({ data: { repository: { nameWithOwner: "o/x", ...Object.fromEntries(nodes) } } }));
 	};
 	const lookups = () => ghLog().split("\n").filter((l) => l.includes("closingIssuesReferences(first:20)")).length;
-	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, record, taken, entries, writeRecord, approve, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
+	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, record, taken, proposal, proposed, room, entries, writeRecord, approve, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
 }
 
 const live = (...names: string[]) => [{ name: NILSSON, tab_id: "w1:t1" }, ...names.map((name) => ({ name, tab_id: "w1:t9" }))];
@@ -1443,4 +1448,201 @@ test("a parked session holds back its issue by its entry, whatever its name, als
 	assert.equal(o.run(["--approve", "12", "14", "16"]).code, 0);
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), owners(16));
+});
+
+
+// The proposal: the proposed spec's own session asks David, and builds only after a recorded yes.
+const offer = (work: Work[] = [{ n: 12, title: "Snapshot view of the archive", priority: "High", tickets: [13] }, { n: 14, priority: "Low", tickets: [15] }]) => {
+	const o = org();
+	o.work(work, { approved: false });
+	o.room();
+	return o;
+};
+const round = (o: ReturnType<typeof org>, ...names: string[]) => {
+	o.set({ agents: live(...names) });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	return r;
+};
+const yes = (o: ReturnType<typeof org>, ...numbers: number[]) => o.run(["--approve", ...numbers.map(String), "--proposal", "12", "--how", "picked on the card"]);
+
+test("dispatch.sh opens one proposal when there is room: the best unapproved spec's own session, which asks first and takes no spec slot (#686)", () => {
+	const o = offer();
+	round(o);
+	const calls = o.herdr();
+	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label #12 Snapshot view of --no-focus`);
+	assert.match(calls[2], /^agent prompt spec12-owner Proposal for spec #12, ask first: read \S+\/proposal-card\.md/);
+	assert.match(calls[2], /do no work on #12 before your yes is recorded/);
+	assert.match(calls[2], /implement-spec\/SKILL\.md/);
+	assert.match(calls[2], /started by the dispatcher for herr-nilsson-x/);
+	assert.deepEqual(o.started(), owners(12));
+	assert.deepEqual(o.specSlots(), []);
+	assert.deepEqual(o.entries(), []);
+	assert.equal(o.proposed().issue, 12);
+	assert.equal(o.proposed().starting, undefined);
+	assert.deepEqual(o.read().kids, [{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view of the archive", tab: "#12 Snapshot view of", inbox: "spec12-owner", state: "working", proposal: true }]);
+	round(o, "spec12-owner");
+	round(o, "spec12-owner");
+	assert.deepEqual(o.started(), owners(12));
+	assert.deepEqual(o.specSlots(), []);
+});
+
+test("dispatch.sh proposes nothing without room: approved work ready, no spec slot, no agent slot, a pause, or a bad record (#686)", () => {
+	const ready = offer();
+	ready.approve([14]);
+	round(ready);
+	assert.deepEqual(ready.started(), owners(14));
+	round(ready, "spec14-owner");
+	assert.deepEqual(ready.started(), owners(14, 12), "nothing approved is left to start");
+
+	const noSpec = offer();
+	noSpec.machine({ spec: 1 });
+	fs.writeFileSync(path.join(noSpec.state, "slots", "specs.json"), JSON.stringify([{ repo: "o/x", spec: 99, at: Date.now() }]));
+	round(noSpec);
+	const full = offer();
+	full.fillAgents();
+	round(full);
+	const paused = offer();
+	paused.pause();
+	round(paused);
+	const bad = offer();
+	fs.writeFileSync(bad.record(), "{");
+	round(bad);
+	for (const o of [noSpec, full, paused, bad]) {
+		assert.deepEqual(o.started(), []);
+		assert.equal(o.proposed(), undefined);
+	}
+});
+
+test("a proposal session that dies without a yes is dropped, never restarted, and the next proposal waits for a finished spec or --propose (#686)", () => {
+	const o = offer();
+	round(o);
+	round(o);
+	round(o);
+	assert.deepEqual(o.started(), owners(12));
+	assert.deepEqual(o.read().kids, []);
+	assert.deepEqual(o.entries(), []);
+
+	// A spec that finished before the proposal, or was only withdrawn, opens nothing.
+	o.writeRecord([
+		{ issue: 7, approved: LONG_AGO, how: "test", started: LONG_AGO, ended: LONG_AGO, end: "finished" },
+		{ issue: 8, approved: LONG_AGO, how: "test", ended: "2999-01-01T00:00:00.000Z", end: "withdrawn" },
+	]);
+	round(o);
+	assert.deepEqual(o.started(), owners(12));
+	o.writeRecord([{ issue: 7, approved: LONG_AGO, how: "test", started: LONG_AGO, ended: "2999-01-01T00:00:00.000Z", end: "finished" }]);
+	round(o);
+	assert.deepEqual(o.started(), owners(12, 12), "it can be proposed again");
+
+	const asked = offer();
+	round(asked);
+	round(asked);
+	const r = asked.run(["--propose"]);
+	assert.equal(r.code, 0, r.err);
+	round(asked);
+	assert.deepEqual(asked.started(), owners(12, 12));
+});
+
+test("a yes to the proposed spec records it, takes the spec slot, and the same session goes on (#686)", () => {
+	const o = offer();
+	round(o);
+	o.set({ agents: live("spec12-owner") });
+	const r = yes(o, 12);
+	assert.equal(r.code, 0, r.err + r.out);
+	const [entry] = o.entries();
+	assert.deepEqual([entry.issue, entry.how, typeof entry.started], [12, "picked on the card", "string"]);
+	assert.deepEqual(o.specSlots(), [12]);
+	assert.equal(o.proposed(), undefined);
+	o.machine({ spec: 1 });
+	round(o, "spec12-owner");
+	assert.deepEqual(o.started(), owners(12));
+	assert.equal(o.read().kids[0].proposal, undefined);
+	round(o);
+	assert.deepEqual(o.started(), owners(12, 12), "from then on it restarts like any approved one");
+});
+
+test("a yes that cannot start yet keeps the approval, says so with exit 4, and is never restarted past the spec slot (#686)", () => {
+	const o = offer();
+	round(o);
+	o.machine({ spec: 1 });
+	const slots = path.join(o.state, "slots", "specs.json");
+	fs.writeFileSync(slots, JSON.stringify([{ repo: "o/x", spec: 99, at: Date.now() }]));
+	o.set({ agents: live("spec12-owner") });
+	const r = yes(o, 12);
+	assert.equal(r.code, 4, r.err + r.out);
+	assert.match(r.out, /#12 is approved but cannot start yet/);
+	assert.equal(o.entries()[0].started, undefined);
+	round(o, "spec12-owner");
+	assert.equal(o.read().kids[0].proposal, true);
+	round(o);
+	assert.deepEqual(o.started(), owners(12), "not while no spec slot is free");
+	assert.deepEqual(o.read().kids, []);
+	fs.writeFileSync(slots, "[]");
+	round(o);
+	assert.deepEqual(o.started(), owners(12, 12));
+	assert.match(o.herdr().at(-1) ?? "", /^agent prompt spec12-owner \/implement-spec 12 /);
+
+	const held = offer();
+	round(held);
+	fs.writeFileSync(held.orders, "- hold-spec: #12 wait\n");
+	held.set({ agents: live("spec12-owner") });
+	assert.equal(yes(held, 12).code, 4);
+	assert.deepEqual(held.specSlots(), []);
+	fs.rmSync(held.orders);
+	assert.equal(yes(held, 12).code, 0, "asked again once it may");
+	assert.deepEqual(held.specSlots(), [12]);
+});
+
+test("a picked alternative starts in its own tab with no card, and the proposed spec is neither restarted nor built (#686)", () => {
+	const o = offer();
+	round(o);
+	o.set({ agents: live("spec12-owner") });
+	const r = yes(o, 14);
+	assert.equal(r.code, 0, r.err + r.out);
+	assert.deepEqual(o.specSlots(), []);
+	assert.equal(o.proposed(), undefined);
+	// Room stays for a later proposal, but not while this one's session lives.
+	round(o, "spec12-owner");
+	assert.deepEqual(o.started(), owners(12, 14));
+	assert.match(o.herdr().at(-1) ?? "", /^agent prompt spec14-owner \/implement-spec 14 /);
+	round(o, "spec12-owner", "spec14-owner");
+	assert.deepEqual(o.started(), owners(12, 14));
+	round(o, "spec14-owner");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.issue), [14, 12], "12 may be proposed again, as a new proposal");
+	assert.equal(o.read().kids[1].proposal, true);
+});
+
+test("dispatch.sh mails a failed proposal start, leaves the block as it was and tries the same one again later (#686)", () => {
+	const o = offer();
+	o.failStart();
+	round(o);
+	assert.equal(o.proposed(), undefined);
+	assert.match(o.inbox()[0], /could not start spec12-owner/);
+	assert.deepEqual(o.specSlots(), []);
+	round(o);
+	assert.deepEqual(o.started(), owners(12), "neither it nor another one at once");
+	fs.rmSync(path.join(o.T, "start-fail"));
+	o.at("2026-12-22T09:00:00");
+	round(o);
+	assert.deepEqual(o.started(), owners(12, 12));
+	assert.equal(o.proposed().issue, 12);
+});
+
+test("dispatch.sh opens no proposal while the proposal file is unreadable, and says so (#686)", () => {
+	for (const text of ["{", "{}", '{"opened": 1, "issue": 12}']) {
+		const o = offer();
+		fs.writeFileSync(o.proposal, text);
+		assert.match(round(o).out, /proposing nothing: cannot read \S+o_x\.proposal\.json/, text);
+		assert.deepEqual(o.started(), [], text);
+	}
+});
+
+test("taking the gate into use never records a proposal session as approved (#686)", () => {
+	const o = offer([{ n: 12 }, { n: 14 }]);
+	fs.rmSync(o.taken);
+	fs.rmSync(o.record());
+	fs.writeFileSync(o.proposal, JSON.stringify({ opened: LONG_AGO, issue: 14 }));
+	fs.writeFileSync(o.sessions, JSON.stringify({ version: 1, repo: "o/x", kids: [{ name: "spec12-owner", role: "implementation", issue: 12, state: "working", proposal: true }], owners: {} }));
+	round(o, "spec12-owner", "spec14-owner");
+	assert.deepEqual(o.entries(), []);
 });
