@@ -39,7 +39,7 @@ describe("a spec's first day on Gitea", { skip: noDocker, timeout: 15 * 60_000 }
 		const own = tmpDir("day-");
 		for (const d of ["bin", "agent/herr-nilsson"]) fs.mkdirSync(path.join(own, d), { recursive: true });
 		fs.writeFileSync(path.join(own, "bin/herdr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-		fs.writeFileSync(path.join(own, "agent/herr-nilsson/tester_day.decisions.json"), '{"merge_mode":{"mode":"all"}}');
+		fs.writeFileSync(path.join(own, `agent/herr-nilsson/${new URL(gitea.url).host}_tester_day.decisions.json`), '{"merge_mode":{"mode":"all"}}');
 		fs.writeFileSync(path.join(own, "machine.json"), JSON.stringify({ spec: 3, agent: 8, heavy: 1, unfinishedSpecs: 20 }));
 		env = {
 			...gitea.env,
