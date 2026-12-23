@@ -707,7 +707,11 @@ prints the `pi remove` line.
 ## Wizard
 
 A wizard (`/wizard <goal>`) runs, in the session, steps only you can take, one
-at a time. While it is open, one line above the todos shows its goal and, once
+at a time. Every card says in at most three sentences what and why, lists at
+most four clicks and offers Go / Later; only a Go runs anything, opens a page in
+your browser or opens a pane, and only then may the focus move to it. A change
+of production or one that cannot be undone says so and shows the command.
+While it is open, one line above the todos shows its goal and, once
 there is a plan, done steps of all steps not skipped
 (`Rotate the Brevo key  2/5`), until it is done or stopped; a long goal is cut
 in a narrow terminal. It is back after a reload and a resume. A client that

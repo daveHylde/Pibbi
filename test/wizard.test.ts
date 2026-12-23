@@ -46,7 +46,7 @@ async function answerCard(user: User, { params }: AskUserOpenRequest) {
 	return { content: [], details: { answers, cancelled: !reply } } as never;
 }
 
-type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean; mode?: "tui" | "rpc" };
+type Opts = { root?: string; session?: string; failOn?: string; noPage?: boolean; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean; mode?: "tui" | "rpc" };
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
@@ -82,6 +82,7 @@ function load(opts: Opts = {}) {
 				repoAsked.push(o?.cwd);
 				return opts.repo === "" ? { code: 1, stdout: "", stderr: "not a git repository" } : { code: 0, stdout: `${opts.repo ?? "o/r"}\n`, stderr: "" };
 			}
+			if (cmd === "sh") return { code: opts.noPage ? 1 : 0, stdout: "", stderr: "" };
 			const key = args.slice(0, 2).join(" ");
 			if (opts.failOn === key) return { code: 1, stdout: "", stderr: `${key} failed` };
 			if (key === "pane split") return { code: 0, stdout: JSON.stringify({ result: { pane: { pane_id: "w1:p1" } } }), stderr: "" };
@@ -111,7 +112,7 @@ function load(opts: Opts = {}) {
 	};
 	const screen = (width = 80) => [...widgets.values()].flatMap((w) => w.render(width));
 	/** A context as Pi gives one, `user` answering its cards. No other dialog exists here, so one opened fails the test. */
-	const ctx = (user: User = () => "Yes", cwd = "/tmp", ui: object = {}) => ({
+	const ctx = (user: User = (card) => card.options[0].label, cwd = "/tmp", ui: object = {}) => ({
 		cwd,
 		user,
 		hasUI: true,
@@ -132,7 +133,7 @@ function load(opts: Opts = {}) {
 	return { root, setWidget, screen, agentDir, repoAsked, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, drop: (name: string) => (active = active.filter((n) => n !== name)) };
 }
 
-const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r", ...more });
+const step = (id: string, more: { actor?: string; [key: string]: unknown } = {}) => ({ id, title: `Step ${id}`, actor: "agent", intro: `We need step ${id}.`, ...(more.actor === "you" ? { clicks: ["Do it"] } : {}), verify: "v", ...more });
 
 test("wizard_start opens the wizard in this session: its state is saved, its tools appear, no tab or agent is started", async () => {
 	const s = load();
@@ -355,7 +356,7 @@ test("herdr shows the session as blocked while the wizard waits for the user, an
 	const s = await running({ pane: (command) => spawn("bash", ["-c", command], { stdio: "ignore" }) });
 	s.blocked.length = 0;
 	const during: boolean[][] = [];
-	const ctx = s.ctx(() => (during.push([...s.blocked]), "No"));
+	const ctx = s.ctx(() => (during.push([...s.blocked]), { said: "no" }));
 	await s.set("1", "running");
 	await s.call("wizard_run", { id: "1", command: "true" });
 	assert.deepEqual(s.blocked, []);
@@ -396,25 +397,26 @@ test("without the todo tool the wizard goes on and says so", async () => {
 	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
 });
 
-const risky = { signoff: "production", title: "Apply prod", risk: "DNS moves", target: "the prod zone", undo: "yes, apply the old one" };
+const risky = { signoff: "production", title: "Apply prod", target: "the prod zone", undo: "yes, apply the old one" };
+const riskyCard = "We need step 1.\n\nThis changes production: the prod zone.";
 
-test("a risky step asks the user before each run, its verify not: the command, the target, what changes and whether it can be undone", async () => {
+test("a risky step asks the user before each run, its verify not: what, the target and the command", async () => {
 	const s = await running({}, [step("1", risky), step("2")]);
 	const shown: string[] = [];
-	const answer = (yes: boolean) => s.ctx((card) => (shown.push(card.question), yes ? "Yes" : "No"));
+	const answer = (yes: boolean) => s.ctx((card) => (shown.push(card.question), yes ? "Go" : { said: "no" }));
 	const ran = join(s.wdir, "ran");
 	const run = (ctx: any, command = `touch ${ran}`, id = "1") => s.call("wizard_run", { id, command }, ctx);
 	await s.set("1", "running", answer(false));
 	assert.deepEqual(shown, [], "setting it running asks nothing yet");
-	assert.match((await run(answer(false))).content[0].text, /^Nothing ran\. The user said no/);
+	assert.match((await run(answer(false))).content[0].text, /^Nothing ran\. The user answered: "no"/);
 	assert.ok(!existsSync(ran));
-	assert.equal(shown[0], `Run step 1: Apply prod?\n\nRuns: touch ${ran}\n\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one`);
+	assert.equal(shown[0], `${riskyCard}\n\ntouch ${ran}`);
 	assert.match((await run(answer(true))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(ran));
 	assert.match((await s.call("wizard_run", { id: "1", command: "true", verify: true }, answer(false))).content[0].text, /^exit 0/);
 	assert.equal(shown.length, 2, "its verify asks nothing");
 	await run(answer(false), "echo another change");
-	assert.match(shown[2], /Runs: echo another change/, "a yes is for the command it showed");
+	assert.match(shown[2], /\necho another change$/, "a yes is for the command it showed");
 	await s.set("1", "done");
 	await s.set("2", "running");
 	assert.match((await run(answer(false), "true", "2")).content[0].text, /^exit 0/, "a step that is not risky asks nothing");
@@ -425,13 +427,13 @@ test("a risky step that needs a pane asks one short question; what to do there i
 	const user = userAt(/Touch the key/, "");
 	const s = await running({ pane: user.pane }, [step("1", risky)]);
 	const shown: Card[] = [];
-	const ctx = s.ctx((card) => (shown.push(card), "Yes"));
+	const ctx = s.ctx((card) => (shown.push(card), "Go"));
 	await s.set("1", "running", ctx);
 	assert.match((await s.call("wizard_run", { id: "1", interactive: "true", tell: "Signs the zone. Touch the key when it blinks." }, ctx)).content[0].text, /^exit 0/);
 	await s.call("wizard_run", { id: "1", command: "true", verify: true }, ctx);
 	assert.equal(shown.length, 1);
-	assert.equal(shown[0].question, "Run step 1: Apply prod?\n\nRuns: true\n\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one");
-	assert.deepEqual(shown[0].options.map((o) => o.label), ["Yes", "No", "Show the script"]);
+	assert.equal(shown[0].question, `${riskyCard}\n\ntrue`);
+	assert.deepEqual(shown[0].options.map((o) => o.label), ["Go", "Later"]);
 	assert.doesNotMatch(JSON.stringify(shown[0]), /Touch the key/);
 	assert.match(user.shell.screen(), /Signs the zone\. Touch the key when it blinks\./);
 });
@@ -445,7 +447,7 @@ async function touching() {
 	writeFileSync(shown, "add record one\n");
 	const script = `read -rp 'Touch the key: ' _\ndiff ${shown} ${now} >${difference} || exit 3\ncp ${now} ${live}`;
 	const cards: string[] = [];
-	const ctx = s.ctx((card) => (cards.push(card.question), "Yes"));
+	const ctx = s.ctx((card) => (cards.push(card.question), "Go"));
 	const apply = async () => (await s.call("wizard_run", { id: "1", interactive: script, tell: "Applies the change shown. Touch the key." }, ctx)).content[0].text as string;
 	const verify = () => s.call("wizard_run", { id: "1", command: `cmp ${now} ${live}`, verify: true }, ctx);
 	return { ...s, shown, now, difference, live, cards, apply, verify };
@@ -494,30 +496,32 @@ test("a long, risky script stays off the card, which says so, and is shown whole
 	const ran = join(s.wdir, "ran");
 	const command = [...Array.from({ length: 30 }, (_, i) => `echo line ${i}`), "echo \x1b[8mhidden\u202e", `bash ${file} ${ran}`].join("\n");
 	const shown: Card[] = [];
-	const replies: Reply[] = ["Show the script", "No", "Show the script", "Yes"];
+	const replies: Reply[] = ["Show the script", { said: "no" }, "Show the script", "Go"];
 	const user = (card: Card) => (shown.push(card), assert.ok(!existsSync(ran)), replies.shift());
 	assert.match((await s.call("wizard_run", { id: "1", command }, s.ctx(user))).content[0].text, /^Nothing ran/);
 	assert.match((await s.call("wizard_run", { id: "1", command }, s.ctx(user))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(ran));
-	assert.match(shown[0].question, /\nRuns: a script of 32 lines, see "Show the script" \(runs a script file, see "Show the script"\)\n/);
+	assert.equal(shown[0].question, `${riskyCard}\n\nThe command is too long for this card: see "Show the script".`);
 	assert.ok(shown[0].question.split("\n").length <= 8 && !JSON.stringify(shown[0]).includes("line 7"));
 	assert.equal(shown[1].question, shown[0].question);
-	assert.deepEqual(shown[1].options.map((o) => o.label), ["Yes", "No"]);
+	assert.deepEqual(shown[1].options.map((o) => o.label), ["Go", "Later"]);
 	const { preview } = shown[1].options[0];
 	for (const part of ["echo line 0\n", "echo line 29\n", "echo ␛[8mhidden<U+202E>\n", `# ${file}\n# applies \`\`\`\ntouch`]) assert.ok(preview!.includes(part), part);
 	assert.match(preview!, /\n````\n# .*apply\.sh\n[\s\S]*\n````$/, "a fence in the file does not end the box's");
 });
 
-test("only a plain yes runs: a typed yes does, a note, other words or a dismissed card do not, and the agent gets the words", async () => {
+test("only a plain Go runs: a note, own words (a typed Go too) or a dismissed card do not, and the agent gets the words", async () => {
 	const s = await running({}, [step("1", risky)]);
 	await s.set("1", "running");
 	const ran = join(s.wdir, "ran");
 	const run = async (reply: Reply) => (await s.call("wizard_run", { id: "1", command: `touch ${ran}` }, s.ctx(() => reply))).content[0].text;
-	assert.match(await run({ choice: "Yes", note: "but staging first" }), /^Nothing ran\. The user answered "Yes" with a note: "but staging first"/);
+	assert.match(await run({ choice: "Go", note: "but staging first" }), /^Nothing ran\. The user answered "Go" with a note: "but staging first"/);
 	assert.match(await run({ said: "yes, but not today" }), /^Nothing ran\. The user answered: "yes, but not today"/);
 	assert.match(await run(undefined), /^Nothing ran\. The card was closed without an answer\. This is neither a yes nor a no/);
 	assert.ok(!existsSync(ran));
-	assert.match(await run({ said: "Yes" }), /^exit 0/);
+	assert.match(await run({ said: "Go" }), /^Nothing ran\. The user answered: "Go"/);
+	assert.ok(!existsSync(ran));
+	assert.match(await run("Go"), /^exit 0/);
 });
 
 test("without the card nothing that needs a yes runs", async () => {
@@ -531,11 +535,12 @@ test("without the card nothing that needs a yes runs", async () => {
 
 test("text too long for a card or a pane is refused, saying how long it is and how long it may be", async () => {
 	const long = "x".repeat(301);
-	for (const [field, max] of [["title", 80], ["why", 200], ["verify", 300], ["risk", 200], ["target", 120], ["undo", 120], ["added", 200]] as const) {
+	await assert.rejects(() => running({}, [step("1", { actor: "you", clicks: [long] })]), /click 1 is 301 characters on 1 line, at most 80 on/);
+	for (const [field, max] of [["title", 80], ["intro", 240], ["verify", 300], ["target", 120], ["undo", 120], ["added", 200]] as const) {
 		await assert.rejects(() => running({}, [step("1", { ...risky, [field]: long })]), new RegExp(`step 1's ${field} is 301 characters on 1 line, at most ${max} on`));
 		await running({}, [step("1", { ...risky, [field]: "x".repeat(max) })]);
 	}
-	await assert.rejects(() => running({}, [step("1", { ...risky, risk: "a\nb" })]), /risk is 3 characters on 2 lines, at most 200 on 1/);
+	await assert.rejects(() => running({}, [step("1", { ...risky, target: "a\nb" })]), /target is 3 characters on 2 lines, at most 120 on 1/);
 	await assert.rejects(() => load().call("wizard_start", { goal: long }), /goal is 301 characters/);
 	const s = await running({ pane: () => assert.fail("no pane") });
 	await s.set("1", "running");
@@ -552,7 +557,7 @@ test("a script file that changes while the user is asked does not run on that ye
 	const dir = tmpDir("wizard-script-");
 	const file = join(dir, "apply.sh");
 	writeFileSync(file, "echo shown\n");
-	const user = () => (writeFileSync(file, `touch ${dir}/ran\n`), "Yes");
+	const user = () => (writeFileSync(file, `touch ${dir}/ran\n`), "Go");
 	await assert.rejects(() => s.call("wizard_run", { id: "1", command: `bash ${file}` }, s.ctx(user)), /changed while the user was asked/);
 	assert.ok(!existsSync(join(dir, "ran")));
 	assert.match((await s.call("wizard_run", { id: "1", command: `bash ${file}` })).content[0].text, /^exit 0/);
@@ -563,7 +568,7 @@ test("a yes that comes after the call was stopped runs nothing", async () => {
 	await s.set("1", "running");
 	const stopped = (name: string, params: object) => {
 		const stop = new AbortController();
-		return assert.rejects(() => s.call(name, params, s.ctx(() => (stop.abort(), "Yes")), stop.signal), /stopped before the user answered/);
+		return assert.rejects(() => s.call(name, params, s.ctx(() => (stop.abort(), "Go")), stop.signal), /stopped before the user answered/);
 	};
 	const ran = join(s.wdir, "ran");
 	await stopped("wizard_run", { id: "1", command: `touch ${ran}` });
@@ -636,9 +641,9 @@ test("a secret: after the user's yes one pane opens below the session, closes wi
 	await s.call("wizard_run", { id: "1", command: "echo ééééééééééééééééééééé" });
 	const shown: string[] = [];
 	const params = { id: "1", secret: "API_TOKEN", to: "cat; cat >&2", tell: "1. Copy the token", timeout: 0.1 };
-	const result = await s.call("wizard_run", params, s.ctx((card) => (shown.push(card.question), "Yes")));
+	const result = await s.call("wizard_run", params, s.ctx((card) => (shown.push(card.question), "Go")));
 	assert.equal(result.content[0].text, "received API_TOKEN, 24 chars, sink exit 0");
-	assert.equal(shown[0], "Run step 1: Step 1?\n\nStores API_TOKEN, which you paste, with: cat; cat >&2");
+	assert.equal(shown[0], "We need step 1.");
 	assert.deepEqual(s.calls[0], ["herdr", "pane", "get", "w1:p0"]);
 	assert.deepEqual(s.calls[1], ["herdr", "pane", "split", "w1:p0", "--direction", "down", "--ratio", "0.6", "--cwd", "/tmp", "--focus"]);
 	assert.deepEqual(s.calls[2].slice(0, 4), ["herdr", "pane", "run", "w1:p1"]);
@@ -646,6 +651,82 @@ test("a secret: after the user's yes one pane opens below the session, closes wi
 	assert.match(readFileSync(join(s.wdir, "pane.sh"), "utf8"), /^exec bash '.*step\.sh' '.*goal' '1' '--secret' 'API_TOKEN' '--to' 'cat; cat >&2' '1\. Copy the token'\n$/);
 	noTrace(s.wdir, /FAKE-token/);
 	assert.doesNotMatch(user.shell.screen(), /FAKE-token/);
+});
+
+const PAGE = "https://example.test/keys";
+/** A wizard at a step of the user's: `run` calls it with only its id, `replies` answering its cards. */
+async function theirs(opts: Opts = {}, more: object = { url: PAGE }) {
+	const s = await running(opts, [step("1", { actor: "you", ...more }), step("2")]);
+	await s.set("1", "running");
+	const shown: Card[] = [];
+	const opened = () => s.calls.filter((c) => c[0] === "sh").map((c) => c.at(-1));
+	const run = async (...replies: Reply[]) => (await s.call("wizard_run", { id: "1" }, s.ctx((card) => (shown.push(card), replies.shift())))).content[0].text as string;
+	return { ...s, shown, opened, run };
+}
+
+test("a step of the user's with a page opens it only on a Go, then asks what they found", async () => {
+	const s = await theirs();
+	for (const no of [{ choice: "Go", note: "wait" }, { said: "Go" }, undefined] as Reply[]) assert.match(await s.run(no), /^No page was opened/);
+	assert.deepEqual(s.opened(), []);
+	s.shown.length = 0;
+	assert.match(await s.run("Go", "It is not there"), /not done and still runs/);
+	assert.deepEqual(s.opened(), [PAGE]);
+	assert.deepEqual(s.shown.map((c) => c.options.map((o) => o.label)), [["Go", "Later"], ["Done", "It is not there", "Later"]]);
+	assert.ok(s.shown.every((c) => c.question === "We need step 1.\n\n1. Do it"), s.shown[0].question);
+	assert.match(await s.run("Go", "Done"), /no proof.*verify: true/);
+});
+
+test("without a page only the second card shows; a page that does not open is said on it, with its link", async () => {
+	const none = await theirs({}, {});
+	await none.run("Done");
+	assert.deepEqual(none.shown.map((c) => c.options[0].label), ["Done"]);
+	assert.deepEqual(none.opened(), []);
+	const broken = await theirs({ noPage: true });
+	await broken.run("Go", "Done");
+	assert.match(broken.shown[1].question, new RegExp(`could not be opened: ${PAGE}$`));
+});
+
+test("Later, on the card before a page or after it, stops the wizard to be resumed", async () => {
+	for (const replies of [["Later"], ["Go", "Later"]] as Reply[][]) {
+		const s = await theirs();
+		assert.match(await s.run(...replies), /Later/);
+		assert.match(await s.command("list"), /0\/2  resumable/);
+		assert.equal(s.opened().length, replies.length - 1);
+	}
+});
+
+test("one Go covers one pane that takes several secrets, each to its own sink, and none is anywhere else", async () => {
+	const dir = tmpDir("wizard-sinks-");
+	const pane = (command: string) => {
+		const t = pty(command);
+		void t.waitFor(/ONE[^\n]*no echo\): /).then(() => t.send("FAKE-first-000\r"));
+		void t.waitFor(/TWO[^\n]*no echo\): /).then(() => t.send("FAKE-second-00\r"));
+	};
+	const s = await running({ pane });
+	await s.set("1", "running");
+	let cards = 0;
+	const params = { id: "1", secret: "ONE", to: `cat > ${dir}/one`, more: [{ secret: "TWO", to: `cat > ${dir}/two` }], tell: "Paste both" };
+	const result = await s.call("wizard_run", params, s.ctx(() => (cards++, "Go")));
+	assert.match(result.content[0].text, /received ONE[\s\S]*received TWO/);
+	assert.equal(cards, 1);
+	assert.equal(s.calls.filter((c) => c[2] === "split").length, 1);
+	assert.equal(readFileSync(join(dir, "one"), "utf8"), "FAKE-first-000");
+	assert.equal(readFileSync(join(dir, "two"), "utf8"), "FAKE-second-00");
+	noTrace(s.wdir, /FAKE-(first|second)/);
+	assert.doesNotMatch(JSON.stringify([result, s.calls]), /FAKE-(first|second)/);
+});
+
+test("a saved step with longer text than is allowed now still opens and its card shows it", async () => {
+	const s = await theirs({}, {});
+	const file = join(s.wdir, "plan.json");
+	const plan = readPlan(file)!;
+	const long = "word ".repeat(100).trim();
+	delete plan.steps[0].intro;
+	delete plan.steps[0].clicks;
+	Object.assign(plan.steps[0], { why: long });
+	writeFileSync(file, JSON.stringify(plan));
+	await s.run("Done");
+	assert.equal(s.shown[0].question, `Step 1. ${long}`);
 });
 
 test("the pane takes the focus only when the session's own pane has it at that moment", async () => {
@@ -691,7 +772,7 @@ test("no pane opens when the user says no, tell is missing or there is no herdr"
 	const s = await running();
 	await s.set("1", "running");
 	const params = { id: "1", secret: "T", to: "cat", tell: "paste" };
-	assert.match((await s.call("wizard_run", params, s.ctx(() => "No"))).content[0].text, /^No pane was opened and nothing ran\. The user said no/);
+	assert.match((await s.call("wizard_run", params, s.ctx(() => ({ said: "no" })))).content[0].text, /^No pane was opened and nothing ran\. The user answered: "no"/);
 	await assert.rejects(() => s.call("wizard_run", { ...params, tell: "" }), /tell is required/);
 	assert.deepEqual(s.calls, []);
 	const bare = await running({ env: { HERDR_PANE_ID: undefined } });
@@ -1041,13 +1122,13 @@ test("after a resume, setting a step of the user's done asks them, as only they 
 	writeFileSync(w.file, JSON.stringify(plan));
 	const a = await w.resume();
 	const asked: string[] = [];
-	const answer = (yes: boolean) => a.ctx((card) => (asked.push(card.question), yes ? "Yes" : "No"));
+	const answer = (yes: boolean) => a.ctx((card) => (asked.push(card.question), yes ? "Done" : { said: "no" }));
 	const done = { op: "status", id: "1", status: "done" };
-	assert.match((await a.call("wizard_plan", done, answer(false))).content[0].text, /not done\. The user said no/);
+	assert.match((await a.call("wizard_plan", done, answer(false))).content[0].text, /not done\. The user answered: "no"/);
 	assert.equal(w.statuses()[0], "1 running");
 	await a.call("wizard_plan", done, answer(true));
 	assert.equal(w.statuses()[0], "1 done");
-	assert.deepEqual(asked, Array(2).fill("Is step 1 done: Step 1?\n\nVerified by: v"));
+	assert.deepEqual(asked, Array(2).fill("We need step 1."));
 });
 
 test("after a resume, a command that is not the verify of a risky step asks first, showing the command", async () => {
@@ -1059,9 +1140,10 @@ test("after a resume, a command that is not the verify of a risky step asks firs
 	const run = { id: "1", command: `touch ${join(w.wdir, "ran")}` };
 	let shown = "";
 	let asked = 0;
-	const answer = (yes: boolean) => a.ctx((card) => (asked++, (shown = card.question), yes ? "Yes" : "No"));
+	const answer = (yes: boolean) => a.ctx((card) => (asked++, (shown = card.question), yes ? "Go" : { said: "no" }));
 	assert.match((await a.call("wizard_run", run, answer(false))).content[0].text, /^Nothing ran/);
-	assert.ok(shown.includes("Runs: ") && !existsSync(join(w.wdir, "ran")));
+	assert.ok(shown.includes(`\n${run.command}`) || shown.includes("Show the script"), shown);
+	assert.ok(!existsSync(join(w.wdir, "ran")));
 	assert.match((await a.call("wizard_run", run, answer(true))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(join(w.wdir, "ran")));
 	await a.call("wizard_run", { id: "1", command: "true", verify: true }, answer(false));
@@ -1086,7 +1168,7 @@ test("a step quit at its question to the user is asked again by a resume; with a
 		const answer = () => {
 			atQuestion = mkdtempSync(join(tmpdir(), "wizard-quit-"));
 			cpSync(s.root, atQuestion, { recursive: true });
-			return "No";
+			return { said: "no" };
 		};
 		await s.call("wizard_run", params, s.ctx(answer));
 		// the session dies while the question is open
@@ -1101,12 +1183,12 @@ test("a step quit at its question to the user is asked again by a resume; with a
 test("a pane on a risky step asks, also when it is called a verify", async () => {
 	const s = await running({}, [step("1", risky)]);
 	await s.set("1", "running");
-	const no = s.ctx(() => "No");
+	const no = s.ctx(() => ({ said: "no" }));
 	for (const what of [{ interactive: "true" }, { secret: "T", to: "true" }])
 		assert.match((await s.call("wizard_run", { id: "1", verify: true, tell: "x", ...what }, no)).content[0].text, /^No pane was opened/);
 });
 
-test("a risky step saved without target and undo still asks, saying what is missing", async () => {
+test("a risky step saved without target and undo still asks, naming its title as the target", async () => {
 	const s = await running({}, [step("1", risky)]);
 	const file = join(s.wdir, "plan.json");
 	const plan = readPlan(file)!;
@@ -1116,8 +1198,8 @@ test("a risky step saved without target and undo still asks, saying what is miss
 	writeFileSync(file, JSON.stringify(plan));
 	await s.set("1", "running");
 	let shown = "";
-	await s.call("wizard_run", { id: "1", command: "true" }, s.ctx((card) => ((shown = card.question), "No")));
-	assert.match(shown, /Target: Apply prod\n[\s\S]*Can be undone: not stated/);
+	await s.call("wizard_run", { id: "1", command: "true" }, s.ctx((card) => ((shown = card.question), { said: "no" })));
+	assert.match(shown, /This changes production: Apply prod\./);
 });
 
 test("/wizard resume takes it over in the session it is typed in", async () => {
@@ -1212,9 +1294,9 @@ test("a draft saved by an earlier version goes on when resumed, and its risky st
 	assert.deepEqual(a.todos(), ["1 Step 1: pending", "2 Step 2: pending", "3 Step 3: pending"]);
 	await a.set("1", "running");
 	let shown = "";
-	const said = await a.call("wizard_run", { id: "1", command: "true" }, a.ctx((card) => ((shown = card.question), "No")));
+	const said = await a.call("wizard_run", { id: "1", command: "true" }, a.ctx((card) => ((shown = card.question), { said: "no" })));
 	assert.match(said.content[0].text, /^Nothing ran/);
-	assert.match(shown, /Target: the prod zone/);
+	assert.match(shown, /This changes production: the prod zone\./);
 });
 
 test("a wizard a live session runs, or whose last command still runs, is not resumed", async () => {
@@ -1293,16 +1375,16 @@ test("a verify that fails after one that passed leaves a resumed step unverified
 });
 
 for (const signoff of ["production", "irreversible"])
-	test(`given a ${signoff} step, when it is run, then its command runs only after a yes on a card with the command and the target, every time`, async () => {
+	test(`given a ${signoff} step, when it is run, then its command runs only after a Go on a card with the command and the target, every time`, async () => {
 		const s = await running({}, [step("1", { signoff, target: "the prod zone", undo: "no" })]);
 		await s.set("1", "running");
 		const cards: string[] = [];
-		const run = (answer: string) => s.call("wizard_run", { id: "1", command: "echo gone-live" }, s.ctx((card) => (cards.push(card.question), answer)));
-		assert.match((await run("No")).content[0].text, /^Nothing ran/);
-		assert.match((await run("Yes")).content[0].text, /^exit 0/);
-		assert.match((await run("No")).content[0].text, /^Nothing ran/);
+		const run = (answer: Reply) => s.call("wizard_run", { id: "1", command: "echo gone-live" }, s.ctx((card) => (cards.push(card.question), answer)));
+		assert.match((await run({ said: "no" })).content[0].text, /^Nothing ran/);
+		assert.match((await run("Go")).content[0].text, /^exit 0/);
+		assert.match((await run({ said: "no" })).content[0].text, /^Nothing ran/);
 		assert.equal(cards.length, 3);
-		assert.match(cards[0], /echo gone-live[\s\S]*Target: the prod zone/);
+		assert.ok(cards[0].endsWith(signoff === "production" ? "This changes production: the prod zone.\n\necho gone-live" : "This cannot be undone.\n\necho gone-live"), cards[0]);
 	});
 
 test("the sign-off holds on a fix step, on the failed step run again and on a saved risky step re-verified, never on a verify", async () => {
@@ -1310,7 +1392,7 @@ test("the sign-off holds on a fix step, on the failed step run again and on a sa
 	const s = await running({}, [step("1", gate)]);
 	const cards: string[] = [];
 	const run = async (id: string, verify = false, command = "true") =>
-		(await s.call("wizard_run", { id, command, verify }, s.ctx((card) => (cards.push(card.question), "No")))).content[0].text as string;
+		(await s.call("wizard_run", { id, command, verify }, s.ctx((card) => (cards.push(card.question), { said: "no" })))).content[0].text as string;
 	await s.set("1", "running");
 	await s.set("1", "failed");
 	await s.call("wizard_plan", { op: "fix", after: "1", step: { ...step("1a", gate), added: "again" } });
@@ -1328,7 +1410,7 @@ test("the sign-off holds on a fix step, on the failed step run again and on a sa
 	writePlan(w.file, saved);
 	const a = await w.resume();
 	let asked = 0;
-	const again = (verify: boolean) => a.call("wizard_run", { id: "1", command: "true", verify }, a.ctx(() => (asked++, "No")));
+	const again = (verify: boolean) => a.call("wizard_run", { id: "1", command: "true", verify }, a.ctx(() => (asked++, { said: "no" })));
 	assert.match((await again(true)).content[0].text, /^exit 0/);
 	assert.match((await again(false)).content[0].text, /^Nothing ran/);
 	assert.equal(asked, 1);

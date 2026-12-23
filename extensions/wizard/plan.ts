@@ -45,10 +45,16 @@ export interface Step {
 	id: string;
 	title: string;
 	actor: Actor;
-	why: string;
+	/** What and why, at the top of the step's cards. */
+	intro?: string;
+	/** What the user does, one click or action a line. */
+	clicks?: string[];
+	/** The page a step of the user's opens on their Go. */
+	url?: string;
+	/** What a plan saved by an earlier version has for `intro`. */
+	why?: string;
 	verify: string;
-	risk: string;
-	/** It changes production or cannot be undone: the user is asked before each run of it but a verify, and shown `target` and `undo`. */
+	/** It changes production or cannot be undone: the user is asked before each run of it but a verify, and shown `target`. */
 	signoff?: (typeof SIGNOFFS)[number];
 	/** What a plan saved by an earlier version has for `signoff`; a new step is refused with it. */
 	risky?: boolean;
@@ -177,7 +183,40 @@ export function refuseMasterPassword(text: string, where: string): void {
 }
 
 /** The most characters of what the user reads on a card or in a pane. */
-export const LIMITS = { goal: 120, title: 80, why: 200, verify: 300, risk: 200, target: 120, undo: 120, added: 200, reason: 200, tell: 200, secret: 80 } as const;
+export const LIMITS = { goal: 120, title: 80, intro: 240, click: 80, verify: 300, target: 120, undo: 120, added: 200, reason: 200, tell: 200, secret: 80 } as const;
+
+const MAX_SENTENCES = 3;
+const MAX_CLICKS = 4;
+
+/** What the card of a new step says beyond its title, checked: a user's step has `intro` and `clicks`, a sign-off `intro`. */
+function cardFields(input: StepInput, id: string): Pick<Step, "intro" | "clicks" | "url"> {
+	const where = `step ${id}'s`;
+	const card: Pick<Step, "intro" | "clicks" | "url"> = {};
+	const intro = typeof input.intro === "string" ? input.intro.trim() : "";
+	if (intro) {
+		refuseMasterPassword(intro, `${where} intro`);
+		checkLength(intro, "intro", `${where} intro`);
+		if (intro.split(/(?<=[.!?])\s+(?=[\p{Lu}\d"'(])/u).length > MAX_SENTENCES) throw new Error(`${where} intro is more than ${MAX_SENTENCES} sentences: say what and why, no more`);
+		card.intro = intro;
+	} else if (input.actor === "you" || input.signoff) throw new Error(`step ${id}: intro is required: its card says what and why`);
+	const clicks = input.clicks ?? [];
+	if (!Array.isArray(clicks) || clicks.length > MAX_CLICKS || !clicks.every((c) => typeof c === "string" && c.trim()))
+		throw new Error(`${where} clicks are one to ${MAX_CLICKS} lines of what the user does`);
+	if (clicks.length) {
+		// the card numbers them
+		card.clicks = clicks.map((c) => c.trim().replace(/^\d+[.)]\s+/, ""));
+		for (const [i, click] of card.clicks.entries()) {
+			refuseMasterPassword(click, `${where} click ${i + 1}`);
+			checkLength(click, "click", `${where} click ${i + 1}`);
+		}
+	} else if (input.actor === "you") throw new Error(`step ${id}: clicks are required on a step of the user's: one to ${MAX_CLICKS} lines of what they do`);
+	const url = typeof input.url === "string" ? input.url.trim() : "";
+	if (url) {
+		if (/\s/.test(url) || !/^https?:\/\//i.test(url) || !URL.canParse(url)) throw new Error(`${where} url must be an http or https address`);
+		card.url = url;
+	}
+	return card;
+}
 
 /** Throws when `text` is too long for the user to read at a glance: over its {@link LIMITS}, or over `lines` lines. */
 export function checkLength(text: string, field: keyof typeof LIMITS, where: string, lines = 1): void {
@@ -190,7 +229,7 @@ export function checkLength(text: string, field: keyof typeof LIMITS, where: str
 }
 
 function checkStep(input: StepInput, others: Step[]): Step {
-	const text = (field: "id" | "title" | "why" | "verify" | "risk" | "target" | "undo") => {
+	const text = (field: "id" | "title" | "verify" | "target" | "undo") => {
 		const v = input[field];
 		if (typeof v !== "string" || !v.trim()) throw new Error(`step ${input.id ?? "?"}: ${field} is required`);
 		return v.trim();
@@ -201,7 +240,7 @@ function checkStep(input: StepInput, others: Step[]): Step {
 	if (!ACTORS.includes(input.actor)) throw new Error(`step ${id}: actor must be you or agent`);
 	if (input.status !== undefined && input.status !== "pending") throw new Error(`step ${id}: a new step starts pending`);
 	for (const field of ["title", "verify"] as const) refuseMasterPassword(text(field), `step ${id}'s ${field}`);
-	const step: Step = { id, title: text("title"), actor: input.actor, why: text("why"), verify: text("verify"), risk: text("risk"), status: "pending" };
+	const step: Step = { id, title: text("title"), actor: input.actor, ...cardFields(input, id), verify: text("verify"), status: "pending" };
 	if (input.risky) throw new Error(`step ${id}: risky is gone: a step that changes production or cannot be undone has signoff, ${SIGNOFFS.join(" or ")}`);
 	if (input.signoff !== undefined) {
 		if (!SIGNOFFS.includes(input.signoff)) throw new Error(`step ${id}: signoff is ${SIGNOFFS.join(" or ")}`);
@@ -216,7 +255,7 @@ function checkStep(input: StepInput, others: Step[]): Step {
 	}
 	if (step.actor === "agent" && !step.signoff && step.applies?.some((a) => a.stage === "prod"))
 		throw new Error(`step ${id} applies to prod: give it signoff ${SIGNOFFS.join(" or ")}, with target and undo`);
-	for (const field of ["title", "why", "verify", "risk", "target", "undo", "added"] as const)
+	for (const field of ["title", "verify", "target", "undo", "added"] as const)
 		if (step[field]) checkLength(step[field], field, `step ${id}'s ${field}`, field === "verify" ? 5 : 1);
 	return step;
 }
@@ -408,15 +447,14 @@ function current(plan: Plan): Step | undefined {
 	return plan.steps.find((s) => s.status === "running") ?? plan.steps.find((s) => s.status === "pending");
 }
 
-/** The plan as text, for the agent; `draft`: for the card that approves a redraft. */
-export function renderPlan(plan: Plan, draft = false): string {
-	const lines = [`Goal: ${plan.goal}`];
-	lines.push(draft ? "DRAFT: waiting for your approval. Nothing runs before it." : `Progress: ${plan.steps.filter((s) => s.status === "done").length}/${plan.steps.length}`);
-	if (plan.withdrawn && !draft) lines.push(`WITHDRAWN by ${plan.withdrawn.by}: ${plan.withdrawn.reason}. Nothing runs until the user approves a new plan or a new request asks for it.`);
+/** The plan as text, for the agent. */
+export function renderPlan(plan: Plan): string {
+	const lines = [`Goal: ${plan.goal}`, `Progress: ${plan.steps.filter((s) => s.status === "done").length}/${plan.steps.length}`];
+	if (plan.withdrawn) lines.push(`WITHDRAWN by ${plan.withdrawn.by}: ${plan.withdrawn.reason}. Nothing runs until the user approves a new plan or a new request asks for it.`);
 	lines.push("");
 	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${needsSignoff(s) ? "  (asks you first)" : ""}${s.applies ? `  (applies ${applied(s.applies)})` : ""}${s.added ? `  (added: ${s.added})` : ""}${s.skipped ? `  (skipped: ${s.skipped})` : ""}${s.check ? CHECK[s.check] : ""}`);
-	const step = draft ? undefined : current(plan);
-	if (step) lines.push("", `Step ${step.id}: ${step.title}`, `  why:    ${step.why}`, `  verify: ${step.verify}`, `  risk:   ${step.risk}`);
+	const step = current(plan);
+	if (step) lines.push("", `Step ${step.id}: ${step.title}`, `  verify: ${step.verify}`);
 	lines.push("");
 	return lines.join("\n");
 }
