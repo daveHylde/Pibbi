@@ -113,13 +113,13 @@ test("an option's value is never read as the repository", () => {
 	assertPassed(forge(elsewhere, args), args);
 });
 
-test("a signal to forge reaches gh, one right after gh started too", async () => {
+for (const held of [false, true]) test(`a signal to forge reaches gh${held ? ", right after gh started" : ""}`, async () => {
 	// Holds forge for a second right after it started gh, so the signal comes then.
 	const hold = `import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module";
 		const { spawn } = cp;
 		cp.spawn = (...args) => { const child = spawn(...args); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); return child; };
 		syncBuiltinESMExports();`;
-	const more = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hold)}` };
+	const more = held ? { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hold)}` } : {};
 	const child = spawn(FORGE, ["wait"], { cwd: repo({}), env: env(`${fake}:${bare}`, more), stdio: ["ignore", "pipe", "ignore"] });
 	let out = "";
 	const exit = new Promise((done) => child.on("close", done));
@@ -130,6 +130,7 @@ test("a signal to forge reaches gh, one right after gh started too", async () =>
 		if (gh) process.kill(Number(gh), "SIGKILL");
 	}, 30_000);
 	await Promise.race([exit, new Promise<void>((ready) => child.stdout.on("data", (d) => /ready \d+\n/.test((out += d)) && ready()))]);
+	if (!held) await new Promise((r) => setTimeout(r, 300)); // forge is waiting for gh by now
 	child.kill("SIGTERM");
 	const code = await exit;
 	clearTimeout(limit);

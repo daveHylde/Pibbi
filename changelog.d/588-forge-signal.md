@@ -1,2 +1,2 @@
 ### Fixed
-- **Stopping `forge` always stops `gh` too.** A `forge` that was stopped in the moment after it started `gh` ended alone and left `gh` running.
+- **A stopped `forge` no longer leaves `gh` running.** A `forge` that was stopped in the moment after it handed a command to `gh` ended alone. `pr threads`, `pr reply` and `pr resolve` still can. Verified by `test/forge-gh.test.ts`.
