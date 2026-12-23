@@ -1,0 +1,279 @@
+package dash
+
+// tmp-clean on session folders and shared caches under a made-up cache
+// directory, its 80% limits, its one run at a time and its failures.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// folder makes a session folder owned by the process pid.
+func (o *cleanOrg) folder(name string, pid int, started string) string {
+	o.t.Helper()
+	dir := o.cached("pibbi", "tmp", name)
+	o.file(dir+"/work/f", "x")
+	o.owner(dir, pid, started)
+	return dir
+}
+
+func (o *cleanOrg) owner(dir string, pid int, started string) {
+	o.t.Helper()
+	b, err := json.Marshal(sessionTmp{Session: "s", PID: pid, Started: started})
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	o.file(dir+"/.owner.json", string(b))
+}
+
+// cached is path in the cache directory.
+func (o *cleanOrg) cached(path ...string) string {
+	return strings.Join(append([]string{o.cache}, path...), "/")
+}
+
+// gone is the number of a process that has ended.
+func gone(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
+}
+
+func TestTmpCleanRemovesAnEndedSessionsFolderADayAfterItsEnd(t *testing.T) {
+	o := newCleanOrg(t)
+	o.ahead = 100 * time.Hour // old files say nothing about when the session ended
+	running := o.folder("live00", os.Getpid(), startedAt(os.Getpid()))
+	dead := o.folder("dead00", gone(t), "1")
+	reused := o.folder("reused", os.Getpid(), "1")
+	back := o.folder("back00", gone(t), "1")
+
+	out := o.run("-n")
+	if l := line(out, dead); !strings.HasPrefix(l, "keep ") || !strings.Contains(l, "session ended 0 min ago (limit 24 h)") {
+		t.Errorf("dry run before the end was seen: %q", out)
+	}
+	if l := line(out, running); !strings.Contains(l, "its session runs") {
+		t.Errorf("running: %q", out)
+	}
+	o.there(dead+"/.ended", false)
+
+	o.run() // sees them ended
+	o.ahead += 23 * time.Hour
+	if l := line(o.run("-n"), dead); !strings.Contains(l, "session ended 23 h ago (limit 24 h)") {
+		t.Errorf("after 23 h: %q", l)
+	}
+	// a resumed session takes its folder again, which voids the end that was seen
+	o.owner(back, os.Getpid(), startedAt(os.Getpid()))
+	o.run()
+	o.owner(back, gone(t), "2")
+	o.ahead += 2 * time.Hour
+	out = o.run()
+	o.there(dead, false)
+	o.there(reused, false)
+	o.there(running, true)
+	o.there(back, true)
+	if l := line(out, dead); !strings.Contains(l, "removed") || !strings.Contains(l, "session ended 25 h ago (limit 24 h)") {
+		t.Errorf("removal: %q", out)
+	}
+}
+
+func TestTmpCleanKeepsAnEndedFolderInUse(t *testing.T) {
+	o := newCleanOrg(t)
+	dir := o.folder("train0", gone(t), "1")
+	o.run()
+	// a merge train that outlived its session
+	o.hold(t.TempDir(), []string{"TMPDIR=" + dir}, "")
+	o.ahead += 30 * time.Hour
+	if l := line(o.run("-n"), dir); !strings.Contains(l, "in use: a TMPDIR") {
+		t.Errorf("%q", l)
+	}
+	o.run()
+	o.there(dir, true)
+}
+
+func TestTmpCleanTreatsAFolderWithoutARecordByItsLastChange(t *testing.T) {
+	o := newCleanOrg(t)
+	o.ahead = 23 * time.Hour
+	none := o.cached("pibbi", "tmp", "none00")
+	o.file(none+"/f", "x")
+	bad := o.cached("pibbi", "tmp", "bad000")
+	o.file(bad+"/.owner.json", "{")
+	o.run()
+	o.there(none, true)
+	o.ahead = 25 * time.Hour
+	out := o.run()
+	o.there(none, false)
+	o.there(bad, false)
+	if l := line(out, none); !strings.Contains(l, "unchanged for 25 h (limit 24 h)") {
+		t.Errorf("%q", out)
+	}
+}
+
+func TestTmpCleanFromEightyPercentBothLimitsAreAnHour(t *testing.T) {
+	for name, use := range map[string]fsUse{
+		"inodes": inodes(80),
+		"space":  {files: 100, ffree: 100, blocks: 100, bfree: 20, bavail: 20},
+		"quota":  {quota: quotaUse{space: 8, spaceLimit: 10}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newCleanOrg(t)
+			o.ahead = 2 * time.Hour
+			var asked string
+			o.c.statTmp = func(dir string) (fsUse, error) { asked = dir; return use, nil }
+			old := o.file(o.entry("old"), "")
+			dir := o.folder("dead00", gone(t), "1")
+			o.run()
+			o.there(old, false)
+			o.there(dir, true)
+			o.ahead += 61 * time.Minute
+			out := o.run()
+			o.there(dir, false)
+			if !strings.Contains(line(out, dir), "(limit 1 h)") || asked != o.tmp {
+				t.Errorf("%q, read %q", out, asked)
+			}
+		})
+	}
+}
+
+func TestTmpCleanRunsOneAtATime(t *testing.T) {
+	o := newCleanOrg(t)
+	old := o.file(o.entry("a"), "")
+	o.file(o.entry("b"), "")
+	var second string
+	var err error
+	o.c.unlink = func(fd int, name string, flags int) error {
+		if second == "" {
+			c := o.c
+			c.unlink = nil
+			second, err = c.Run(context.Background(), []string{"tmp-clean"})
+			o.there(o.entry("b"), true)
+		}
+		return unix.Unlinkat(fd, name, flags)
+	}
+	o.run()
+	if err != nil || second != "tmp-clean: another run is going" {
+		t.Errorf("second run: %q, %v", second, err)
+	}
+	o.there(old, false)
+	o.there(o.entry("b"), false)
+}
+
+func TestTmpCleanReportsAPartlyFailedRemoval(t *testing.T) {
+	o := newCleanOrg(t)
+	o.file(o.entry("a", "stuck"), "")
+	free := o.file(o.entry("a", "z"), "")
+	b := o.file(o.entry("b"), "")
+	o.c.unlink = func(fd int, name string, flags int) error {
+		if name == "stuck" {
+			return unix.EBUSY
+		}
+		return unix.Unlinkat(fd, name, flags)
+	}
+	out, err := o.c.Run(context.Background(), []string{"tmp-clean"})
+	if !errors.Is(err, unix.EBUSY) || !strings.Contains(line(out, o.entry("a")), "could not remove") {
+		t.Errorf("%q, %v", out, err)
+	}
+	o.there(free, false)
+	o.there(b, false)
+}
+
+// Entries swapped for links while they are removed lead nowhere else.
+func TestTmpCleanFollowsNoLinkSwappedIn(t *testing.T) {
+	o := newCleanOrg(t)
+	outside := t.TempDir()
+	kept := o.file(outside+"/deep/f", "x")
+	o.file(o.entry("a", "1"), "")
+	o.file(o.entry("a", "sub", "f"), "")
+	o.file(o.entry("b", "f"), "")
+	swapped := false
+	o.c.unlink = func(fd int, name string, flags int) error {
+		if !swapped {
+			swapped = true
+			for _, p := range []string{o.entry("a", "sub"), o.entry("b")} {
+				if err := os.Rename(p, outside+"/moved"+name+p[len(p)-1:]); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside+"/deep", p); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return unix.Unlinkat(fd, name, flags)
+	}
+	o.c.Run(context.Background(), []string{"tmp-clean"})
+	if !swapped {
+		t.Fatal("nothing was swapped")
+	}
+	o.there(kept, true)
+	o.there(o.entry("a"), false)
+}
+
+func TestTmpCleanRemovesSharedCacheFilesUnusedForAWeek(t *testing.T) {
+	o := newCleanOrg(t)
+	o.ahead = 8 * 24 * time.Hour
+	shared := func(path ...string) string {
+		return o.cached(append([]string{"pibbi", "shared"}, path...)...)
+	}
+	old := o.file(shared("node-compile-cache", "v1", "old"), "xx")
+	// read, or changed, a day ago
+	read := o.file(shared("jiti", "read.js"), "x")
+	o.times(read, 24*time.Hour, 30*24*time.Hour)
+	written := o.file(shared("jiti", "written.js"), "x")
+	o.times(written, 30*24*time.Hour, 24*time.Hour)
+	held := o.file(shared("nx-native-cache", "held.node"), "x")
+	o.hold(t.TempDir(), []string{"F=" + held}, `exec 3<"$F"`)
+
+	dry := o.run("-n")
+	o.there(old, true)
+	if l := line(dry, shared("node-compile-cache")); !strings.HasPrefix(l, "remove ") || !strings.Contains(l, "1 files unused for 7 d") {
+		t.Errorf("dry run %q", dry)
+	}
+	out := o.run()
+	o.there(old, false)
+	o.there(read, true)
+	o.there(written, true)
+	o.there(held, true)
+	o.there(shared("node-compile-cache", "v1"), true)
+	if l := line(out, shared("node-compile-cache")); !strings.Contains(l, "removed") {
+		t.Errorf("%q", out)
+	}
+	o.ahead += 24 * time.Hour * 8
+	o.run()
+	o.there(read, false)
+	o.there(shared("jiti"), true)
+}
+
+func TestTmpCleanFollowsNoLinkToTheCaches(t *testing.T) {
+	o := newCleanOrg(t)
+	o.ahead = 8 * 24 * time.Hour
+	outside := t.TempDir()
+	kept := o.file(outside+"/jiti/f", "x")
+	o.file(o.cached("pibbi", "keep"), "")
+	for _, d := range []string{"shared", "tmp"} {
+		if err := os.Symlink(outside, o.cached("pibbi", d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := o.c.Run(context.Background(), []string{"tmp-clean"})
+	if err == nil || !strings.Contains(err.Error(), "could not be removed") {
+		t.Errorf("%q, %v", out, err)
+	}
+	o.there(kept, true)
+}
+
+// times sets path's access and modification times to these ages.
+func (o *cleanOrg) times(path string, atime, mtime time.Duration) {
+	o.t.Helper()
+	if err := os.Chtimes(path, o.c.Now().Add(-atime), o.c.Now().Add(-mtime)); err != nil {
+		o.t.Fatal(err)
+	}
+}
