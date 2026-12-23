@@ -165,6 +165,9 @@ const workflowCall = (options = "") =>
 	] as const;
 const WORKFLOW_CALL = workflowCall();
 
+// One for every run: jiti caches what it compiles here, and a cold run compiles Pibbi for some 10 s.
+const SHARED_TMP = tmpDir("tmp-");
+
 /**
  * Run one `pi -p` whose main model makes `calls`, a ticket dispatch without `model`; return the models each side asked
  * for and everything the main session was told.
@@ -218,10 +221,14 @@ async function realDispatch(tiers: Record<string, unknown>, calls: readonly (rea
 			},
 		}),
 	);
+	// pi-chrome would join the machine's Chrome bridge, and each pi waits 2 s for a Chrome to answer as it exits.
+	const packages = [{ source: ROOT, extensions: ["!**/pi-chrome/**"] }];
 	writeFileSync(
 		join(agentDir, "settings.json"),
-		JSON.stringify({ packages: [ROOT], pibbi: { profile: "t", profiles: { t: { provider: "fake", model: "main", tiers } } } }),
+		JSON.stringify({ packages, pibbi: { profile: "t", profiles: { t: { provider: "fake", model: "main", tiers } } } }),
 	);
+	// Else Pibbi's MCP server is fetched from npm into each run's empty HOME, and pi waits for it before it exits.
+	writeFileSync(join(agentDir, "mcp-adapter.json"), JSON.stringify({ mcpServers: { context7: { disabled: true } } }));
 	let output = "";
 	const pi = spawn(join(ROOT, "node_modules/.bin/pi"), ["-p", "--no-session", "--approve", "go"], {
 		cwd: tmpDir("cwd-"),
@@ -230,8 +237,8 @@ async function realDispatch(tiers: Record<string, unknown>, calls: readonly (rea
 		env: {
 			...process.env,
 			PI_CODING_AGENT_DIR: agentDir,
-			// jiti's cache and pi-subagents' run folder go here, and with it when this process ends.
-			TMPDIR: tmpDir("tmp-"),
+			// jiti's cache and pi-subagents' run folder go here.
+			TMPDIR: SHARED_TMP,
 			PI_SKIP_VERSION_CHECK: "1",
 			SLIM_SYNC_RUN: "1",
 			SLIM_BASELINE: join(agentDir, "baseline.json"),
