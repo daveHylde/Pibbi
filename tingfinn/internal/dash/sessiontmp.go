@@ -89,10 +89,10 @@ func (s sessionTmp) check(proc string) (ended bool, err error) {
 	if s.err != nil {
 		return false, s.err
 	}
-	// without this process in it, proc says nothing about any other; %v, as no
-	// error of proc's may read as "no record"
-	if _, err := processStart(proc, "self"); err != nil {
-		return false, fmt.Errorf("its process cannot be read: %v", err)
+	// without this process in it, proc says nothing about any other; no error of
+	// proc's is wrapped, as none may read as "no record"
+	if self, _ := processStart(proc, "self"); self == "" {
+		return false, errors.New("its process cannot be read: nor can this one")
 	}
 	started, err := processStart(proc, strconv.Itoa(s.PID))
 	if err != nil {

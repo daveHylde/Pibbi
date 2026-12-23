@@ -116,8 +116,8 @@ func scanUse(proc string) (*use, error) {
 	}
 	locks, err := os.ReadFile(filepath.Join(proc, "locks"))
 	if err != nil {
-		return nil, err
-	}
+		return nil, err // coverage-ignore: self was just read in it
+	} // coverage-ignore: closes the branch above
 	u.locks(string(locks))
 	dirs, err := os.ReadDir(proc)
 	if err != nil {
