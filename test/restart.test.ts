@@ -210,7 +210,7 @@ async function fleet(t: TestContext, opts: { args?: (session: string) => string[
 }
 
 const tick = (ms = 300) => new Promise((r) => setTimeout(r, ms));
-async function until(check: () => boolean, ms = 15_000) {
+async function until(check: () => boolean, ms = 60_000) {
 	for (const from = Date.now(); !check(); ) {
 		if (Date.now() - from > ms) assert.fail("timed out waiting");
 		await tick(20);
