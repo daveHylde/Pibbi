@@ -57,6 +57,7 @@ type orderItem struct {
 	Priority *string
 	Next     *string // when it was marked next
 	Started  bool    // a started item takes no next mark
+	Approved bool    // David said yes to its start
 	Tickets  int     // open tickets; more than none makes it a spec
 	Reason   string  // why it stands there, or what it waits for
 }
@@ -142,7 +143,7 @@ func (m *Model) noFreeSlot(it orderItem, live map[int]bool) string {
 	return out
 }
 
-// readyToStart counts the order's unstarted items without a live session that
+// readyToStart counts the order's approved, unstarted items without a live session that
 // have the slots they need free; known is false while the slots or the order are not read.
 func (m *Model) readyToStart() (n int, known bool) {
 	s, o := m.ov.slots, m.ov.order
@@ -151,7 +152,7 @@ func (m *Model) readyToStart() (n int, known bool) {
 	}
 	live, aside := m.liveIssues(), m.parkedWork()
 	for _, it := range o.Order {
-		if !it.Started && !aside[it.Number] && !live[it.Number] && m.noFreeSlot(it, live) == "" {
+		if it.Approved && !it.Started && !aside[it.Number] && !live[it.Number] && m.noFreeSlot(it, live) == "" {
 			n++
 		}
 	}
