@@ -108,6 +108,8 @@ export function machines(t: TestContext, { away = "there" as string | null, unit
 		DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${process.getuid!()}/bus`,
 		...(process.env.NODE_V8_COVERAGE && { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE }),
 	};
+	// `systemd-run --user` finds the user's systemd under the runtime directory.
+	if (SCOPES) symlinkSync(`/run/user/${process.getuid!()}/systemd`, join(remote.XDG_RUNTIME_DIR, "systemd"));
 	write(
 		join(base, "ssh"),
 		`#!/bin/bash

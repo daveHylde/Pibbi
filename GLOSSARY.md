@@ -20,6 +20,10 @@ _Avoid_: Agent slice, worker
 A test run, a build or another command that uses much of the machine, however short. It waits until its **size** fits.
 _Avoid_: Heavy slot
 
+**Away**:
+The other machine a waiting **heavy job** may run on, named in the **machine file**.
+_Avoid_: Remote, worker
+
 **Size**:
 What a heavy job counts for in cores and memory: S, M, L, XL or XXL. It comes from the job's earlier runs; an unknown job is L.
 _Avoid_: Weight, class

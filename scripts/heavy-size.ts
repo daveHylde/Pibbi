@@ -59,7 +59,8 @@ function readRuns(file: string): Run[] {
 		return lines.flatMap((line) => {
 			try {
 				const run = JSON.parse(line) as Run;
-				return Array.isArray(run?.cmd) ? [run] : [];
+				// A job lost on the other machine (heavy-away.ts) has no exit code: nobody knows how it ran.
+				return Array.isArray(run?.cmd) && run.exit !== null ? [run] : [];
 			} catch {
 				return []; // a line being written
 			}
@@ -223,6 +224,19 @@ export function chooseSize(argv: string[], { repo, cwd, file, min }: { repo: str
 	const floor = min ? at(min) : found.good ? -1 : at("L");
 	if (found.size > floor) return { size: NAMES[found.size]!, from: found.from };
 	return { size: NAMES[floor]!, from: min ? "stated" : "none" };
+}
+
+/** The median run time of the last 10 successful runs of the same command in the repo; nothing without one. */
+export function usualRunS(argv: string[], { repo, cwd, file }: { repo: string; cwd: string; file: string }): number | undefined {
+	const { command } = keys(argv, cwd, repo);
+	const times = readRuns(file)
+		.filter((r) => (r.repo ?? "") === repo && r.exit === 0 && keys(r.cmd, r.cwd, repo).command === command)
+		.slice(-LAST)
+		.map((r) => r.run_s)
+		.sort((a, b) => a - b);
+	if (!times.length) return undefined;
+	const middle = times.length >> 1;
+	return times.length % 2 ? times[middle] : (times[middle - 1]! + times[middle]!) / 2;
 }
 
 const USAGE = "usage: slots.ts line size --repo <owner/name> [--min <S|M|L|XL|XXL>] [--runs <file>] -- <cmd> <args…>";

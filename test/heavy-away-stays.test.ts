@@ -3,9 +3,9 @@
  *   node --experimental-strip-types --test test/heavy-away-stays.test.ts
  */
 import assert from "node:assert/strict";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 
 import { git, machines, succeeded, write } from "./away-fake.ts";
 
@@ -90,7 +90,7 @@ test("an .env file that would be sent stops the move; an example or an ignored o
 });
 
 /** It skips with the reason, said once, and nothing runs there. */
-async function skips(t: TestContext, m: Machines, reason: RegExp, command?: string) {
+async function skips(m: Machines, reason: RegExp, command?: string) {
 	const sent = m.send(command);
 	await sent.until("skip");
 	await new Promise((resolve) => setTimeout(resolve, 2500));
@@ -106,28 +106,26 @@ async function skips(t: TestContext, m: Machines, reason: RegExp, command?: stri
 test("a missing tool, another version or a failed install there is a skip, said once", async (t) => {
 	const tool = machines(t);
 	rmSync(join(tool.there, "bin", "heavy"));
-	await skips(t, tool, /missing heavy/);
+	await skips(tool, /missing heavy/);
 
 	const jobbi = machines(t, { repo: "WeAreWorkadvisor/Jobbi" });
-	await skips(t, jobbi, /missing bun, dotnet/, `bun nx affected -t lint --base=${git(jobbi.checkout, "rev-parse", "HEAD")}`);
+	await skips(jobbi, /missing bun, dotnet/, `bun nx affected -t lint --base=${git(jobbi.checkout, "rev-parse", "HEAD")}`);
 
 	const old = machines(t);
 	const scripts = join(old.there, "other", "scripts");
 	write(join(scripts, "heavy-away.ts"), `const body = Buffer.from(JSON.stringify({ t: "hello", v: 999 })); const head = Buffer.alloc(5); head.write("c"); head.writeUInt32BE(body.length, 1); process.stdout.write(Buffer.concat([head, body])); process.stdin.resume();\n`);
-	rmSync(join(old.there, ".pi/agent/git/github.com/daveHylde/Pibbi"));
-	write(join(old.there, ".profile"), `export PATH=${old.there}/bin:$PATH\n`);
-	const { symlinkSync } = await import("node:fs");
-	symlinkSync(join(old.there, "other"), join(old.there, ".pi/agent/git/github.com/daveHylde/Pibbi"));
-	write(join(old.there, ".profile"), `export PATH=${old.there}/bin:${join(process.execPath, "..")}:$PATH\n`);
-	await skips(t, old, /another version/);
+	const pibbi = join(old.there, ".pi/agent/git/github.com/daveHylde/Pibbi");
+	rmSync(pibbi);
+	symlinkSync(join(old.there, "other"), pibbi);
+	await skips(old, /another version/);
 
 	const none = machines(t);
 	rmSync(join(none.there, ".pi/agent/git/github.com/daveHylde/Pibbi"));
-	await skips(t, none, /no answer/);
+	await skips(none, /no answer/);
 
 	const install = machines(t, { files: { "package-lock.json": "one" } });
 	write(join(install.there, "bin", "npm"), "#!/bin/sh\necho 'no network' >&2\nexit 1\n", 0o755);
-	await skips(t, install, /install failed.*no network/);
+	await skips(install, /install failed.*no network/);
 });
 
 test("an unreachable machine is a skip, remembered for every job, and tried again later", async (t) => {
@@ -150,7 +148,7 @@ test("without room there it waits and runs once there is; a room gone at the sta
 	write(join(m.there, "machine.json"), JSON.stringify({ spec: 9, agent: 9, heavy: 0, unfinishedSpecs: 9 }));
 	const sent = m.send();
 	await new Promise((resolve) => setTimeout(resolve, 3000));
-	assert.deepEqual(sent.messages, []);
+	assert.equal(sent.messages.length, 0, sent.messages.join());
 	write(join(m.there, "full"), "");
 	write(join(m.there, "machine.json"), JSON.stringify({ spec: 9, agent: 9, heavy: 2, unfinishedSpecs: 9 }));
 	await sent.until("full");

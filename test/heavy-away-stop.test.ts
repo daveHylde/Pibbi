@@ -23,7 +23,7 @@ process.stdout.write("up\\n");
 setInterval(() => {}, 1000);`;
 
 async function running(t: TestContext, scope: boolean) {
-	const m = machines(t);
+	const m = machines(t, { unit: 300 });
 	if (scope) write(join(m.there, "scope"), "");
 	m.job(job(scope));
 	const sent = m.send();
@@ -45,7 +45,7 @@ const gone = async (sent: Sent, pids: number[]) => {
 
 const WAYS: Record<string, (sent: Sent) => void> = {
 	TERM: (sent) => void sent.child.kill("SIGTERM"),
-	"INT": (sent) => void sent.child.kill("SIGINT"),
+	INT: (sent) => void sent.child.kill("SIGINT"),
 	"a closed descriptor 4": (sent) => sent.hangUp(),
 	"send killed": (sent) => void sent.child.kill("SIGKILL"),
 };

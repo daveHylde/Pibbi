@@ -158,10 +158,8 @@ test("old worktrees and repos are removed, one in use stays", async (t) => {
 	t.after(() => void process.kill(-holder.pid!, "SIGKILL"));
 	await new Promise((resolve) => holder.stdout!.once("data", resolve));
 
-	const other = machines(t);
-	const shared = join(m.base, "ssh");
 	m.job("");
-	succeeded(await m.run("npm run test", { env: { HEAVY_AWAY_SSH: shared, XDG_RUNTIME_DIR: other.env.XDG_RUNTIME_DIR } }));
+	succeeded(await m.run());
 	assert.ok(existsSync(join(m.cache, "2", "job.js")), "a held worktree stays");
 	assert.ok(existsSync(join(m.cache, "1", "job.js")), "made anew for this job");
 	assert.ok(Date.now() - statSync(join(m.cache, "1.lock")).mtimeMs < 60_000);
