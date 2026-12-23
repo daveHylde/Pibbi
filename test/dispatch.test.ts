@@ -15,7 +15,7 @@ const SLOTS = path.resolve(HERE, "../scripts/slots.ts");
 const NILSSON = "herr-nilsson-x";
 
 type Agent = { name?: string; workspace_id?: string; tab_id?: string; pane_id?: string };
-type Kid = { name: string; role?: string; repo?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
+type Kid = { name: string; role?: string; machine?: string; repo?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
 // `items` and `parentItems`: the issue's (its parent's) items by project, each with its Priority on that board or null.
 type Items = Record<string, string | null>;
 type IssueRef = number | `${string}#${number}`;
