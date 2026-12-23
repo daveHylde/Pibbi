@@ -21,6 +21,11 @@ export interface Signin {
 	clicks: string[];
 }
 
+/** An address sign seen this soon after the page is open was there before the user could have signed in. */
+const AT_ONCE_MS = 2000;
+/** What {@link signIn} returns then: the agent takes another sign, and nothing is handed to the user. */
+export const UNPROVEN = "the address already matched as the window opened, before the user can have signed in, so it proves nothing";
+
 const HIDDEN = "w";
 /** Looks at the window without opening it anew once the user has closed it, as any command of its own session would. */
 const PROBE = "probe";
@@ -106,7 +111,10 @@ const web = (url: string, where: string) => {
 export function checkSignin({ url, text, address, clicks }: Signin): void {
 	web(url, "signin url");
 	if (!text?.trim() === !address?.trim()) throw new Error("signin takes one sign that it is complete: text or address");
-	if (address) web(address, "signin address");
+	if (address) {
+		web(address, "signin address");
+		if ([url, new URL(url).href].some((page) => page.startsWith(address))) throw new Error("signin address is one the url itself starts with, so it proves no sign-in: give text, or a narrower address");
+	}
 	if (!clicks.length || clicks.length > 4) throw new Error("signin clicks: one to four lines of what the user does, should the hidden browser be of no use");
 	for (const click of clicks) checkLength(click.trim(), "click", "signin click");
 	for (const value of [url, text, address, ...clicks]) if (value) refuseMasterPassword(value, "signin");
@@ -157,12 +165,16 @@ export async function signIn(exec: Exec, dir: string, signin: Signin, seconds: n
 		why = "the browser failed";
 		const { cdpUrl } = await run(exec, [...window, "get", "cdp-url"]);
 		const attached = [...probe, "--cdp", cdpUrl as string];
-		const deadline = Date.now() + seconds * 1000;
+		const opened = Date.now();
+		const deadline = opened + seconds * 1000;
 		for (;;) {
 			why = halted();
 			if (why) return why;
 			// a page that is loading answers nothing
-			if (await signed(exec, attached, signin).catch(() => false)) break;
+			if (await signed(exec, attached, signin).catch(() => false)) {
+				if (signin.address && Date.now() - opened < AT_ONCE_MS) return (why = UNPROVEN);
+				break;
+			}
 			why = !chromeOf(dir) ? "the window was closed" : Date.now() >= deadline ? `the sign of a sign-in was not seen within ${seconds}s` : undefined;
 			if (why) return why;
 			await sleep(500);

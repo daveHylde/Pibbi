@@ -48,7 +48,7 @@ import { ASK_USER_ANSWER_EVENT } from "../../vendor/rpiv-ask-user-question/event
 import { ledgerDir, mailRoot } from "../nilsson-inbox.ts";
 import { idleSender } from "../send-when-idle.ts";
 import { record } from "./applied.ts";
-import { browserEnv, checkSignin, hasBrowserCli, removeBrowser, signIn, type Signin } from "./browser.ts";
+import { browserEnv, checkSignin, hasBrowserCli, removeBrowser, signIn, UNPROVEN, type Signin } from "./browser.ts";
 import { ask, askDone, askGo, askRun, cardText, isGo, visible, words, type Answer, type Ask } from "./ask.ts";
 import { goalLine } from "./goal-line.ts";
 import { applied, applyOp, checkLength, gaveUp, LIMITS, needsSignoff, newPlan, readPlan, refusal, refuseMasterPassword, renderPlan, runningStep, SIGNOFFS, slugify, STAGES, startedAt, stateDir, stillVerify, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
@@ -606,6 +606,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		);
 		if (held) return `The sign-in window is closed. ${refused(dir, held)}${await sync(ctx)}`;
 		if (signal?.aborted) return "stopped waiting: the sign-in window is closed.";
+		if (why === UNPROVEN)
+			return `The sign-in window is closed and nothing new is signed in: ${why}. Call wizard_run again with signin.text, or a narrower signin.address: they are asked Go again.`;
 		if (why) return byHand(why);
 		return (
 			"The user signed in, and the window is closed. A hidden browser is signed in: drive it with wizard_run commands that call `agent-browser` with no " +
@@ -795,7 +797,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 						{
 							url: Type.String({ description: "The http or https page to sign in at" }),
 							text: Type.Optional(Type.String({ description: "The sign that they are in: a text only a signed-in page has. Give text or address" })),
-							address: Type.Optional(Type.String({ description: "The sign that they are in: what the signed-in page's address starts with" })),
+							address: Type.Optional(Type.String({ description: "The sign that they are in: what the signed-in page's address starts with. Not one url starts with, nor one the page is at as it opens (a redirect to the login page): that proves nothing and the window closes" })),
 							clicks: Type.Array(Type.String(), { description: `What the user does in their own browser if the hidden one is of no use, one to four lines, each ${max("click")}` }),
 						},
 						{ description: "Sign the hidden browser in" },
