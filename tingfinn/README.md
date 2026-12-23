@@ -33,7 +33,8 @@ it by hand.
   `--train`, `e` says so and does nothing.
 - `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
   dashboard run the repo's dispatcher, which starts the work of the calculated order (`slots.ts order`)
-  while slots are free, once David has approved the repo's start list (`dispatch.sh --list`, `--approve`), restarts dead
+  while slots are free, only what David has approved item by item (`dispatch.sh --list`, `--approve <n>…`), proposes the
+  next spec in that spec's own session when nothing approved is ready (no notification from tingfinn for its card), restarts dead
   implementation sessions, mails herr-nilsson (`herr-nilsson-<repo>`) failed starts, adds
   open issues missing from the Priority board (`--project` is passed on to it; never setting a Priority) and, once a
   day, starts one card session about the issues without one. Start it from the repo's
@@ -142,7 +143,7 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
 Then sections: **Waiting on you** (its heading highlighted with the count while anything waits; below), the **Priority
 board**, **Off board**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage`
 issues no kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent`
-ones with a Priority are started by the dispatcher in the calculated order.
+ones with a Priority are started by the dispatcher in the calculated order, each once David has approved it.
 
 - **Waiting on you**: a table, one line per item, never wrapped (a cell too long is cut with `…`; `i` shows the item in
   full), in herr-nilsson's order, most important first: a dot in its urgency's colour, the **action** and the **tab** it
@@ -367,7 +368,7 @@ does not send it again.
 
 `incident: stalled: <k> items ready in the order, slots free, no session working for <m> min` is a problem too: work may
 start, a slot is free, and no session's agent has worked for 10 minutes (your own tabs and unaccounted ones do not
-count; a session waiting out a usage limit does). Ready items are the unstarted ones without a live session of their
+count; a session waiting out a usage limit does). Ready items are the approved, unstarted ones without a live session of their
 own that have their slots free.
 
 #### Parked sessions
@@ -587,8 +588,11 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
   name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording in `owners`, unless the PR has an entry, that one, and, when no `adopted` session lists them, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone
-  and the PR merged or closed, or with no spec PR its issue is closed (else it closes the old `tab` and restarts
-  it, relabelled; with no spec PR, not while the issue is `on-hold`); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
+  and the PR merged or closed, or with no spec PR its issue is closed, or its approval withdrawn or finished. Else it
+  closes the old `tab` and restarts it, relabelled, but keeps it waiting while it was never approved or has a
+  `hold-spec` line, and with no spec PR while its issue is `on-hold` or has an open blocker. `proposal: true` marks a
+  session that still asks for the yes its issue needs: dropped, never restarted, when its agent goes before the work
+  started, and the field goes once it has; it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
 - `yours`: tabs you marked your own, by label, herdr id or agent name (a shell, an editor, your own session); owned, never unaccounted
   (Watch), matched on any machine without case. Optional.
 - `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no

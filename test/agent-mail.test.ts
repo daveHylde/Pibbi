@@ -10,7 +10,8 @@ const HERR = "skills/pibbi/herr-nilsson";
 const SENDERS: [string, string, string][] = [
 	[`${HERR}/mail.sh`, "herdr agent prompt", "from kid: done: it"],
 	[`${HERR}/dispatch.sh`, '"from dispatcher: $*"', "from dispatcher: no spec can start"],
-	[`${HERR}/dispatch.sh`, "/implement-spec $1 — started by", "/implement-spec 437 — started by the dispatcher for x: go"],
+	[`${HERR}/dispatch.sh`, "'/implement-spec %s — %s'", "/implement-spec 437 — started by the dispatcher for x: go"],
+	[`${HERR}/dispatch.sh`, "Proposal for spec #$1, ask first: read", "Proposal for spec #437, ask first: read /a/proposal-card.md and follow it"],
 	[`${HERR}/dispatch.sh`, "Run $mail claim $card_agent, your inbox.", "Run /a/mail.sh claim ask-priorities-pibbi, your inbox. Then"],
 	[`${HERR}/dispatch.sh`, "Run $mail claim $retro_agent, your inbox.", "Run /a/mail.sh claim ask-retro-pibbi, your inbox. Then"],
 	[`${HERR}/work.md`, "Run <mail> claim ask-<slug>, your inbox.", "Run /a/mail.sh claim ask-x, your inbox. Why?"],
@@ -37,6 +38,6 @@ test("every sender's prompt is told apart from the user's typing", () => {
 });
 
 test("what a user types is not agent mail", () => {
-	for (const text of ["fix the bug", "from now on, use tabs", "/implement-spec 437", "Run the tests", "/skill:grill-with-docs slots", "/skill:research slots", "bg: what is it?", "user error in the log: why?"])
+	for (const text of ["fix the bug", "from now on, use tabs", "/implement-spec 437", "Run the tests", "/skill:grill-with-docs slots", "/skill:research slots", "bg: what is it?", "user error in the log: why?", "Proposal for spec #437: drop it"])
 		assert.equal(isAgentMail(text), false, text);
 });

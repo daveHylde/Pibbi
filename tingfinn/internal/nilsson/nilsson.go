@@ -142,6 +142,8 @@ type Kid struct {
 	Tab     string `json:"tab,omitempty"`   // its work tab's label
 	Inbox   string `json:"inbox,omitempty"` // its mail.sh inbox name
 	Adopted bool   `json:"-"`               // from the decisions file's adopted
+	// The session asks for the yes its issue needs before it is built (#686).
+	Proposal bool `json:"proposal,omitempty"`
 }
 
 // Upcoming is an item that becomes a Waiting row once it is ready: a session
