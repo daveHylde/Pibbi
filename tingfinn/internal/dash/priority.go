@@ -214,7 +214,7 @@ func (bd *boardData) hint(n int) string {
 // waits_for; "" when nothing is recorded.
 func upcomingNote(u nilsson.Upcoming) string {
 	h := joinNote(clean1(u.Gate), afterNote("after ", u.After))
-	if wf := clean1(u.WaitsFor); h == "" && wf != "" {
+	if wf := waitsFor(u); h == "" && wf != "" {
 		h = "← " + wf
 	}
 	return h

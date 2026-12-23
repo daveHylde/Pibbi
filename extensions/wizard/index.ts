@@ -19,7 +19,7 @@
  * (see plan.ts) until the user answers on a fix step; skipping a step asks the user too.
  *
  * A step may name the issues it applies (`applies`). Set done, which takes a passed verify, its applied records are
- * written for the repo of the wizard's directory (applied.ts).
+ * written for the repo of the wizard's directory (applied.ts), unless this machine has no decisions file for it.
  *
  * `owner` in the state directory names the process and session in charge. A reload keeps the wizard open; when the
  * session ends or crashes, `wizard_start` with `resume` (or `/wizard resume <slug>`) takes it over from the saved plan

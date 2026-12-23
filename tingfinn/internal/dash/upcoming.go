@@ -126,7 +126,7 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc, ps *prSet) {
 	for _, i := range top {
 		if us[i].Gate == "" {
 			note := afterNote("← ", us[i].After)
-			if wf := strings.TrimSpace(clean1(us[i].WaitsFor)); wf != "" {
+			if wf := waitsFor(us[i]); wf != "" {
 				note = "← " + wf
 			}
 			topItem(i, glyph{"·", dim}, joinNote(note, alsoNote(us[i].Also)))

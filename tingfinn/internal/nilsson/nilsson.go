@@ -147,7 +147,8 @@ type Kid struct {
 // Upcoming is an item that becomes a Waiting row once it is ready: a session
 // not built yet, a wizard gated on other work. All but What are optional:
 // with After, the board draws it under what it waits on; What and WaitsFor
-// are the text it falls back to.
+// are the text it falls back to. WaitsFor no longer counts once the last After
+// is over.
 type Upcoming struct {
 	Issue    int     `json:"issue,omitempty"` // its ticket
 	Also     []int   `json:"also,omitempty"`  // more tickets it covers

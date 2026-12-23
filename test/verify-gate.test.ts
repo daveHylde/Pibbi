@@ -1036,12 +1036,14 @@ test("check failures in the checks-only rounds loop back until 3 rounds have fai
 
 // The words a full file system gives, put together so this file and the test names never hold them whole.
 const NO_SPACE = ["No space left", "on device"].join(" ");
+const QUOTA = ["Disk quota", "exceeded"].join(" ");
 
 test("a failed check with the temp directory full is reported as that, with its output, and counts no fix round", async () => {
 	const cases: [string, ReturnType<typeof tmpUse>, string, string][] = [
 		["inodes at 98%", tmpUse(98, 10), "boom", "inodes 98% used, space 10% used"],
 		["space at 99%", tmpUse(10, 99), "boom", "inodes 10% used, space 99% used"],
 		["the output says so", tmpUse(10, 20), `mktemp: ${NO_SPACE}`, "inodes 10% used, space 20% used"],
+		["a full user quota", tmpUse(10, 80), `write /tmp/x: ${QUOTA}`, "inodes 10% used, space 80% used"],
 	];
 	for (const [name, disk, output, use] of cases) {
 		const h = await gateHost({ check: `echo '${output}'; exit 1` });

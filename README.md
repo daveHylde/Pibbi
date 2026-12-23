@@ -1292,8 +1292,9 @@ the rest; a passing check adds nothing but its status line.
 
 A check that fails because the temp directory is full is no fault in the code:
 when its file system is at 98% or more of inodes or space right after a failed
-check, or the check's output says that no space is left on the device, the round
-reports `NOT VERIFIED: /tmp is full` with the used inodes and space, still shows
+check, or the check's output says that no space is left on the device or that the
+disk quota is exceeded (a user quota on `/tmp` fills before the file system), the
+round reports `NOT VERIFIED: /tmp is full` with the used inodes and space, still shows
 the check's output, and counts as none of the 3 rounds. A passed check stays
 passed however full it is.
 

@@ -99,8 +99,8 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
 - **Slots** (with `--slots`): used and total spec, agent and heavy slots, yellow when full, and the
   limit on unfinished specs, as `unfinished <used>/<limit>` once the command counts them, else `unfinished limit
   <limit>`. A command that fails or is missing is one `✘ error` line in the card; the slots it could still read and the
-  last order stay. From 80% full, a `/tmp` line shows how full the temp directory's file system is
-  ([A full /tmp](#a-full-tmp)).
+  last order stay. From 80% full, a `/tmp` line shows how full the temp directory's file system, or your quota on
+  it, is ([A full /tmp](#a-full-tmp)).
 - **Actions**: the repo's GitHub Actions runs worth a look, counted in its title (`✘` failing, `▲` slow, `◌` queued,
   `●` running; `✔ quiet` when none), then up to 6 of them, `+n more` past that: failures first (newest first: a
   `failure`, `timed_out` or `startup_failure` run under 24h old whose workflow has not run again since on the same PR,
@@ -170,7 +170,7 @@ ones with a Priority are started by the dispatcher in the calculated order.
   `unaccounted: no owner` for a tab without an owner (Watch); for a spec whose sub-issues are all done while its PR is
   still open, `left:` and the stages outstanding: `review` (draft, changes requested, a review required or open
   threads), `CI` (draft or not passed) and `merge` (always), e.g. `left: review, merge`; and its `upcoming` item's gate and afters, else
-  `← <waits_for>`. A sub-issue with a session, a PR, a waiting row or a place in the order, or one under it with these, nests under its
+  `← <waits_for>` (not once its last `after` is over). A sub-issue with a session, a PR, a waiting row or a place in the order, or one under it with these, nests under its
   parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in its progress. `i` shows a line
   in full: the issue and title, its progress, every session's name and tab, the PR's number and state, what it waits
   on and its place's reason; `M` quotes the same to herr-nilsson.
@@ -284,13 +284,17 @@ work with no report, its age and for how long the subagents have been silent.
 ### A full /tmp
 
 Once a minute tingfinn reads how much of the inodes and of the space of the temp directory's file system (`$TMPDIR`,
-else `/tmp`) is used, as `df` counts it; the higher of the two counts. From 80% the slots card has a `/tmp` line with
+else `/tmp`) is used, as `df` counts it. On Linux it also reads your own user quota on that file system, where one is
+set (a tmpfs may hold each user to 80% of it, so writes fail while the file system has room), as the share of its hard
+limits. The highest of these counts. From 80% the slots card has a `/tmp` line with
 that number, yellow, red from 95% (a `/tmp: <n>% full` line in the snapshot), and the watch mails herr-nilsson:
 `<dir> is <n>% full (inodes <i>%, space <s>%); largest groups of names: <name>* ×<count> (oldest <age>), …; have the
-sessions that own the files clean up`. A group is the directory's entries whose names differ only in their random part;
+sessions that own the files clean up`. When the quota is what counts, the parenthesis is `: your user quota on it
+(inodes <i>%, space <s>%; the whole file system: inodes <i>%, space <s>%)`. A group is the directory's entries whose names differ only in their random part;
 the five with the most entries are named. The entries are listed only when a mail is due. Like every problem it is
 mailed again until the number is below 80 again. tingfinn deletes nothing and holds no work back. Each repo's board tells
-its own herr-nilsson. On a system where the file system cannot be read (neither Linux nor macOS), nothing shows and
+its own herr-nilsson. Where the quota cannot be read (no quota, no `quotactl_fd`, no permission), the file system alone
+counts. On a system where the file system cannot be read (neither Linux nor macOS), nothing shows and
 nothing is mailed.
 
 ### The judge
@@ -459,7 +463,8 @@ does not exist yet reads as empty.
 
 **The applied records** (`<owner_repo>.applied.jsonl`, beside the decisions file): one JSON object per line,
 `{"issue":7,"stage":"prod","time":"2026-12-22T12:00:00Z","source":"by hand"}`, `stage` `staging` or `prod`, `source` a
-wizard's slug or `by hand` (`applied add`). Records are only appended, each as one write, so two writers at once keep
+wizard's slug or `by hand` (`applied add`). A wizard writes none on a machine without the repo's decisions file, where
+the board would not read it, and tells its session. Records are only appended, each as one write, so two writers at once keep
 both without a lock.
 
 **The decisions file** (`<owner_repo>.decisions.json`): herr-nilsson changes it with the board commands (below), and
@@ -535,8 +540,10 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" | "apply:staging" }`. A wait that is over
     is gone from the screen and `snapshot`, the file unchanged: `merge` once the issue is closed or a PR that closes it
     is merged (on the Priority board or not), `apply` (prod) and `apply:staging` once that stage is in the applied
-    records (below), never because the issue closed. When the last one is over and the item has no `gate` and no
-    `waits_for`, herr-nilsson is mailed once (`free: upcoming <item> waits for nothing more (…)`). The item is drawn in a tree under its first `after`: the upcoming item with
+    records (below), never because the issue closed. When the last one is over, `waits_for` no longer counts and is
+    not shown: the item shows its `gate`, and without one herr-nilsson is mailed once (`free: upcoming <item> waits
+    for nothing more (…)`, quoting the `waits_for` text so that he sees a wait of another kind). Something else that
+    must also happen therefore goes in the `gate`. The item is drawn in a tree under its first `after`: the upcoming item with
     that `issue`, else a root line for it, `▶` the waiting row about that issue (its `issue`, else as `waiting` below
     says; with you now, or `○` not ready for you), `○` the kid with that `issue` (its state and PR). An item whose first `after` is none of these joins the groups below. Its note says
     `on merge`/`on apply`, its gate, its `lane` where its parent's differs and its other `after`s.

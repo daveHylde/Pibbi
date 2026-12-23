@@ -243,7 +243,12 @@ func (m *Model) judgeUpcoming(r *round, d *nilsson.Doc) {
 		key := "free\x00" + name
 		switch {
 		case free(u):
-			r.once(key, fmt.Sprintf("free: upcoming %s waits for nothing more (%s over)", sanitized(clean1(name), digestTitle), afterNote("", u.Waits)))
+			text := fmt.Sprintf("free: upcoming %s waits for nothing more (%s over)", sanitized(clean1(name), digestTitle), afterNote("", u.Waits))
+			// herr-nilsson sees a wait of another kind, no longer shown on the board
+			if wf := strings.TrimSpace(clean1(u.WaitsFor)); wf != "" {
+				text += fmt.Sprintf(`; its waits_for said "%s"`, sanitized(wf, digestWhy))
+			}
+			r.once(key, text)
 		case slices.ContainsFunc(u.After, func(a nilsson.After) bool { _, known := m.waitDone(a); return !known }):
 			r.keep(key)
 		}

@@ -258,9 +258,10 @@ export type Gate = { command: string; ok: boolean; code: number; output: string;
 export type Disk = { blocks: number; bfree: number; bavail: number; files: number; ffree: number };
 // From this share of its inodes or its space used, a failed check is the full temp directory's fault.
 export const TMP_FULL = 0.98;
-const NO_SPACE = /no space left on (the )?device/i;
+// What a write says on a full file system (ENOSPC) and past the user's quota on it (EDQUOT).
+const NO_SPACE = /no space left on (the )?device|disk quota exceeded/i;
 // Why a failed check is put down to a full temp directory: how much of it is used, when that is TMP_FULL or more of
-// either right after the check, or when the check's `output` says no space is left. Else undefined. `disk` undefined:
+// either right after the check, or when the check's `output` says no space is left or the disk quota is exceeded. Else undefined. `disk` undefined:
 // it could not be read, and the output alone tells. Space as `df` counts it; some file systems count no inodes.
 export function fullTmp(disk: Disk | undefined, output: string): string | undefined {
 	const share = (used: number, free: number) => (used + free > 0 ? used / (used + free) : 0);

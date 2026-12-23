@@ -216,6 +216,41 @@ func TestSnapshotSaysTmpIsFull(t *testing.T) {
 	}
 }
 
+func TestTmpCountsTheUserQuotaWhenItIsFuller(t *testing.T) {
+	o := newTmpOrg(t)
+	// the file system at 79% of its space, the user's quota of 80% of it full
+	o.use = fsUse{files: 100, ffree: 100, blocks: 100, bfree: 21, bavail: 21,
+		quota: quotaUse{inodes: 10, inodeLimit: 100, space: 800, spaceLimit: 800}}
+	got := o.later(time.Minute)
+	want := "from tingfinn: /faked/tmp is 100% full: your user quota on it (inodes 10%, space 100%; the whole file system: inodes 0%, space 79%); "
+	if len(got) != 1 || !strings.Contains(got[0], want) {
+		t.Fatalf("mails %q, want %q", got, want)
+	}
+	if card := o.card(); !strings.Contains(ansi.Strip(card), "100%") {
+		t.Errorf("card %q", card)
+	}
+
+	// inodes count too; a quota emptier than the file system is not named
+	o = newTmpOrg(t)
+	o.use = inodes(10)
+	o.use.quota = quotaUse{inodes: 9, inodeLimit: 10}
+	if got := o.later(time.Minute); len(got) != 1 || !strings.Contains(got[0], "is 90% full: your user quota on it (inodes 90%, space 0%;") {
+		t.Errorf("quota inodes: %q", got)
+	}
+	o = newTmpOrg(t)
+	o.use = inodes(85)
+	o.use.quota = quotaUse{space: 1, spaceLimit: 10}
+	if got := o.later(time.Minute); len(got) != 1 || !strings.Contains(got[0], "is 85% full (inodes 85%, space 0%)") {
+		t.Errorf("file system fuller: %q", got)
+	}
+	// no limit: nothing to count
+	o = newTmpOrg(t)
+	o.use.quota = quotaUse{inodes: 1000, space: 1000}
+	if got := o.later(time.Minute); len(got) != 0 || o.card() != "" {
+		t.Errorf("no limit: %q, card %q", got, o.card())
+	}
+}
+
 // The real readers, on a small directory of the test's own.
 func TestTheRealTmpReaders(t *testing.T) {
 	m := New(nil, "o/r", "", "")

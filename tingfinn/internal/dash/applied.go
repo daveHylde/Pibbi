@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
@@ -105,7 +106,16 @@ func (m *Model) mergeWaits() []int {
 	return slices.Compact(out)
 }
 
-// free reports whether u's last wait is over and nothing else holds it.
-func free(u nilsson.Upcoming) bool {
-	return len(u.Waits) > 0 && len(u.After) == 0 && u.Gate == "" && u.WaitsFor == ""
+// waitsOver reports whether the last of u's afters is over.
+func waitsOver(u nilsson.Upcoming) bool { return len(u.Waits) > 0 && len(u.After) == 0 }
+
+// waitsFor is u's waits_for, which no longer counts once its afters are over.
+func waitsFor(u nilsson.Upcoming) string {
+	if waitsOver(u) {
+		return ""
+	}
+	return strings.TrimSpace(clean1(u.WaitsFor))
 }
+
+// free reports whether u's last wait is over and it has no gate.
+func free(u nilsson.Upcoming) bool { return waitsOver(u) && u.Gate == "" }

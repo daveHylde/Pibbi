@@ -28,8 +28,22 @@ const (
 	tmpKey    = "tmp"
 )
 
-// fsUse is a file system's inodes and blocks, as statfs counts them.
-type fsUse struct{ files, ffree, blocks, bfree, bavail uint64 }
+// fsUse is a file system's inodes and blocks, as statfs counts them, and the
+// user's own quota on it.
+type fsUse struct {
+	files, ffree, blocks, bfree, bavail uint64
+	quota                               quotaUse
+}
+
+// quotaUse is what the user's files take of their hard limits, inodes and bytes;
+// a limit of 0 is none.
+type quotaUse struct{ inodes, inodeLimit, space, spaceLimit uint64 }
+
+// userQuota reads the user's quota on dir's file system. Only Linux is read
+// (quota_linux.go).
+var userQuota = func(string) quotaUse {
+	return quotaUse{} // coverage-ignore: replaced on Linux, where the tests run
+} // coverage-ignore: closes the default above
 
 // statFS reads dir's file system. It cannot be read where no file of this
 // package replaces it (tmpfs_unix.go: Linux and macOS), so nothing is shown or
@@ -50,16 +64,38 @@ func (u fsUse) shares() (inodes, space int) {
 	return share(u.files-u.ffree, u.ffree), share(u.blocks-u.bfree, u.bavail)
 }
 
+// shares are the percent of its hard limits the user's files take; 0 for none.
+func (q quotaUse) shares() (inodes, space int) {
+	share := func(used, limit uint64) int {
+		if limit == 0 {
+			return 0
+		}
+		return int(min(used, limit) * 100 / limit)
+	}
+	return share(q.inodes, q.inodeLimit), share(q.space, q.spaceLimit)
+}
+
 // tmpFull is the temp directory as last read.
 type tmpFull struct {
 	inodes, space int
-	list          string // what fills it; "" when no mail was due at this read
-	readAt        time.Time
-	reading, read bool
+	// the shares of the user's quota
+	qinodes, qspace int
+	list            string // what fills it; "" when no mail was due at this read
+	readAt          time.Time
+	reading, read   bool
 }
 
-// pct is the higher of the two shares; 0 when neither could be read.
-func (t tmpFull) pct() int { return max(t.inodes, t.space) }
+// pct is the highest of the shares; 0 when none could be read.
+func (t tmpFull) pct() int { return max(t.inodes, t.space, t.qinodes, t.qspace) }
+
+// shareText names the shares behind pct: the quota's too when it is what counts.
+func (t tmpFull) shareText() string {
+	s := fmt.Sprintf("inodes %d%%, space %d%%", t.inodes, t.space)
+	if max(t.qinodes, t.qspace) <= max(t.inodes, t.space) {
+		return " (" + s + ")"
+	}
+	return fmt.Sprintf(": your user quota on it (inodes %d%%, space %d%%; the whole file system: %s)", t.qinodes, t.qspace, s)
+}
 
 // tmpCmd reads TmpDir's file system once a minute. The entries are listed only
 // when the watch has a mail to write about them: there can be very many.
@@ -80,6 +116,7 @@ func (m *Model) tmpCmd() tea.Cmd {
 		t := tmpFull{readAt: now, read: true}
 		if u, err := stat(dir); err == nil {
 			t.inodes, t.space = u.shares()
+			t.qinodes, t.qspace = u.quota.shares()
 		}
 		if due && t.pct() >= tmpWarn {
 			t.list = tmpList(dir, now, list)
@@ -99,8 +136,8 @@ func (m *Model) judgeTmp(r *round) {
 	case t.list == "":
 		r.keep(tmpKey)
 	default:
-		r.raise(tmpKey, fmt.Sprintf("%s is %d%% full (inodes %d%%, space %d%%); %s; have the sessions that own the files clean up",
-			m.TmpDir, t.pct(), t.inodes, t.space, t.list))
+		r.raise(tmpKey, fmt.Sprintf("%s is %d%% full%s; %s; have the sessions that own the files clean up",
+			m.TmpDir, t.pct(), t.shareText(), t.list))
 	}
 }
 

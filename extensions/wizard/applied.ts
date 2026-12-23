@@ -3,7 +3,7 @@
  * repo's decisions file, one JSON object per line, only ever appended. The wizard writes one when an applying step's
  * verify has passed (index.ts).
  */
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface Apply {
@@ -12,10 +12,14 @@ export interface Apply {
 	stage: string;
 }
 
-/** Appends one record per apply of `repo` (owner/name) in the folder `dir`, unless `source` has recorded it; returns the file. */
+/**
+ * Appends one record per apply of `repo` (owner/name) in the folder `dir`, unless `source` has recorded it; returns the file.
+ * Throws, writing nothing, when `dir` has no decisions file for the repo: the board is on another machine.
+ */
 export function record(dir: string, repo: string, applies: Apply[], source: string): string {
 	const file = join(dir, `${repo.replace(/\//g, "_")}.applied.jsonl`);
-	mkdirSync(dir, { recursive: true });
+	const board = join(dir, `${repo.replace(/\//g, "_")}.decisions.json`);
+	if (!existsSync(board)) throw new Error(`no board of ${repo} on this machine (${board} does not exist)`);
 	let had: string[] = [];
 	try {
 		had = readFileSync(file, "utf8").split("\n");

@@ -202,12 +202,16 @@ async function running(opts: Opts = {}, steps: object[] = [step("1"), step("2")]
 	await s.call("wizard_plan", { op: "approve" });
 	const wdir = join(s.root, "goal");
 	const file = join(wdir, "plan.json");
+	// this machine holds the repo's board
+	mkdirSync(join(s.agentDir, "herr-nilsson"), { recursive: true });
+	writeFileSync(decisionsFile(s), "{}\n");
 	const statuses = () => readPlan(file)!.steps.map((x) => `${x.id} ${x.status}`);
 	const set = (id: string, status: string, c?: object) => s.call("wizard_plan", { op: "status", id, status }, c);
 	return { ...s, wdir, file, statuses, set };
 }
 
 const appliedFile = (s: { agentDir: string }) => join(s.agentDir, "herr-nilsson", "o_r.applied.jsonl");
+const decisionsFile = (s: { agentDir: string }) => join(s.agentDir, "herr-nilsson", "o_r.decisions.json");
 const records = (s: { agentDir: string }) => (existsSync(appliedFile(s)) ? readFileSync(appliedFile(s), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)) : []);
 const applying = [step("1", { applies: [{ issue: 7, stage: "prod" }, { issue: 8, stage: "staging" }] }), step("2")];
 
@@ -276,6 +280,18 @@ test("a record that cannot be written is told to the session, with how to record
 		assert.match(said, /applied add --issue <n> --stage <stage>/);
 		assert.deepEqual(s.statuses(), ["1 done", "2 pending"]);
 	}
+});
+
+test("on a machine without the repo's board nothing is recorded, and the session is told", async () => {
+	const s = await running({}, [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	rmSync(decisionsFile(s));
+	await s.set("1", "running");
+	await s.call("wizard_run", { id: "1", command: "true", verify: true });
+	const said = (await s.set("1", "done")).content[0].text;
+	assert.match(said, /NOT RECORDED as applied: #7 prod: .*o_r\.decisions\.json/);
+	assert.match(said, /applied add --issue <n> --stage <stage>/);
+	assert.equal(existsSync(appliedFile(s)), false);
+	assert.deepEqual(s.statuses(), ["1 done", "2 pending"]);
 });
 
 test("the cards show what a step applies: the plan's, a fix step's, and a step added later asks before it goes in", async () => {

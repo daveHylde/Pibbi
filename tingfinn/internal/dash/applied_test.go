@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +95,47 @@ func TestAMergeWaitIsOverWhenItsIssueClosedOrItsPRMerged(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(b.path); string(after) != string(before) {
 		t.Errorf("the decisions file was rewritten:\n%s", after)
+	}
+}
+
+func TestWaitsForNoLongerCountsOnceTheLastAfterIsOver(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	b := newBoard(t, cmdHerdr{})
+	b.ok("upcoming", "add", "--issue", "60", "--what", "item", "--after", "7:merge", "--waits-for", "#7 merged")
+	b.ok("upcoming", "add", "--issue", "61", "--what", "item", "--after", "7:merge", "--gate", "your window", "--waits-for", "#7 merged")
+	b.ok("upcoming", "add", "--issue", "62", "--what", "item", "--after", "9:merge", "--waits-for", "the registrar")
+	b.ok("upcoming", "add", "--issue", "63", "--what", "item", "--waits-for", "the DNS change")
+	g := newWaitsGH("7")
+	snap := snapshotOf(t, b, g)
+	if l := upLineOf(t, snap, "60"); strings.Contains(l, "#7") {
+		t.Errorf("waits_for still shows: %q", l)
+	}
+	if l := upLineOf(t, snap, "61"); strings.Contains(l, "#7") || !strings.Contains(l, "your window") {
+		t.Errorf("want the gate alone: %q", l)
+	}
+	if l := upLineOf(t, snap, "62"); !strings.Contains(l, "the registrar") {
+		t.Errorf("an open after hides waits_for: %q", l)
+	}
+	if l := upLineOf(t, snap, "63"); !strings.Contains(l, "← the DNS change") {
+		t.Errorf("an item without an after: %q", l)
+	}
+
+	m := New(gh.New(g, "o/r"), "o/r", b.path, "")
+	m.ovFiles(true)
+	drive(t, m, m.ovLoad(false, true))
+	screen := &ovBuilder{w: 120}
+	screen.upcomingRows(m.ov.doc, nil)
+	var lines []string
+	for _, r := range screen.rows {
+		lines = append(lines, r.lines...)
+	}
+	if s := strings.Join(lines, "\n"); strings.Contains(s, "#7 merged") || !strings.Contains(s, "the DNS change") {
+		t.Errorf("screen:\n%s", s)
+	}
+	for _, u := range m.ov.doc.Upcoming[:2] {
+		if n := upcomingNote(u); strings.Contains(n, "#7 merged") {
+			t.Errorf("Priority board note %q", n)
+		}
 	}
 }
 
@@ -215,15 +257,21 @@ func TestHerrNilssonIsMailedOnceWhenAnItemIsFree(t *testing.T) {
 	board(m)
 	load(m)
 	round(m)
-	if got := free(); len(got) != 0 {
-		t.Fatalf("mailed with a wait left, a gate or a waits_for: %q", got)
+	if got := free(); len(got) != 1 || !strings.Contains(got[0], "#62") {
+		t.Fatalf("with a wait left or a gate, only #62 is free: %q", got)
 	}
 	b.ok("applied", "add", "--issue", "8", "--stage", "prod")
 	round(m)
 	round(m)
-	want := `from tingfinn: free: upcoming #60 Stripe keys waits for nothing more (#7 merge, #8 apply over)`
-	if got := free(); len(got) != 1 || got[0] != want {
-		t.Fatalf("mails = %q, want %q once", got, want)
+	want := []string{
+		`from tingfinn: free: upcoming #60 Stripe keys waits for nothing more (#7 merge, #8 apply over)`,
+		`from tingfinn: free: upcoming #62 item waits for nothing more (#7 merge over); its waits_for said "the registrar"`,
+	}
+	got := free()
+	slices.Sort(got)
+	// #62's mail went out before #8 was applied; #61 has a gate
+	if !slices.Equal(got, want) {
+		t.Fatalf("mails = %q, want %q once each", got, want)
 	}
 
 	// A restarted board, with GitHub not read yet, then down, then back.
@@ -237,7 +285,7 @@ func TestHerrNilssonIsMailedOnceWhenAnItemIsFree(t *testing.T) {
 	g.down = false
 	load(again)
 	round(again)
-	if got := free(); len(got) != 1 {
+	if got := free(); len(got) != 2 {
 		t.Fatalf("mailed again after a restart: %q", got)
 	}
 }
