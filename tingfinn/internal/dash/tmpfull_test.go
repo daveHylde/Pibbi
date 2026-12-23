@@ -21,8 +21,14 @@ type tmpOrg struct {
 	use     fsUse
 	useErr  error
 	names   map[string]time.Duration // name → age
+	sizes   map[string][2]uint64     // name → bytes, files; a name without is one empty file
+	folders map[string]uint64        // session folder → bytes
+	disk    fsUse                    // the disk with the session folders
+	table   []proc                   // the processes
 	listErr error
 	listed  int
+	// the board's state, the session folders' root and the sessions' state files
+	state, root, states string
 }
 
 // inodes is a file system with p percent of its inodes used and its space empty.
@@ -31,21 +37,52 @@ func inodes(p uint64) fsUse {
 }
 
 func newTmpOrg(t *testing.T) *tmpOrg {
-	o := &tmpOrg{org: newOrg(t), use: inodes(10), names: map[string]time.Duration{"leak-000001": time.Hour}}
+	o := &tmpOrg{org: newOrg(t), use: inodes(10), names: map[string]time.Duration{"leak-000001": time.Hour}, disk: freeDisk(500)}
+	o.state, o.root, o.states = t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // the sessions' mailboxes
 	o.fake()
 	return o
 }
 
+// freeDisk is a disk with gb GB free.
+func freeDisk(gb uint64) fsUse {
+	return fsUse{blocks: 1000, bfree: gb, bavail: gb, bsize: 1 << 30}
+}
+
 func (o *tmpOrg) fake() {
 	o.m.SlotsScript, o.m.TmpDir = "slots.ts", "/faked/tmp"
-	o.m.statTmp = func(string) (fsUse, error) { return o.use, o.useErr }
-	o.m.listTmp = func(_ string, each func(string, time.Time)) error {
+	o.m.tmpState, o.m.sessionRoot, o.m.sessionStates = o.state, o.root, o.states
+	m := o.m
+	o.t.Cleanup(m.releaseTmp)
+	o.m.statTmp = func(dir string) (fsUse, error) {
+		if dir != "/faked/tmp" {
+			return o.disk, nil
+		}
+		return o.use, o.useErr
+	}
+	o.m.measureTmp = func(dir string, want func(string) bool) ([]entryUse, error) {
+		var out []entryUse
+		if dir != "/faked/tmp" {
+			for name, b := range o.folders {
+				if want == nil || want(name) {
+					out = append(out, entryUse{name: name, bytes: b, files: 1, mod: o.now})
+				}
+			}
+			return out, nil
+		}
 		o.listed++
 		for name, age := range o.names {
-			each(name, o.now.Add(-age))
+			if want == nil || want(name) {
+				size, ok := o.sizes[name]
+				if !ok {
+					size = [2]uint64{0, 1}
+				}
+				out = append(out, entryUse{name: name, bytes: size[0], files: size[1], mod: o.now.Add(-age)})
+			}
 		}
-		return o.listErr
+		return out, o.listErr
 	}
+	o.m.procs = func() []proc { return o.table }
 }
 
 // later moves the clock, reads the temp directory and runs a watch round,
@@ -79,7 +116,7 @@ func TestTmpFromEightyPercentShowsAndMails(t *testing.T) {
 	if got := o.later(time.Minute); len(got) != 0 {
 		t.Fatalf("79%%: mailed %q", got)
 	}
-	if card := o.card(); card != "" {
+	if card := o.card(); !strings.Contains(ansi.Strip(card), "79%") || strings.Contains(card, warnSt.Render("79%")) || strings.Contains(card, errSt.Render("79%")) {
 		t.Errorf("79%%: card %q", card)
 	}
 	o.use = inodes(80)
@@ -128,6 +165,7 @@ func TestTmpMailIsRepeatedUntilBelowEighty(t *testing.T) {
 		t.Errorf("repeat %q", got)
 	}
 	// a restarted board keeps the problem until it has read the temp directory
+	o.m.releaseTmp()
 	o.start()
 	o.fake()
 	if got := o.after(30 * time.Minute); len(got) != 0 {
@@ -144,25 +182,22 @@ func TestTmpMailIsRepeatedUntilBelowEighty(t *testing.T) {
 	}
 }
 
-func TestTmpMailNamesTheLargestGroups(t *testing.T) {
+func TestTmpMailNamesTheLargestBySizeAndByFilesWithTheirSession(t *testing.T) {
 	o := newTmpOrg(t)
 	o.use = inodes(90)
-	o.names = map[string]time.Duration{"node-compile-cache": time.Minute, "rare.sock": time.Minute, "other": 0}
-	for i := range 9 {
-		o.names[fmt.Sprintf("TestThing%d", 123456780+i)] = time.Duration(i) * time.Hour
+	o.names = map[string]time.Duration{"repo-111111": 3 * time.Hour, "repo-222222": time.Minute, "leak-1000": 2 * time.Minute, "one.log": 0}
+	o.sizes = map[string][2]uint64{"repo-111111": {2 << 30, 10}, "repo-222222": {1 << 30, 10}, "leak-1000": {4096, 5000}, "one.log": {5 << 20, 1}}
+	o.table = []proc{
+		{PID: 100, PPID: 1, PGRP: 100, SID: 100, Start: "s100", Comm: "pi"},
+		{PID: 200, PPID: 100, PGRP: 200, SID: 200, Start: "s200", Comm: "bash", Cwd: "/faked/tmp/repo-222222"},
 	}
-	for i, n := range []string{"Ab3dEf", "Zz9yXw", "qqqqqq", "a1b2c3", "000000", "PLMokn", "x2x2x2", "abcdef"} {
-		o.names["pi-gate-"+n] = time.Duration(i) * time.Minute
-	}
-	for i := range 7 {
-		o.names[fmt.Sprintf("pi-bash-toolu_01Ab%d.log", i)] = 3 * 24 * time.Hour
-		o.names[fmt.Sprintf("pibbiRw%dkQz", i)] = 30 * time.Minute
-	}
+	writeSessionState(t, o.states, 100, "s100", "spec7-owner", "w:p1")
 	got := o.later(0)
 	if len(got) != 1 {
 		t.Fatalf("mails %q", got)
 	}
-	want := "largest groups of names: TestThing* ×9 (oldest 8 h), pi-gate-* ×8 (oldest 7 min), pi-bash-toolu_*.log ×7 (oldest 3 d), pibbi* ×7 (oldest 30 min), node-compile-cache ×1 (oldest 1 min); "
+	want := "largest by size: repo-* ×2 (3.0 GB, 20 files, oldest 3 h, session spec7-owner), one.log ×1 (5.0 MB, 1 file, oldest 0 min), leak-* ×1 (4.0 KB, 5000 files, oldest 2 min); " +
+		"most files: leak-* ×1 (4.0 KB, 5000 files, oldest 2 min), repo-* ×2 (3.0 GB, 20 files, oldest 3 h, session spec7-owner), one.log ×1 (5.0 MB, 1 file, oldest 0 min); "
 	if !strings.Contains(got[0], want) {
 		t.Errorf("mail %q\nlacks %q", got[0], want)
 	}
@@ -171,7 +206,66 @@ func TestTmpMailNamesTheLargestGroups(t *testing.T) {
 	}
 }
 
-func TestTmpThatCannotBeReadShowsAndMailsNothing(t *testing.T) {
+// writeSessionState writes the session state a session publishes for pid.
+func writeSessionState(t *testing.T, dir string, pid int, start, name, pane string) {
+	t.Helper()
+	b := fmt.Sprintf(`{"pid":%d,"started":%q,"name":%q,"pane":%q}`, pid, start, name, pane)
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(b), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sessionFolder makes a session folder with an owner record in o's root.
+func (o *tmpOrg) sessionFolder(name, session string, pid int, start string) string {
+	o.t.Helper()
+	dir := filepath.Join(o.root, name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		o.t.Fatal(err)
+	}
+	b := fmt.Sprintf(`{"session":%q,"pid":%d,"started":%q}`, session, pid, start)
+	if err := os.WriteFile(filepath.Join(dir, ".owner.json"), []byte(b), 0o600); err != nil {
+		o.t.Fatal(err)
+	}
+	return dir
+}
+
+func TestADiskWithLittleFreeIsMailedWithTheLargestSessionFolders(t *testing.T) {
+	o := newTmpOrg(t)
+	o.sessionFolder("aaaaaa", "s-one", 100, "s100")
+	o.sessionFolder("bbbbbb", "s-two", 101, "s101")
+	writeSessionState(t, o.states, 101, "s101", "spec7-owner", "w:p1")
+	o.folders = map[string]uint64{"aaaaaa": 1 << 30, "bbbbbb": 12 << 30}
+	o.disk = freeDisk(50)
+	for range 3 {
+		if got := o.later(time.Minute); len(got) != 0 {
+			t.Fatalf("50 GB free: mails %q", got)
+		}
+	}
+	o.disk = freeDisk(49)
+	o.later(time.Minute)
+	got := o.later(time.Minute)
+	all := strings.Join(got, "")
+	want := "the disk with the session folders (" + o.root + ") has 49.0 GB free; largest session folders: bbbbbb 12.0 GB (session spec7-owner), aaaaaa 1.0 GB (session s-one)"
+	if !strings.Contains(all, want) {
+		t.Errorf("mails %q\nlack %q", all, want)
+	}
+}
+
+func TestOnlyOneOfSeveralBoardsMailsAboutTmp(t *testing.T) {
+	first := newTmpOrg(t)
+	first.use = inodes(85)
+	if got := first.later(0); len(got) != 1 {
+		t.Fatalf("first board: %q", got)
+	}
+	second := newTmpOrg(t)
+	second.state, second.m.tmpState = first.state, first.state
+	second.use = inodes(85)
+	if got := second.later(0); len(got) != 0 {
+		t.Errorf("second board: %q", got)
+	}
+}
+
+func TestTmpThatCannotBeReadMailsNothing(t *testing.T) {
 	for name, set := range map[string]func(*tmpOrg){
 		"an error":  func(o *tmpOrg) { o.use, o.useErr = inodes(99), errors.ErrUnsupported },
 		"no totals": func(o *tmpOrg) { o.use = fsUse{} },
@@ -179,8 +273,13 @@ func TestTmpThatCannotBeReadShowsAndMailsNothing(t *testing.T) {
 	} {
 		o := newTmpOrg(t)
 		set(o)
-		if got := o.later(time.Minute); len(got) != 0 || o.card() != "" {
-			t.Errorf("%s: mails %q, card %q", name, got, o.card())
+		got := o.later(time.Minute)
+		card, want := ansi.Strip(o.card()), "/tmp   not readable"
+		if name == "not set" {
+			want = ""
+		}
+		if len(got) != 0 || !strings.Contains(card, want) || (want == "") != (card == "") {
+			t.Errorf("%s: mails %q, card %q", name, got, card)
 		}
 	}
 	// entries that cannot be listed still leave the warning
@@ -191,7 +290,7 @@ func TestTmpThatCannotBeReadShowsAndMailsNothing(t *testing.T) {
 	}
 }
 
-func TestTheTickReadsTmpOnceAMinute(t *testing.T) {
+func TestTheTickReadsTmpEveryFiveSeconds(t *testing.T) {
 	o := newTmpOrg(t)
 	o.m.ovOnTick()
 	if !o.m.tmp.reading {
@@ -202,7 +301,11 @@ func TestTheTickReadsTmpOnceAMinute(t *testing.T) {
 	}
 	o.m.tmp.reading = false
 	if o.m.tmpCmd() != nil {
-		t.Error("a second read within the minute")
+		t.Error("a second read at once")
+	}
+	o.now = o.now.Add(5 * time.Second)
+	if o.m.tmpCmd() == nil {
+		t.Error("no read after 5 s")
 	}
 }
 
@@ -213,6 +316,11 @@ func TestSnapshotSaysTmpIsFull(t *testing.T) {
 	m.statTmp = func(string) (fsUse, error) { return inodes(81), nil }
 	if s := m.Snapshot(); !strings.Contains(s, "/tmp: 81% full") {
 		t.Errorf("snapshot:\n%s", s)
+	}
+	m.statTmp = func(string) (fsUse, error) { return inodes(12), nil }
+	m.tmp = tmpFull{}
+	if s := m.Snapshot(); !strings.Contains(s, "/tmp: 12% full") {
+		t.Errorf("snapshot below 80%%:\n%s", s)
 	}
 }
 
@@ -246,19 +354,15 @@ func TestTmpCountsTheUserQuotaWhenItIsFuller(t *testing.T) {
 	// no limit: nothing to count
 	o = newTmpOrg(t)
 	o.use.quota = quotaUse{inodes: 1000, space: 1000}
-	if got := o.later(time.Minute); len(got) != 0 || o.card() != "" {
+	if got := o.later(time.Minute); len(got) != 0 || !strings.Contains(ansi.Strip(o.card()), " 0%") {
 		t.Errorf("no limit: %q, card %q", got, o.card())
 	}
 }
 
 func TestTmpGroupAgeIsItsOldestWhateverTheListingOrder(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	got := tmpList("/faked/tmp", now, func(_ string, each func(string, time.Time)) error {
-		each("run-1111", now.Add(-time.Minute))
-		each("run-2222", now.Add(-3*time.Hour))
-		return nil
-	})
-	if want := "largest groups of names: run-* ×2 (oldest 3 h)"; got != want {
+	got := groupList([]entryUse{{name: "run-1111", mod: now.Add(-time.Minute)}, {name: "run-2222", mod: now.Add(-3 * time.Hour)}}, now, nil)
+	if want := "run-* ×2 (0 B, 0 files, oldest 3 h)"; !strings.Contains(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -272,11 +376,33 @@ func TestTheRealTmpReaders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := map[string]bool{}
-	if err := m.listTmp(dir, func(name string, mod time.Time) { got[name] = !mod.IsZero() }); err != nil || len(got) != 2 || !got["a"] || !got["b"] {
-		t.Errorf("listed %v, %v", got, err)
+	if err := os.MkdirAll(filepath.Join(dir, "sub", "deep"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if err := m.listTmp(filepath.Join(dir, "gone"), func(string, time.Time) {}); err == nil {
+	if err := os.WriteFile(filepath.Join(dir, "sub", "deep", "f"), make([]byte, 10000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// a link out of the entry is not followed
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "big"), make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "sub", "link")); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]entryUse{}
+	entries, err := m.measureTmp(dir, nil)
+	for _, e := range entries {
+		got[e.name] = e
+	}
+	// sub: itself, deep, deep/f and the link
+	if err != nil || len(got) != 3 || got["a"].files != 1 || got["sub"].files != 4 || got["sub"].bytes < 8192 || got["sub"].bytes > 1<<19 || got["a"].mod.IsZero() {
+		t.Errorf("measured %+v, %v", got, err)
+	}
+	if only, _ := m.measureTmp(dir, func(n string) bool { return n == "b" }); len(only) != 1 || only[0].name != "b" {
+		t.Errorf("only b: %+v", only)
+	}
+	if _, err := m.measureTmp(filepath.Join(dir, "gone"), nil); err == nil {
 		t.Error("a missing directory is listed")
 	}
 	if u, err := m.statTmp(dir); err != nil && !errors.Is(err, errors.ErrUnsupported) || err == nil && u.blocks == 0 {
