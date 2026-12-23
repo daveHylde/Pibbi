@@ -1,0 +1,3 @@
+### Changed
+
+- **Breaking:** **Nothing starts before David approves that one item (#686).** `dispatch.sh --approve <n>…` replaces the once-per-repo `--approve`; `--withdraw <n>…` and `--finish <n>` end an approval, and `--list` shows what is approved and what waits. A dead session with approved, unfinished work is restarted without a new yes; one that is finished, withdrawn, parked, paused or blocked is not. The first round records the running work as approved. tingfinn's `stalled` counts only approved work. Verified by `test/dispatch.test.ts`, `test/start.test.ts` and `test/approvals.test.ts`.
