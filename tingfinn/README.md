@@ -294,7 +294,7 @@ closed by any `decided:`; a `decided:` without an id also closes the only open q
 ### A full /tmp
 
 Once a minute tingfinn reads how much of the inodes and of the space of the temp directory's file system (`$TMPDIR`,
-else `/tmp`) is used, as `df` counts it. On Linux it also reads your own user quota on that file system, where one is
+else `/tmp`; a Pibbi session's [own folder](../docs/session-temp-folders.md) counts as `/tmp`) is used, as `df` counts it. On Linux it also reads your own user quota on that file system, where one is
 set (a tmpfs may hold each user to 80% of it, so writes fail while the file system has room), as the share of its hard
 limits. The highest of these counts. From 80% the slots card has a `/tmp` line with
 that number, yellow, red from 95% (a `/tmp: <n>% full` line in the snapshot), and the watch mails herr-nilsson:

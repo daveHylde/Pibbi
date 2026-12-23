@@ -61,7 +61,7 @@ func main() {
 	c := gh.New(gh.ExecRunner{}, name)             // coverage-ignore: main has no test
 	c.Project = *project                           // coverage-ignore: main has no test
 	m := dash.New(c, name, *decisions, *sessions)  // coverage-ignore: main has no test; dash tests drive both paths through New
-	m.SlotsScript, m.TmpDir = *slots, os.TempDir() // coverage-ignore: main has no test
+	m.SlotsScript, m.TmpDir = *slots, dash.MachineTmp() // coverage-ignore: main has no test
 	if snapshot {
 		fmt.Print(m.Snapshot())
 		return

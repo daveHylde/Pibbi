@@ -66,3 +66,7 @@ _Avoid_: Decline, cancel
 **Footprint**:
 The estimate of what a spec will touch: features, GUI areas, configuration, infrastructure and likely files. It is an estimate, not a promise.
 _Avoid_: Expected areas, scope
+
+**Session folder**:
+A session's own temp folder on disk, its `TMPDIR`, which its commands and subagents use. It records the session and the process that own it.
+_Avoid_: Scratch dir, sandbox, temp directory (that is whatever `TMPDIR` names)

@@ -976,6 +976,18 @@ handoff or `RESUME.md` kick-off as its focus.
 Pi's own `/resume` stays as it is: pi matches it before extension commands, so
 Pibbi cannot take that name.
 
+### Session temp folders
+
+Each session has a temp folder of its own on disk, `~/.cache/pibbi/tmp/<name>`
+(under `$XDG_CACHE_HOME` when set), readable by its user alone, as its `TMPDIR`:
+its commands, its subagents and the verify gate's check make their temporary
+files there instead of in `/tmp`, which is often memory. A resumed session gets
+its earlier folder back. Tool caches (Node's compile cache, jiti, Nx's native
+files) are shared by all sessions under `~/.cache/pibbi/shared/`. A `TMPDIR`
+you set yourself is kept. Handoff documents are found in every session's folder
+and in `/tmp`. The paths, the record of who owns a folder and what still lands
+in `/tmp` are in [docs/session-temp-folders.md](docs/session-temp-folders.md).
+
 ### Task names
 
 The interactive session names itself after its task. Each prompt you type asks
@@ -1303,11 +1315,12 @@ failing check's output go in the report, with the path of a log file holding
 the rest; a passing check adds nothing but its status line.
 
 A check that fails because the temp directory is full is no fault in the code:
-when its file system is at 98% or more of inodes or space right after a failed
-check, or the check's output says that no space is left on the device or that the
-disk quota is exceeded (a user quota on `/tmp` fills before the file system), the
-round reports `NOT VERIFIED: /tmp is full` with the used inodes and space, still shows
-the check's output, and counts as none of the 3 rounds. A passed check stays
+when the file system of the session's [temp folder](#session-temp-folders) or of
+`/tmp` is at 98% or more of inodes or space right after a failed check, or the
+check's output says that no space is left on the device or that the disk quota is
+exceeded (a user quota on `/tmp` fills before the file system), the round reports
+`NOT VERIFIED: the temp directory is full` with the directory and its used inodes
+and space, still shows the check's output, and counts as none of the 3 rounds. A passed check stays
 passed however full it is.
 
 Once the check passes, on
@@ -1690,8 +1703,10 @@ npm run typecheck
 
 `npm test` and `check:diff` run through `scripts/own-tmp.ts`: a test that leaves
 something in the temp directory fails the run, which names it. The run's
-directory is removed afterwards, and what a killed run left goes with the next
-run, once none of its processes is alive.
+directory is made inside `$TMPDIR` (in a Pibbi session, its
+[temp folder](#session-temp-folders)) and removed afterwards, and what a killed
+run left there goes with the next run in the same directory, once none of its
+processes is alive.
 
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
 every push and once a day against both the pinned Pi release and `latest`, so an

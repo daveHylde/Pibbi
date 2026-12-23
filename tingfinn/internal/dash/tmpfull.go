@@ -97,6 +97,18 @@ func (t tmpFull) shareText() string {
 	return fmt.Sprintf(": your user quota on it (inodes %d%%, space %d%%; the whole file system: %s)", t.qinodes, t.qspace, s)
 }
 
+// MachineTmp is the temp directory the board reads: TMPDIR, else /tmp. A Pibbi
+// session's own folder, which a board started from its shell inherits, is on
+// disk and counts as /tmp (docs/session-temp-folders.md).
+func MachineTmp() string {
+	dir := os.TempDir()
+	cache, err := os.UserCacheDir()
+	if err == nil && filepath.Dir(filepath.Clean(dir)) == filepath.Join(cache, "pibbi", "tmp") {
+		return "/tmp"
+	}
+	return dir
+}
+
 // tmpCmd reads TmpDir's file system once a minute. The entries are listed only
 // when the watch has a mail to write about them: there can be very many.
 func (m *Model) tmpCmd() tea.Cmd {

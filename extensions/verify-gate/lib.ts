@@ -359,7 +359,7 @@ export function describeCheck(check: CheckResult): { note: string; status?: stri
 	if (check === "unconfigured") return { note: "No checks are configured; run none.", status: "Checks not verified (none configured)" };
 	if (!check) return { note: "No tests ran; do not run any." };
 	const note = check.ok ? `The repo's checks \`${check.command}\` already ran on the changed files and passed; do not rerun them.` : `The repo's checks \`${check.command}\` did not pass.`;
-	if (check.tmpFull) return { note, status: `NOT VERIFIED: /tmp is full (${check.tmpFull})` };
+	if (check.tmpFull) return { note, status: `NOT VERIFIED: the temp directory is full (${check.tmpFull})` };
 	return { note, status: `Checks ${check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`}` };
 }
 

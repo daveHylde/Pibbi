@@ -65,7 +65,7 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // at all, so checks do not fill the agent's context. A timed-out one or none
 // configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
 // are all deletions runs it with no arguments). A check that fails on a full temp directory (`fullTmp`) is not verified
-// either: the report says `NOT VERIFIED: /tmp is full`, and the round counts neither way.
+// either: the report says `NOT VERIFIED: the temp directory is full`, and the round counts neither way.
 // `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs); verify_gate reads it at the branch's fork point.
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
 // CombinedReviewer; anything larger or touching `.github/workflows/`, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
@@ -373,6 +373,20 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		});
 	}
 
+	// `<dir>: <use>` of the full temp directory a failed check is put down to (`fullTmp`): the check's own, or /tmp,
+	// which a check may name itself. A check whose `output` says so is put down to its own.
+	async function fullTemp(out: string): Promise<string | undefined> {
+		let said: string | undefined;
+		for (const dir of new Set([tmpdir(), "/tmp"])) {
+			const use = await disk(dir).catch(() => undefined);
+			const full = fullTmp(use, "");
+			if (full) return `${dir}: ${full}`;
+			const told = dir === tmpdir() && fullTmp(use, out);
+			if (told) said = `${dir}: ${told}`;
+		}
+		return said;
+	}
+
 	// The repo's check, with the changed code files that still exist as its arguments (`"$@"`; none when the code
 	// changes are all deletions). No code changed (docs only): undefined, nothing runs.
 	// None configured: "unconfigured". A broken legacy config fails closed as a failed check.
@@ -386,7 +400,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		const out = `${r.stdout}\n${r.stderr}`.trim();
 		const ok = !r.killed && r.code === 0;
 		// Read right after the check, before the gate writes anything there itself.
-		const tmpFull = ok ? undefined : fullTmp(await disk(tmpdir()).catch(() => undefined), out);
+		const tmpFull = ok ? undefined : await fullTemp(out);
 		// Failing output past the tail goes to a log file the report names; a passing check's output is never shown.
 		let tail = out;
 		if (!ok && out.length > CHECK_TAIL) {
@@ -726,7 +740,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					sentBack.delete(c.root);
 				}
 				const reasons = [
-					...(tmpFull ? [`NOT VERIFIED: /tmp is full (${tmpFull}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round`] : []),
+					...(tmpFull ? [`NOT VERIFIED: the temp directory is full (${tmpFull}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round`] : []),
 					...(reports.some((r) => r.stale) ? ["Pibbi was updated under this session; restart pi (an agent type the gate launches is unknown now)"] : []),
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),

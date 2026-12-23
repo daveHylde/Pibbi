@@ -392,12 +392,14 @@ test("a risky step asks the user before each run, its verify not: the command, t
 	const shown: string[] = [];
 	const answer = (yes: boolean) => s.ctx((card) => (shown.push(card.question), yes ? "Yes" : "No"));
 	const ran = join(s.wdir, "ran");
-	const run = (ctx: any, command = `touch ${ran}`, id = "1") => s.call("wizard_run", { id, command }, ctx);
+	// Run in the wizard's folder, so the command stays short enough to be shown, however long the temp directory is.
+	writeFileSync(join(s.wdir, "cwd"), `${s.wdir}\n`);
+	const run = (ctx: any, command = "touch ran", id = "1") => s.call("wizard_run", { id, command }, ctx);
 	await s.set("1", "running", answer(false));
 	assert.deepEqual(shown, [], "setting it running asks nothing yet");
 	assert.match((await run(answer(false))).content[0].text, /^Nothing ran\. The user said no/);
 	assert.ok(!existsSync(ran));
-	assert.equal(shown[0], `Run step 1: Apply prod?\n\nRuns: touch ${ran}\n\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one`);
+	assert.equal(shown[0], `Run step 1: Apply prod?\n\nRuns: touch ran\n\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one`);
 	assert.match((await run(answer(true))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(ran));
 	assert.match((await s.call("wizard_run", { id: "1", command: "true", verify: true }, answer(false))).content[0].text, /^exit 0/);

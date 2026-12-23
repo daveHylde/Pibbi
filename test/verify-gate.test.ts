@@ -699,6 +699,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		},
 	};
 	let disk = tmpUse(50, 50); // how full the temp directory's file system says it is, faked
+	let fullDir: string | undefined; // set: only this directory's file system is full
 	// The check runs through the group runner: recorded, `sleep` stands in for a timeout.
 	const load = () => verifyGate(pi as any, async (command, args, opts) => {
 		execs.push({ command, args, timeout: opts.timeout });
@@ -706,7 +707,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		if (args.join(" ").includes("sleep")) return { code: 137, stdout: "", stderr: "", killed: true };
 		const p = sh(command, args, opts.cwd);
 		return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr, killed: false };
-	}, async () => disk);
+	}, async (path: string) => (fullDir === undefined ? disk : path === fullDir ? tmpUse(100, 100) : tmpUse(10, 10)));
 	load();
 	const ctx = {
 		cwd: dir,
@@ -733,6 +734,9 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 			reply = r;
 		},
 		refused,
+		set fullDir(d: string) {
+			fullDir = d;
+		},
 		set disk(d: ReturnType<typeof tmpUse>) {
 			disk = d;
 		},
@@ -1052,11 +1056,19 @@ test("a failed check with the temp directory full is reported as that, with its 
 			await h.write("a.ts", `${i}\n`);
 			await h.taskDone();
 			const report = h.messages.at(-1)!;
-			expect({ name, report: report.split("\n")[0] }).toEqual({ name, report: `verify-gate round 1: not verified — NOT VERIFIED: /tmp is full (${use}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round, so this work is not verified; run /verify later.` });
+			expect({ name, report: report.split("\n")[0] }).toEqual({ name, report: `verify-gate round 1: not verified — NOT VERIFIED: the temp directory is full (${tmpdir()}: ${use}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round, so this work is not verified; run /verify later.` });
 			expect(report).toContain(`\n${output}\n`);
 		}
 		expect(h.spawned).toEqual([]);
 	}
+});
+
+test("a check that fails while /tmp is full is not verified either, though the session's temp directory has room", async () => {
+	const h = await gateHost({ check: "echo boom; exit 1" });
+	h.fullDir = "/tmp";
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.messages.at(-1)).toContain("NOT VERIFIED: the temp directory is full (/tmp: inodes 100% used, space 100% used)");
 });
 
 test("a full temp directory keeps the fix rounds already counted, and verify_gate says not to push", async () => {
@@ -1068,11 +1080,11 @@ test("a full temp directory keeps the fix rounds already counted, and verify_gat
 	h.disk = tmpUse(100, 10);
 	await h.write("a.ts", "4\n");
 	await h.taskDone();
-	expect(h.messages.at(-1)).toContain("NOT VERIFIED: /tmp is full");
+	expect(h.messages.at(-1)).toContain("NOT VERIFIED: the temp directory is full");
 	expect(h.messages.at(-1)).not.toContain("still fail");
 	h.commit("change");
 	const shipped = await h.verifyGate();
-	expect(shipped).toContain("NOT VERIFIED: /tmp is full");
+	expect(shipped).toContain("NOT VERIFIED: the temp directory is full");
 	expect(shipped).toContain("Do not push or merge");
 	h.disk = tmpUse(10, 10);
 	await h.write("a.ts", "5\n");
@@ -1086,14 +1098,14 @@ test("a failed check with room left is a normal failure, and a passed check on a
 	await failed.write("a.ts", "2\n");
 	await failed.taskDone();
 	expect(failed.messages.at(-1)).toContain("round 1: problems found");
-	expect(failed.messages.at(-1)).not.toContain("/tmp is full");
+	expect(failed.messages.at(-1)).not.toContain("temp directory is full");
 
 	const passed = await gateHost({ check: `echo '${NO_SPACE}'` });
 	passed.disk = tmpUse(100, 100);
 	await passed.write("a.ts", "2\n");
 	await passed.taskDone();
 	expect(passed.messages.at(-1)).toContain("round 1: passed");
-	expect(passed.messages.at(-1)).not.toContain("/tmp is full");
+	expect(passed.messages.at(-1)).not.toContain("temp directory is full");
 });
 
 test("the check-failure cap counts per repo: verify_gate passing in one repo does not reset another's count", async () => {

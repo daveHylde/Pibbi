@@ -286,3 +286,19 @@ func TestTheRealTmpReaders(t *testing.T) {
 		t.Error("a missing directory is read")
 	}
 }
+
+// A board started from a session's shell has that session's folder as TMPDIR, which is on disk.
+func TestBoardInASessionReadsTmp(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	for _, c := range []struct{ tmpdir, want string }{
+		{filepath.Join(cache, "pibbi", "tmp", "abc123"), "/tmp"},
+		{"/faked/tmp", "/faked/tmp"},
+		{"", "/tmp"},
+	} {
+		t.Setenv("TMPDIR", c.tmpdir)
+		if got := MachineTmp(); got != c.want {
+			t.Errorf("TMPDIR %q: %q, want %q", c.tmpdir, got, c.want)
+		}
+	}
+}
