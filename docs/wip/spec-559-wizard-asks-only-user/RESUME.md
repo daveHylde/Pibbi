@@ -1,8 +1,13 @@
-# Spec 559: paused 23 Dec by herr-nilsson (i731294), until #523 and #614 are merged
+# Spec 559: resumed (owner spec559-owner), #523 and #614 are merged
 
-Start nothing, no CI, ready gate or merge, until herr-nilsson mails.
+Worktree: ~/repos/Pibbi.spec-559-wizard-asks-only-user, PR #625 (draft).
 
-- All tickets (#560, #561, #621, #562, #563) are merged here; PR #625 is ready for review; its body is in `pr-body.md`.
+## State
+
+- Done: #560, #561, #621, #562, #563 (merged here)
+- In progress: merge of origin/main and the review findings below (one Implementer)
+
+- All tickets (#560, #561, #621, #562, #563) are merged here; PR #625's body is in `pr-body.md`.
 - CI run 51343778449 on 9f9d6c0 was cancelled from the daveHylde account, not failed: CI has not judged this branch yet.
 - `verify_gate` was cut off at 10 minutes with no failure; not rerun, by standing order. The one reviewer was stopped before it finished.
 
@@ -16,6 +21,12 @@ Start nothing, no CI, ready gate or merge, until herr-nilsson mails.
 
 Not concluded by the reviewer: withdrawal, Go with a note, Later, secret leaks, profile removal and races, focus, weak tests, merge resolutions.
 
+## Decided
+
+- 2 and 3: a step that applies to prod counts as one with a sign-off, whoever its actor is.
+- 4: Later before anything opened leaves no trace; after a resume a verify that fails does not block the user's card.
+- #566 is only partly covered (its own text says so): the PR does not close it.
+
 ## Next
 
-Reproduce 2 to 4 with tests; fix all in one `Implementer`; merge `origin/main`; one reviewer on the parts not concluded and the fixes; delete this directory; CI green; ready gate.
+Findings fixed; verify_gate, whose reviewers also read the parts not concluded; delete this directory; CI green; ready gate.

@@ -20,4 +20,6 @@ Tried with agent-browser 0.45.1 on a virtual display, through the new code:
 
 `verify_gate` was cut off at its 10-minute limit with no test failure shown. By standing order it was not rerun: CI is the full check, and one reviewer reads the whole diff.
 
-Closes #559, closes #560, closes #561, closes #621, closes #562, closes #563, closes #556, closes #522, closes #566
+Closes #559, closes #560, closes #561, closes #621, closes #562, closes #563, closes #556, closes #522
+
+Part of #566
