@@ -79,7 +79,7 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 		};
 		const checkout = (remote: string) => {
 			const at = tmpDir("checkout-");
-			for (const args of [["init", "-q"], ["remote", "add", "origin", remote]]) spawnSync("git", args, { cwd: at, env });
+			for (const args of [["init", "-q"], ["remote", "add", "origin", remote]]) spawnSync("git", args, { cwd: at, env, timeout: 60_000 });
 			return at;
 		};
 		ssh = checkout(`git@${new URL(gitea.url).hostname}:tester/app.git`);
@@ -188,7 +188,7 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 	test("specs of both forges share the machine's slots in one order", async (t) => {
 		for (const repo of [key, "tester/app"]) ok(["line", "refresh", "--repo", repo]);
 		const job = (cwd: string, name: string) => {
-			spawnSync("git", ["symbolic-ref", "HEAD", `refs/heads/${name}`], { cwd, env });
+			spawnSync("git", ["symbolic-ref", "HEAD", `refs/heads/${name}`], { cwd, env, timeout: 60_000 });
 			const child = spawn("sleep", ["300"]);
 			t.after(() => child.kill("SIGKILL"));
 			const who = ["heavy", "--pid", String(child.pid), "--id", "heavy"];
