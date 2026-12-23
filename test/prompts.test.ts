@@ -498,7 +498,7 @@ test("/implement-spec's session owns its PR: it runs the ready gate, waits on de
 	// The verify wizard's goal, and its verdict: wizard_done's outcome.
 	assert.match(body, /Call `wizard_start` with goal `verify spec <n>` and the brief file's text plus the URLs/);
 	assert.match(body, /Set no step failed: that starts the fix flow, and a check that does not match is a reason to reject/);
-	assert.match(body, /The last step asks the user to approve or reject with notes\. Call `wizard_done` with the outcome `verdict: approve` or `verdict: reject: <their notes, on one line>`/);
+	assert.match(body, /The last step asks the user, in the chat, to approve or reject with notes\. Call `wizard_done` with the outcome `verdict: approve` or `verdict: reject: <their notes, on one line>`/);
 	assert.match(body, /`verdict: approve` → remove `needs-human` from the spec issue and the PR .*?run `<gate> --approved <change> <pr>` with the round's own id \(the approval is the merge-mode yes, not a yes past a hold; the gate keeps it, .*?exit 2 → fix the error it prints and run the same command again before anything else\).*?The gate says `verify` instead → the PR is not what they checked: keep the brief, stop the env and remove its worktree the same way, then start a fresh round from the new head/);
 	assert.match(body, /`verdict: reject: <reason>` → the label stays; the reason is fix work/);
 	assert.match(body, /\*\*No verdict\*\* \(the user stopped it\) → the env stays up/);
@@ -522,6 +522,7 @@ test("a spec the user verifies gets a verify wizard, and herr-nilsson takes the 
 	assert.match(spec, /When the kickoff says `write a verify wizard`, or the spec issue is labelled `needs-human`: label the spec PR `needs-human` too/);
 	assert.match(spec, /one step per acceptance criterion, from the spec, the tickets and the diff, nothing invented: .*?visual checks first/);
 	assert.match(spec, /Show the local env's URLs before the first check/);
+	assert.match(spec, /Each check is a step of theirs with `intro`, `clicks` and, where there is a page, `url`: run `wizard_run` with only its id/);
 	const toSpec = prompts().get("to-spec")!.body.replace(/\s+/g, " ");
 	assert.match(toSpec, /\*\*Needs a human to verify\?\*\* Before publishing, ask the user whether a human must verify the result before it merges; recommend yes for any UI, visual or user-facing behaviour change/);
 	assert.match(toSpec, /`gh label create needs-human --color FBCA04 --description "Agents implement; a human verifies before merge"`/);
