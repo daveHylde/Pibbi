@@ -45,7 +45,7 @@ type boardLine struct {
 	total  int
 	sess   []*actLine // its sessions; the column shows the first
 	pr     int
-	hint   string // dimmed: what it waits on
+	hint   string // what it waits on: in i and the snapshot
 	at     *place // where the order has it
 }
 
@@ -459,7 +459,8 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	}
 }
 
-// maxBoardTitle caps the issue column, so the hint keeps room on a wide pane.
+// maxBoardTitle caps the snapshot's issue column, so its last column keeps
+// room; the screen has none.
 const maxBoardTitle = 46
 
 // boardHead is a Priority level's heading, drawn before line at.
@@ -470,10 +471,12 @@ type boardHead struct {
 }
 
 // layoutBoard adds the board's lines in aligned columns (issue and title;
-// progress; session; PR; hint), each one line cut to the pane, a level
-// heading before each group, and names the columns on the heading row. repo
-// names this machine's workspace in the session column. The snapshot, read by
-// herr-nilsson, also writes out the session names and the PR after the columns.
+// progress; session; PR), each one line cut to the pane, a level heading
+// before each group, and names the columns on the heading row. The title
+// column gets all the other columns leave. The snapshot, read by herr-nilsson,
+// caps it, names the workspace (repo: this machine's) or machine in the
+// session column, and after the columns writes out the session names, the PR,
+// what the line waits on and the order's reason.
 func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boardLine, heads []boardHead, snap bool) {
 	avail := max(4, b.w-2)
 	pad := func(s string, w int) string { return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s))) }
@@ -510,13 +513,17 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 			posW = max(posW, len(strconv.Itoa(l.sess[0].r.tab.Pos)))
 		}
 	}
-	// sessText is the session cell after its state mark: the tab index and the
-	// workspace (a remote tab: its machine, as the board reads only the repo's
-	// workspace on each) cut to 5 characters.
+	// sessText is the session cell without its state mark, which stands after
+	// it: the tab index in brackets. In the snapshot the mark stands first, then
+	// the index and the workspace (a remote tab: its machine, as the board reads
+	// only the repo's workspace on each) cut to 5 characters.
 	sessText := func(l boardLine) string {
 		t := l.sess[0].r.tab
 		if t == nil {
 			return "no tab"
+		}
+		if !snap {
+			return fmt.Sprintf("%*s", posW+2, "["+strconv.Itoa(t.Pos)+"]")
 		}
 		ws := repo
 		if t.Machine != "" {
@@ -544,12 +551,16 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 			fixed += w + 2
 		}
 	}
-	// A reason takes more of the pane than a hint does, so titles give way.
-	room := 12
-	if placeW > 0 {
-		room = 34
+	if snap {
+		// A reason takes more of the line than a hint does, so titles give way.
+		room := 12
+		if placeW > 0 {
+			room = 34
+		}
+		col = min(col, maxBoardTitle+placeW, max(20, avail-fixed-room))
+	} else {
+		col = min(col, max(20, avail-fixed))
 	}
-	col = min(col, maxBoardTitle+placeW, max(20, avail-fixed-room))
 	h := &b.rows[headRow].lines[0]
 	hs := pad(*h, col)
 	for _, c := range []struct {
@@ -600,7 +611,12 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 				if l.sess[0].done {
 					g.st = dim
 				}
-				cell = g.st.Render(orSpace(g.mark)) + " " + sessText(l)
+				mark := g.st.Render(orSpace(g.mark))
+				if snap {
+					cell = mark + " " + sessText(l)
+				} else {
+					cell = sessText(l) + " " + mark
+				}
 			}
 			s += "  " + pad(cell, sessW)
 		}
@@ -629,14 +645,10 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 				hint = joinNote(l.at.reason, hint)
 			}
 		}
-		switch {
-		case snap:
-			hint = joinNote(append(names, hint)...)
-		case len(l.sess) > 1:
-			hint = joinNote("+"+strconv.Itoa(len(l.sess)-1), hint)
-		}
-		if hint != "" {
-			s += "  " + dim.Render(hint)
+		if snap {
+			if last := joinNote(append(names, hint)...); last != "" {
+				s += "  " + dim.Render(last)
+			}
 		}
 		l.r.sel, l.r.full = true, full
 		l.r.lines = []string{ansi.Truncate(strings.TrimRight(s, " "), avail+1, "…")}
