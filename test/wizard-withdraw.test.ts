@@ -372,7 +372,10 @@ async function withdrawDuring(s: ReturnType<typeof session>, run: Promise<string
 
 test("given an apply running, when the wizard is withdrawn, then its verify and done record it, and nothing else runs", async () => {
 	const s = await applying();
-	const result = await withdrawDuring(s, s.call("wizard_run", { id: "1", command: "sleep 0.5; echo applied" }));
+	// a step that applies to prod asks before it runs
+	const apply = await s.asking("wizard_run", { id: "1", command: "sleep 0.5; echo applied" });
+	apply.press(DOWN, ENTER);
+	const result = await withdrawDuring(s, apply.done);
 	assert.match(result, /exit 0[\s\S]*^applied$/m);
 	assert.match(result, REFUSED);
 	assert.match(result, STILL);
