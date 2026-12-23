@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,9 +23,10 @@ interface Started {
 function fixture(mode: string, env: Record<string, string> = {}) {
 	// NODE_TEST_CONTEXT would make a nested `node --test` report to this run instead of exiting by itself.
 	const { NODE_TEST_CONTEXT: _, ...inherited } = process.env;
-	const args = mode === "fail" ? ["--test", FIXTURE] : [FIXTURE];
+	// The mode is an argument: the sandbox drops unknown variables.
+	const args = mode === "fail" ? ["--test", FIXTURE] : [FIXTURE, mode];
 	const child = spawn(process.execPath, ["--experimental-strip-types", ...args], {
-		env: { ...inherited, ...env, FIXTURE_MODE: mode },
+		env: { ...inherited, ...env },
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 	let out = "";
@@ -59,17 +61,18 @@ test("a Gitea has its test accounts logged in to a temporary tea config, and goe
 	const run = fixture("fail");
 	const started = await run.line();
 	assert.deepEqual(started.logins.sort(), ["reviewer", "tester"]);
-	assert.ok(started.config.startsWith(tmpDirRoot()), started.config);
+	assert.ok(started.config.startsWith(os.tmpdir()), started.config);
 	assert.equal(await run.exit, 1, run.output());
 	await assertRemoved(started);
 });
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
+// The sandbox turns a signal into the shell's exit code for it.
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
 	test(`a Gitea goes when its run is stopped with ${signal}`, { skip: noDocker }, async () => {
 		const run = fixture("hold");
 		const started = await run.line();
 		run.child.kill(signal);
-		assert.equal(await run.exit, signal);
+		assert.equal(await run.exit, code);
 		await assertRemoved(started);
 	});
 }
@@ -89,7 +92,3 @@ test("without Docker the Gitea tests say that they were skipped", async () => {
 	assert.equal(await run.exit, 0, run.output());
 	assert.match(run.output(), /skipped: no Docker/);
 });
-
-function tmpDirRoot() {
-	return path.dirname(tmpDir("probe-"));
-}

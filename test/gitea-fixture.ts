@@ -1,4 +1,4 @@
-// A process that starts a Gitea and ends as FIXTURE_MODE says (gitea-helper.test.ts).
+// A process that starts a Gitea and ends as its argument says (gitea-helper.test.ts).
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { noDocker, startGitea } from "./gitea.ts";
@@ -16,13 +16,14 @@ async function start() {
 	return gitea;
 }
 
-if (process.env.FIXTURE_MODE === "fail") {
+const mode = process.argv[2]; // none under `node --test`: the failing test
+if (!mode) {
 	test("a test that fails with its Gitea up", { skip: noDocker }, async () => {
 		await start();
 		throw new Error("meant to fail");
 	});
 } else {
 	const gitea = await start();
-	if (process.env.FIXTURE_MODE === "stop") await gitea.stop();
+	if (mode === "stop") await gitea.stop();
 	else setInterval(() => {}, 1000);
 }
