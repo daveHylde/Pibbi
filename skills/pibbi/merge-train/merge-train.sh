@@ -18,15 +18,15 @@
 # mail.sh: into the receiver's inbox when it has claimed one, else through `herdr agent prompt`. One that fails
 # (agent busy with its user) is retried next round.
 # A PR the ready gate left waiting on a merge order (waiting-<pr> in the state dir) is checked again at the end of each
-# round with order.sh: once it has nothing left to wait for its owner is told `your turn #N`, and the note goes, as it
-# does for a merged or closed PR. Each successful check freshens the note; a failing one is logged once per error.
+# round with order.sh: once it has nothing left to wait for the note goes, as it does for a merged or closed PR, and its
+# owner is told `your turn #N`, unless the train runs the ready gate on it itself (below). Each successful check freshens the note; a failing one is logged once per error.
 # A note the ready gate removed during the check stays removed, with no report.
 # A green PR that nobody queued: once an open PR of this repo, not a draft and not labelled merge-later, has had the same
 # head green (ci-green.sh) for 2 minutes, the train runs the ready gate for its owner, never with --yes, at the end of the
 # round (run_gates). Once per head: gated-<pr> in the state dir holds the head the gate, whoever ran it, has judged, or
 # that left the train unmerged. A `held` one is tried again once the standing orders change, a run that failed or found
-# unread mail every round. not-ready, verify and held go to the owner, or to herr-nilsson-<repo> when that session is
-# gone; a PR no session owns is not queued: herr-nilsson-<repo> is told of it once.
+# unread mail every round. not-ready, verify and held go to the owner, or to herr-nilsson-<repo> when that session cannot
+# act: gone from herdr, or stopped on a usage limit; a PR no session owns is not queued: herr-nilsson-<repo> is told of it once.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
 # (schema in SKILL.md); the work board (tingfinn) reads it.
 set -uo pipefail
@@ -167,25 +167,36 @@ unreadable() { # unreadable N WHAT WHY: a queued PR that cannot be read, which k
     "$(jq -r --argjson n "$1" '.[] | select(.number == $n) | .headRefName // empty' <<<"$prs")"
 }
 
-# live WHO: exit 1 only when herdr lists its agents and WHO, a session or its inbox, is none of them.
-live() {
-  local pane
+# cannot_act WHO: exit 0, saying why, when WHO, a session or its inbox, is not among the agents herdr lists, or the last
+# answer in its session file is a usage limit (the errors tingfinn's sessions.Limit knows). What cannot be read is no reason.
+cannot_act() {
+  local pane found
   pane=$(cat "$mailroot/$1/pane" 2>/dev/null)
-  jq -e --arg n "$1" --arg p "$pane" 'if (.result.agents | type) != "array" then true
-    else any(.result.agents[]; .name == $n or ($p != "" and .pane_id == $p)) end' <<<"${agents:-null}" >/dev/null 2>&1
-  [ $? != 1 ]
+  found=$(jq -r --arg n "$1" --arg p "$pane" 'if (.result.agents | type) != "array" then "unknown"
+    else first(.result.agents[] | select(.name == $n or ($p != "" and .pane_id == $p))
+      | if .agent_session.kind? == "path" then .agent_session.value else "unknown" end) // "gone" end' <<<"${agents:-null}" 2>/dev/null)
+  [ "$found" != gone ] || { echo gone; return 0; }
+  [ -f "$found" ] || return 1
+  tail -n 50 "$found" | jq -Rc 'fromjson? | select(.type == "message" and .message.role == "assistant") | .message.errorMessage // ""' 2>/dev/null |
+    tail -n 1 | grep -qiE '\bhit your [a-z0-9 -]*limit|rate limit \((five_hour|seven_day[a-z_]*)\)' || return 1
+  echo "stopped on a usage limit"
+}
+
+# handed_over: the open PRs run_gates looks at, as `number head branch` lines.
+handed_over() {
+  jq -r '.[] | select(.autoMergeRequest == null and (.isDraft | not) and (.isCrossRepository | not)
+    and ([.labels[]?.name | ascii_downcase] | index("merge-later") | not)) | [.number, .headRefOid, .headRefName // ""] | @tsv' <<<"$prs"
 }
 
 green_for=120
 # run_gates: the ready gate for each PR that has been green and unqueued for $green_for seconds. Last in the round: a gate
 # takes seconds, and its reports go out at once.
 run_gates() {
-  local n sha branch open f seen since who out rc why agents=""
+  local n sha branch open f seen since who out rc why stopped agents=""
   [ "$listed" = 1 ] || return 0
-  open=$(jq -r '.[] | select(.autoMergeRequest == null and (.isDraft | not) and (.isCrossRepository | not)
-    and ([.labels[]?.name | ascii_downcase] | index("merge-later") | not)) | [.number, .headRefOid, .headRefName // ""] | @tsv' <<<"$prs")
+  open=$(handed_over)
   # A closed PR leaves nothing behind; one no longer handed over starts its time again.
-  for f in "$state"/{green-since,gated,unowned,fails-gate}-*; do
+  for f in "$state"/{green-since,gated,unowned,fails-look,fails-gate}-*; do
     [ -e "$f" ] || continue
     n=${f##*-}
     case $f in
@@ -204,9 +215,9 @@ run_gates() {
     fi
     "$here/ci-green.sh" --look "$sha" "$n" >/dev/null 2>"$state/gate.err"
     case $? in
-      0) ;;
-      1) rm -f "$state/green-since-$n"; continue ;;
-      *) fails "$n" gate "cannot read its CI: $(paste -sd ' ' "$state/gate.err")" && tell "$(owner "$n" "$branch")" "#$n waits: its CI could not be read for 5 rounds. The train keeps trying."
+      0) works "$n" look ;;
+      1) works "$n" look; works "$n" gate; rm -f "$state/green-since-$n"; continue ;;
+      *) fails "$n" look "cannot read its CI: $(paste -sd ' ' "$state/gate.err")" && tell "$(owner "$n" "$branch")" "#$n waits: its CI could not be read for 5 rounds. The train keeps trying."
         continue ;;
     esac
     seen="" since=0
@@ -224,7 +235,11 @@ run_gates() {
       continue
     fi
     [ -n "$agents" ] || agents=$(timeout 10 herdr agent list 2>/dev/null) || agents=null
-    live "$who" || { log "#$n: $who is gone, so $nilsson stands in"; who=$nilsson; }
+    stopped=""
+    if why=$(cannot_act "$who"); then
+      log "#$n: $who is $why, so $nilsson stands in"
+      stopped=" You hear this because its session, $who, is $why." who=$nilsson
+    fi
     out=$("$here/ready-gate.sh" --for "$sha" "$who" "$n" 2>"$state/gate.err")
     rc=$?
     out=${out%%$'\n'*}
@@ -235,13 +250,13 @@ run_gates() {
         seen=""
         read -r seen _ 2>/dev/null <"$f"
         if [ "$seen" = "$sha" ]; then
-          tell "$who" "#$n is green but not queued: $out. Run the ready gate again once that is settled."
+          tell "$who" "#$n is green but not queued: $out. Run the ready gate again once that is settled.$stopped"
         else
           log "ready gate: $out"
           rm -f "$state/green-since-$n"
         fi ;;
       7) fails "$n" gate "$out" && tell "$nilsson" "#$n is green and waits: $who has had unread mail for 5 rounds, so its merge was not asked about. The train keeps trying." ;;
-      *) fails "$n" gate "the ready gate failed: $(paste -sd ' ' "$state/gate.err")" && tell "$who" "#$n is green and waits: the ready gate failed 5 rounds in a row, last with: $(tail -n 1 "$state/gate.err"). The train keeps trying." ;;
+      *) fails "$n" gate "the ready gate failed: $(paste -sd ' ' "$state/gate.err")" && tell "$who" "#$n is green and waits: the ready gate failed 5 rounds in a row, last with: $(tail -n 1 "$state/gate.err"). The train keeps trying.$stopped" ;;
     esac
   done <<<"$open"
   flush_outbox
@@ -278,8 +293,13 @@ check_waits() {
       rm -f "$state/order-error-$n"
       touch -c "$f"
       [ -z "$left" ] && [ -e "$f" ] || continue # the ready gate may have dropped the wait while order.sh ran
-      report "$n" "your turn #$n: nothing is left to wait for; run the ready gate again." "$branch"
-      told=1
+      # Two runs would ask about one merge twice, so the owner is not sent to the gate as well.
+      if handed_over | grep -q "^$n"$'\t' && [ -n "$(owner_session "$n" "$branch")" ]; then
+        log "#$n: nothing is left to wait for; the train runs the ready gate"
+      else
+        report "$n" "your turn #$n: nothing is left to wait for; run the ready gate again." "$branch"
+        told=1
+      fi
     fi
     rm -f "$f" "$state/order-error-$n"
   done
@@ -301,6 +321,8 @@ while :; do
     # and one that cannot be asked is left alone this round.
     states="" unread=()
     for n in $(jq -r '.[] | select(.autoMergeRequest != null) | .number' <<<"$prs"); do
+      # Queued again after a pull: from here on, taking it off is somebody's decision.
+      ! grep -q ' pulled$' "$state/gated-$n" 2>/dev/null || rm -f "$state/gated-$n"
       if mss=$("$forge" pr view "$n" --json mergeStateStatus -q .mergeStateStatus 2>"$state/view.err"); then
         works "$n" view
       else

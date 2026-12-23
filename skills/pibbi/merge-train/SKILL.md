@@ -45,7 +45,7 @@ first word is the outcome, and exits with that outcome's code:
 | 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide q<n>: merge #N? …`; wait for the yes |
 | 4 | `verify #N: … on change <change>…` | `needs-human` on the PR, on an issue it closes (read in its own repo; one elsewhere is named `issue owner/repo#n`) or on its spec issue (branch `spec/<n>-…`, looked up in the PR's repo when no closed issue has that number), or the PR is no longer the change the user approved, whatever the mode, `--yes` included | run your verify round, keeping `<change>` for `--approved`; nothing is queued |
 | 5 | `held #N: hold: <path globs> <reason>…` | the PR touches a path that a `- hold:` line in herr-nilsson's standing orders (`<owner_repo>.orders.md` beside the decisions file) names, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: it waits until the hold is lifted, then run the gate again |
-| 6 | `waiting #N: after #A (shares <files>)…`, or `(live: <system>)` | `order.sh` (beside this file) says a merge order puts it after a PR that can still land, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: end your turn; the train mails `your turn #N`, then run the gate again |
+| 6 | `waiting #N: after #A (shares <files>)…`, or `(live: <system>)` | `order.sh` (beside this file) says a merge order puts it after a PR that can still land, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: end your turn; once its turn has come the train runs the gate itself, or mails `your turn #N` when it leaves this PR alone (a draft, `merge-later`): then run the gate again |
 | 7 | `unread #N: …`, the mail below it | it had to ask `decide:` while a mailbox of its pane held unread mail (herr-nilsson's `mail.sh`, Unread mail); with `--for`, while the owner's inbox did, whose mail is left there | nothing is queued or asked, and the mail counts as delivered: read it, then run the gate again |
 | 2 | (stderr) | bad arguments, or `forge`, the queue or the mail failed, or the standing orders cannot be read | |
 
@@ -86,8 +86,8 @@ the 2 minutes over. Every refusal of the gate holds.
   It tries again by itself after a failed call or unread mail, after `held` once the standing orders change, and after
   `waiting` once the turn has come.
 - **Who hears of it.** `queued` and `waiting`: nobody, the train's usual reports follow. `not-ready`, `verify` and `held`: the owner.
-  `decide`: asked in the owner's name, so the answer goes to it. An owner that is no live agent in herdr: herr-nilsson stands in
-  for it. After 5 rounds of failed calls the owner is told once, after 5 of unread mail herr-nilsson.
+  `decide`: asked in the owner's name, so the answer goes to it. An owner that is no live agent in herdr, or stopped on a usage limit: herr-nilsson
+  stands in for it. After 5 rounds of failed calls the owner is told once, after 5 of unread mail herr-nilsson.
 - **A PR no session owns** is not queued: herr-nilsson is told of it once.
 
 ## 2. Start the train
@@ -147,7 +147,7 @@ parent (this repo's issues only); GitHub is asked for the last three only when t
 
 - **your turn #N** (a PR the gate left `waiting`; at the end of each round the train runs `order.sh` for every note,
   stopping at its first blocker, and drops the note of a merged or closed PR): nothing is left to wait for, so its owner
-  runs the gate again. Told once. A check that fails is logged in the train's log, once per error; a note not checked
+  runs the gate again. Told once, and only when the train does not run the gate on it itself (A green PR nobody queued). A check that fails is logged in the train's log, once per error; a note not checked
   for 15 minutes is no longer a wait to tingfinn.
 - **#N is green but not queued: <outcome>**: the train ran the gate for you. Do what the outcome's row above says.
 - **#N could not be read for 5 rounds**: a queued PR GitHub does not answer for holds up those behind it. The train keeps trying; look at the error it quotes.

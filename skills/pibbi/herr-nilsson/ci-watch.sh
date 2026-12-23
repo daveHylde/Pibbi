@@ -138,11 +138,17 @@ owner=$dir/ci-$pr.pid
 echo "$$ $box" >"$owner" || exit 2
 rm -f "$exit_file" "$dir/ci-$pr.err" "$dir/ci-$pr.head"
 
+# blame: the failed and cancelled checks in forge's table on stdin; forge names them nowhere else.
+blame() { awk -F '\t' '$2 == "fail" || $2 == "cancel" {printf "%s%s: %s", sep, ($2 == "fail" ? "failed" : "cancelled"), $1; sep = ", "}'; }
+# only_cancelled: exit 0 when that table has cancelled checks and no failed one. forge is red on them at once on Gitea, and
+# not at all on GitHub, but a later run may have replaced them.
+only_cancelled() { awk -F '\t' '$2 == "fail" {f = 1} $2 == "cancel" {c = 1} END {exit !(c && !f)}'; }
+
 # Each head gets 30 minutes of rounds: waiting for it to show up, or a look at checks still unfinished. It stays red
 # (124) until the current head's checks settle or one fails.
 late="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
 watch() {
-  local deadline left running unlisted="" why=$late j waited
+  local deadline left running looked cancelled unlisted="" why=$late j waited
   rc=124
   lookup || return 1
   while :; do
@@ -166,9 +172,10 @@ watch() {
     done
     why=$(cat "$try")
     [ "$rc" != 124 ] || why=$late
-    # forge says which check failed only in its table.
-    [ "$rc" != 1 ] || [ -n "$why" ] || why=$(forge pr checks "$pr" 2>/dev/null |
-      awk -F '\t' '$2 == "fail" || $2 == "cancel" {printf "%s%s: %s", sep, ($2 == "fail" ? "failed" : "cancelled"), $1; sep = ", "}')
+    if [ "$rc" = 1 ] && [ -z "$why" ]; then
+      looked=$(forge pr checks "$pr" 2>/dev/null)
+      if only_cancelled <<<"$looked"; then rc=0; else why=$(blame <<<"$looked"); fi
+    fi
     lookup || return 1
     if current; then
       [ "$rc" = 0 ] || break
@@ -177,6 +184,9 @@ watch() {
       looked=$(forge pr checks "$pr" 2>"$try")
       rc=$?
       why=$(cat "$try")
+      if [ "$rc" = 1 ] && [ -z "$why" ]; then
+        if only_cancelled <<<"$looked"; then rc=0; else why=$(blame <<<"$looked"); fi
+      fi
       cancelled=$(awk -F '\t' '$2 == "cancel" {printf "%s%s", sep, $1; sep = ", "}' <<<"$looked")
       running=$(forge run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") &&
         unlisted="" || unlisted=$(cat "$try")

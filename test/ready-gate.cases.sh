@@ -1001,3 +1001,39 @@ test_the_skills_queue_snippet_pins_the_head_and_skips_no_ci() {
   grep -q '^pr merge' "$T/gh.log" && fail "merged a PR that is not green"
   true
 }
+
+test_a_question_that_was_not_sent_or_noted_is_asked_again() {
+  setup_gate
+  mode none
+  mkdir -p "$T/state/merge-train/o_r/gated-12"
+  run_gate 12
+  [ $CODE = 2 ] && [ -z "$(inbox)" ] || fail "asked without a note: $CODE $OUT"
+  rmdir "$T/state/merge-train/o_r/gated-12"
+  mv "$T/state/herr-nilsson" "$T/away"; : >"$T/state/herr-nilsson" # no mail can be written
+  run_gate 12
+  [ $CODE = 2 ] && [ -z "$(gated)" ] || fail "counts as asked: $CODE $OUT $(gated)"
+}
+
+test_a_refused_yes_run_and_a_draft_note_nothing() {
+  setup_gate
+  threads false
+  run_gate --yes 12
+  [ $CODE = 1 ] && [ -z "$(gated)" ] || fail "--yes: $CODE $(gated)"
+  threads true
+  jq '.isDraft = true' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_gate 12
+  [ $CODE = 1 ] && [ -z "$(gated)" ] || fail "draft: $CODE $(gated)"
+  auto_merge false; ready_pr 12
+  jq '.mergeStateStatus = "UNKNOWN"' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_gate 12
+  [ $CODE = 1 ] && [ -z "$(gated)" ] || fail "unknown merge state: $CODE $OUT $(gated)"
+}
+
+test_for_takes_a_head_and_an_owner_and_no_override() {
+  setup_gate
+  for args in '--yes --for sha12 spec7-owner 12' '--approved 0123456789ab --for sha12 spec7-owner 12' '--for sha12' '--for'; do
+    run_gate $args
+    [ $CODE = 2 ] && grep -q '^usage' <<<"$OUT" || fail "$args: $CODE $OUT"
+  done
+  ! queued 2>/dev/null || fail "queued"
+}

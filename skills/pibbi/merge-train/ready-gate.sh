@@ -5,7 +5,7 @@
 # it never passes needs-human or a PR that is not ready (a conflict, a draft included). --approved is the user's approval in a verify round, <change> the id that round's
 # `verify` line gave: it answers the merge mode's question, never a hold or a merge order, and is kept in the train's state dir. A PR that is
 # another change by then, or later, gets needs-human back. --for is the merge train's run on <owner>'s behalf, for the head
-# it saw green: a PR with another head is not ready, `unread` is about <owner>'s inbox, whose mail stays there, and
+# it saw green: a PR with another head, or labelled merge-later, is not ready, `unread` is about <owner>'s inbox, whose mail stays there, and
 # `decide` is asked in <owner>'s name, so that the answer goes to it (herr-nilsson-<repo> asks in no name).
 # An outcome that needs no second look at this head is noted as `<head> <outcome>` in gated-<pr> in the train's state dir:
 # the train then leaves that head alone. One stdout line, its first word the outcome, and an exit code:
@@ -132,6 +132,9 @@ case $? in
 esac
 if [ -n "$for_head" ] && [ -n "$head" ] && [ "$head" != "$for_head" ]; then
   missing+=("its head is now ${head:0:7}") again=1
+fi
+if [ -n "$for_head" ] && jq -e '[.labels[]?.name | ascii_downcase] | index("merge-later")' <<<"$view" >/dev/null; then
+  missing+=("it is labelled merge-later") again=1
 fi
 open=$(open_threads "$pr") || exit 2
 [ "$open" = 0 ] || missing+=("$open unresolved review threads")

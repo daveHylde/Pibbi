@@ -784,3 +784,110 @@ test_a_pr_the_owner_had_gated_or_somebody_took_off_the_train_is_left_alone() {
   run_train; gate_round
   [ "$(merges)" = 0 ] || fail "queued a PR that was taken off the train"
 }
+
+test_a_pr_queued_again_after_a_pull_and_taken_off_is_left_alone() {
+  setup_green
+  mkdir -p "$T/state/merge-train/o_r"
+  echo 'sha6 pulled' >"$(S gated-7)"
+  unqueued '.autoMergeRequest = {}'; checks 7 pass
+  run_train
+  unqueued
+  run_train; gate_round
+  [ "$(merges)" = 0 ] || fail "queued a PR that was taken off after an earlier pull"
+}
+
+test_a_failed_list_forgets_nothing() {
+  setup_green
+  mkdir -p "$T/state/merge-train/o_r"
+  echo 'sha7 dequeued' >"$(S gated-7)"
+  : >"$T/gh/fail-list"; run_train; rm "$T/gh/fail-list"
+  gate_round
+  [ "$(merges)" = 0 ] || fail "queued a PR that was taken off the train"
+}
+
+test_a_head_that_moves_or_gets_merge_later_after_the_list_is_not_queued() {
+  setup_green
+  for change in '.headRefOid = "sha8"' '.labels = [{name: "merge-later"}]'; do
+    unqueued "$change"; cp "$T/gh/view-7.json" "$T/changed"
+    unqueued; run_train; later
+    cp "$T/changed" "$T/gh/view-7.json"
+    run_train
+    [ "$(merges)" = 0 ] || fail "queued with $change"
+    [ ! -e "$(S green-since-7)" ] && [ ! -e "$(S gated-7)" ] || fail "$change: does not start over"
+  done
+  [ -z "$(mails)" ] || fail "mailed: $(mails)"
+}
+
+test_notes_go_with_their_pr_and_merge_later_starts_the_time_over() {
+  setup_green
+  run_train; later
+  unqueued '.labels = [{name: "merge-later"}]'; run_train
+  unqueued; run_train; run_train
+  [ "$(merges)" = 0 ] || fail "the time ran on under merge-later"
+  touch "$(S gated-7)" "$(S unowned-7)" "$(S fails-gate-7)" "$(S fails-look-7)"
+  echo '[]' >"$T/gh/prs.json"
+  run_train
+  ls "$T/state/merge-train/o_r" | grep -E -- '-7$' && fail "a closed PR left notes"
+  true
+}
+
+test_unreadable_ci_is_told_after_five_rounds_in_a_row() {
+  setup_green
+  runs failure
+  for _ in 1 2 3; do : >"$T/gh/fail-runs"; run_train; run_train; rm "$T/gh/fail-runs"; run_train; done
+  [ -z "$(mails)" ] || fail "told though it could be read in between: $(mails)"
+  : >"$T/gh/fail-runs"
+  for _ in 1 2 3 4 5 6; do run_train; done
+  [ "$(mails | grep -c '#7 waits: its CI could not be read for 5 rounds')" = 1 ] || fail "not told once: $(mails)"
+}
+
+test_a_gate_that_keeps_failing_is_told_after_five_rounds() {
+  setup_green
+  rm "$T/gh/threads.json"
+  gate_round
+  for _ in 2 3 4; do run_train; done
+  [ -z "$(mails)" ] || fail "told early: $(mails)"
+  for _ in 5 6; do run_train; done
+  [ "$(mails | grep -c '#7 is green and waits: the ready gate failed 5 rounds')" = 1 ] || fail "not told once: $(mails)"
+}
+
+test_an_owner_stopped_on_a_usage_limit_does_not_hear_it_alone() {
+  setup_green
+  said() { jq -nc --arg e "$1" '{type: "message", message: ({role: "assistant"} + if $e != "" then {errorMessage: $e} else {} end)}'; }
+  jq --arg f "$T/session.jsonl" '.result.agents[0].agent_session = {kind: "path", value: $f}' "$T/agents.json" >"$T/a" && mv "$T/a" "$T/agents.json"
+  threads '{"isResolved":false,"comments":{"nodes":[]}}'
+  { said "You've hit your 5-hour limit · resets 4pm (Europe/Oslo)"; said ''; } >"$T/session.jsonl"
+  gate_round
+  mails | grep -q '#7 is green but not queued' || fail "an owner that went on was not told: $(mails)"
+  [ ! -e "$T/herdr.log" ] || fail "herr-nilsson told too: $(cat "$T/herdr.log")"
+  { said ''; said "Claude quota exceeded — rate limit (five_hour): You've hit your 5-hour limit"; echo '{"type":"message","message":{"role":"user"}}'; } >"$T/session.jsonl"
+  unqueued '.headRefOid = "sha8"'
+  gate_round
+  grep -q 'agent prompt herr-nilsson-r .*not queued: not-ready #7.*spec7-owner, is stopped on a usage limit' "$T/herdr.log" || fail "herr-nilsson not told: $(cat "$T/herdr.log")"
+}
+
+test_a_herdr_that_does_not_answer_makes_no_owner_gone() {
+  setup_green
+  rm "$T/agents.json"
+  threads '{"isResolved":false,"comments":{"nodes":[]}}'
+  gate_round
+  mails | grep -q '#7 is green but not queued' || fail "owner not told: $(mails) $(cat "$T/herdr.log")"
+}
+
+test_the_owner_is_not_sent_to_a_gate_the_train_runs() {
+  setup_green
+  mode none
+  echo '- order: #9 #7 live: prod' >"$T/agent/herr-nilsson/o_r.orders.md"
+  view 9 OPEN; checks 9 pass
+  gate_round
+  view 9 MERGED
+  run_train; later; run_train
+  [ -z "$(mails)" ] || fail "sent to the gate as well: $(mails)"
+  [ "$(grep -c 'decide q[0-9]*: merge #7' "$T/herdr.log")" = 1 ] || fail "not asked once: $(cat "$T/herdr.log")"
+}
+
+test_ci_green_refuses_a_look_at_no_head() {
+  setup_green
+  PATH="$T/bin:$PATH" bash "$(dirname "$TRAIN")/ci-green.sh" --look "" 7 >/dev/null 2>"$T/err"
+  [ $? = 2 ] && grep -q '^usage' "$T/err" || fail "took an empty head: $(cat "$T/err")"
+}
