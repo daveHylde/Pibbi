@@ -653,8 +653,10 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				}
 				const done = op.op === "status" && op.status === "done" ? next.steps.find((s) => s.id === op.id && s.applies) : undefined;
 				const note = done ? await recordApplies(dir, done, ctx) : "";
-				writePlan(planFile, next);
-				return text(renderPlan(next) + note + (await sync(ctx)));
+				// recording takes a while (gh): a hold saved meanwhile must not be overwritten
+				const saved = done ? applyOp(heed(dir)!, op) : next;
+				writePlan(planFile, saved);
+				return text(renderPlan(saved) + note + (await sync(ctx)));
 			},
 		});
 
