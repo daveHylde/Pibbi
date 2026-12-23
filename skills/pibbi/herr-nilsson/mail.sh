@@ -8,7 +8,8 @@
 #   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
 #                               (exit 3, `agent_blocked`, when <to> shows an open selection dialog: never answered)
 #                               <to> that is no live agent here and is one on a `herdr machine list` machine gets it
-#                               there instead, from that machine's mail.sh over ssh (a failed one exits non-zero)
+#                               there instead, from that machine's mail.sh over ssh (a failed one exits non-zero); a
+#                               mailbox here keeps it here, except a herr-nilsson-* one
 #   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
 #   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
 #   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
@@ -21,7 +22,7 @@ set -uo pipefail
 root="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 
 usage() {
-  sed -n '7,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '7,16p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -41,10 +42,12 @@ take() { # take DIR: print and remove the messages in DIR/new
 
 # <to> that lives on another enabled machine and not here: that machine's own mail.sh delivers it, the installed one,
 # and PIBBI_MAIL_FORWARDED keeps it from forwarding again. False when the mail is for this machine, which a ci-watch
-# box always is, and an agent live nowhere (restarting) too.
+# box always is, an agent live nowhere (restarting) too, and a name with a mailbox here, live or not: session names
+# repeat across machines. herr-nilsson-* names do not (peers.sh), and one may have left a mailbox here.
 forward() { # <to> <text>
   local to=$1 label target dir rc
   [ -z "${PIBBI_MAIL_FORWARDED:-}" ] && [[ $to =~ ^[a-z][a-z0-9_-]*$ && $to != ci-* ]] || return 1
+  [[ $to != herr-nilsson-* && -f "$root/$to/pane" ]] && return 1
   herdr agent list 2>/dev/null | jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null && return 1
   dir=$(cd "$(dirname "$0")" && pwd)
   [[ $dir == */.pi/agent/git/* ]] && dir=${dir#*/.pi/agent/git/} || dir=github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson
