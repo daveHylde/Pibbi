@@ -527,7 +527,7 @@ subagent, and waits in line when none is free. An idle one holds none. The
 machine file's `agent` number says how many there are (`scripts/slots.ts
 status`); `extensions/agent-slots.ts` takes and gives them back.
 
-- A session keeps its slot while its command runs or waits for a heavy slot, and
+- A session keeps its slot while its command runs or waits as a heavy job, and
   gives it back when its run ends. A killed process's slots are free at once.
 - A session waiting for subagents (`Agent`, `get_subagent_result` with `wait`,
   `verify_gate`) lends its slot to the first of them, and waits in line when it
@@ -543,6 +543,15 @@ A waiting session says `waiting for an agent slot (3 ahead)` in its status line,
 a waiting subagent in its row. Esc stops waiting. When the slot command or its
 files cannot be used, the agent works on without a slot and says so once.
 `PIBBI_AGENT_SLOTS=off` turns the whole thing off.
+
+Heavy jobs (test runs, builds, run under dotfiles' `heavy`) take no slot number
+but a share of the machine file's `room` in cores and GB. Each has a size from S
+to XXL, taken from its earlier runs, starts when that fits beside the running
+ones and is held to its cores. A later job that fits passes one that does not,
+until that one has waited 10 minutes; part of the room is for S jobs only.
+`scripts/slots.ts status --json` gives the room taken and each running or
+waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
+number of jobs at once.
 
 Not counted: a subagent run with `isolated: true` or `extensions: false`, one
 whose definition's `extensions:` list leaves out `agent-slots`, and any pi
@@ -1719,9 +1728,10 @@ something in the temp directory fails the run, which names it. The run's
 directory is removed afterwards, and what a killed run left goes with the next
 run, once none of its processes is alive.
 
-Inside a `heavy` slot (`HEAVY_SLOT` set) both run 4 test processes at a time (in
-Go, `-p` and `-parallel`); elsewhere node and Go keep their own default, one per
-hardware thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
+Under `heavy` both run as many test processes at a time as the job has cores
+(`HEAVY_CORES`; 4 under a `heavy` that gives only `HEAVY_SLOT`), in Go as `-p` and
+`-parallel`; elsewhere node and Go keep their own default, one per hardware
+thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
 
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
 every push and once a day against both the pinned Pi release and `latest`, so an
