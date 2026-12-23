@@ -119,7 +119,7 @@ for (const held of [false, true]) test(`a signal to forge reaches gh${held ? ", 
 		const { spawn } = cp;
 		cp.spawn = (...args) => { const child = spawn(...args); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); return child; };
 		syncBuiltinESMExports();`;
-	const more = held ? { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hold)}` } : {};
+	const more: Record<string, string> = held ? { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hold)}` } : {};
 	const child = spawn(FORGE, ["wait"], { cwd: repo({}), env: env(`${fake}:${bare}`, more), stdio: ["ignore", "pipe", "ignore"] });
 	let out = "";
 	const exit = new Promise((done) => child.on("close", done));
