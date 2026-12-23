@@ -320,6 +320,8 @@ func TestARefusedMailGetsNoOtherMailsID(t *testing.T) {
 		return got
 	}
 	const no = "mail.sh: not sent: no"
+	// What mail.sh prints when the mail for another machine fails there.
+	far := func(exit int) string { return fmt.Sprintf("mail.sh: w on my box: not sent (exit %d)", exit) }
 	two := send("decide: a", "decide: b")
 	for _, c := range []struct {
 		cmd, out string
@@ -335,6 +337,15 @@ func TestARefusedMailGetsNoOtherMailsID(t *testing.T) {
 		// A mail that gets no id was refused too: which line is whose cannot be told, so none is reported.
 		{send("decided q1: x", "decide: a", "decide: b"), no + "\nq5\n" + no, true, nil},
 		{send("decided q1: x", "decide: a"), no + "\nq5", false, []string{"q5 decide: a"}},
+		// A mail to another machine: ssh failed, and only this one says it was not sent.
+		{two, far(255) + "\nq5", false, []string{"q5 decide: b"}},
+		{two, "q5\n" + far(255), true, []string{"q5 decide: a"}},
+		{send("decide: a"), far(255), false, nil},
+		// The other machine refused: its line and this one are one outcome.
+		{two, no + "\n" + far(4) + "\nq5", false, []string{"q5 decide: b"}},
+		{two, "agent_blocked: w has a selection dialog open; not sent\nagent_blocked\n" + far(3) + "\nq5", false, []string{"q5 decide: b"}},
+		// A refusal here, then another mail's ssh failure: two outcomes.
+		{send("decide: a", "decide: b", "decide: c"), no + "\n" + far(255) + "\nq5", false, []string{"q5 decide: c"}},
 	} {
 		l := read(Log{}, piCall(0, "a", c.cmd, ""), piResult(1, "a", c.out, c.failed))
 		if got := open(l); !slices.Equal(got, c.want) {
