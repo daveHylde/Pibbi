@@ -14,6 +14,7 @@
  *                                                 (extensions/agent-slots.ts)
  *   slots.ts agent done --pid <n> --id <s>        the agent no longer works or waits: its slot and place in line go
  *   slots.ts line …                               who is next for a free slot: slot-line.ts
+ *   slots.ts line size …                          the size of a heavy job, from its earlier runs: heavy-size.ts
  *   slots.ts order|next|unnext|pause …            the order of a repo's work, its next marks and its pause: work-order.ts
  *   slots.ts take <ticket>                        take the named locks its spec needs: all or none, exit 3 to wait
  *   slots.ts tickets <spec> [--json]              per open ticket: can start, or what it waits for
