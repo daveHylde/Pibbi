@@ -5,7 +5,7 @@
  * both send a beat every 5 seconds and take the other for lost after 30 without a byte.
  *
  *   send: hello, job, then per try: wait, code, run; cancel at any time
- *   serve: hello, repo | skip, then per try: room, ready | full | skip, started | full, file…, done; stopped after cancel
+ *   serve: hello, repo | skip, then per try: room, ready | full | skip, started | full | skip, file…, done; stopped after cancel
  */
 import type { Readable, Writable } from "node:stream";
 

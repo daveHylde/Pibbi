@@ -4,9 +4,10 @@
  * In `${XDG_CACHE_HOME:-~/.cache}/heavy-away/<owner_name>/`: `repo.git`, a bare repo `send` pushes to; worktrees `1`,
  * `2`, …, each taken by one job at a time through the flock on `<n>.lock` and kept with its dependencies (`<n>.stamp`:
  * the lockfile they were installed from; `<n>.now`, `heavy`'s --now file with the job's scope, and `<n>.pid`, the process
- * it was started as); `jobs/<id>.lock`, held while the job's `refs/heavy/<id>` is needed; `used`. A `serve` that was
- * killed, or could not stop its job, leaves those two marks behind, and the worktree's lock free: what they name is ended
- * before the worktree is used again or deleted, and a worktree where it still runs is passed over.
+ * it was started as); `jobs/<id>.lock`, held while the job's `refs/heavy/<id>` is needed; `used`. Those two marks stay
+ * after every job. A `serve` that was killed, or could not stop its job, also leaves the worktree's lock free with the job
+ * running: what the marks name is ended before the worktree is used again or deleted, and a worktree where it still runs
+ * is passed over.
  * Each start removes free worktrees unused for 7 days, repos unused for 30 and the refs of ended jobs. Nothing whose
  * lock is held goes.
  */
@@ -220,10 +221,10 @@ interface Ran {
 }
 
 /** `heavy --now` in the worktree `tree`, which it marks; its output is passed on once the job has started. */
-async function heavy(argv: string[], { tree, size, cwd, env, signal, started, output }: { tree: string; size?: string; cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; started?: () => void; output: (stream: "o" | "e", chunk: Buffer) => void }): Promise<Ran> {
+async function heavy(argv: string[], { tree, size, cwd, env, signal, started, output }: { tree: string; size: string; cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; started?: () => void; output: (stream: "o" | "e", chunk: Buffer) => void }): Promise<Ran> {
 	if (!endLeftover(tree)) throw new Skip("the worktree there is still in use"); // by its install
 	const file = `${tree}.now`;
-	const child = spawn("heavy", ["--now", file, ...(size ? ["--size", size] : []), ...argv], { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+	const child = spawn("heavy", ["--now", file, "--size", size, ...argv], { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
 	const began = child.pid && startTime(child.pid);
 	if (began) writeFileSync(`${tree}.pid`, `${bootId()} ${child.pid} ${began}`);
 	let running = false;

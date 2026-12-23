@@ -154,7 +154,8 @@ test("a missing tool, another version or a failed install there is a skip, said 
 	await skips(tool, /missing heavy/);
 
 	const jobbi = machines(t, { repo: "WeAreWorkadvisor/Jobbi" });
-	await skips(jobbi, /missing bun, dotnet/, `bun nx affected -t lint --base=${git(jobbi.checkout, "rev-parse", "HEAD")}`);
+	// Only bun is sure to be missing: dotnet is in /usr/bin on GitHub's runners.
+	await skips(jobbi, /missing bun/, `bun nx affected -t lint --base=${git(jobbi.checkout, "rev-parse", "HEAD")}`);
 
 	const old = machines(t);
 	const scripts = join(old.there, "other", "scripts");

@@ -7,7 +7,8 @@
  * The tests "without a scope" run everywhere and have a setsid child still in the tree.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, utimesSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -131,6 +132,19 @@ test("a scope named before a reboot is not the job's: it may be another's now", 
 	write(join(m.there, "bin", "systemctl"), `#!/bin/sh\n[ "$2" != kill ] || touch '${m.base}/killed'\n[ "$2" != show ] || echo active\n`, 0o755);
 	succeeded(await m.run());
 	assert.ok(!existsSync(join(m.base, "killed")), "killed another's scope");
+	assert.ok(!existsSync(join(m.cache, "2")), "in the same worktree");
+});
+
+test("a process that got the old job's pid later is not ended", { timeout: 60_000 }, async (t) => {
+	const m = machines(t, { unit: 20 });
+	succeeded(await m.run());
+	const other = spawn("sleep", ["300"], { detached: true, stdio: "ignore" });
+	t.after(() => other.kill("SIGKILL"));
+	let ended = false;
+	other.on("exit", () => (ended = true));
+	write(join(m.cache, "1.pid"), `${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()} ${other.pid} 1`);
+	succeeded(await m.run());
+	assert.ok(!ended, "ended another's process");
 	assert.ok(!existsSync(join(m.cache, "2")), "in the same worktree");
 });
 
