@@ -48,6 +48,13 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(body, /Do every step you can yourself/);
 	assert.match(body, /Before the change of a step with a sign-off, in that step:.*check every input the change needs.*fast-forward a clean worktree that is behind main/);
 	assert.match(body, /YubiKey touch or PIN authorizes one named action: the step's `title` names the command and the target/);
+	// a touch on a shown change is its yes (#621)
+	assert.match(body, /A touch on a change you showed the user is their yes to applying it: touch and apply are one `interactive` run.*behind one card, and no later step, card or chat question asks for that yes again/);
+	assert.match(body, /applies only what you showed.*If it differs, it applies nothing, writes the difference.*exits non-zero.*name the difference.*new sign-off/);
+	assert.match(body, /another target or a later production change asks anew\. A touch that only unlocks or reads, before a change was shown, is no yes to a change/);
+	assert.match(body, /Never ask for the same yes in the chat; a touch on a shown change is that yes/);
+	assert.match(body, /touches that only unlock or read in one pane, early/);
+	assert.match(body, /What needs no hands is a `command` of its own, before or after it, but the compare and apply a touch approves/);
 	assert.match(body, /could they do it without thinking\?/);
 	// step rules
 	assert.match(body, /Ask for one action, in numbered lines of plain words.*A pane runs one small script you write on demand for that one thing, at most 20 lines.*`tell` is the pane's first one or two lines/);

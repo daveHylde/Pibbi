@@ -427,6 +427,56 @@ test("a risky step that needs a pane asks one short question; what to do there i
 	assert.match(user.shell.screen(), /Signs the zone\. Touch the key when it blinks\./);
 });
 
+/** A step that applies to prod behind a touch: its pane script applies `now` only when it is what was shown. */
+async function touching() {
+	const user = userAt(/Touch the key: /, "");
+	const s = await running({ pane: user.pane }, [step("1", { ...risky, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	const dir = tmpDir("wizard-change-");
+	const [shown, now, difference, live] = ["shown", "now", "difference", "live"].map((f) => join(dir, f));
+	writeFileSync(shown, "add record one\n");
+	const script = `read -rp 'Touch the key: ' _\ndiff ${shown} ${now} >${difference} || exit 3\ncp ${now} ${live}`;
+	const cards: string[] = [];
+	const ctx = s.ctx((card) => (cards.push(card.question), "Yes"));
+	const apply = async () => (await s.call("wizard_run", { id: "1", interactive: script, tell: "Applies the change shown. Touch the key." }, ctx)).content[0].text as string;
+	const verify = () => s.call("wizard_run", { id: "1", command: `cmp ${now} ${live}`, verify: true }, ctx);
+	return { ...s, shown, now, difference, live, cards, apply, verify };
+}
+
+test("a shown change behind a touch: one card, the apply, no second card, recorded only after its passed verify", async () => {
+	const t = await touching();
+	writeFileSync(t.now, "add record one\n");
+	await t.set("1", "running");
+	assert.match(await t.apply(), /^exit 0/);
+	assert.equal(readFileSync(t.live, "utf8"), "add record one\n");
+	await assert.rejects(() => t.set("1", "done"), /run its verify/);
+	assert.deepEqual(records(t), []);
+	await t.verify();
+	await t.set("1", "done");
+	assert.equal(t.cards.length, 1);
+	assert.deepEqual(records(t).map((r) => r.issue), [7]);
+});
+
+test("a change that differs from the one shown is not applied or recorded, and the next run asks again", async () => {
+	const t = await touching();
+	writeFileSync(t.now, "delete record two\n");
+	await t.set("1", "running");
+	assert.match(await t.apply(), /^exit 3[\s\S]*step 1 failed/);
+	assert.ok(!existsSync(t.live));
+	assert.match(readFileSync(t.difference, "utf8"), /> delete record two/);
+	assert.deepEqual(records(t), []);
+	await t.call("wizard_plan", { op: "fix", after: "1", step: { ...step("1a"), added: "the change differs" } });
+	await t.set("1a", "running");
+	await t.set("1a", "done");
+	await t.set("1", "running");
+	// the agent shows the new change, and the new run is a new sign-off
+	writeFileSync(t.shown, "delete record two\n");
+	assert.match(await t.apply(), /^exit 0/);
+	assert.equal(t.cards.length, 2);
+	await t.verify();
+	await t.set("1", "done");
+	assert.deepEqual(records(t).map((r) => r.issue), [7]);
+});
+
 test("a long, risky script stays off the card, which says so, and is shown whole, with the files it runs, before the yes", async () => {
 	const s = await running({}, [step("1", risky)]);
 	await s.set("1", "running");
