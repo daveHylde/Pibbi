@@ -1694,6 +1694,10 @@ something in the temp directory fails the run, which names it. The run's
 directory is removed afterwards, and what a killed run left goes with the next
 run, once none of its processes is alive.
 
+Inside a `heavy` slot (`HEAVY_SLOT` set) both run 4 test processes at a time (in
+Go, `-p` and `-parallel`); elsewhere node and Go keep their own default, one per
+hardware thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
+
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
 every push and once a day against both the pinned Pi release and `latest`, so an
 upstream release that breaks the manifest shows up as a red build rather than a
