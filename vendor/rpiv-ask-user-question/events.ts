@@ -96,6 +96,8 @@ export interface AskUserAnswerEventPayload {
 	id?: string;
 	/** Close the card with this `id` as withdrawn; the model is told who and why, and that the user did not answer. */
 	withdrawn?: { by: string; reason: string; mail?: string };
+	/** With `withdrawn`: set by a listener (Pibbi's wizard) and delivered with the mail when no card takes the withdrawal. */
+	note?: string;
 	/** Echoed back on the verdict so an emitter can pair it with this request. */
 	requestId?: string;
 	/** One entry per question. Omitted (or empty) only with `cancel`. */

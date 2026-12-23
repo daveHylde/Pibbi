@@ -34,7 +34,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { ASK_USER_ANSWER_EVENT, ASK_USER_ANSWER_RESULT_EVENT, type AskUserAnswerResultEventPayload } from "../vendor/rpiv-ask-user-question/events.ts";
+import { ASK_USER_ANSWER_EVENT, ASK_USER_ANSWER_RESULT_EVENT, type AskUserAnswerEventPayload, type AskUserAnswerResultEventPayload } from "../vendor/rpiv-ask-user-question/events.ts";
 import { trackedSend } from "./send-when-idle.ts";
 
 /** The folder holding every mailbox. */
@@ -215,6 +215,10 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			}
 		}
 	};
+	// What a listener (the wizard) says about a withdrawal no card took, by mail: delivered with it.
+	const notes = new Map<string, string>();
+	const stem = (file: string) => file.replace(/\.(msg|seen)$/, "");
+	const body = (m: { file: string; text: string }) => [m.text, notes.get(stem(m.file))].filter(Boolean).join("\n\n");
 	let verdict: AskUserAnswerResultEventPayload | undefined;
 	pi.events.on(ASK_USER_ANSWER_RESULT_EVENT, (v) => {
 		verdict = v as AskUserAnswerResultEventPayload;
@@ -231,9 +235,13 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			if (!mail) continue;
 			const taken = found.some((w) => {
 				verdict = undefined;
-				pi.events.emit(ASK_USER_ANSWER_EVENT, { ...w, requestId: mail.file });
+				const event: AskUserAnswerEventPayload = { ...w, requestId: mail.file };
+				pi.events.emit(ASK_USER_ANSWER_EVENT, event);
 				const { ok, requestId, toolCallId } = (verdict ?? {}) as Partial<AskUserAnswerResultEventPayload>;
-				if (!ok || requestId !== mail.file) return false;
+				if (!ok || requestId !== mail.file) {
+					if (event.note) notes.set(stem(mail.file), event.note);
+					return false;
+				}
 				carry(toolCallId!, [mail]);
 				return true;
 			});
@@ -243,11 +251,12 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	pi.on("tool_result", (event, ctx) => {
 		// A call made by another tool has no result of its own in the session.
 		if (!ctx.hasUI || !timer || event.parentToolCallId) return;
+		closeCards(); // an urgent withdrawal is announced before it is read
 		const taken = new Set([...carried.values()].flat().map((m) => m.file));
 		const mail = undelivered().filter((m) => URGENT.test(m.text) && !taken.has(m.file)).flatMap(claim);
 		if (!mail.length) return;
 		carry(event.toolCallId, mail);
-		const text = ["Mail that arrived while you worked:", ...mail.map((m) => m.text)].join("\n\n");
+		const text = ["Mail that arrived while you worked:", ...mail.map(body)].join("\n\n");
 		return { content: [...event.content, { type: "text" as const, text }] };
 	});
 	pi.on("message_end", (event) => {
@@ -275,7 +284,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
 			const mail = undelivered().flatMap(claim);
 			const due = [...reminders];
-			const text = [...due, ...mail.map((m) => m.text)].join("\n\n");
+			const text = [...due, ...mail.map(body)].join("\n\n");
 			if (!text) return;
 			sending = true;
 			send(text, undefined, (outcome) => {

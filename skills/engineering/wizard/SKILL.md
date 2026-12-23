@@ -72,6 +72,8 @@ A command that decrypts with SOPS on a pasted age key takes it from `SOPS_AGE_KE
 
 A wizard never opens the password manager or asks for its master password. For a value kept there, name the exact entry and field, and have the user copy it and paste it at the prompt. `wizard_plan` and `wizard_run` refuse a step, a command or a script it names that contains `keepassxc-cli`, `kdbx` or "master password".
 
+When a mail question asks for this wizard, give the wizard its id: `question` on `wizard_start`, or `wizard_plan` op `question` once the mail is sent. Its cards then carry the id, and once it is withdrawn nothing runs: draft the plan anew with `set` and have the user approve it. A withdrawal is neither their yes nor their no.
+
 Without herdr no pane can open: give the user that one command to run in a terminal of their own, with its target, what it changes and whether it can be undone.
 
 ### Held by you alone
