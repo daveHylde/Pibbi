@@ -47,7 +47,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$pr" ] || usage
 
-# risky PATH: exit 0 when safe-only must ask about a PR touching PATH
+# risky PATH: exit 0 when safe-only must ask about a PR touching PATH. The verify gate's strict paths (STRICT_GLOBS in
+# extensions/verify-gate/lib.ts) are these without manifests and lockfiles; a test holds the two together.
 risky() {
   case $1 in
     *[Mm]igrat*) ;;                                                                     # migrations

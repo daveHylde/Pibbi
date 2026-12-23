@@ -40,6 +40,8 @@ jobs:
           node-version: 22
       - name: Install upstream pi (${{ matrix.pi }})
         run: npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@${{ matrix.pi }}
+      - name: Type check
+        run: npm run typecheck
       - name: Unit tests, diff coverage and Verified by
         run: npm run check:diff
       - name: Load smoke

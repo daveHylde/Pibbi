@@ -11,7 +11,7 @@ Keep both sides' intent. No refactors, formatting sweeps or renames. Regenerate 
 - **Network error** (`TLS handshake timeout`, `connection reset`, `could not resolve host`), from the watch or any later `gh pr checks <n>`: it is no CI result. Rerun the reachability loop, then the same command.
 - **"no checks reported"** after the watch's minute of retries: `gh run list --commit <head>` shows a run → rerun the watch once; none → blocker.
 - **Timeout**: check the run before waiting again.
-- **Failure**: `gh pr checks <n>` names the run; read `gh run view <run> --log-failed`, fix locally, commit, push, wait again.
+- **Failure**: `gh pr checks <n>` names the run; read `gh run view <run> --log-failed`, fix locally, commit, pass step 4's gate, push, wait again.
 
 ## Merge gate
 
@@ -21,7 +21,7 @@ Keep both sides' intent. No refactors, formatting sweeps or renames. Regenerate 
 | CI failing, or `UNSTABLE`                            | 8.1                                                                                        |
 | New comments, unresolved threads                     | 8.2–8.5                                                                                    |
 | The review bot (8.1) is not done                     | 8.1                                                                                        |
-| `BEHIND` or `DIRTY`                                  | step 7's merge, check rerun if it touched PR files, gated push, one CI wait               |
+| `BEHIND` or `DIRTY`                                  | step 7's merge, step 4's gate if it touched PR files, gated push, one CI wait               |
 | `UNKNOWN` (GitHub still computing)                   | re-query after a minute; still unknown after 5 is a blocker                                |
 | `BLOCKED` (required approval or rule you can't meet) | blocker                                                                                    |
 | A decision only the user can make                    | blocker: leave the thread unresolved                                                       |
