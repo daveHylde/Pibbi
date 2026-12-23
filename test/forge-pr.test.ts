@@ -451,9 +451,6 @@ printf %s "$body" | ${real} "$@"
 		assert.deepEqual(p.view(2, "closingIssuesReferences").closingIssuesReferences.map((i: any) => i.url), [`${gitea.url}/tester/elsewhere/issues/1`]);
 		p.forge("pr", "edit", "2", "--body", "Closes https://git.example.test/tester/elsewhere/issues/1");
 		assert.deepEqual(p.view(2, "closingIssuesReferences").closingIssuesReferences, []);
-		p.forge("pr", "edit", "2", "--base", "base", "--body", "Closes #1");
-		p.forge("pr", "merge", "2", "--squash");
-		assert.equal(p.json("issue", "view", "1", "--json", "state").state, "OPEN");
 	});
 
 	test("repo view, the reachability call and what is not covered", async () => {

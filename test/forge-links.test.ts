@@ -54,8 +54,8 @@ describe("forge on Gitea: blockers, sub-issues and Priority", { skip: noDocker }
 	});
 
 	test("a sub-issue in another repository is refused, and nothing is linked", () => {
-		const spec = create("spec here");
-		const there = ok(["issue", "create", "-R", "tester/other", "--title", "ticket there", "--body", "b"]);
+		const spec = create("holder");
+		const there = ok(["issue", "create", "-R", "tester/other", "--title", "elsewhere ticket", "--body", "b"]);
 		assert.match(fails(["issue", "edit", String(spec), "--add-sub-issue", there]), /sub-issue in another repository is not covered/);
 		assert.deepEqual([tickets(spec), blockers(spec)], [[], []]);
 	});
