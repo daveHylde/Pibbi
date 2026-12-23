@@ -8,7 +8,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { type Api, type Call, type Command, HttpError, json, printJson } from "./forge-gitea.ts";
-import { BODY, body, issueFields, JSON_OPTIONS, label, labelIds, LIMIT, me, take, user, values } from "./forge-issues.ts";
+import { BODY, body, commentAfter, issueFields, JSON_OPTIONS, label, labelIds, LIMIT, me, take, user, values } from "./forge-issues.ts";
 
 const lower = (s: string) => s.toLowerCase();
 const WIP = /^\s*(?:\[WIP\]|WIP:)\s*/i;
@@ -313,9 +313,9 @@ const repoLabels = (call: Call, option: string) => labelIds(call.api, call.repo,
 
 function setState(call: Call, to: "open" | "closed"): void {
 	const pr = find(call);
-	const { api, repo, options } = call;
-	if (options.comment !== undefined) api.request("POST", `${issue(repo, pr)}/comments`, { body: options.comment });
+	const { api, repo } = call;
 	api.request("PATCH", path(repo, pr), { state: to });
+	commentAfter(call, issue(repo, pr), `#${pr.number} is ${to}`);
 	console.error(`${to === "open" ? "Reopened" : "Closed"} pull request #${pr.number} (${title(pr)})`);
 }
 
