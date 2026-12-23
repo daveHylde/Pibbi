@@ -88,6 +88,14 @@ test("without a room in the machine file its totals are unknown", () => {
 	assert.deepEqual(status(m.env).room, { cores: { used: 0, total: null, small: null }, memoryGb: { used: 0, total: null, small: null } });
 });
 
+test("a record with anything but whole numbers for its cores and memory counts like none: an M", async (t) => {
+	const m = machine();
+	record(join(m.heavy, "sizes"), 1, sleeper(t), "XL", "x[$(true)]" as unknown as number, 16);
+	await hold(t, m.heavy, 1);
+	assert.deepEqual(status(m.env).room.cores.used, 4);
+	assert.deepEqual(status(m.env).jobs.map((j) => j.size), ["M"]);
+});
+
 test("a room that is not whole numbers is named on stderr and left out", () => {
 	const m = machine({ cores: 16, memoryGb: 32 });
 	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "status", "--json"], { env: m.env, encoding: "utf8" });
