@@ -311,7 +311,9 @@ that number, yellow, red from 95% (a `/tmp: <n>% full` line in the snapshot), an
 sessions that own the files clean up`. When the quota is what counts, the parenthesis is `: your user quota on it
 (inodes <i>%, space <s>%; the whole file system: inodes <i>%, space <s>%)`. A group is the directory's entries whose names differ only in their random part;
 the five with the most entries are named. The entries are listed only when a mail is due. Like every problem it is
-mailed again until the number is below 80 again. tingfinn deletes nothing and holds no work back. Each repo's board tells
+mailed again until the number is below 80 again. From 80% an open board also starts [`tmp-clean`](#cleaning-tmp), at
+once and then at most every 10 minutes, as a process of its own that it does not wait for; a snapshot starts none.
+tingfinn holds no work back. Each repo's board tells
 its own herr-nilsson. Where the quota cannot be read (no quota, no `quotactl_fd`, no permission), the file system alone
 counts. On a system where the file system cannot be read (neither Linux nor macOS), nothing shows and
 nothing is mailed.
@@ -591,6 +593,36 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   other open `spec/<n>-…` PR listed by no `adopted` session, and an open PR with no entry, listed by none either, whose
   branch's number (`<n>-…`), that issue's parent, a closed issue or that one's parent is the kid's `issue` (a PR for one
   ticket of its spec; an issue of another repo never counts, whatever its number). Optional.
+
+## Cleaning /tmp
+
+`tingfinn tmp-clean` removes, by itself and without a board, what nothing needs any more. `tingfinn tmp-clean -n` (or
+`--dry-run`) removes and writes nothing and lists each entry with its size, age and reason. It works on `/tmp` (always,
+whatever `TMPDIR` says) and on `<cache>/pibbi/` ([session temp folders](../docs/session-temp-folders.md)):
+
+| What | Goes when |
+| --- | --- |
+| A session's folder | 24 hours after its session ended. The end counts from when a run first saw the session's process gone |
+| A session folder without a readable owner record | nothing in it has changed for 24 hours |
+| Any other entry of yours in `/tmp`, whatever its name | nothing in it has changed for 6 hours |
+| A file in a shared tool cache | it was not read or changed for 7 days; the directories stay |
+
+From 80% full (inodes or space of `/tmp`'s file system or of your quota on it) the 24 and the 6 hours are both 1 hour.
+Changed is the newest modification or change time of anything in the entry.
+
+An entry stays, however old, when something in it belongs to another user, cannot be read, or is used by a running
+process: an open or mapped file, a working or root directory, a program run from it, a path on a command line or in
+`TMPDIR` (the only variable read, never printed), a listening socket, a mount, or a pid file (`pid`, `*.pid`) whose
+process runs. A running session's folder always stays. Use is read again before a removal (a reading at most a second
+old). A process that may not be looked into (another user's, `ssh-agent`) has only its command line read, and its
+sockets and mounts only where it shares the run's namespaces. No link is followed and no mount crossed.
+
+A removing run prints each removal and appends it to `<cache>/pibbi/tmp-clean.log` (started anew over 1 MiB, the last
+one kept as `tmp-clean.log.old`). One run removes at a time: a second says `another run is going` and exits 0. A run
+that could not remove something goes on with the rest and exits 1. Without Linux's `/proc` it removes nothing, says so
+and exits 1.
+
+A timer runs it every 10 minutes; `build.sh` prints the binary's path: `"$(<Pibbi>/tingfinn/build.sh)" tmp-clean`.
 
 ## Board commands
 

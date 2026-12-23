@@ -982,7 +982,9 @@ Each session has a temp folder of its own on disk, `~/.cache/pibbi/tmp/<name>`
 (under `$XDG_CACHE_HOME` when set), readable by its user alone, as its `TMPDIR`:
 its commands, its subagents and the verify gate's check make their temporary
 files there instead of in `/tmp`, which is often memory. A resumed session gets
-its earlier folder back. Tool caches (Node's compile cache, jiti, Nx's native
+its earlier folder back. A day after a session ends,
+[`tingfinn tmp-clean`](tingfinn/README.md#cleaning-tmp) removes its folder, and
+it removes old leftovers in `/tmp` too. Tool caches (Node's compile cache, jiti, Nx's native
 files) are shared by all sessions under `~/.cache/pibbi/shared/`. A `TMPDIR`
 you set yourself is kept. Handoff documents are found in every session's folder
 and in `/tmp`. The paths, the record of who owns a folder and what still lands

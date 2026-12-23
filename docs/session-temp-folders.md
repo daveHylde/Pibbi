@@ -40,6 +40,10 @@ made, or one whose making failed.
 - A process can outlive its session with a `TMPDIR` inside the folder (a background merge train, a dev server).
 - `jiti` in a folder is a link into the shared caches; never follow it.
 
+**Removal.** `tingfinn tmp-clean` ([rules](../tingfinn/README.md#cleaning-tmp)) removes an ended session's folder 24
+hours after it first saw the session gone. It notes that in `<folder>/.ended`, one line: `<pid> <started> <Unix time>`.
+A note whose `pid` and `started` are not the record's counts for nothing, so a resumed session voids it.
+
 ## Who gets a folder
 
 A session takes its folder as `TMPDIR` at its start. pi's bash tool, the verify gate's check and subagents, which run
