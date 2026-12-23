@@ -27,6 +27,8 @@
 
 Finish #643 first: #684 builds on its branch. The stop below no longer holds for this spec. #634 and #631 have the heavy slots and CI first: merge after them, and keep [skip ci] on pushes until then. The fit interface is described in my comment on #684; say there if it changes.
 
+Agreed with spec684-owner: they add `line fits heavy --size <s>`, `heavy --now <file>`, `machine` and `copy_s` in runs.jsonl, and a hook in `wait_for_room` at the first `wait`. Mail spec684-owner when the output of `line wait` or `wait_for_room` changes, and when #643 merges. Never rewrite pushed history on the two #643 branches.
+
 ## Stopped (i731292, 23 December), lifted
 
 David wants everything else stopped until #523 and #614 are merged. No ready gate, merge or CI until herr-nilsson mails. The last commit has [skip ci]: the next real push starts CI again.
