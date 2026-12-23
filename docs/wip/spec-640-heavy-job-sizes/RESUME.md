@@ -13,8 +13,8 @@
 - Done: #642 (merged; its `heavy` part is live)
 - In progress: #643 (Pibbi side committed; `heavy`, CI runner, machine files, docs being built in `$D/dotfiles-643`)
 - Left off: #644 (builds over twice as slow; #673 measures the parts; stays open)
-- In progress: #645 (branch 645-board-shows-room, based on 643-room-and-holding)
-- Not started: #646
+- In progress: #645 (built and read, waits for the merge of #643)
+- Not started: #646 (#549 is merged; waits for #643 only)
 
 ## Open decisions
 
