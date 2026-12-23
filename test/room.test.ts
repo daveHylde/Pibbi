@@ -208,3 +208,25 @@ test("line turn heavy says wait to an earlier `heavy` while 4 slots are held, th
 	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "line", "turn", "heavy", "--pid", String(sleeper(t)), "--id", "heavy", "--held", "4"], { env: m.env, encoding: "utf8" });
 	assert.equal(r.stdout, "wait 4 1\n");
 });
+
+test("a save held by a waiter of another line keeps its room: only S jobs within the part for S pass", async (t) => {
+	const m = machine();
+	const other = sleeper(t);
+	const free = await hold(t, m.heavy, 1);
+	const now = Math.floor(Date.now() / 1000);
+	record(join(m.heavy, "sizes"), 1, other, "save", now - 700, 0);
+	assert.deepEqual(status(m.env).room.cores.used, 0, "a save is no running job");
+	assert.deepEqual(status(m.env).jobs, []);
+	await waiter(t, m.env, "M").says(/^wait 4 0 4 4 16 32 4 4$/);
+	await waiter(t, m.env, "S").says(/^go 4 2 2 16 32 4 4$/);
+	// one that began to wait before the save did does not give way to it
+	await waiter(t, m.env, "L", ["--waited", "800"]).says(/^go 4 8 8 16 32 4 4$/);
+	free();
+	await waiter(t, m.env, "M").says(/^go /);
+});
+
+test("a waiter saved for that does not fit is not told to save while an older save holds", () => {
+	const line = [waited("big", "XXL"), fresh("s", "S")];
+	assert.equal(walk(line, line[0], running("M"), ROOM, NOW, true), "wait");
+	assert.equal(walk(line, line[1], running("M"), ROOM, NOW, true), "go");
+});
