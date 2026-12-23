@@ -5,7 +5,7 @@
 # it never passes needs-human or a PR that is not ready (a conflict, a draft included). --approved is the user's approval in a verify round, <change> the id that round's
 # `verify` line gave: it answers the merge mode's question, never a hold or a merge order, and is kept in the train's state dir. A PR that is
 # another change by then, or later, gets needs-human back. One stdout line, its first word the outcome, and an exit code:
-#   0 queued #N      ready, the mode allows it: `gh pr merge <N> --squash --auto` ran, with a message that skips no CI; in a repo with auto-merge off
+#   0 queued #N      ready, the mode allows it: `gh pr merge <N> --squash --auto` ran for the head whose CI is green, with a message that skips no CI; in a repo with auto-merge off
 #                    that merged it at once, and the line says so
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh), the unresolved thread count, a
 #                    conflict with the base branch, that it is a draft, and, with auto-merge off in the repo, any
@@ -114,7 +114,7 @@ auto=$("$forge" api "repos/$repo" --jq .allow_auto_merge 2>"$errors") ||
 missing=()
 ci=$("$here/ci-green.sh" "$pr" 2>&1)
 case $? in
-  0) ;;
+  0) head=${ci##*$'\n'} ;; # the commit judged: the merge takes no other
   2) echo "${ci//$'\n'/, }" >&2; exit 2 ;; # gh failed: no verdict on CI
   *) missing+=("CI: ${ci//$'\n'/, }") ;;
 esac
@@ -210,7 +210,7 @@ fi
 # A message of its own: GitHub's default quotes the branch's commits, and a `[skip ci]` in one skips CI on the base branch.
 message=$("$forge" pr squash-message "$pr" 2>"$errors") && [ -n "$message" ] ||
   { cat "$errors" >&2; echo "cannot read #$pr's commits" >&2; exit 2; }
-"$forge" pr merge "$pr" --squash --auto --subject "${message%%$'\n'*}" --body-file - <<<"${message#*$'\n\n'}" >/dev/null || { echo "gh pr merge $pr --squash --auto failed" >&2; exit 2; }
+"$forge" pr merge "$pr" --squash --auto --subject "${message%%$'\n'*}" --body-file - --match-head-commit "$head" <<<"${message#*$'\n\n'}" >/dev/null || { echo "gh pr merge $pr --squash --auto failed" >&2; exit 2; }
 # A green PR can merge before the train's next poll: this marker makes the train track it, and so report the merge.
 { mkdir -p "$state" && : >"$state/queued-$pr"; } || echo "cannot tell the merge train about #$pr: its merge may go unreported" >&2
 rm -f "$state/waiting-$pr"

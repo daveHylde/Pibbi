@@ -910,6 +910,51 @@ test_the_squash_message_never_skips_ci() {
   jq '.title = "Fix it [ci skip]"' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
   run_gate 12
   [ "$CODE" = 0 ] || fail "exit $CODE: $OUT"
-  grep -qxF 'pr merge 12 --squash --auto --subject Fix it (#12) --body-file -' "$T/gh.log" || fail "subject: $(cat "$T/gh.log")"
+  grep -qF 'pr merge 12 --squash --auto --subject Fix it (#12) --body-file - ' "$T/gh.log" || fail "subject: $(cat "$T/gh.log")"
   [ "$(cat "$T/body")" = $'* feat: a thing\n\nWhy.' ] || fail "body: $(cat "$T/body")"
+}
+
+test_the_merge_matches_the_head_whose_ci_was_judged() {
+  setup_gate
+  jq '.headRefOid = "judged"' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  # A push lands once ci-green.sh has read the head's runs.
+  sed -i '2a [ "$1 $2" != "run list" ] || { jq ".headRefOid = \\"pushed\\"" "$T/gh/view-12.json" >"$T/v" \&\& mv "$T/v" "$T/gh/view-12.json"; }' "$T/bin/gh"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE: $OUT"
+  grep -q '^pr merge 12 .* --match-head-commit judged$' "$T/gh.log" || fail "merge: $(cat "$T/gh.log")"
+}
+
+test_an_unreadable_squash_message_merges_nothing() {
+  setup_gate
+  sed -i '1a [[ $2 != */pulls/12/commits* ]] || { echo "HTTP 502" >\&2; exit 1; }' "$T/bin/gh"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"HTTP 502"*"cannot read #12's commits"* ]] || fail "output: $OUT"
+  merge_ran && fail "ran gh pr merge"
+  true
+}
+
+# `forge` answering nothing: the scripts find it by their own path, so a copy of the skill gets one of its own.
+test_an_empty_squash_message_merges_nothing() {
+  setup_gate
+  mkdir -p "$T/copy/skills" "$T/copy/scripts/bin"
+  cp -r "${GATE%/*}/.." "$T/copy/skills/pibbi"
+  printf '#!/bin/sh\n[ "$1 $2" != "pr squash-message" ] || exit 0\nexec "%s" "$@"\n' "${GATE%/skills/*}/scripts/bin/forge" >"$T/copy/scripts/bin/forge"
+  chmod +x "$T/copy/scripts/bin/forge"
+  GATE="$T/copy/skills/pibbi/merge-train/ready-gate.sh"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read #12's commits"* ]] || fail "output: $OUT"
+  merge_ran && fail "ran gh pr merge"
+  true
+}
+
+test_unreadable_linked_issues_exit_2() {
+  setup_gate
+  sed -i '2a [[ $* != *closingIssuesReferences* ]] || { echo "HTTP 502" >\&2; exit 1; }' "$T/bin/gh"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"HTTP 502"*"cannot read the issues #12 closes"* ]] || fail "output: $OUT"
+  merge_ran && fail "ran gh pr merge"
+  true
 }

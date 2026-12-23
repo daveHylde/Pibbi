@@ -13,7 +13,7 @@ const GATE = path.resolve(HERE, "../skills/pibbi/merge-train/ready-gate.sh");
 const CASES = path.join(HERE, "ready-gate.cases.sh");
 const names = [...fs.readFileSync(CASES, "utf8").matchAll(/^(test_\w+)\(\) \{$/gm)].map((m) => m[1]);
 
-test("ready-gate cases are found", () => expect(names.length).toBe(61));
+test("ready-gate cases are found", () => expect(names.length).toBe(65));
 
 for (const name of names) {
 	test(name.slice(5).replaceAll("_", " "), () => {
