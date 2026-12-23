@@ -198,3 +198,12 @@ test("diffCoverage does not judge an added Go comment line, so an unrun body fai
 	expect(go124).toEqual(go127);
 	expect(go124.messages[0]).toBe("tingfinn/a.go:6: no test reaches this line: return 1");
 });
+
+test("diffCoverage gives an unrun Go case the same verdict whether its profile starts after the colon (go1.24) or at the first statement (go1.27)", () => {
+	write("tingfinn/a.go", "package a\n\nfunc f(x int) int {\n\tswitch x {\n\tcase 1: // why\n\t\treturn 1\n\t}\n\treturn 2\n}\n");
+	for (const block of ["5.9,6.11 1 0", "6.3,6.11 1 0"]) {
+		const { messages } = checkGo(goBlocks(block));
+		expect(messages).toHaveLength(2);
+		expect(messages[0]).toBe("tingfinn/a.go:6: no test reaches this line: return 1");
+	}
+});
