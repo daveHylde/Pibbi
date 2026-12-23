@@ -12,42 +12,155 @@ on:
     - cron: "17 6 * * *"
   workflow_dispatch:
 
-# One run per commit at a time: a push to a branch with an open PR fires both
-# push (branch head) and pull_request events for the same commit; keying on the
-# head SHA puts both in one group so the later cancels the earlier.
+# A new push to a PR cancels that PR's older runs. Every other run (a push, the daily run, a hand-started
+# one) has a group of its own, so none of them cancels another.
 concurrency:
-  group: smoke-${{ github.event.pull_request.head.sha || github.sha }}
+  group: smoke-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+# Every run type checks and load smokes against the pinned pi (1.7.0, the release Pibbi tracks) and against
+# `latest` (the newest upstream release: a failure there means upstream broke the manifest). The node tests
+# run on 1.7.0, split over shards, and on `latest` too in the daily and hand-started runs. `pi 1.7.0` and
+# `pi latest` are the checks the branch ruleset requires: renaming either blocks every PR into main.
+# test/ci-workflow.test.ts holds what this file must keep true. No step retries a failed test.
 jobs:
-  load-smoke:
-    name: pi ${{ matrix.pi }}
+  # junit.xml records the time of every test.
+  tests:
+    name: tests (pi ${{ matrix.pi }}, shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # Pinned: the upstream release Pibbi tracks. Latest: the newest
-        # upstream release — a failure here means upstream broke the manifest.
-        pi: ["1.7.0", "latest"]
+        pi: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["1.7.0","latest"]' || '["1.7.0"]') }}
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
-          # check:diff diffs against the fork point from origin/main.
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Install upstream pi (${{ matrix.pi }})
         run: npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@${{ matrix.pi }}
+      - name: Unit tests with coverage
+        run: npm run test:shard
+        env:
+          SHARD: ${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tests-pi-${{ matrix.pi }}-shard-${{ matrix.shard }}
+          path: |
+            coverage.lcov
+            junit.xml
+          if-no-files-found: error
+          overwrite: true
+
+  go:
+    name: go tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Go tests with coverage
+        run: npm run test:go
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-cover
+          path: go.cover
+          if-no-files-found: error
+          overwrite: true
+
+  # The load smoke of the pinned pi.
+  smoke:
+    name: load smoke (pi 1.7.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install upstream pi (1.7.0)
+        run: |
+          npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@1.7.0
       - name: Type check
         run: npm run typecheck
-      - name: Unit tests, diff coverage and Verified by
-        run: npm run check:diff
       - name: Load smoke
         run: npm run smoke
         env:
           PI_BIN: ./node_modules/.bin/pi
+
+  # The load smoke of the newest upstream release.
+  latest:
+    name: pi latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install upstream pi (latest)
+        run: |
+          npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@latest
+      - name: Type check
+        run: npm run typecheck
+      - name: Load smoke
+        run: npm run smoke
+        env:
+          PI_BIN: ./node_modules/.bin/pi
+
+  # Judges the whole: a required check that GitHub skips counts as passed, so this job always runs, and
+  # fails unless every job it needs succeeded (a cancelled or skipped one did not).
+  verdict:
+    name: pi 1.7.0
+    needs: [tests, go, smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Every needed job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          [ -n "$RESULTS" ] || exit 1
+          for result in $RESULTS; do
+            [ "$result" = success ] && continue
+            echo "::error::Tests, Go tests and load smoke ended: $RESULTS"
+            exit 1
+          done
+      - uses: actions/checkout@v4
+        with:
+          # diff coverage and Verified by diff against the fork point from origin/main.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tests-pi-1.7.0-shard-*
+          path: coverage
+      - uses: actions/download-artifact@v4
+        with:
+          name: go-cover
+          path: coverage
+      - name: Diff coverage of all shards and Go
+        run: |
+          node --experimental-strip-types scripts/diff-coverage.ts --require-go coverage/go.cover \
+            coverage/tests-pi-1.7.0-shard-1/coverage.lcov \
+            coverage/tests-pi-1.7.0-shard-2/coverage.lcov \
+            coverage/tests-pi-1.7.0-shard-3/coverage.lcov \
+            coverage/tests-pi-1.7.0-shard-4/coverage.lcov
+      - name: Verified by
+        run: node --experimental-strip-types scripts/changelog-verified.ts
 
   # A RESUME.md or handoff doc under docs/wip/ describes unfinished work: the
   # finishing commit deletes it (/implement, /implement-spec, /shippediduda).

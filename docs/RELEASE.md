@@ -9,7 +9,9 @@ and the `git:` source load the same package.
 
 1. Land the change on a ticket branch with its tests. The package-load smoke
    (`npm run smoke`) and the unit suite (`npm test`) must pass against the
-   pinned Pi release and `latest` — CI runs both on every push.
+   pinned Pi release and `latest`. On a push CI runs the smoke on both and the
+   unit suite on the pinned release only; its daily or hand-started run
+   (`gh workflow run smoke.yml --ref <branch>`) runs the suite on both.
 2. Bump `version` in `package.json`. Pibbi ships `1.0.0`-style versions; the
    minor number is the feature line, the patch number is the fix.
 3. Add a `## [<version>] - <YYYY-MM-DD>` section at the top of `CHANGELOG.md`,
