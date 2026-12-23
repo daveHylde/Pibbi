@@ -37,7 +37,8 @@
 - Done: #503 (always-on rules budget raised from 5600 to 6000 B; name it in the PR body)
 - Done: #508
 - Done: #509
-- In progress: #504 (worktree `Pibbi.504-withdrawal-closes-card`, Implementer building)
+- Done: #504. For the PR body: a client that shows cards in its own dialogs (RPC) cannot be closed, the withdrawal is read afterwards.
+- In progress: #505 (worktree `Pibbi.505-withdrawal-stops-wizard`, Implementer building)
 
 ## For the fix round after the review
 
@@ -46,5 +47,5 @@
 ## Next
 
 1. Merge each finished ticket (`git merge --no-ff`, trailer `Ticket: #<n>`), tick it in PR #521, end its leftover runs, `wt remove -D` its worktree, mail `progress:`.
-2. #463 (PR #471) is on main and merged in here (dcbc4fb): #504 can start now, then #505.
+2. #504 is merged, and main with #356 and #517 (4b6b5ef); full check on that commit: /tmp/spec499-check1.log. #505 is the last ticket.
 3. Then: fix round notes above, full check through heavy, verify_gate with a held heavy slot, delete this file, rewrite the PR body (what changes on cards and wizards; rules budget 5600 → 6000 B; a herr-nilsson on old rules gets free text refused), CI, ready gate.
