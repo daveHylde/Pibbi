@@ -4,7 +4,7 @@
  * forge-runs.ts.
  */
 import { spawnSync } from "node:child_process";
-import type { Address } from "../forge.ts";
+import type { Address } from "./forge-address.ts";
 import { issueCommands } from "./forge-issues.ts";
 import { prCommands } from "./forge-prs.ts";
 import { runCommands } from "./forge-runs.ts";
@@ -93,8 +93,8 @@ function logins(hostname: string): Login[] {
 	return JSON.parse(done.stdout.trim() || "[]") ?? [];
 }
 
-/** The login and `owner/repo` of an address. */
-function locate(address: Address, names: string[], repo: string | undefined): { login: string; repo: string } {
+/** The login and `owner/repo` of an address, with the web address and its path that login is for. */
+function locate(address: Address, names: string[], repo: string | undefined): { login: string; repo: string; web: URL; prefix: string } {
 	const known = logins(address.hostname).map((login) => {
 		const url = new URL(login.url);
 		return { ...login, web: url, prefix: url.pathname.replace(/^\/+|\/+$/g, "") };
@@ -115,7 +115,13 @@ function locate(address: Address, names: string[], repo: string | undefined): { 
 	}
 	let path = address.path;
 	if (!address.ssh && found.prefix && path.startsWith(`${found.prefix}/`)) path = path.slice(found.prefix.length + 1);
-	return { login: found.name, repo: repo ?? path };
+	return { login: found.name, repo: repo ?? path, web: found.web, prefix: found.prefix };
+}
+
+/** The name of the repository at `address` in the stores: the same for every remote that reaches it. */
+export function giteaRepo(address: Address, names: string[]): string {
+	const { repo, web, prefix } = locate(address, names, undefined);
+	return [web.host, prefix, repo].filter(Boolean).join("/");
 }
 
 function servesOverSsh(login: string, address: Address, names: string[], repo: string | undefined): boolean {
@@ -225,8 +231,8 @@ export function commandOf(args: string[]): { name: string; command: Command | un
 	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands };
 	let name = args.slice(0, 2).join(" ");
 	let rest = args.slice(2);
-	// A branch's ref is one `api` path: the branch is the command's argument.
-	const ref = /^(api repos\/\{owner\}\/\{repo\}\/git\/ref\/heads\/)(.+)$/.exec(name);
+	// A branch's ref, or those under a prefix, is one `api` path: the branch or prefix is the command's argument.
+	const ref = /^(api repos\/\{owner\}\/\{repo\}\/git\/(?:matching-refs|ref)\/heads\/)(.+)$/.exec(name);
 	if (ref) [name, rest] = [ref[1], [ref[2], ...rest]];
 	return { name, command: commands[name], rest };
 }

@@ -16,8 +16,8 @@
  * job that got its slot stays in the file as running until its process ends, so its spec keeps its slot. No waiter takes
  * a spec slot before a slot of its own line is free for it.
  *
- * The line is `${XDG_STATE_HOME:-~/.local/state}/slots/line.json`. Each repo's order is read from GitHub into
- * `slots/order/`; the line reads one by a process of its own, at most every 6 minutes, so asking never waits for GitHub.
+ * The line is `${XDG_STATE_HOME:-~/.local/state}/slots/line.json`. Each repo's order is read from its forge into
+ * `slots/order/`; the line reads one by a process of its own, at most every 6 minutes, so asking never waits for it.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type Size, sizeCommand } from "./heavy-size.ts";
+import { REPO_NAME } from "./lib/forge-address.ts";
 import { locked } from "./lock.ts";
 import { machine, startTime, storeDir } from "./slots.ts";
 import { admit } from "./spec-slots.ts";
@@ -119,7 +120,7 @@ export function whoFor(cwd: string, env: Env): Who {
 	return ticket ? { repo: repoOf(cwd, env), ticket: Number(ticket) } : "own";
 }
 
-const orderFile = (repo: string, env: Env) => join(storeDir(env), "order", `${repo.toLowerCase().replace("/", "_")}.json`);
+const orderFile = (repo: string, env: Env) => join(storeDir(env), "order", `${repo.toLowerCase().replaceAll("/", "_")}.json`);
 
 export function readJson<T>(file: string): T | undefined {
 	try {
@@ -146,7 +147,7 @@ export function remember(work: Work, env: Env = process.env, repo = work.repo): 
 	renameSync(`${file}.${process.pid}.new`, file);
 }
 
-/** Reads the repo's work from GitHub into the cache; does nothing while another does, or just did. */
+/** Reads the repo's work from its forge into the cache; does nothing while another does, or just did. */
 export function refresh(repo: string, env: Env = process.env): void {
 	const file = orderFile(repo, env);
 	mkdirSync(join(storeDir(env), "order"), { recursive: true, mode: 0o700 });
@@ -360,7 +361,7 @@ export function lineCommand(args: string[]): number {
 	const repo = given.get("--repo") ?? "";
 	const whole = [held, slots, waited].every((n) => n === undefined || (Number.isInteger(n) && n >= 0));
 	const size = given.get("--size");
-	if (command === "refresh" && /^[\w.-]+\/[\w.-]+$/.test(repo)) refresh(repo);
+	if (command === "refresh" && REPO_NAME.test(repo)) refresh(repo);
 	else if (kind === "heavy" && pid! > 0 && id && whole && command === "wait" && isSize(size)) {
 		void waitForTurn({ pid: pid!, id, size, waited, command: given.get("--command"), ci: given.has("--ci") });
 	}

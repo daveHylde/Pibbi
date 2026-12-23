@@ -14,14 +14,15 @@
  * not follow a process.
  *
  * A spec holds its locks until its pull request (head `spec/<n>-…`, of this repo) is merged or closed after they were
- * taken, or its issue is closed while no such pull request is open. That is looked up on GitHub whenever the locks are
- * read, and a read that fails releases nothing. `unlock` releases one by hand.
+ * taken, or its issue is closed while no such pull request is open. That is looked up on the repo's forge whenever the locks
+ * are read, and a read that fails releases nothing. `unlock` releases one by hand.
  */
-import { spawnSync } from "node:child_process";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { onGitea, REPO_NAME } from "./lib/forge-address.ts";
+import { runForge } from "./lib/forge-run.ts";
 import { locked } from "./lock.ts";
 import { inOrder, marksFile, orderWork, type Rank, readIfThere, readMarks, readWork, specs } from "./work-order.ts";
 
@@ -61,25 +62,25 @@ function change<T>(edit: (store: Store) => { store: Store; result: T }): T {
 	});
 }
 
-function gh<T>(args: string[]): T {
-	const run = spawnSync("gh", args, { encoding: "utf8", timeout: 60_000 });
+function ask<T>(args: string[]): T {
+	const run = runForge(args, { timeout: 60_000 });
 	if (run.status !== 0) throw new Error(run.error?.message ?? run.stderr.trim());
 	return JSON.parse(run.stdout) as T;
 }
 
 type Pr = { headRefName: string; state: string; closedAt: string | null; isCrossRepository: boolean };
 
-/** Whether the spec is over for a lock taken at `since`; throws when GitHub does not say. */
+/** Whether the spec is over for a lock taken at `since`; throws when the forge does not say. */
 function finished({ repo, number }: Spec, since: string): boolean {
 	const head = `spec/${number}-`;
 	const fields = "headRefName,state,closedAt,isCrossRepository";
-	const all = gh<Pr[]>(["pr", "list", "--repo", repo, "--state", "all", "--search", `head:${head}`, "--limit", "100", "--json", fields]);
+	const all = ask<Pr[]>(["pr", "list", "--repo", repo, "--state", "all", "--search", `head:${head}`, "--limit", "100", "--json", fields]);
 	if (all.length >= 100) throw new Error("partial: too many pull requests");
 	const own = all.filter((pr) => !pr.isCrossRepository && pr.headRefName.startsWith(head));
 	if (own.some((pr) => pr.state === "OPEN")) return false;
 	// One closed before the lock was taken is an earlier round's.
 	if (own.some((pr) => pr.closedAt && Date.parse(pr.closedAt) >= Date.parse(since))) return true;
-	return gh<{ state: string }>(["issue", "view", String(number), "--repo", repo, "--json", "state"]).state === "CLOSED";
+	return ask<{ state: string }>(["issue", "view", String(number), "--repo", repo, "--json", "state"]).state === "CLOSED";
 }
 
 /** The locks held now, those of finished specs released first. */
@@ -235,7 +236,7 @@ export function main(args: string[], repoHere: () => string): number {
 		locks: target === undefined,
 		unlock: target !== undefined && !json,
 	}[command ?? ""];
-	if (!usable || extra.length || (at >= 0 && !/^[\w.-]+\/[\w.-]+$/.test(named ?? ""))) {
+	if (!usable || extra.length || (at >= 0 && !REPO_NAME.test(named ?? ""))) {
 		console.error(USAGE);
 		return 2;
 	}

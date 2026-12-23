@@ -5,32 +5,9 @@
  * (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts), by the path of scripts/bin/forge outside.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { type Address, hostnames, isGitHub, parseUrl } from "./lib/forge-address.ts";
 import { commandOf, read, runGitea } from "./lib/forge-gitea.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
-
-/** Where a repository is: the host, and as much of its path as was said. */
-export interface Address {
-	ssh: boolean;
-	hostname: string;
-	/** "" for the scheme's own port, and for an scp-style remote. */
-	port: string;
-	/** `owner/repo`, after the web address's own path where there is one; "" for a bare `--hostname`. */
-	path: string;
-}
-
-/** A remote URL as an address; nothing for a local path. */
-function parseUrl(url: string): Address | undefined {
-	const scheme = /^([a-z][a-z+]*):\/\//i.exec(url)?.[1].toLowerCase();
-	if (scheme) {
-		const ssh = scheme.includes("ssh");
-		if (!ssh && !scheme.startsWith("http")) return undefined;
-		// Parsed as http: URL knows no default port for ssh, and leaves its host as written.
-		const u = new URL(url.replace(/^[^:]+/, ssh ? "http" : scheme));
-		return { ssh, hostname: u.hostname, port: u.port, path: u.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "") };
-	}
-	const scp = /^(?:[^/@]+@)?([^/:]{2,}):(.*)$/.exec(url);
-	return scp ? { ssh: true, hostname: scp[1], port: "", path: scp[2].replace(/^\/+|\/+$/g, "").replace(/\.git$/, "") } : undefined;
-}
 
 /** What the arguments say about the repository: `OWNER/REPO` or one with a host. As in `gh`, an argument goes before GH_REPO. */
 function explicitRepo(args: string[]): { repo?: string; address?: Address } {
@@ -64,15 +41,6 @@ function remoteAddress(): Address | undefined {
 	const [first] = remotes.sort((a, b) => rank(b) - rank(a));
 	return first ? parseUrl(git("remote", "get-url", first)) : undefined;
 }
-
-/** The host names an address stands for: an SSH one may be an alias in the SSH config. */
-function hostnames(address: Address): string[] {
-	if (!address.ssh) return [address.hostname];
-	const config = spawnSync("ssh", ["-G", address.hostname], { encoding: "utf8" }).stdout ?? "";
-	return [address.hostname, /^hostname (.+)$/m.exec(config)?.[1] ?? address.hostname];
-}
-
-const isGitHub = (hostname: string) => /^((www|api|ssh|gist)\.)?github\.com$/i.test(hostname);
 
 function gh(args: string[]): void {
 	const child = spawn("gh", args, { stdio: "inherit" });
