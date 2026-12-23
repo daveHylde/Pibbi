@@ -196,7 +196,7 @@ const scratch = (prefix: string) => {
 	return {
 		root,
 		env: { ...gitEnv, PATH: `${bin}:${process.env.PATH}` },
-		gh: (body: string) => fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 }),
+		forge: (body: string) => fs.writeFileSync(path.join(bin, "forge"), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 }),
 		read,
 		slept: () => read("slept").split("\n").filter(Boolean).reduce((sum, n) => sum + Number(n), 0),
 		reset: (...files: string[]) => files.forEach((f) => fs.rmSync(path.join(root, f), { force: true })),
@@ -335,17 +335,17 @@ test("shippediduda's step 7 reruns the check only when merging <default> touched
 	}
 });
 
-test("shippediduda's reachability loop exits zero once GitHub answers and non-zero after the sixth miss", () => {
-	const loop = shipSnippet("gh api zen");
+test("shippediduda's reachability loop exits zero once the forge answers and non-zero after the sixth miss", () => {
+	const loop = shipSnippet("forge api zen");
 	const s = scratch("ship-zen-");
 	try {
-		s.gh(`n=$(( $(cat "${s.root}/calls" 2>/dev/null || echo 0) + 1 )); echo $n >"${s.root}/calls"; [ $n -ge "$(cat "${s.root}/answer-at")" ]`);
+		s.forge(`n=$(( $(cat "${s.root}/calls" 2>/dev/null || echo 0) + 1 )); echo $n >"${s.root}/calls"; [ $n -ge "$(cat "${s.root}/answer-at")" ]`);
 		const once = (answerAt: number) => {
 			s.reset("calls", "slept");
 			fs.writeFileSync(path.join(s.root, "answer-at"), String(answerAt));
 			return [sh(s.root, loop, s.env).status, Number(s.read("calls")), s.slept()];
 		};
-		assert.deepEqual(once(3), [0, 3, 60], "[exit, gh calls, seconds slept] when the third try answers");
+		assert.deepEqual(once(3), [0, 3, 60], "[exit, forge calls, seconds slept] when the third try answers");
 		assert.deepEqual(once(99), [1, 6, 150], "six tries, no sleep after the last, and a non-zero exit");
 	} finally {
 		s.done();

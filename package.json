@@ -15,6 +15,7 @@
     "image": "https://raw.githubusercontent.com/daveHylde/Pibbi/main/assets/preview.png",
     "extensions": [
       "./extensions/pibbi.ts",
+      "./extensions/forge-path.ts",
       "./extensions/session-state.ts",
       "./extensions/rollout.ts",
       "./extensions/host-setup.ts",
