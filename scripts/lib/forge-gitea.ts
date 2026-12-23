@@ -2,13 +2,13 @@
  * The Gitea side of `forge`: which tea login a repository is on, requests through `tea api` (the token stays in tea's own
  * file), `gh`'s options and its `--json`/`--jq` output. The commands themselves are in forge-issues.ts, forge-prs.ts and
  * forge-runs.ts.
-import { trainCommands } from "./forge-train.ts";
  */
 import { spawnSync } from "node:child_process";
 import type { Address } from "../forge.ts";
 import { issueCommands } from "./forge-issues.ts";
 import { prCommands } from "./forge-prs.ts";
 import { runCommands } from "./forge-runs.ts";
+import { trainCommands } from "./forge-train.ts";
 
 /** An option of a command, under its `gh` name. Without `flag` it takes a value; `many` collects every one. */
 export interface Option {

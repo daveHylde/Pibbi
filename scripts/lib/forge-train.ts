@@ -16,6 +16,7 @@ import { closing } from "./forge-prs.ts";
 function files(api: Api, repo: string, number: string): unknown[] {
 	const listed = [...api.all(`/repos/${repo}/pulls/${number}/files`)];
 	const sections = api.text(`/repos/${repo}/pulls/${number}.diff`).split(/^(?=diff --git )/m).filter(Boolean);
+	// coverage-ignore: both come from one diff; a mismatch would give a file another's hunks
 	if (sections.length !== listed.length) throw new Error(`#${number}: its diff has ${sections.length} files, its file list ${listed.length}`);
 	return listed.map((f, i) => {
 		const hunks = sections[i].search(/^@@/m);

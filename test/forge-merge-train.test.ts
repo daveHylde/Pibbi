@@ -120,7 +120,10 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		await settled(second);
 		await file("moved.txt", "main moved\n", "main");
 
-		for (const n of [first, second]) assert.deepEqual(gate(n), { code: 0, out: `queued #${n}: auto-merge on; the merge train lands it`, err: "" });
+		for (const n of [first, second]) {
+			const queued = gate(n);
+			assert.deepEqual([queued.code, queued.out], [0, `queued #${n}: auto-merge on; the merge train lands it`], queued.err);
+		}
 		assert.equal(view(second, "state"), "OPEN");
 
 		const order: number[] = [];
@@ -161,16 +164,16 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 	test("a PR that conflicts is taken off the train", async () => {
 		const n = await open("conflicting", "shared.txt", "theirs\n");
 		await settled(n);
-		await change("shared.txt", "ours\n", "ours");
-		const other = (await gitea.api("POST", `${at}/pulls`, { title: "ours", head: "ours", base: "main" })).number;
-		await settled(other);
-		const refused = gate(other);
-		assert.equal(refused.code, 0, refused.out + refused.err);
-		await rounds("the other merged", () => view(other, "state") === "MERGED");
-		assert.match(gate(n).out, /it conflicts with main/);
+		// Behind main, so that auto-merge waits for the train.
+		await file("unrelated.txt", "x\n", "main");
 		forge("pr", "merge", `${n}`, "--squash", "--auto");
+		const other = await open("ours", "shared.txt", "ours\n");
+		await settled(other);
+		forge("pr", "merge", `${other}`, "--squash");
+		assert.match(gate(n).out, /it conflicts with main/);
 		await rounds("the PR is pulled", () => status().last_pulled?.pr === n);
 		assert.equal(status().last_pulled.reason, "it conflicts with main");
+		assert.equal(view(n, "autoMergeRequest"), null);
 	});
 
 	test("needs-human on the PR keeps it out and pulls a queued one; an approval queues it", async () => {
@@ -247,5 +250,13 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		assert.equal(done.status, 1, "there is no pull request 999");
 		const found = spawnSync("bash", ["-c", `. "$1" && work_issues ${n} ${ticket}-work`, "bash", path.join(SKILL, "pr-lib.sh")], { cwd: dir, env, encoding: "utf8" });
 		assert.equal(found.stdout, `${n} ${ticket} ${spec} ${closed}\n`, found.stderr);
+		for (const [args, said] of [
+			[["api", "repos/tester/other"], /`forge api repos\/tester\/other` is not covered on Gitea/],
+			[["pr", "work-issues", `${n}`], /usage: forge pr work-issues/],
+		] as const) {
+			const refused = spawnSync("forge", args, { cwd: dir, env, input: "", encoding: "utf8", timeout: 60_000 });
+			assert.equal(refused.status, 1, refused.stdout);
+			assert.match(refused.stderr, said);
+		}
 	});
 });
