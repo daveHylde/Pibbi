@@ -1,0 +1,3 @@
+### Added
+
+- **`forge` picks GitHub or Gitea per repo and handles issues on Gitea (#590, spec #588).** Pibbi's tools only worked on GitHub. In a GitHub repo `forge` hands the call unchanged to `gh`; in a repo whose host has a tea login it creates, reads, lists, edits, comments on, labels, closes and reopens issues and creates and lists labels, with `gh`'s options and JSON field names. An unknown label, a failed request and anything it does not cover are errors. A session has it on its `PATH`. Its tests run against a throwaway Gitea in Docker. Verified by `test/forge.test.ts` and `test/forge-gh.test.ts`.

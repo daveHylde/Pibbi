@@ -76,7 +76,7 @@ then delete the edits.
 ### Refreshing the snapshot
 
 On an upstream release, re-vendor the published tarball and record the new
-commit in this file and the CHANGELOG entry, in the same commit:
+commit in this file and a `changelog.d/` entry, in the same commit:
 
 ```bash
 V=0.71.0                                   # the release to take
@@ -246,7 +246,7 @@ card.
 ### Refreshing the snapshot
 
 On an upstream release, re-vendor the published tarball and record the new
-version in this file and the CHANGELOG entry, in the same commit:
+version in this file and a `changelog.d/` entry, in the same commit:
 
 ```bash
 V=2.17.0                                                  # the release to take
@@ -464,7 +464,7 @@ patched=(   # every file or folder a patch above changes
 )
 mp=$(mktemp -d)/mp-skills
 git clone https://github.com/mattpocock/skills "$mp"
-git -C "$mp" rev-parse HEAD                    # → CHANGELOG entry, this file
+git -C "$mp" rev-parse HEAD                    # → changelog.d/ entry, this file
 rm -rf skills/engineering skills/productivity skills/misc skills/in-progress
 git -C "$mp" archive HEAD \
 	skills/engineering skills/productivity skills/misc skills/in-progress |
@@ -483,7 +483,7 @@ description that changed, a renamed skill, a step it names that is gone), fix
 the wrapper, never his file. `test/skill-refs.test.ts` fails on a Skill tool
 mention upstream adds or brings back, and on a `SKILL.md` path that no longer
 resolves: patch his file the same way and add it to `patched` and the list above.
-Update the commit above and the CHANGELOG entry in
+Update the commit above and add a `changelog.d/` entry in
 the same commit, so shipped skills never drift silently.
 
 ## Packages absorbed in Pibbi 2.0
