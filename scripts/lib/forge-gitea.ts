@@ -1,0 +1,175 @@
+/**
+ * The Gitea side of `forge`: which tea login a repository is on, requests through `tea api` (the token stays in tea's own
+ * file), `gh`'s options and its `--json`/`--jq` output. The commands themselves are in forge-issues.ts.
+ */
+import { spawnSync } from "node:child_process";
+import type { Address } from "../forge.ts";
+import { issueCommands } from "./forge-issues.ts";
+
+/** An option of a command, under its `gh` name. Without `flag` it takes a value; `many` collects every one. */
+export interface Option {
+	short?: string;
+	flag?: boolean;
+	many?: boolean;
+}
+
+export interface Call {
+	api: Api;
+	/** `owner/repo`. */
+	repo: string;
+	args: string[];
+	/** By long name: a string, `true` for a flag, a list for `many`. */
+	options: Record<string, any>;
+}
+
+export interface Command {
+	options: Record<string, Option>;
+	/** How many arguments it takes at most. */
+	args: number;
+	run(call: Call): void;
+}
+
+interface Login {
+	name: string;
+	url: string;
+	ssh_host?: string;
+	default?: string | boolean;
+}
+
+export class Api {
+	readonly login: string;
+	constructor(login: string) {
+		this.login = login;
+	}
+
+	/** One request. tea exits 0 whatever the status, so the status is read from the headers it prints. */
+	request(method: string, path: string, body?: unknown): any {
+		const data = body === undefined ? [] : ["-d", "@-"];
+		const done = spawnSync("tea", ["api", "--login", this.login, "-i", "-X", method, ...data, path], {
+			input: body === undefined ? "" : JSON.stringify(body),
+			encoding: "utf8",
+			maxBuffer: 256 * 1024 * 1024,
+		});
+		const status = Number(/^HTTP\/[\d.]+ (\d{3})/m.exec(done.stderr ?? "")?.[1]);
+		if (!status) throw new Error(`${method} ${path}: ${done.stderr?.trim() || done.error?.message}`);
+		if (status >= 400) throw new HttpError(status, `${method} ${path}: HTTP ${status}: ${done.stdout.trim()}`);
+		return done.stdout.trim() ? JSON.parse(done.stdout) : undefined;
+	}
+
+	/** Every item of a paged list. The server caps a page at its own size, so the end is an empty page. */
+	*all(path: string): Generator<any> {
+		for (let page = 1; ; page++) {
+			const items = this.request("GET", `${path}${path.includes("?") ? "&" : "?"}limit=50&page=${page}`);
+			if (!items.length) return;
+			yield* items;
+		}
+	}
+}
+
+export class HttpError extends Error {
+	readonly status: number;
+	constructor(status: number, message: string) {
+		super(message);
+		this.status = status;
+	}
+}
+
+const howToLogIn = (hostname: string) => `tea login add --url https://${hostname}`;
+
+function logins(hostname: string): Login[] {
+	const done = spawnSync("tea", ["login", "list", "--output", "json"], { encoding: "utf8" });
+	if ((done.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT")
+		throw new Error(`tea is not installed, and ${hostname} is not GitHub. Install it (https://gitea.com/gitea/tea), then add the login: ${howToLogIn(hostname)}`);
+	if (done.status !== 0) throw new Error(`tea login list: ${done.stderr?.trim()}`);
+	return JSON.parse(done.stdout.trim() || "[]") ?? [];
+}
+
+/** The login and `owner/repo` of an address. */
+function locate(address: Address, names: string[], repo: string | undefined): { login: string; repo: string } {
+	const known = logins(address.hostname).map((login) => {
+		const url = new URL(login.url);
+		return { ...login, web: url, prefix: url.pathname.replace(/^\/+|\/+$/g, "") };
+	});
+	// Several logins on one Gitea: tea's default, else the first.
+	known.sort((a, b) => Number(String(b.default) === "true") - Number(String(a.default) === "true"));
+	const sameHost = known.filter((l) => names.includes(l.web.hostname) || names.includes(l.ssh_host?.split(":")[0] ?? ""));
+
+	let found = sameHost.find((l) => address.ssh || l.web.port === address.port);
+	// An SSH host can differ from the web address: each Gitea says what its repository's SSH address is.
+	if (address.ssh && new Set(sameHost.map((l) => l.url)).size !== 1) found = known.find((l) => servesOverSsh(l.name, address, names, repo));
+	if (!found) {
+		const host = address.port ? `${address.hostname}:${address.port}` : address.hostname;
+		throw new Error(`no tea login for ${host}. Add it: ${howToLogIn(host)}${address.ssh ? " (the Gitea's web address, where it differs)" : ""}`);
+	}
+	let path = address.path;
+	if (!address.ssh && found.prefix && path.startsWith(`${found.prefix}/`)) path = path.slice(found.prefix.length + 1);
+	return { login: found.name, repo: repo ?? path };
+}
+
+function servesOverSsh(login: string, address: Address, names: string[], repo: string | undefined): boolean {
+	try {
+		const ssh = new URL(new Api(login).request("GET", `/repos/${repo ?? address.path}`).ssh_url.replace(/^ssh:/, "http:"));
+		return names.includes(ssh.hostname) && (!address.port || address.port === (ssh.port || "80"));
+	} catch {
+		return false; // not on that Gitea, or it does not answer
+	}
+}
+
+function parse(command: string, spec: Record<string, Option>, args: string[]): { args: string[]; options: Record<string, any> } {
+	const all: Record<string, Option> = { repo: { short: "R" }, ...spec };
+	const out = { args: [] as string[], options: {} as Record<string, any> };
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i];
+		if (!arg.startsWith("-") || arg === "-") {
+			out.args.push(arg);
+			continue;
+		}
+		const long = /^--([^=]+)(?:=(.*))?$/s.exec(arg);
+		const short = /^-([A-Za-z])=?(.*)$/s.exec(arg);
+		const name = long ? long[1] : Object.keys(all).find((n) => all[n].short === short?.[1]);
+		const option = name ? all[name] : undefined;
+		if (!name || !option) throw new Error(`${arg} is not covered on Gitea (forge ${command})`);
+		let value: string | true | undefined = long ? long[2] : short![2] || undefined;
+		if (option.flag) value = true;
+		// The next argument is the value whatever it starts with: a body may start with "- ".
+		else value ??= args[++i];
+		if (value === undefined) throw new Error(`${arg} needs a value`);
+		if (option.many) (out.options[name] ??= []).push(value);
+		else out.options[name] = value;
+	}
+	return out;
+}
+
+/** `gh`'s `--json fields` and `--jq`, on the fields this command can answer. */
+export function json(items: any, fields: Record<string, (item: any) => unknown>, options: Record<string, any>): boolean {
+	if (options.json === undefined) {
+		if (options.jq !== undefined) throw new Error("--jq needs --json");
+		return false;
+	}
+	const wanted = String(options.json).split(",");
+	const unknown = wanted.filter((f) => !Object.hasOwn(fields, f));
+	if (unknown.length) throw new Error(`--json ${unknown.join(",")}: not covered on Gitea (covered: ${Object.keys(fields).join(",")})`);
+	const pick = (item: any) => Object.fromEntries(wanted.map((f) => [f, fields[f](item)]));
+	const text = JSON.stringify(Array.isArray(items) ? items.map(pick) : pick(items));
+	if (options.jq === undefined) {
+		console.log(text);
+		return true;
+	}
+	// gh prints a null as an empty line.
+	const done = spawnSync("jq", ["-r", "-c", `(\n${options.jq}\n) | if . == null then "" else . end`], { input: text, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+	if (done.status !== 0) throw new Error(`jq: ${done.stderr?.trim() || "not installed; --jq needs it on Gitea"}`);
+	process.stdout.write(done.stdout);
+	return true;
+}
+
+/** Runs `args` against the Gitea at `address`; throws what there is to say when it cannot. */
+export function runGitea(args: string[], address: Address, names: string[], repo: string | undefined): void {
+	const commands: Record<string, Command> = issueCommands;
+	const name = args.slice(0, 2).join(" ");
+	const { login, repo: found } = locate(address, names, repo);
+	const command = commands[name];
+	if (!command) throw new Error(`\`forge ${name}\` is not covered on Gitea`);
+	const parsed = parse(name, command.options, args.slice(2));
+	if (parsed.args.length > command.args) throw new Error(`forge ${name}: argument not covered on Gitea: ${parsed.args[command.args]}`);
+	command.run({ api: new Api(login), repo: found, ...parsed });
+}

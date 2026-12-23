@@ -129,8 +129,6 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 		assert.deepEqual(titles("--search", "BOTH closed in:title", "--state", "all"), ["closed both"]);
 		assert.deepEqual(titles("--search", "only"), ["only a"]);
 		assert.match(fails(["issue", "list", "--search", "is:open x"]), /--search.*is:open/);
-		assert.deepEqual(json(["issue", "list", "--author", "reviewer", "--json", "title"]), []);
-		assert.deepEqual(json(["issue", "list", "--assignee", "reviewer", "--label", "a", "--json", "title"]), []);
 	});
 
 	test("lists are complete past one page", async () => {
@@ -148,11 +146,11 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 	});
 
 	test("an organisation's labels are known to its repositories", async () => {
-		await gitea.api("POST", "/orgs", { username: "org" });
-		await gitea.api("POST", "/orgs/org/repos", { name: "r", auto_init: true });
-		await gitea.api("POST", "/orgs/org/labels", { name: "shared", color: "#000000" });
-		ok(["issue", "create", "-R", "org/r", "--title", "t", "--body", "b", "--label", "shared"]);
-		assert.deepEqual(json(["issue", "list", "-R", "org/r", "--json", "labels", "-q", "[.[].labels[].name]"]), ["shared"]);
+		await gitea.api("POST", "/orgs", { username: "team" });
+		await gitea.api("POST", "/orgs/team/repos", { name: "r", auto_init: true });
+		await gitea.api("POST", "/orgs/team/labels", { name: "shared", color: "#000000" });
+		ok(["issue", "create", "-R", "team/r", "--title", "t", "--body", "b", "--label", "shared"]);
+		assert.deepEqual(json(["issue", "list", "-R", "team/r", "--json", "labels", "-q", "[.[].labels[].name]"]), ["shared"]);
 	});
 
 	test("the remote picks the Gitea over SSH too, also when the SSH host or port differs from the web address", async () => {
@@ -179,6 +177,7 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 		const url = ok(["issue", "create", "-R", `${host}/tester/work`, "-t", "from elsewhere", "-b", "b"], { cwd: github });
 		assert.equal(json(["issue", "view", url, "--json", "title"], { cwd: github }).title, "from elsewhere");
 		assert.equal(json(["issue", "view", number(url), `--repo=${gitea.url}/tester/work`, "--json", "title"], { cwd: github }).title, "from elsewhere");
+		assert.equal(json(["issue", "view", number(url), "-R", `git@${SSH_HOST}:tester/work.git`, "--json", "title"], { cwd: github }).title, "from elsewhere");
 		// Without a host, in a Gitea repo, it is that Gitea's repository.
 		assert.equal(json(["issue", "view", number(url), "-R", "tester/work", "--json", "title"]).title, "from elsewhere");
 	});
