@@ -1576,7 +1576,7 @@ hand.
 
 One template wraps no skill: `/spec-n-ticket [context]` chains `/to-spec` and
 `/to-tickets` on the same conversation, for the usual case where the spec is the
-only review gate. It follows the `/to-spec` template, so it keeps its editor
+only review gate. It follows the `/to-spec` template, so it keeps its spec
 review; _Cancel_ stops before any tickets, and _Publish_ hands the published spec
 issue to the `to-tickets` skill. The two stay separate commands because
 `/to-tickets` also takes plans, conversations, wayfinder maps and old specs, gets

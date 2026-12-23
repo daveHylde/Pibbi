@@ -611,6 +611,9 @@ test("to-spec keeps the spec body out of the feed and still asks before publishi
 	assert.match(review, /Never open an editor unasked/);
 	assert.match(review, /short summary/);
 	assert.ok(body.indexOf("Ask on one card") < body.indexOf("xdg-terminal-exec"), "the card comes before the editor");
+	assert.match(body, /^ +- _Open in editor_ →[^\n]*the user's edits win\. Ask again/m);
+	assert.match(body, /^ +- _Change it_ →[^\n]*make the change in the file and ask again/m);
+	assert.match(body, /^ +- _Publish_ → publish the file exactly as it is then/m);
 });
 
 test("to-spec writes its seams as a test plan: a Tested through line per seam, then given/when/then scenarios with one line of why", () => {
