@@ -21,8 +21,8 @@
 
 ## Next step
 
-Land #510, #513, #514, then start #455, #512, #511; then the verify gate, PR body, CI, ready gate.
+Land #512, then the verify gate, PR body, CI, ready gate.
 
 ## Open decisions
 
-None. Overlaps to merge later: #517 (PR #538, verify-gate), #483 (PR #528, watch.go), #499 (PR #521, wizard and mail.md).
+None. Overlaps to merge later: #483 (PR #528, watch.go), #499 (PR #521, wizard and mail.md).
