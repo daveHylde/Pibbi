@@ -1,7 +1,7 @@
 # Spec #588: Pibbi's tools work in a repo on Gitea
 
 Spec: https://github.com/daveHylde/Pibbi/issues/588
-Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-core-tools
+Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branch; the first is PR #612)
 
 ## State
 
@@ -9,7 +9,7 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-core-tools
 - Done: #591
 - Done: #592
 - Done: #593
-- In progress: #594 (on the second branch spec/588-forge-gitea-merge-train)
+- In progress: #594 (worktree Pibbi.594-forge-merge-train)
 - Blocked: #595 (#643; no code yet, findings in spec-588-notes/595.md)
 - Blocked: #596 (#594, #595)
 
@@ -23,8 +23,8 @@ main) passed on both pi versions. #593 puts limits on the waits in test/gitea.ts
 `no docs/wip on main` is red until this file goes.
 
 `forge pr threads|reply|resolve` checked against real GitHub: queries valid, a bogus id refused.
-Check in #594 or before: Gitea drops the expected head when it schedules an auto-merge, and `forge` only compares the
-branch before and after. Try on the container whether a later push cancels the scheduled merge; if not, close that gap.
+A push after auto-merge is on lands once its checks pass, on Gitea as on GitHub (`--match-head-commit` counts only when
+it is turned on): same behaviour, nothing to close.
 
 Open decisions: none.
 
