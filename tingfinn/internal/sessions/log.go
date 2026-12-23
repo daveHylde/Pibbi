@@ -6,6 +6,7 @@ package sessions
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -15,9 +16,10 @@ import (
 	"unicode/utf8"
 )
 
-// ownWorkMax is how long a session's subagent or background command counts as
-// its own running work; after that it may well hang, so the session is watched
-// as if it had none.
+// ownWorkMax is how long a session's subagent, workflow or background command
+// counts as its own running work after it was started or one of the session's
+// subagents last wrote to its log; after that it may well hang, so the session
+// is watched as if it had none.
 const ownWorkMax = time.Hour
 
 const (
@@ -48,13 +50,20 @@ type Log struct {
 	ErrorAt  time.Time `json:"error_at"`
 	Decide   string    `json:"decide,omitempty"` // the question it mailed; "" once answered
 	DecideAt time.Time `json:"decide_at"`
-	Gate     string    `json:"gate,omitempty"` // the ready gate's last outcome: queued, held, waiting, decide, verify or not-ready
-	GatePR   int       `json:"gate_pr,omitempty"`
+	// Gates is the ready gate's last outcome for each PR: queued, held,
+	// waiting, decide, verify or not-ready.
+	Gates map[int]string `json:"gates,omitempty"`
+	// Gate and GatePR are the one outcome in a state saved before Gates.
+	Gate   string `json:"gate,omitempty"`
+	GatePR int    `json:"gate_pr,omitempty"`
 
 	Calls  map[string]call      `json:"calls,omitempty"`  // tool calls with no result yet, by id
 	Jobs   map[string]time.Time `json:"jobs,omitempty"`   // background subagents and commands with no end yet, by id
 	Failed []string             `json:"failed,omitempty"` // calls whose last result was a failure, oldest first
 	Recent []Note               `json:"recent,omitempty"` // the last entries in short, oldest first
+	// ChildAt is when a subagent of the session, a workflow's too, last wrote
+	// to its own log.
+	ChildAt time.Time `json:"child_at"`
 }
 
 // call is a tool call waiting for its result.
@@ -69,24 +78,68 @@ type call struct {
 // clone is l sharing nothing with it: Read runs off the board's goroutine.
 func (l Log) clone() Log {
 	l.Calls, l.Jobs, l.Failed = maps.Clone(l.Calls), maps.Clone(l.Jobs), slices.Clone(l.Failed)
-	l.Recent = slices.Clone(l.Recent)
+	l.Recent, l.Gates = slices.Clone(l.Recent), maps.Clone(l.Gates)
 	return l
 }
 
-// OwnWork reports whether the session waits at now for a subagent or background
-// command of its own.
+// Held reports whether the ready gate's last outcome for pr was that it held it.
+func (l Log) Held(pr int) bool {
+	if g, ok := l.Gates[pr]; ok {
+		return g == "held"
+	}
+	return l.Gate == "held" && l.GatePR == pr
+}
+
+// alive is when work started at at last showed life. A log does not say which
+// job wrote it, so one running subagent keeps all of the session's alive.
+func (l Log) alive(at time.Time) time.Time {
+	if l.ChildAt.After(at) {
+		return l.ChildAt
+	}
+	return at
+}
+
+// OwnWork reports whether the session waits at now for a subagent, workflow or
+// background command of its own.
 func (l Log) OwnWork(now time.Time) bool {
 	for _, at := range l.Jobs {
-		if now.Sub(at) < ownWorkMax {
+		if now.Sub(l.alive(at)) < ownWorkMax {
 			return true
 		}
 	}
 	for _, c := range l.Calls {
-		if c.Agent && now.Sub(c.At) < ownWorkMax {
+		if c.Agent && now.Sub(l.alive(c.At)) < ownWorkMax {
 			return true
 		}
 	}
 	return false
+}
+
+// Waits says, for a mail about the session, which work it started has not
+// reported at now; "" = none.
+func (l Log) Waits(now time.Time) string {
+	var waits []string
+	silent := false // a subagent wrote since one of them started, and then stopped
+	add := func(what string, at time.Time) {
+		waits = append(waits, fmt.Sprintf("%s (started %d min ago)", what, int(now.Sub(at).Minutes())))
+		silent = silent || l.ChildAt.After(at)
+	}
+	for _, id := range slices.Sorted(maps.Keys(l.Jobs)) {
+		add(id, l.Jobs[id])
+	}
+	for _, id := range slices.Sorted(maps.Keys(l.Calls)) {
+		if c := l.Calls[id]; c.Agent {
+			add("a subagent call", c.At)
+		}
+	}
+	if len(waits) == 0 {
+		return ""
+	}
+	out := "; no report from " + strings.Join(waits, ", ")
+	if silent {
+		out += fmt.Sprintf(", its subagents silent for %d min", int(now.Sub(l.ChildAt).Minutes()))
+	}
+	return out
 }
 
 // entry is one line of a session log, in pi's shape or the other one read here (the "ID" shape: logs found by session ID).
@@ -242,11 +295,12 @@ func (l *Log) assistant(e entry) {
 
 var (
 	sendsMail = regexp.MustCompile(`(?s)(?:mail\.sh["']?\s+send|agent\s+prompt)\s+\S+.*?\b(decide:.*)`)
-	bgStarted = regexp.MustCompile(`^(?:Command running in background with ID: |Async agent launched[\s\S]*?\nagentId: )([A-Za-z0-9_-]+)`)
+	bgStarted = regexp.MustCompile(`^(?:Command running in background with ID: |Async agent launched[\s\S]*?\nagentId: |Workflow "[^\n]*" started in the background\.\nTask ID: )([A-Za-z0-9_-]+)`)
 	taskEnded = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
 	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|waiting|decide|verify|not-ready) #(\d+): *(.*)`)
 	answered  = regexp.MustCompile(`(?m)(?:^|\bfrom [^:\n]+: *)decided:`)
 	fromMail  = regexp.MustCompile(`(?m)^\s*from [^:\n]+:`)
+	fetched   = regexp.MustCompile(`^Agent: (\S+)\nType: [^\n]*\| Status: (\w+)`) // get_subagent_result
 )
 
 func newCall(name string, args map[string]any, at time.Time) call {
@@ -303,6 +357,10 @@ func (l *Log) result(id, out, job string, failed bool, at time.Time) {
 	if m := bgStarted.FindStringSubmatch(out); m != nil {
 		job = m[1]
 	}
+	// A result fetched this way sends no notification.
+	if f := fetched.FindStringSubmatch(out); f != nil && strings.HasPrefix(c.Sig, "get_subagent_result ") && f[2] != "running" && f[2] != "queued" {
+		delete(l.Jobs, f[1])
+	}
 	if job != "" {
 		if l.Jobs == nil {
 			l.Jobs = map[string]time.Time{}
@@ -316,10 +374,13 @@ func (l *Log) result(id, out, job string, failed bool, at time.Time) {
 		return
 	}
 	for _, m := range gateSaid.FindAllStringSubmatch(out, -1) {
-		l.Gate = m[1]
-		l.GatePR, _ = strconv.Atoi(m[2]) // digits
+		n, _ := strconv.Atoi(m[2]) // digits
+		if l.Gates == nil {
+			l.Gates = map[int]string{}
+		}
+		l.Gates[n] = m[1]
 		switch {
-		case l.Gate == "decide":
+		case m[1] == "decide":
 			l.Decide, l.DecideAt = short("merge #"+m[2]+"? "+m[3]), at
 		case strings.HasPrefix(l.Decide, "merge #"+m[2]+"?"):
 			l.Decide = "" // the gate went on: it was answered
@@ -337,7 +398,13 @@ func (l *Log) input(s string, at time.Time, prompt bool) {
 	l.progress(at)
 	l.note(at, "got", s, false)
 	// A call that never got a result, its process killed, is not waited for.
-	maps.DeleteFunc(l.Calls, func(_ string, c call) bool { return at.Sub(c.At) > ownWorkMax })
+	maps.DeleteFunc(l.Calls, func(_ string, c call) bool {
+		last := c.At
+		if c.Agent {
+			last = l.alive(last)
+		}
+		return at.Sub(last) > ownWorkMax
+	})
 	for _, m := range taskEnded.FindAllStringSubmatch(s, -1) {
 		delete(l.Jobs, strings.TrimSpace(m[1]))
 	}
