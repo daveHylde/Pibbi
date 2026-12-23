@@ -1101,10 +1101,15 @@ drops to an archive beside it first (`<owner_repo>.archive.md`,
 herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that the dispatcher holds
 on (`- pause:`), so a pause needs no mail. The dispatcher starts work straight from GitHub, in the calculated order,
-while this machine has free slots, once you have approved the repo's first start
-list (`dispatch.sh --list` shows it, `--approve` approves). A spec you
-grilled starts by itself; `- hold-spec: #<n> <why>` there
-holds that one. An
+while this machine has free slots, but no spec and no standalone ticket before
+you have approved that one (`dispatch.sh --list` shows what waits for a yes,
+`--approve <n>…` records it, `--withdraw <n>…` takes it back, `--finish <n>` ends
+one done without a PR). When there is room for a new spec and nothing approved is
+ready, the session of the best unapproved one opens and asks you in one card,
+with what it does, estimates, what it may collide with and alternatives; it
+builds only after your yes, and you pick the alternatives there too
+(`dispatch.sh --propose` asks for a proposal). A dead session with approved, unfinished work is restarted
+without a new yes. `- hold-spec: #<n> <why>` there holds that one. An
 issue's Priority, for the dispatcher and the daily Priority card, is its issue
 field `Priority`, else the `Priority` field of its item on the repo's project
 board, so a user-owned repo, which has no issue fields, works too. The
@@ -1774,7 +1779,7 @@ label, so triage and agent queues skip them.
   one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
   merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
 
-With herr-nilsson's dispatcher running, a retro also starts by itself
+With herr-nilsson's dispatcher running, a retro also runs by itself
 (`scripts/retro-check.ts`). Each round it looks, without a model, for new
 friction in the usage stats: the same `bash` error twice (red tests, searches
 without matches, aborted commands and timeouts are none), or, looked at hourly,
@@ -1783,7 +1788,7 @@ agent slot and no pause: Sonnet proposes a change, Opus challenges its cause, si
 and duplicates, at most two rounds, on the active profile's provider. An agreed
 suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
 `ready-for-agent` issue in one of your repos under `~/repos`, which the
-dispatcher starts in its turn.
+dispatcher starts in its turn once you approve it.
 A no returns only when two more sessions hit the problem.
 
 Seven days after a merged PR closed that issue, the script counts the suggestion's

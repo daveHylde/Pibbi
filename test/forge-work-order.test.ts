@@ -183,6 +183,19 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 		assert.equal(slots(["order", "--repo", "github.com/tester/app"]).status, 2);
 		const cached = fs.readdirSync(path.join(dir, "state/slots/order")).filter((f) => f.endsWith(".json"));
 		assert.equal(cached.length, 2, cached.join());
+
+		// David's yes to one is no yes to the other: the Gitea checkout records its own.
+		const approvals = fileURLToPath(new URL("../scripts/approvals.ts", import.meta.url));
+		const approval = (command: string, cwd: string) => {
+			const done = run(process.execPath, ["--experimental-strip-types", approvals, command, String(ids.low)], cwd);
+			assert.equal(done.status, 0, done.stderr);
+		};
+		const approved = () => [order(), order(hub)].map((o) => [...o.order, ...o.waiting].some((i: any) => i.number === ids.low && i.approved));
+		approval("approve", app);
+		assert.deepEqual(approved(), [true, false]);
+		approval("withdraw", app);
+		approval("approve", hub);
+		assert.deepEqual(approved(), [false, true]);
 	});
 
 	test("specs of both forges share the machine's slots in one order", async (t) => {
