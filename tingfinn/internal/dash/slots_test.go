@@ -83,7 +83,7 @@ func TestSlotsCard(t *testing.T) {
 			t.Errorf("screen still shows %q:\n%s", gone, s)
 		}
 	}
-	for _, want := range []string{"status --json", "order --json --repo o/r"} {
+	for _, want := range []string{"status --json", "order --json --cached --repo o/r"} {
 		if !slices.Contains(f.calls, want) {
 			t.Errorf("calls %v lack %q", f.calls, want)
 		}
@@ -208,7 +208,7 @@ func TestNextKey(t *testing.T) {
 		}
 		f.calls = nil
 		key(t, m, "n")
-		if len(f.calls) == 0 || f.calls[0] != c.call || !slices.Contains(f.calls, "order --json --repo o/r") {
+		if len(f.calls) == 0 || f.calls[0] != c.call || !slices.Contains(f.calls, "order --json --cached --repo o/r") {
 			t.Errorf("n on %s ran %v", c.row, f.calls)
 		}
 		if m.status != c.done {
