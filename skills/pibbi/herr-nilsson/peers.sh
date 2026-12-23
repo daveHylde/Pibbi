@@ -64,7 +64,9 @@ if [ -z "$self" ] && [ -n "$as" ]; then
   while IFS=$'\t' read -r pane name; do [ "$name" != "$as" ] || self=$pane; done <<<"$here"
 fi
 mine=''
-if [ "$cmd" != list ]; then
+if [ "$cmd" = list ]; then
+  [[ $me =~ $nilsson ]] || warn "cannot tell which herr-nilsson calls (pane ${HERDR_PANE_ID:-(none)}), so it may be listed as a peer: pass --as herr-nilsson-<repo>"
+else
   [[ $me =~ $nilsson ]] || die "no herr-nilsson agent in pane ${HERDR_PANE_ID:-(none)}: pass --as herr-nilsson-<repo>"
   mine=${BASH_REMATCH[2]} file="$dir/$me.repos"
 fi
