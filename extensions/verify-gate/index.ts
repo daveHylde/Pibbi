@@ -679,7 +679,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// unchanged state is not done: the next call launches the reviewers again.
 					// Nor is a state owed a verdict, or one whose check failed: the next call runs it again. A prove-it-works FAIL
 					// stays: only verify_gate can run that stage again, and it drops `checked` itself.
-					if (j.verdict === "not verified" || silent || silentRounds.has(c.root) || failed) checked.delete(c.root);
+					if (j.verdict === "not verified" || silent || (silentRounds.has(c.root) && j.checksOk !== false) || failed) checked.delete(c.root);
 					if (j.checksOk === true) failing.delete(c.root);
 					else if (j.checksOk === false) {
 						failing.add(c.root);
