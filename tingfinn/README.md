@@ -230,7 +230,8 @@ PR with its state, then **Current activity** (a line per tab and tab-less
 session, as Off board's sessions) and **Upcoming** (the `upcoming` items as a tree, see `upcoming` below, each with
 its PR), then Open PRs.
 
-The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
+The file is re-read on change; herdr on this machine refreshes every 5 seconds, GitHub and other machines every 5
+minutes, `r` now.
 
 ## Watch
 

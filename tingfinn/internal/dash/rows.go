@@ -29,11 +29,11 @@ import (
 
 // Refresh cadence: files are checked every tick and redraw on change; herdr
 // on this machine every ovLocalEvery ticks, other machines and GitHub every
-// ovSlowEvery ticks.
+// ovSlowEvery ticks: every session shares GitHub's hourly GraphQL quota (#688).
 const (
 	ovTick       = time.Second
 	ovLocalEvery = 5
-	ovSlowEvery  = 120
+	ovSlowEvery  = 300
 )
 
 type ovState struct {
