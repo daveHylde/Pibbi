@@ -1821,6 +1821,7 @@ Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
 npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs
+                    # (unsplit; CI runs the same parts as test:shard, test:go and a final job)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and
                 # verifies the shipped rules, skills, roles, profiles, tools and
@@ -1828,12 +1829,28 @@ npm run smoke   # package-load smoke: loads the manifest in an isolated agent
 npm run typecheck
 ```
 
-The verify gate's full check here is `typecheck`, `check:diff` and `smoke`, the
-same three CI runs. After a fix it runs the targeted check instead: `typecheck`,
+The verify gate's full check here is `typecheck`, `check:diff` and `smoke`. CI
+(`.github/workflows/smoke.yml`) runs the same, split over jobs:
+
+| Jobs | Run |
+|---|---|
+| `tests (pi …, shard i/4)` | the node tests, split over 4 jobs (`npm run test:shard`, `SHARD=i/4`), with coverage |
+| `go tests` | the Go tests with coverage (`npm run test:go`); fails without Go |
+| `load smoke (pi 1.7.0)`, `pi latest` | the type check and the load smoke, on the pinned pi and on `latest` |
+| `pi 1.7.0` | the final job: fails unless the shards, the Go tests and the 1.7.0 smoke succeeded, then judges diff coverage once on all shards and Go, and the "Verified by" and changelog checks |
+
+A pull request and a push run the node tests on the pinned pi 1.7.0 only; the
+daily and hand-started (`workflow_dispatch`) runs run them on `latest` too. A new
+push to a PR cancels that PR's older runs, and no other run cancels one. The
+branch rules require `pi 1.7.0` and `pi latest`, so those names stay. Each shard's
+artifact holds its `junit.xml`, with the time of every test. No step retries a
+failed test.
+
+After a fix it runs the targeted check instead: `typecheck`,
 then the tests tied to the changed files (`scripts/targeted-check.ts`), or the
 whole suite when a changed code file is tied to none.
 
-`npm test` and `check:diff` run through `scripts/own-tmp.ts`: a test that leaves
+`npm test`, `check:diff` and CI's test jobs run through `scripts/own-tmp.ts`: a test that leaves
 something in the temp directory fails the run, which names it. The run's
 directory is removed afterwards, and what a killed run left goes with the next
 run, once none of its processes is alive.
@@ -1843,7 +1860,7 @@ Go, `-p` and `-parallel`); elsewhere node and Go keep their own default, one per
 hardware thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
 
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
-every push and once a day against both the pinned Pi release and `latest`, so an
+every PR, every push it builds and once a day against both the pinned Pi release and `latest`, so an
 upstream release that breaks the manifest shows up as a red build rather than a
 broken install. It also asserts the gallery metadata and that a v1.0 checkout
 keeps the user's settings while showing the new changelog entry. `npm run smoke`
