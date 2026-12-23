@@ -1,31 +1,36 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
- * Fails when a line this branch adds under CHANGELOG's `## [Unreleased]` says "Verified by
- * `test/….test.ts`" but the branch leaves that test unchanged: the named test then proves
- * nothing about this change. A name the entry of the same title already gave at the fork point
- * passes while that test file still exists, so correcting an older entry keeps its true
- * references. Also fails a blank line inside an Unreleased bullet list and an Unreleased entry
- * title that appears twice. Reviewers flagged all three by hand.
+ * Checks the changelog entries not yet released: the fragments under `changelog.d/`, one per
+ * change, and CHANGELOG's `## [Unreleased]`, which only keeps entries from before fragments.
+ *
+ * Fails a line this branch adds to either that names a test in a "Verified by `test/….test.ts`"
+ * sentence, which may wrap over several lines, while the branch leaves that test unchanged: the
+ * named test then proves nothing about this change. A
+ * name the entry of the same title already gave at the fork point passes while that test file
+ * still exists, so correcting an older entry keeps its true references. Also fails a new entry
+ * title added straight to `[Unreleased]` (it belongs in a fragment), a malformed fragment, a
+ * blank line inside a bullet list, and an entry title that appears twice across the two.
+ * Reviewers flagged the first, the blank lines and the repeats by hand.
  *
  *   changelog-verified.ts
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { addedLines, changedFiles, fileAt, forkPoint } from "./lib/added-lines.ts";
-import { blankLinesBetweenBullets, entryTitles, titleOfEachLine } from "./lib/changelog.ts";
+import { addedLines, changedFiles, fileAt, filesAt, forkPoint } from "./lib/added-lines.ts";
+import { blankLinesBetweenBullets, entryTitle, FRAGMENT_DIR, fragmentProblems, fragmentsIn, isFragment, repeatedTitles, sortFragments, titleOfEachLine, unreleased } from "./lib/changelog.ts";
 
-const VERIFIED = /Verified by (.*?)(?:\.\s|\.$|$)/;
+// A sentence ends at its full stop, or at the next bullet, heading or blank line.
+const VERIFIED = /Verified\s+by\b([\s\S]*?)(?=\.\s|\.$|\n[ \t]*(?:[-*+] |#{1,6} |\n|$)|$)/g;
 const TEST_PATH = /`([^`\s]+\.test\.[cm]?[jt]s)`/g;
 
-const namedTests = (text: string) => [...(VERIFIED.exec(text)?.[1] ?? "").matchAll(TEST_PATH)].map(([, test]) => test);
-
-/** The `## [Unreleased]` section from its heading on, and the 1-based line of that heading (0 without one). */
-function unreleased(changelog: string): { start: number; section: string[] } {
-	const lines = changelog.split("\n");
-	const start = lines.indexOf("## [Unreleased]") + 1;
-	const next = lines.findIndex((l, i) => i >= start && l.startsWith("## "));
-	return { start, section: start ? lines.slice(start - 1, next === -1 ? lines.length : next) : [] };
+/** Each test a "Verified by" sentence in `lines` names, with the 1-based line that names it. */
+function namedTests(lines: string[]): { test: string; line: number }[] {
+	const text = lines.join("\n");
+	return [...text.matchAll(VERIFIED)].flatMap((sentence) => {
+		const start = sentence.index + sentence[0].length - sentence[1].length;
+		return [...sentence[1].matchAll(TEST_PATH)].map((path) => ({ test: path[1], line: text.slice(0, start + path.index).split("\n").length }));
+	});
 }
 
 export function changelogVerified(cwd: string): { code: number; messages: string[] } {
@@ -34,21 +39,31 @@ export function changelogVerified(cwd: string): { code: number; messages: string
 	const { start, section } = unreleased(readFileSync(join(fork.root, "CHANGELOG.md"), "utf8"));
 	const titles = titleOfEachLine(section);
 	const before = unreleased(fileAt(fork.root, fork.base, "CHANGELOG.md") ?? "").section;
-	const beforeTitles = titleOfEachLine(before);
-	const namedBefore = new Set(before.flatMap((text, i) => (beforeTitles[i] ? namedTests(text).map((test) => `${beforeTitles[i]}\n${test}`) : [])));
+	const namedBefore = new Set(
+		[before, ...sortFragments(filesAt(fork.root, fork.base, FRAGMENT_DIR)).map((file) => fileAt(fork.root, fork.base, file)!.split("\n"))].flatMap((lines) => {
+			const beforeTitles = titleOfEachLine(lines);
+			return namedTests(lines).flatMap(({ test, line }) => (beforeTitles[line - 1] ? [`${beforeTitles[line - 1]}\n${test}`] : []));
+		}),
+	);
+	const fragments: [string, string][] = fragmentsIn(fork.root).map((file) => [file, readFileSync(join(fork.root, file), "utf8")]);
+	const fragmentTitles = new Map(fragments.map(([file, text]) => [file, titleOfEachLine(text.split("\n"))]));
 	const changed = changedFiles(fork.root, fork.base);
 	const problems: string[] = [];
-	if (start > 0) {
-		const text = section.join("\n");
-		for (const n of blankLinesBetweenBullets(text)) problems.push(`CHANGELOG.md:${start - 1 + n}: blank line inside a bullet list; delete it`);
-		for (const found of entryTitles(text).values())
-			for (const t of new Set(found.filter((x, i) => found.indexOf(x) !== i)))
-				problems.push(`CHANGELOG.md: [Unreleased] repeats the entry "${t}"; keep the current one and delete the stale copy`);
-	}
-	for (const { line, text } of addedLines(fork.root, fork.base, (f) => f === "CHANGELOG.md")) {
-		if (start === 0 || line <= start || line >= start + section.length) continue;
-		for (const test of namedTests(text))
-			if (!changed.has(test) && !(namedBefore.has(`${titles[line - start]}\n${test}`) && existsSync(join(fork.root, test)))) problems.push(`CHANGELOG.md:${line}: says Verified by \`${test}\`, but this branch does not change that test`);
+	const blankLines = (file: string, text: string, offset: number) => blankLinesBetweenBullets(text).map((n) => `${file}:${offset + n}: blank line inside a bullet list; delete it`);
+	if (start > 0) problems.push(...blankLines("CHANGELOG.md", section.join("\n"), start - 1));
+	for (const [file, text] of fragments) problems.push(...fragmentProblems(file, text), ...blankLines(file, text, 0));
+	problems.push(...repeatedTitles([["CHANGELOG.md", section.join("\n")], ...fragments]));
+	const entriesBefore = new Set(before.map(entryTitle));
+	section.forEach((line, i) => {
+		const title = entryTitle(line);
+		if (title && !entriesBefore.has(title)) problems.push(`CHANGELOG.md:${start + i}: add the new entry "${title}" as a fragment under changelog.d/ (changelog.d/README.md), not to [Unreleased]`);
+	});
+	const named = new Map(fragments.map(([file, text]) => [file, namedTests(text.split("\n"))]));
+	named.set("CHANGELOG.md", namedTests(section).map(({ test, line }) => ({ test, line: start + line - 1 })));
+	for (const { file, line } of addedLines(fork.root, fork.base, (f) => f === "CHANGELOG.md" || isFragment(f))) {
+		const title = file === "CHANGELOG.md" ? titles[line - start] : fragmentTitles.get(file)![line - 1];
+		for (const { test } of named.get(file)!.filter((n) => n.line === line))
+			if (!changed.has(test) && !(namedBefore.has(`${title}\n${test}`) && existsSync(join(fork.root, test)))) problems.push(`${file}:${line}: says Verified by \`${test}\`, but this branch does not change that test`);
 	}
 	return { code: problems.length ? 1 : 0, messages: problems };
 }
