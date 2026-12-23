@@ -10,7 +10,7 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-core-tools
 - Done: #592
 - In progress: #593 (worktree Pibbi.593-forge-ci)
 - Blocked: #594 (#593)
-- Blocked: #595 (#643; started work parked as wip on 595-forge-work-order)
+- Blocked: #595 (#643; no code yet, findings in spec-588-notes/595.md)
 - Blocked: #596 (#594, #595)
 
 Resumed 23 Dec 15:10 on David's yes. #593 first, then #594; #595 after #643 (i731329), then #596. The PR merges after #614 (PR #631).
