@@ -11,5 +11,7 @@
 
 - Done: design posted on the issue; the WireGuard rule stands before ufw's ssh limit on both machines, ssh works both ways
 - Done: Pibbi part, merged here from `684-heavy-away`; targeted tests and tsc pass; not reviewed, no real run yet
-- In progress: dotfiles part, Implementer `away-heavy` (2c59b80e-a851-45f), worktree `~/repos/dotfiles.684-heavy-away`, branch `wip/pibbi-684`
-  on `origin/wip/pibbi-643`. #640 is still fixing review findings in `heavy`: merge its newest state before the real run
+- In progress: dotfiles part, Implementer `away-heavy-b`, worktree `~/repos/dotfiles.684-heavy-away-b`, branch
+  `wip/pibbi-684-b`. It merges `origin/wip/pibbi-643` (396c9d4; #640 knows of no further change to `heavy`)
+- The first builder (`away-heavy`, branch `wip/pibbi-684`, worktree `dotfiles.684-heavy-away`) went silent at 16:11 with
+  that merge half done. Leave its worktree alone until the second one is done, then remove both it and the branch
