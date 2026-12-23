@@ -25,6 +25,10 @@ interface Opts {
 	session?: string;
 	/** What the user does in the window: signs in, closes it, or nothing. */
 	user?: "signs" | "closes" | "waits";
+	/** How long they take over it, in milliseconds. */
+	after?: number;
+	/** The address the page is at as soon as it is open, signed in or not: the login page redirects there. */
+	redirect?: string;
 	/** The sign-in does not survive the change to headless. */
 	lost?: boolean;
 	noCli?: boolean;
@@ -106,7 +110,7 @@ function fakeBrowser(opts: Opts) {
 						window.cookies.add(at);
 						window.url = INSIDE.replace("app.example.com", at);
 					}
-				}, 50);
+				}, opts.after ?? 50);
 			}
 			return reply({});
 		}
@@ -119,7 +123,7 @@ function fakeBrowser(opts: Opts) {
 			if (a === "location.href") return reply({ result: browser.url });
 			return reply({ result: signedIn(browser) });
 		}
-		if (command === "tab") return reply({ tabs: [{ url: signedIn(browser) ? browser.url : PAGE }] });
+		if (command === "tab") return reply({ tabs: [{ url: opts.redirect ?? (signedIn(browser) ? browser.url : PAGE) }] });
 		return failed(`unknown command ${words.join(" ")}`);
 	};
 	const only = () => [...sessions.values()];
@@ -231,9 +235,33 @@ test("on Go a window opens on a profile of the wizard's own, closes once the sig
 });
 
 test("an address is a sign too, and only the page it starts", async () => {
-	const s = await running();
+	// the user takes longer over it than a page takes to open
+	const s = await running({ after: 2500 });
 	assert.match(await s.run({ signin: signin({ text: undefined, address: "https://app.example.com/dashboard" }) }), /signed in/i);
 	assert.equal(s.browser.launched.length, 2);
+});
+
+test("an address the page is at as the window opens proves nothing: no sign-in and no card, and the agent takes another sign", async () => {
+	const s = await running({ redirect: "https://sso.example.org/login", user: "waits" });
+	const said = await s.run({ signin: signin({ text: undefined, address: "https://sso.example.org/" }) });
+	assert.match(said, /proves nothing[\s\S]*signin\.text[\s\S]*narrower/);
+	assert.doesNotMatch(said, /signed in\. A hidden browser/);
+	assert.equal(s.cards.length, 1, "only the Go: the step is not handed over");
+	assert.deepEqual(s.pages, []);
+	assert.equal(s.browser.launched.length, 1);
+	none(s);
+});
+
+test("an address that proves nothing leaves an earlier sign-in as it was", async () => {
+	const opts: Opts = {};
+	const s = await running(opts);
+	await s.run();
+	Object.assign(opts, { redirect: "https://sso.example.org/login", user: "waits" });
+	assert.match(await s.run({ signin: signin({ text: undefined, address: "https://sso.example.org/" }) }), /proves nothing/);
+	const [hidden, ...more] = s.browser.running();
+	assert.deepEqual(more, []);
+	assert.ok(!hidden.headed && hidden.cookies.has("app.example.com"));
+	assert.ok(!existsSync(join(s.profile, "state.json")));
 });
 
 test("only a plain Go opens a window", async () => {
@@ -252,6 +280,8 @@ test("a sign-in takes an http page, one sign and the clicks to do it by hand", a
 		[{ signin: signin({ url: "--headed" }) }, /http or https/],
 		[{ signin: signin({ text: undefined }) }, /one sign/],
 		[{ signin: signin({ address: INSIDE }) }, /one sign/],
+		[{ signin: signin({ text: undefined, address: "https://app.example.com/" }) }, /url itself starts with/],
+		[{ signin: signin({ url: "https://APP.example.com", text: undefined, address: "https://app.example.com/" }) }, /url itself starts with/],
 		[{ signin: signin({ text: undefined, address: "javascript:1" }) }, /http or https/],
 		[{ signin: signin({ clicks: [] }) }, /clicks/],
 		[{ signin: signin({ text: "the master password" }) }, /master password/],
