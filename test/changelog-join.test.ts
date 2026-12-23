@@ -137,6 +137,10 @@ test("the script joins with today's date, and explains itself without a version"
 	const usage = run();
 	expect(usage.status).toBe(2);
 	expect(usage.stderr).toContain("changelog-join.ts <version> [YYYY-MM-DD]");
+	const extra = run("1.1.0", "2026-02-03", "extra");
+	expect(extra.status).toBe(2);
+	expect(extra.stderr).toContain("changelog-join.ts <version> [YYYY-MM-DD]");
+	expect(read("CHANGELOG.md")).toBe(BEFORE);
 	expect(run("1.0.0").stderr).toContain("already has [1.0.0]");
 	expect(run("1.1.0").status).toBe(0);
 	expect(read("CHANGELOG.md")).toContain(`## [1.1.0] - ${new Date().toISOString().slice(0, 10)}`);

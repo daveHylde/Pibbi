@@ -29,8 +29,9 @@ and the `git:` source load the same package.
    It moves what `[Unreleased]` holds and every fragment into a new
    `## [<version>] - <date>` section (the date defaults to today, UTC), grouped by
    heading, leaves `[Unreleased]` empty and deletes the fragments. It refuses,
-   changing nothing, a malformed version or date, a version already there, a
-   malformed fragment and a repeated entry title. Read the section it wrote.
+   changing nothing, a malformed version, a malformed or impossible date, a
+   version already there, a malformed fragment, a repeated entry title and a
+   release with nothing in it. Read the section it wrote.
 
 Version and joined changelog go in the same commit, so the changelog can never
 describe a version that was never written.

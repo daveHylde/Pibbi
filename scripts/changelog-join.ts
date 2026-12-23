@@ -2,7 +2,7 @@
 /**
  * Release step: moves CHANGELOG's `## [Unreleased]` entries and every `changelog.d/` fragment
  * into a new `## [<version>]` section, grouped by their `### ` headings, leaves an empty
- * `## [Unreleased]` and deletes the fragments. Refuses, changing nothing, a malformed version or
+ * `## [Unreleased]` and deletes the fragments. Refuses, changing nothing, a malformed version, a malformed or impossible
  * date, a version already there, a malformed fragment, a repeated entry title and a release
  * with nothing in it.
  *
@@ -28,7 +28,8 @@ function grouped(texts: string[]): string {
 export function changelogJoin(root: string, version: string, date: string): { code: number; messages: string[] } {
 	const refuse = (...messages: string[]) => ({ code: 1, messages });
 	if (!/^\d+\.\d+\.\d+$/.test(version)) return refuse(`"${version}" is not a version like 1.2.3`);
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return refuse(`"${date}" is not a date like 2026-01-31`);
+	// Date.parse rolls 02-30 over to March: only a real date prints back as it was written.
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(Date.parse(date) || 0).toISOString().slice(0, 10) !== date) return refuse(`"${date}" is not a date like 2026-01-31`);
 	const path = join(root, "CHANGELOG.md");
 	const lines = readFileSync(path, "utf8").split("\n");
 	const { start, section } = unreleased(lines.join("\n"));
