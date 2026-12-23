@@ -21,3 +21,9 @@
 - Decided (i731142): PR #652 ships #641 to #645 and closes neither #640 nor #646; #646 gets its own PR once #549 is merged.
 - Decided by herr-nilsson (q731174, not by David): #644 stays off and #640 ships without it. After the repair: file a separate ticket that measures the three parts one by one; take `Closes #644` out of PR #652, and say in its body that .NET compiling is not counted or held to its cores yet.
 - The USB stick SANDISK64GB is handled with David in tab `ask usb`: touch nothing on it, prepare no recovery.
+
+## Paused for the reboot (i731195, 23 December, about 13:59)
+
+- No subagent or background job runs; all three builders had ended before the pause.
+- Not pushed: `spec/640-heavy-job-sizes` (the last `docs(wip)` commits), `642-size-from-records`, `643-room-and-holding`, and `main` of the three clones in `$D`.
+- Start nothing until herr-nilsson mails after the reboot. Then check that `gh auth status`, `git fetch`, `systemctl --user` and `/run/heavy` work, claim the inbox (`mail.sh claim spec640-owner`), and go on at **Next** above.
