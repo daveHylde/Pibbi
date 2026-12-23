@@ -801,6 +801,25 @@ test("a proposal from a note names a note that was offered and its own repo, and
 	}
 });
 
+test("given notes were offered, a proposal with a note that is no string, or with neither a note nor a listed problem, fails", () => {
+	for (const [over, why] of [
+		[{ note: 7 }, /a note that was not offered: 7/],
+		[{ note: null, problems: [9] }, /names no note/],
+		[{ note: undefined, problems: [] }, /names no note/],
+	] as const) {
+		const b = box();
+		twice(b);
+		notes(b, note(7));
+		b.at(3);
+		b.reply(fromNote(over), { agree: true });
+		const r = b.retro();
+		assert.equal(r.code, 1);
+		assert.match(r.err, why);
+		assert.equal(b.read().suggestion, undefined);
+		assert.equal(b.read().history[0].outcome, "failed");
+	}
+});
+
 test("given GitHub cannot list the notes, the retro still works on measured friction", () => {
 	const b = box();
 	fs.writeFileSync(path.join(b.T, "search-fail"), "");
