@@ -185,3 +185,32 @@ test("changelogVerified passes a corrected fragment keeping a test its base vers
 	fragment("1-a.md", "- **Fix.** Right. Verified by `test/x.test.ts`.");
 	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
 });
+
+test("changelogVerified fails a malformed fragment, naming file and line", () => {
+	write("changelog.d/1-empty.md", "- **A.** Text.\n");
+	write("changelog.d/2-preamble.md", "\nIntro.\n\n### Fixed\n\n- **B.** Text.\n");
+	write("changelog.d/3-untitled.md", "### Fixed\n\n- Plain text.\n");
+	write("changelog.d/4-section.md", "### Fixed\n\n- **C.** Text.\n\n## [2.0.0]\n");
+	expect(changelogVerified(root).messages).toEqual([
+		"changelog.d/1-empty.md: no `### ` heading",
+		"changelog.d/2-preamble.md:2: text before the first `### ` heading",
+		"changelog.d/3-untitled.md: no bullet with a bold title",
+		"changelog.d/4-section.md:5: only `### ` headings belong in a fragment",
+	]);
+});
+
+test("changelogVerified fails a blank line inside a fragment's bullet list", () => {
+	fragment("1-a.md", "- **A.** Text.", "", "- **B.** Text.");
+	expect(changelogVerified(root).messages).toEqual(["changelog.d/1-a.md:4: blank line inside a bullet list; delete it"]);
+});
+
+test("changelogVerified fails a title repeated in a fragment, between fragments or with Unreleased", () => {
+	commitBase(["- **A.** Text."]);
+	fragment("1-a.md", "- **A.** Text.", "- **B.** Text.", "- **B.** Again.");
+	fragment("2-b.md", "- **Breaking:** **B.** Text.");
+	expect(changelogVerified(root).messages).toEqual([
+		'changelog.d/1-a.md: repeats the entry "A." of CHANGELOG.md; keep the current one and delete the stale copy',
+		'changelog.d/1-a.md: repeats the entry "B." of changelog.d/1-a.md; keep the current one and delete the stale copy',
+		'changelog.d/2-b.md: repeats the entry "B." of changelog.d/1-a.md; keep the current one and delete the stale copy',
+	]);
+});

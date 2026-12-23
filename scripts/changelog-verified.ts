@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { addedLines, changedFiles, fileAt, filesAt, forkPoint } from "./lib/added-lines.ts";
-import { blankLinesBetweenBullets, entryTitles, FRAGMENT_DIR, fragmentsIn, isFragment, sortFragments, titleOfEachLine } from "./lib/changelog.ts";
+import { blankLinesBetweenBullets, FRAGMENT_DIR, fragmentProblems, fragmentsIn, isFragment, repeatedTitles, sortFragments, titleOfEachLine } from "./lib/changelog.ts";
 
 const VERIFIED = /Verified by (.*?)(?:\.\s|\.$|$)/;
 const TEST_PATH = /`([^`\s]+\.test\.[cm]?[jt]s)`/g;
@@ -40,19 +40,17 @@ export function changelogVerified(cwd: string): { code: number; messages: string
 			return lines.flatMap((text, i) => (beforeTitles[i] ? namedTests(text).map((test) => `${beforeTitles[i]}\n${test}`) : []));
 		}),
 	);
-	const fragments = new Map(fragmentsIn(fork.root).map((file) => [file, titleOfEachLine(readFileSync(join(fork.root, file), "utf8").split("\n"))]));
+	const fragments: [string, string][] = fragmentsIn(fork.root).map((file) => [file, readFileSync(join(fork.root, file), "utf8")]);
+	const fragmentTitles = new Map(fragments.map(([file, text]) => [file, titleOfEachLine(text.split("\n"))]));
 	const changed = changedFiles(fork.root, fork.base);
 	const problems: string[] = [];
-	if (start > 0) {
-		const text = section.join("\n");
-		for (const n of blankLinesBetweenBullets(text)) problems.push(`CHANGELOG.md:${start - 1 + n}: blank line inside a bullet list; delete it`);
-		for (const found of entryTitles(text).values())
-			for (const t of new Set(found.filter((x, i) => found.indexOf(x) !== i)))
-				problems.push(`CHANGELOG.md: [Unreleased] repeats the entry "${t}"; keep the current one and delete the stale copy`);
-	}
+	const blankLines = (file: string, text: string, offset: number) => blankLinesBetweenBullets(text).map((n) => `${file}:${offset + n}: blank line inside a bullet list; delete it`);
+	if (start > 0) problems.push(...blankLines("CHANGELOG.md", section.join("\n"), start - 1));
+	for (const [file, text] of fragments) problems.push(...fragmentProblems(file, text), ...blankLines(file, text, 0));
+	problems.push(...repeatedTitles([["CHANGELOG.md", section.join("\n")], ...fragments]));
 	for (const { file, line, text } of addedLines(fork.root, fork.base, (f) => f === "CHANGELOG.md" || isFragment(f))) {
 		let title: string | undefined;
-		if (file !== "CHANGELOG.md") title = fragments.get(file)![line - 1];
+		if (file !== "CHANGELOG.md") title = fragmentTitles.get(file)![line - 1];
 		else if (start === 0 || line <= start || line >= start + section.length) continue;
 		else title = titles[line - start];
 		for (const test of namedTests(text))

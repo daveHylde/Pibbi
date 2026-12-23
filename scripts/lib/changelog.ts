@@ -50,3 +50,32 @@ export function blankLinesBetweenBullets(changelog: string): number[] {
 	});
 	return found;
 }
+
+/** Why `text` is no fragment, as `file[:line]: reason`; none when it is one. */
+export function fragmentProblems(file: string, text: string): string[] {
+	const lines = text.split("\n");
+	const heading = lines.findIndex((l) => l.startsWith("### "));
+	if (heading === -1) return [`${file}: no \`### \` heading`];
+	const preamble = lines.findIndex((l, i) => i < heading && l.trim() !== "");
+	const problems = preamble === -1 ? [] : [`${file}:${preamble + 1}: text before the first \`### \` heading`];
+	lines.forEach((l, i) => {
+		if (i > heading && /^##? /.test(l)) problems.push(`${file}:${i + 1}: only \`### \` headings belong in a fragment`);
+	});
+	if (!lines.some(entryTitle)) problems.push(`${file}: no bullet with a bold title`);
+	return problems;
+}
+
+/** Entry titles met a second time across `[file, text]` sources: the `[Unreleased]` section of CHANGELOG.md, then the fragments. */
+export function repeatedTitles(sources: [string, string][]): string[] {
+	const seen = new Map<string, string>();
+	const problems = new Set<string>();
+	for (const [file, text] of sources) {
+		for (const title of text.split("\n").map(entryTitle)) {
+			if (!title) continue;
+			const other = seen.get(title);
+			if (other === undefined) seen.set(title, file);
+			else problems.add(`${file}: ${file === "CHANGELOG.md" ? `[Unreleased] repeats the entry "${title}"` : `repeats the entry "${title}" of ${other}`}; keep the current one and delete the stale copy`);
+		}
+	}
+	return [...problems];
+}
