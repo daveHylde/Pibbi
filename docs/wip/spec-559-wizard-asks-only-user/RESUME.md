@@ -5,7 +5,7 @@
 - Owner session: `spec559-owner`, reports to `herr-nilsson-pibbi`
 - Draft PR: #625 (tick a ticket's line there when it merges)
 - Order: #562, then #563, then one `verify_gate`
-- Next: dispatch an `Implementer` for #562
+- Next: merge #562 here, then start #563
 - Open decisions: none
 
 ## Decided, for the builder of #562
@@ -19,5 +19,5 @@
 - Merged: #560
 - Merged: #561
 - Merged: #621
-- Next: #562 (worktree `/home/david/repos/Pibbi.562-short-cards` ready and empty; no builder started yet, the session restart refused it)
+- In progress: #562 (worktree `/home/david/repos/Pibbi.562-short-cards`)
 - Waiting: #563 (after #562)
