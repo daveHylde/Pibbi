@@ -126,7 +126,7 @@
   "scripts": {
     "smoke": "node --experimental-strip-types smoke.ts",
     "test": "L=${TEST_CONCURRENCY:-${HEAVY_CORES:-${HEAVY_SLOT:+4}}}; node --experimental-strip-types scripts/own-tmp.ts node --experimental-strip-types --test ${L:+--test-concurrency=$L} \"test/*.test.ts\"",
-    "test:coverage": "L=${TEST_CONCURRENCY:-${HEAVY_CORES:-${HEAVY_SLOT:+4}}}; node --experimental-strip-types scripts/own-tmp.ts node --experimental-strip-types --test ${L:+--test-concurrency=$L} --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage.lcov --test-reporter=dot --test-reporter-destination=stdout",
+    "test:coverage": "L=${TEST_CONCURRENCY:-${HEAVY_CORES:-${HEAVY_SLOT:+4}}}; node --experimental-strip-types scripts/own-tmp.ts node --experimental-strip-types --test --test-timeout=600000 ${L:+--test-concurrency=$L} --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage.lcov --test-reporter=dot --test-reporter-destination=stdout",
     "test:shard": "npm run test:coverage -- --test-shard=$SHARD --test-reporter=junit --test-reporter-destination=junit.xml \"test/*.test.ts\"",
     "test:go": "L=${TEST_CONCURRENCY:-${HEAVY_CORES:-${HEAVY_SLOT:+4}}}; cd tingfinn && node --experimental-strip-types ../scripts/own-tmp.ts go test -vet=all ${L:+-p=$L -parallel=$L} -coverprofile=../go.cover ./...",
     "check:diff": "rm -f go.cover && npm run test:coverage -- \"test/*.test.ts\" && (! command -v go >/dev/null || npm run test:go) && node --experimental-strip-types scripts/diff-coverage.ts --go go.cover coverage.lcov && node --experimental-strip-types scripts/changelog-verified.ts",
