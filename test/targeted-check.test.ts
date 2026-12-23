@@ -74,7 +74,7 @@ function run(args: string[], env: Record<string, string> = {}) {
 	const calls = join(root, "calls");
 	writeFileSync(calls, "");
 	const inherited = { ...process.env };
-	for (const name of ["HEAVY_SLOT", "TEST_CONCURRENCY"]) delete inherited[name];
+	for (const name of ["HEAVY_SLOT", "HEAVY_CORES", "TEST_CONCURRENCY"]) delete inherited[name];
 	const r = spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], {
 		cwd: repo,
 		env: { ...inherited, PATH: `${root}${delimiter}${process.env.PATH}`, CALLS: calls, ...env },
@@ -136,6 +136,7 @@ for (const [name, args] of [
 for (const [name, env, expected] of [
 	["no limit outside heavy", {}, ["", ""]],
 	["4 inside a heavy slot", { HEAVY_SLOT: "1" }, ["--test-concurrency=4", "-p=4 -parallel=4"]],
+	["the job's cores under heavy", { HEAVY_SLOT: "1", HEAVY_CORES: "12" }, ["--test-concurrency=12", "-p=12 -parallel=12"]],
 	["TEST_CONCURRENCY wins over heavy", { TEST_CONCURRENCY: "6", HEAVY_SLOT: "1" }, ["--test-concurrency=6", "-p=6 -parallel=6"]],
 ] as const) {
 	test(`the test processes: ${name}`, () => assert.deepEqual(run([], env).limits, expected));

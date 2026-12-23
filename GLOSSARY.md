@@ -16,15 +16,28 @@ _Avoid_: Session limit
 A slot held by one working agent, a main session or a subagent. An idle agent holds none.
 _Avoid_: Agent slice, worker
 
-**Heavy slot**:
-A slot held by one heavy job.
-_Avoid_: Heavy slice
-
 **Heavy job**:
-A command that uses a large part of the machine, such as a full test run or build.
+A test run, a build or another command that uses much of the machine, however short. It waits until its **size** fits.
+_Avoid_: Heavy slot
+
+**Size**:
+What a heavy job counts for in cores and memory: S, M, L, XL or XXL. It comes from the job's earlier runs; an unknown job is L.
+_Avoid_: Weight, class
+
+**Smallest size**:
+The size a command states for itself because part of its work cannot be measured. Its earlier runs may raise it, never lower it.
+_Avoid_: Minimum, override
+
+**Room**:
+The cores and memory all heavy jobs of a machine may use together. It is a fixed number, not what happens to be free.
+_Avoid_: Capacity, headroom, budget
+
+**Room for S**:
+The part of the **room** that only S jobs may use.
+_Avoid_: Reserve (a **reserved slot** is something else)
 
 **Machine file**:
-The numbers of one machine: its slots of each type and its limit on **unfinished specs**.
+The numbers of one machine: its spec and agent slots, its **room** and its limit on **unfinished specs**.
 
 **Unfinished spec**:
 A spec that has started and whose pull request is neither merged nor closed, whether it holds a **spec slot** or waits.
