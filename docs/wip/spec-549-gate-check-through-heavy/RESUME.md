@@ -12,6 +12,7 @@ Ticket worktree: `/home/david/repos/Pibbi.549-check-through-heavy`, branch `549-
 
 - In the gate, not in `check`: only the gate can start the cap when the slot is granted.
 - `heavy` on PATH → the check runs as `heavy bash -c <signal start, then the check>`; without it as before.
+- Default cap 10 → 20 min (David via herr-nilsson; timings in the ticket comment, repeat them in `done:`). Reviewers' budget unchanged.
 - `execGroup` gets an option: the timeout starts when the command signals its start on fd 3. No cap on the wait.
 
 ## Next
