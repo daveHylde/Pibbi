@@ -3,7 +3,7 @@
  *   node --experimental-strip-types --test test/heavy-away-stays.test.ts
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -216,6 +216,63 @@ test("without room there it waits and runs once there is; a room gone at the sta
 	assert.equal(await sent.ended, 0);
 	assert.deepEqual(sent.messages.filter((x) => !x.startsWith("started")), ["ready", "full", "ready", "done 0"]);
 	assert.match(sent.stdout, /later code/);
+});
+
+test("no room there for the install: it waits, and runs once there is", async (t) => {
+	const m = machines(t, { files: { "package-lock.json": "one" } });
+	write(join(m.there, "bin", "npm"), '#!/bin/sh\n[ "$1" != run ] || exec node job.js\n', 0o755);
+	write(join(m.there, "full"), "");
+	const sent = m.send();
+	await sent.until(() => m.log("heavy.log").includes("cmd=npm"));
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	assert.equal(sent.messages.length, 0, sent.messages.join(" | "));
+	rmSync(join(m.there, "full"));
+	assert.equal(await sent.ended, 0);
+	assert.deepEqual(sent.messages.filter((x) => !x.startsWith("started")), ["ready", "done 0"]);
+});
+
+test("code the other machine does not take is a skip", async (t) => {
+	const m = machines(t);
+	succeeded(await m.run());
+	git(join(m.cache, "repo.git"), "config", "transfer.hideRefs", "refs/heavy");
+	const sent = m.send();
+	await sent.until("skip");
+	assert.match(sent.messages[0]!, /^skip there the code could not be copied: /);
+	sent.hangUp();
+	await sent.ended;
+});
+
+test("an .env file that appears while the job waits for room there keeps it here", async (t) => {
+	const m = machines(t);
+	const room = (heavy: number) => write(join(m.there, "machine.json"), JSON.stringify({ spec: 9, agent: 9, heavy, unfinishedSpecs: 9 }));
+	room(0);
+	const sent = m.send();
+	await sent.until(() => existsSync(join(m.cache, "repo.git")));
+	write(join(m.checkout, ".env"), "TOKEN=1");
+	room(2);
+	assert.equal(await sent.ended, 0);
+	assert.equal(sent.messages.length, 1, sent.messages.join(" | "));
+	assert.match(sent.messages[0]!, /^no .*\.env/);
+	assert.equal(git(join(m.cache, "repo.git"), "count-objects"), "0 objects, 0 kilobytes", "nothing of it was sent");
+});
+
+test("without a known branch of origin the whole history is looked at", async (t) => {
+	const m = machines(t);
+	git(m.checkout, "symbolic-ref", "-d", "refs/remotes/origin/HEAD");
+	git(m.checkout, "update-ref", "-d", "refs/remotes/origin/main");
+	succeeded(await m.run());
+	write(join(m.checkout, ".env"), "TOKEN=1");
+	git(m.checkout, "add", ".env");
+	git(m.checkout, "commit", "-qm", "oops");
+	git(m.checkout, "rm", "-q", ".env");
+	git(m.checkout, "commit", "-qm", "gone");
+	const sent = await m.run();
+	assert.match(sent.messages.join(" | "), /^no [^|]*\.env[^|]*$/);
+});
+
+test("other arguments are refused", () => {
+	for (const args of [[], ["send", "--size", "S", "--repo", "a/b"], ["send", "--size", "XS", "--repo", "a/b", "--", "x"], ["serve", "x"]])
+		assert.equal(spawnSync(process.execPath, ["--experimental-strip-types", join(PIBBI, "scripts", "heavy-away.ts"), ...args]).status, 2, args.join(" "));
 });
 
 test("a heavy that starts the job here instead hangs up, and nothing runs there", async (t) => {

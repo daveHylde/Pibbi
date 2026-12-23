@@ -169,6 +169,17 @@ test("stopping a moved job exits as soon as it is confirmed gone, not after the 
 	assert.ok(Date.now() - from < 8000, `${Date.now() - from} ms`);
 });
 
+test("a job that cannot be stopped there is not said to be: send exits after its wait", { skip: !SCOPES, timeout: 60_000 }, async (t) => {
+	const { m, sent, pids } = await running(t, true);
+	write(join(m.there, "bin", "systemctl"), "#!/bin/sh\n[ \"$2\" != show ] || echo active\n", 0o755);
+	const from = Date.now();
+	sent.child.kill("SIGTERM");
+	assert.equal(await sent.ended, 143);
+	assert.ok(Date.now() - from >= 2900, `it waits for the confirmation: ${Date.now() - from} ms`);
+	assert.ok(existsSync(join(m.cache, "1.now")), "the marks stay for the next job there");
+	await gone(sent, pids.slice(0, 2));
+});
+
 test("a stop that crosses `started` still waits for the confirmation", { timeout: 60_000 }, async (t) => {
 	const m = machines(t);
 	// The job starts as the stop arrives: `started` comes first, the confirmation half a second later.

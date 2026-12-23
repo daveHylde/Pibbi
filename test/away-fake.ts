@@ -132,8 +132,12 @@ if [[ -n $check ]]; then [[ -e $base/master ]]; exit; fi
 if [[ -n $master ]]; then echo "$host" >> "$base/connections"; : > "$base/master"; exit 0; fi
 [[ -e $base/master ]] || exit 255
 cd '${there}'
-[[ $* != *heavy-away.ts* ]] || echo $$ >> "$base/serve.pids"
-exec env -i ${Object.entries(remote).map(([k, v]) => `${k}='${v}'`).join(" ")} bash -c "$*"
+serve() { exec env -i ${Object.entries(remote).map(([k, v]) => `${k}='${v}'`).join(" ")} bash -c "$*"; }
+[[ $* == *heavy-away.ts* ]] || serve "$@"
+# As with ssh, a signal here does not reach the command there: it sees its input end.
+serve "$@" <&0 &
+echo $! >> "$base/serve.pids"
+wait $!
 `,
 		0o755,
 	);
@@ -182,7 +186,10 @@ exec env -i ${Object.entries(remote).map(([k, v]) => `${k}='${v}'`).join(" ")} b
 			until(what) {
 				return new Promise((resolve, reject) => {
 					const found = () => (typeof what === "string" ? sent.messages.find((m) => m === what || m.startsWith(`${what} `)) : what() ? "" : undefined);
-					const limit = setTimeout(() => reject(new Error(`never ${what}; said ${JSON.stringify(sent.messages)}, stderr ${sent.stderr}`)), 30_000);
+					const limit = setTimeout(() => {
+						clearInterval(every);
+						reject(new Error(`never ${what}; said ${JSON.stringify(sent.messages)}, stderr ${sent.stderr}`));
+					}, 30_000);
 					const every = setInterval(() => check(), 50);
 					function check() {
 						const hit = found();
