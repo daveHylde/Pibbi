@@ -12,7 +12,7 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 - Done: #595
 - Done: #695
 - Done: #594
-- In progress: #596 (596-forge-end-to-end)
+- Next: #596, not started: worktree ../Pibbi.596-forge-end-to-end is ready; start an Implementer told to follow ~/.pi/agent/herr-nilsson/spec-588-notes/596-prompt.md
 
 PR #612 (#590-#593) merged 23 Dec as 0fbcaa8. The rest goes on this branch in PR #699 (Closes #588, #594-#596, #695).
 Go given 23 Dec (i731403). PR #698 (#688) is merged and taken in here. PR #700 (i731421, signal race in forge) is merged and taken in here. The CI hang it was meant for is #702, cause unknown.
