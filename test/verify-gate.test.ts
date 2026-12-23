@@ -658,6 +658,10 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 		["pibbi:usage", [(d) => usage.push(d)]],
 		["pibbi:verify-gate", [(d) => running.push(d.running)]],
 	]);
+	let stale = false; // set once the session has shut down: pi then throws on any use of its pi or ctx
+	const live = () => {
+		if (stale) throw new Error("This extension ctx is stale");
+	};
 	const emit = (name: string, d: any) => {
 		for (const h of bus.get(name) ?? []) h(d);
 	};
@@ -672,6 +676,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 				return () => bus.set(name, (bus.get(name) ?? []).filter((x) => x !== h));
 			},
 			emit: (name: string, d: any) => {
+				live();
 				if (name === "subagents:rpc:spawn") {
 					spawned.push(d.type);
 					order.push(d.type);
@@ -689,8 +694,12 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 		registerTool: (t: any) => tools.set(t.name, t),
 		registerCommand: (name: string, c: any) => commands.set(name, c),
 		registerMessageRenderer: () => {},
-		sendMessage: (m: any) => messages.push(m.content),
+		sendMessage: (m: any) => {
+			live();
+			messages.push(m.content);
+		},
 		exec: async (command: string, args: string[], opts: { cwd?: string; timeout?: number }) => {
+			live();
 			if (command === "gh") {
 				ghCalls.push(args);
 				return { ...gh(args), stderr: "", killed: false };
@@ -706,7 +715,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 	const load = () => verifyGate(pi as any, async (command, args, opts) => {
 		execs.push({ command, args, timeout: opts.timeout });
 		order.push("check");
-		if (command !== "bash") return execGroup(command, args, opts);
+		if (command !== "bash" || opts.signal?.aborted) return execGroup(command, args, opts);
 		if (args.join(" ").includes("sleep")) return { code: 137, stdout: "", stderr: "", killed: true };
 		const p = sh(command, args, opts.cwd);
 		return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr, killed: false };
@@ -718,8 +727,8 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 		isIdle: () => true,
 		hasPendingMessages: () => false,
 		waitForIdle: async () => {},
-		sessionManager: { getBranch: () => session },
-		ui: { notify: () => {}, setStatus: () => {} },
+		sessionManager: { getBranch: () => (live(), session) },
+		ui: { notify: () => live(), setStatus: () => live() },
 	};
 	const session: any[] = []; // the session's entries, as pi's getBranch gives them
 	const newTask = () => handlers.get("before_agent_start")!({ prompt: "change a.ts" }, ctx);
@@ -764,7 +773,11 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 			await tools.get("task_done").execute();
 			await handlers.get("agent_settled")!({}, ctx);
 		},
-		verifyGate: async (): Promise<string> => (await tools.get("verify_gate").execute("id", { path: dir }, undefined, undefined, ctx)).content[0].text,
+		verifyGate: async (signal?: AbortSignal): Promise<string> => (await tools.get("verify_gate").execute("id", { path: dir }, signal, undefined, ctx)).content[0].text,
+		shutdown: async () => {
+			await handlers.get("session_shutdown")?.({ reason: "quit" }, ctx);
+			stale = true;
+		},
 		verify: (args: string) => commands.get("verify").handler(args, ctx),
 		bash: (command: string) => handlers.get("tool_call")!({ toolName: "bash", input: { command } }, ctx),
 	};
@@ -2530,6 +2543,100 @@ test("a heavy that exits without running the check leaves the round not verified
 	await h.verify("");
 	expect(h.messages.at(-1)).toContain("heavy did not start the check");
 	expect(h.spawned).toEqual([]);
+});
+
+// A `heavy` that keeps its job in line while the `hold` file is there, noting the job's pid.
+async function heldHeavy() {
+	const dir = await tempDir("vg-held-");
+	const [hold, pid] = [join(dir, "hold"), join(dir, "pid")];
+	writeFileSync(hold, "");
+	const heavy = await fakeHeavy(0, `if [ -e '${hold}' ]; then echo $$ > '${pid}'; sleep 30; fi`);
+	return { ...heavy, hold, job: () => waitForPid(pid) };
+}
+// The pid a process writes to `file`, once it has.
+async function waitForPid(file: string) {
+	for (let i = 0; i < 200; i++) {
+		const pid = existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+		if (pid > 0) return pid;
+		await sleep(50);
+	}
+	throw new Error(`no pid in ${file}`);
+}
+const CANCELLED = "verify-gate round 1: not verified — NOT VERIFIED: the check was cancelled: it says nothing about your code, and this round counts as no fix round, so this work is not verified. Do not push or merge; stop and report this to the user.";
+
+test("cancelling verify_gate while the check waits in line or runs ends the round as cancelled, and the next one runs the check again", async () => {
+	for (const where of ["waiting", "running"]) {
+		const heavy = await heldHeavy();
+		const started = join(heavy.dir, "started");
+		const check = where === "waiting" ? "true" : `if [ -e '${heavy.hold}.run' ]; then echo $$ > '${started}'; sleep 30; fi`;
+		const h = await gateHost({ check }, {}, heavy.path);
+		if (where === "running") {
+			await rm(heavy.hold);
+			writeFileSync(`${heavy.hold}.run`, "");
+		}
+		await h.write("a.ts", "2\n");
+		h.commit("change");
+		for (let i = 0; i < 4; i++) {
+			await rm(join(heavy.dir, "pid"), { force: true });
+			await rm(started, { force: true });
+			const cancel = new AbortController();
+			const round = h.verifyGate(cancel.signal);
+			const job = where === "waiting" ? await heavy.job() : await waitForPid(started);
+			cancel.abort();
+			const text = await round;
+			expect({ where, header: text.split("\n")[0] }).toEqual({ where, header: CANCELLED });
+			expect(text).toContain("NOT VERIFIED: the check was cancelled");
+			expect(/timed out|killed after|#### /.test(text)).toBe(false);
+			expect({ where, gone: await gone(job) }).toEqual({ where, gone: true });
+		}
+		expect(h.spawned).toEqual([]);
+		await rm(where === "waiting" ? heavy.hold : `${heavy.hold}.run`);
+		const next = await h.verifyGate();
+		expect(next).toContain("verify-gate round 1: passed");
+		expect(h.execs.length).toBe(5);
+		expect(h.spawned).toEqual(["CombinedReviewer"]);
+		expect(h.running.at(-1)).toBe(false);
+	}
+});
+
+test("after a cancelled verify_gate, /verify runs the check again", async () => {
+	const heavy = await fakeHeavy();
+	const h = await gateHost(passing, {}, heavy.path);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate(AbortSignal.abort())).toContain("the check was cancelled");
+	expect(heavy.calls()).toBe("");
+	await h.verify("");
+	expect(heavy.calls()).toBe("called\n");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("without heavy, a cancelled verify_gate does not run the check either", async () => {
+	const h = await gateHost(passing);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate(AbortSignal.abort())).toContain("the check was cancelled");
+	expect(h.spawned).toEqual([]);
+});
+
+test("session_shutdown cancels a check still in line, however the round was started, and the gate touches nothing stale", async () => {
+	const rounds: [string, (h: Awaited<ReturnType<typeof gateHost>>) => Promise<unknown>][] = [
+		["verify_gate", (h) => h.verifyGate(new AbortController().signal)],
+		["task_done", (h) => h.taskDone()],
+		["/verify", (h) => h.verify("")],
+	];
+	for (const [name, start] of rounds) {
+		const heavy = await heldHeavy();
+		const h = await gateHost(passing, {}, heavy.path);
+		await h.write("a.ts", "2\n");
+		const round = start(h);
+		const job = await heavy.job();
+		await h.shutdown();
+		const result = await round;
+		if (name === "verify_gate") expect(result).toBe("verify-gate: NOT VERIFIED — cancelled: the session shut down before the round ended. Do not push or merge.");
+		expect({ name, gone: await gone(job) }).toEqual({ name, gone: true });
+		expect({ name, spawned: h.spawned, messages: h.messages }).toEqual({ name, spawned: [], messages: [] });
+	}
 });
 
 test("without heavy, the check is run by bash itself", async () => {
