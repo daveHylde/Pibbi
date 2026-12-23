@@ -566,6 +566,8 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
   local verdict prompt
   "$retro" measure --state "$retro_state" >/dev/null 2>"$state/$notify.retro-err" || say "retro measure: $(cat "$state/$notify.retro-err")"
   verdict=$("$retro" check --state "$retro_state" --checkout "$checkout" 2>"$state/$notify.retro-err") || { say "retro check: $(cat "$state/$notify.retro-err")"; return 0; }
+  # it succeeds without the retro notes when GitHub cannot list them
+  [ ! -s "$state/$notify.retro-err" ] || say "retro check: $(cat "$state/$notify.retro-err")"
   case $verdict in
     run)
       may_start || return 0
