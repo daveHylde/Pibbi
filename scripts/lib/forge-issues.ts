@@ -91,10 +91,20 @@ export const LIMIT: Record<string, Option> = { limit: { short: "L" } };
 
 const comment = (call: Call, path: string, text: string) => call.api.request("POST", `${path}/comments`, { body: text });
 
+/** `--comment` of a close or reopen, posted once the state has changed: one Gitea refuses then leaves none behind. */
+export function commentAfter({ api, options }: Call, path: string, changed: string): void {
+	if (options.comment === undefined) return;
+	try {
+		api.request("POST", `${path}/comments`, { body: options.comment });
+	} catch (error) {
+		throw new Error(`${changed}, but the comment was not posted: ${(error as Error).message}`);
+	}
+}
+
 function setState(call: Call, state: "open" | "closed"): void {
 	const path = issuePath(call);
-	if (call.options.comment !== undefined) comment(call, path, call.options.comment);
 	const issue = call.api.request("PATCH", path, { state });
+	commentAfter(call, path, `#${issue.number} is ${state}`);
 	console.error(`${state === "open" ? "Reopened" : "Closed"} issue #${issue.number} (${issue.title})`);
 }
 
@@ -115,8 +125,13 @@ export const issueCommands: Record<string, Command> = {
 				labels: ids,
 				assignees: me(api, values(options.assignee)),
 			});
-			links.link(issue);
+			// The issue exists from here on: its URL is said whatever becomes of its links.
 			console.log(issue.html_url);
+			try {
+				links.link(issue);
+			} catch (error) {
+				throw new Error(`#${issue.number} was created, but not linked: ${(error as Error).message}`);
+			}
 		},
 	},
 	"issue view": {

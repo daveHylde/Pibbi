@@ -55,6 +55,7 @@ main() {
   drain_wait=${PIBBI_ROLLOUT_DRAIN_WAIT:-3600}
   idle_wait=${PIBBI_ROLLOUT_IDLE_WAIT:-600}
   own_idle=${PIBBI_ROLLOUT_OWN_IDLE:-600}
+  own_every=${PIBBI_ROLLOUT_OWN_EVERY_S:-10} # between looks at David's own while the others drain
   ci_wait=${PIBBI_ROLLOUT_CI_WAIT:-3600}
   poll=${PIBBI_ROLLOUT_POLL_S:-10}
 
@@ -418,7 +419,7 @@ restart_rest() {
 }
 # The sessions on stdin (JSON lines) drain at once and quit one at a time; David's own take a turn between them.
 drain_all() {
-  local state_json name pane child rc own_at=$((SECONDS + 10))
+  local state_json name pane child rc own_at=$((SECONDS + own_every))
   local -A names=() panes=() olds=()
   rm -f "$turn"
   while read -r state_json; do
@@ -448,7 +449,7 @@ drain_all() {
     done
     if [ -z "$failures" ] && [ "$SECONDS" -ge "$own_at" ] && (set -C; echo own >"$turn") 2>/dev/null; then
       restart_own
-      own_at=$((SECONDS + 10))
+      own_at=$((SECONDS + own_every))
       [ -n "$failures" ] || rm -f "$turn"
     fi
     sleep 0.2

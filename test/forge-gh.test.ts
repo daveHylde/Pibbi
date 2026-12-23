@@ -40,9 +40,9 @@ function repo(remotes: Record<string, string>): string {
 
 const env = (PATH: string, more: Record<string, string> = {}) => ({ ...process.env, PATH, ...more });
 
-function forge(cwd: string, args: string[], { PATH = `${fake}:${bare}`, input = "", more = {} } = {}) {
+function forge(cwd: string, args: string[], { PATH = `${fake}:${bare}`, input = "", more = {}, bin = FORGE } = {}) {
 	fs.rmSync(path.join(ROOT, "args"), { force: true });
-	const done = spawnSync(FORGE, args, { cwd, env: env(PATH, more), input, encoding: "utf8", timeout: 60_000 });
+	const done = spawnSync(bin, args, { cwd, env: env(PATH, more), input, encoding: "utf8", timeout: 60_000 });
 	const file = path.join(ROOT, "args");
 	const gh = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\0").slice(0, -1) : undefined;
 	return { ...done, gh };
@@ -89,6 +89,28 @@ test("an explicit repo argument with a host wins over the remote", () => {
 	])
 		assertPassed(forge(elsewhere, args), args);
 	assertPassed(forge(elsewhere, ["pr", "list"], { more: { GH_REPO: "github.com/o/r" } }), ["pr", "list"]);
+});
+
+test("installed under node_modules, as from npm, forge runs: Node strips no types there on its own", () => {
+	const scripts = path.join(tmpDir("npm-"), "node_modules/pibbi/scripts");
+	fs.cpSync(path.join(BIN, ".."), scripts, { recursive: true });
+	assertPassed(forge(repo({ origin: "https://github.com/o/r.git" }), ARGS, { bin: path.join(scripts, "bin/forge") }), ARGS);
+});
+
+test("an option's value is never read as the repository", () => {
+	const elsewhere = repo({ origin: "https://git.example.test/o/r.git" });
+	for (const args of [
+		["issue", "comment", "1", "--body", "-Rgithub.com/o/r"],
+		["issue", "create", "-b", "--repo=github.com/o/r"],
+		["issue", "comment", "1", "--body", "https://github.com/o/r/issues/1"],
+	]) {
+		const done = forge(elsewhere, args);
+		assert.equal(done.gh, undefined, args.join(" "));
+		assert.match(done.stderr, /git\.example\.test/);
+	}
+	// A URL among the arguments still names it, after options too.
+	const args = ["issue", "view", "--json", "title", "https://github.com/o/r/issues/1"];
+	assertPassed(forge(elsewhere, args), args);
 });
 
 test("a signal to forge reaches gh", async () => {

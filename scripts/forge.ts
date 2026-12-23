@@ -1,11 +1,11 @@
 /**
- * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0002). The repo argument, else the git remote,
+ * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0005). The repo argument, else the git remote,
  * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named thread commands
  * `gh` does not have (lib/forge-threads.ts); a host with a tea login → Gitea
  * (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts), by the path of scripts/bin/forge outside.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { runGitea } from "./lib/forge-gitea.ts";
+import { commandOf, read, runGitea } from "./lib/forge-gitea.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
 
 /** Where a repository is: the host, and as much of its path as was said. */
@@ -36,14 +36,17 @@ function parseUrl(url: string): Address | undefined {
 function explicitRepo(args: string[]): { repo?: string; address?: Address } {
 	let value: string | undefined;
 	let hostname: string | undefined;
-	for (let i = 0; i < args.length && args[i] !== "--"; i++) {
-		const found = /^(?:-R=?|--repo=)(.+)$/.exec(args[i]);
-		if (found) value = found[1];
-		else if (args[i] === "-R" || args[i] === "--repo") value = args[++i];
-		else if (args[i] === "--hostname") hostname = args[++i];
+	const positional: string[] = [];
+	const { command, rest } = commandOf(args);
+	// Read as the command reads them; of one Gitea's side lacks, only these two options are known.
+	for (const token of read({ ...command?.options, hostname: {} }, command ? rest : args)) {
+		if (token.arg === "--") break;
+		if (token.name === undefined) positional.push(token.arg);
+		else if (token.name === "repo") value = token.value || value;
+		else if (token.name === "hostname") hostname = token.value;
 	}
 	// An issue's or a repository's URL in place of its number or name.
-	const url = args.slice(1, 3).find((a) => /^https?:\/\//.test(a));
+	const url = (command ? positional : positional.slice(1, 3)).find((a) => /^https?:\/\//.test(a));
 	value ??= url?.replace(/\/(issues|pull|pulls)\/\d+.*$/, "") ?? process.env.GH_REPO;
 	if (!value) return hostname ? { address: { ssh: false, hostname, port: "", path: "" } } : {};
 	// A URL or `user@host:path`; `HOST:PORT/OWNER/REPO` would pass for an scp remote.

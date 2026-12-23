@@ -207,6 +207,16 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		assert.match(fails("pr", "checks", pr, "--watch", "--interval", "0"), /not a positive number/);
 	});
 
+	test("a run with more jobs than one page holds says all of them", async () => {
+		// No runner has this label: the jobs are there and wait.
+		const jobs = Array.from({ length: 53 }, (_, i) => `  j${i}:\n    runs-on: nobody\n    steps:\n      - run: exit 0\n`).join("");
+		const sha = await file(".gitea/workflows/wide.yml", `on: push\njobs:\n${jobs}`, "wide");
+		const runs = await until("the wide run shows", () => list("--commit", sha), (found) => found.some((r: any) => r.workflowName === "wide.yml"));
+		const id = String(runs.find((r: any) => r.workflowName === "wide.yml").databaseId);
+		assert.equal(json("run", "view", id, "--json", "jobs").jobs.length, 53);
+		forge("run", "cancel", id);
+	});
+
 	test("what is not covered on Gitea is said", () => {
 		assert.match(fails("run", "watch", "1"), /not covered on Gitea/);
 		assert.match(fails("run", "list", "--workflow", "checks.yml"), /not covered on Gitea/);

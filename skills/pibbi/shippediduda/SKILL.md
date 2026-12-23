@@ -43,7 +43,7 @@ Others may have left changes in this worktree. Classify every path in `git statu
 - List each excluded path with its reason. Can't tell whose it is: ask.
 - Never commit secrets, `.env*`, credentials or build output.
 
-An existing PR with no local changes skips to step 7.
+An existing PR with no local changes skips to step 7; a draft that green or auto will mark ready goes to step 4.
 
 ## 3. Branch
 
@@ -53,12 +53,14 @@ New PR only: the branch's unmerged work must be this task alone. `git log --onel
 
 Push only once the gate passes, in every mode. The repo's docs and CI say which checks cover the change.
 
-1. **Checks.** Tests covering the change plus affected lint and build. Fix root causes; never skip or loosen a check. Write the PR body while slow ones run.
-2. **Review.** Stage the task's paths.
-   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait. It runs checks and reviews itself. Its reviewers read the whole branch once: fix every real finding (or dismiss it with a reason) and call it again; later calls rerun the checks and review only what changed since that review, tests and docs included (one reviewer, more over the repo's `rereviewLines` of non-test code, 150 by default). Its report says which.
-   - Without `verify_gate`, review the staged diff for **test** (checks pass), **correctness** (logic, edge cases, lines not needed) and **spec** (repo standards, does what was asked), in parallel subagents where you have them. Fix real findings and rerun the checks they touch; record wrong ones with the reason.
+The pass counts for one exact state, so call the gate last: first make every edit (step 5's doc fixes, step 6's commit and its deletion of resume docs) and, for a new PR or a draft green or auto will mark ready, merge `<default>` in (step 7's merge). Open or ready the PR only for the state it passed; any later change needs the gate again. On an open PR every fix, and every merge that touched its files, passes the gate before its push; the gate picks the check.
 
-The gate passes when the checks are green and no real finding is open. A failure outside the task (broken `<default>`, flaky test) gets its own commit when the fix is small and clearly right; else ask before widening the PR.
+While fixing, run the tests of the piece. Fix root causes; never skip or loosen a check. Write the PR body while slow checks run.
+
+- Where the harness provides a `verify_gate` tool (Pibbi), call it and wait, and run no checks of your own first. It runs checks and reviews itself. Its reviewers read the whole branch once: fix every real finding (or dismiss it with a reason) and call it again until it says go ahead; later calls review only what changed since that review, tests and docs included (one reviewer, more over the repo's `rereviewLines` of non-test code, 150 by default). Its report says which check ran and who read what.
+- Without `verify_gate`, keep the same order: the repo's targeted check (none named: the full check, what CI runs, in every round), then a review of the whole branch for **test** (checks pass), **correctness** (logic, edge cases, lines not needed) and **spec** (repo standards, does what was asked), in parallel subagents where you have them; after each fix, that check and a review of the fix; with no finding open, the full check once on exactly what will be pushed (red → fix, review the fix, run it again). A branch in the strict group (production, databases, login and access, secrets, data deletion) gets the full check in every round. On an open non-draft PR whose branch passed the full check, a fix needs only the targeted check and its review. Record wrong findings with the reason.
+
+The gate passes when `verify_gate` says go ahead, or without it when the check this order asks for is green and no real finding is open. A failure outside the task (broken `<default>`, flaky test) gets its own commit when the fix is small and clearly right; else ask before widening the PR.
 
 ## 5. Find the issues this closes
 
@@ -80,21 +82,21 @@ Shipping to `<default>` finishes the work: delete every resume or handoff doc it
 
 ## 7. Push and open or update the PR
 
-**Merge `<default>` first** on an existing PR in green or auto (draft mode pushes without it; the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. Merge, never rebase, a published branch. A conflict → [`FAILURES.md`](FAILURES.md#conflicts). A changed lockfile → run the repo's install before any check.
+**Merge `<default>` first** for a new PR or a draft to be marked ready (before step 4's gate), and on an open PR in green or auto (draft mode pushes without it; the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. Merge, never rebase, a published branch. A conflict → [`FAILURES.md`](FAILURES.md#conflicts). A changed lockfile → run the repo's install before any check.
 
-After any merge commit, check it against the PR's own files: `git rev-parse -q --verify HEAD^2 >/dev/null && git diff --name-only HEAD^1 HEAD | grep -qxFf <(git diff --name-only origin/<default>...HEAD^1)`. If it exits 0, the merge touched this PR's own files: rerun the repo's check (`verify_gate` again where it exists) before pushing. Non-zero: push.
+After any merge commit, check it against the PR's own files: `git rev-parse -q --verify HEAD^2 >/dev/null && git diff --name-only HEAD^1 HEAD | grep -qxFf <(git diff --name-only origin/<default>...HEAD^1)`. If it exits 0, the merge touched this PR's own files: pass step 4's gate again before pushing. Non-zero: no new gate call is due.
 
 **Overlap check** (new PR only). Parallel sessions have shipped the same fix twice.
 
-1. This branch's files: `git diff --name-only <default>...HEAD`.
+1. This branch's files: `git diff --name-only origin/<default>...HEAD`.
 2. Open PRs: `forge pr list --state open --limit 100 --json number,title,headRefName,files`, minus this branch's own PR.
 3. PRs merged in the last day: `forge pr list --state merged --limit 100 --search "merged:>=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --json number,title,files,mergeCommit`. A PR counts when this fails: `git merge-base --is-ancestor <mergeCommit.oid> "$(git rev-list --first-parent HEAD --not origin/<default> | tail -1)^"`. One merged before the fork is work this branch builds on.
 4. Intersect the file lists, ignoring `CHANGELOG.md` and lockfiles.
-5. Per shared file, compare `git diff -U0 <default>...HEAD -- <file>` hunks against that file's in `forge pr diff <n>`. In Markdown, name each hunk's heading section.
+5. Per shared file, compare `git diff -U0 origin/<default>...HEAD -- <file>` hunks against that file's in `forge pr diff <n>`. In Markdown, name each hunk's heading section.
 
 Hunks that overlap or lie within 3 lines are a blocker; sharing a section alone is not. On a blocker, do not create the PR; report the overlapping PR numbers, titles, files and hunks for the user to decide. A shared file with hunks apart is a **note** for the report (PR numbers, files and sections), and the run goes on without asking.
 
-**Push.** Wherever this step merged `<default>`, push only through the gate, in one call: `ok=; for i in 1 2 3 4; do e=$(git fetch origin <default> 2>&1) && ok=1 && break; echo "$e" >&2; case $e in *"cannot lock ref"*) sleep $((i*2));; *) break;; esac; done; [ -n "$ok" ] && git merge-base --is-ancestor origin/<default> HEAD && git push -u origin HEAD`. When the fetch fails with `cannot lock ref` (parallel sessions racing on one repo's refs), the gate retries it up to four times, 2 s longer each wait. Non-zero pushed nothing: `<default>` moved (merge again, rerun the check), the fetch failed (rerun), or the push was rejected (network → rerun; remote ahead → blocker); never push the branch another way. Only the user overrides it.
+**Push.** Wherever a merge of `<default>` is due above, push only through the push gate, in one call: `ok=; for i in 1 2 3 4; do e=$(git fetch origin <default> 2>&1) && ok=1 && break; echo "$e" >&2; case $e in *"cannot lock ref"*) sleep $((i*2));; *) break;; esac; done; [ -n "$ok" ] && git merge-tree --write-tree HEAD origin/<default> >/dev/null && ! git diff --no-renames --name-only HEAD...origin/<default> | grep -xFf <(git diff --no-renames --name-only origin/<default>...HEAD) >/dev/null && git push -u origin HEAD`. When the fetch fails with `cannot lock ref` (parallel sessions racing on one repo's refs), the gate retries it up to four times, 2 s longer each wait. A `<default>` that moved without touching the branch's files and without a conflict needs no merge. Non-zero pushed nothing: `<default>` conflicts or touched the branch's files (merge again, pass step 4's gate again), the fetch failed (rerun), or the push was rejected (network → rerun; remote ahead → blocker); never push the branch another way. Only the user overrides it.
 
 - **New PR**: `forge pr create` against `<default>`, `--draft` in draft mode. Add no labels.
 - **Existing PR**: `forge pr edit <n> --body-file …` if the body is now wrong. Green and auto mark a draft ready (`forge pr ready <n>`).
@@ -126,7 +128,7 @@ No preamble, no "None", no verification section.
    - **fix it** when it is real, scoped to what it asks;
    - **never change code for a wrong one**: a wrong claim gets a reply, not a commit;
    - **reply** with the change and its commit, or the evidence. List dismissed findings in the report.
-   - Push the fixes, in their own call, before replying or resolving: a hook blocks both while the branch is ahead of its pushed copy.
+   - Pass step 4's gate on the fixes first. Push the fixes, in their own call, before replying or resolving: a hook blocks both while the branch is ahead of its pushed copy.
 4. **Resolve every thread.** `forge pr threads <n>` lists the unresolved ones, each with its `id`, `path`, `line`, `isOutdated` and comments. Resolve each addressed thread, outdated ones included, replying first to a question:
 
    ```bash
@@ -178,7 +180,7 @@ Only this step runs, with the repo's worktree tool: follow [`CLEANUP.md`](CLEANU
 - on an existing PR, the `<default>` merge result;
 - every finding and comment, and what it got: `<commit>` or the reasoned reply;
 - issues linked; in auto, closed or commented;
-- checks run (failures and fixes, any skipped) and final CI, or pending in draft;
+- checks run (failures and fixes, any skipped), final CI (pending in draft) and any check CI ran that the local one did not;
 - unresolved threads and blockers;
 - overlap notes (step 7);
 - the fix commits the review bot (8.1) did not review;

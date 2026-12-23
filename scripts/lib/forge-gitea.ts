@@ -136,26 +136,57 @@ function sshAddressOf(address: Address, names: string[], repository: () => any):
 	}
 }
 
-export function parse(command: string, spec: Record<string, Option>, args: string[]): { args: string[]; options: Record<string, any> } {
+/**
+ * `args` as `gh` reads them against `spec`: every argument, with no `name`, and every option, with its value where it has
+ * one. An option `spec` lacks has no `option`; whether it takes the next argument is then not known.
+ */
+export function* read(spec: Record<string, Option>, args: string[]): Generator<{ arg: string; name?: string; option?: Option; value?: string }> {
 	const all: Record<string, Option> = { repo: { short: "R" }, ...spec };
-	const out = { args: [] as string[], options: {} as Record<string, any> };
+	const known = (name: string) => (Object.hasOwn(all, name) ? all[name] : undefined);
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
-		if (!arg.startsWith("-") || arg === "-") {
+		const long = /^--([^=]*)(?:=(.*))?$/s.exec(arg);
+		if (long) {
+			const [, name, attached] = long;
+			const option = known(name);
+			// The next argument is the value whatever it starts with: a body may start with "- ".
+			yield { arg, name, option, value: option && !option.flag ? (attached ?? args[++i]) : attached };
+		} else if (!arg.startsWith("-") || arg === "-") yield { arg };
+		else
+			// Shorthands run together, as in `-sd`; the first that takes a value takes the rest.
+			for (let j = 1; j < arg.length; j++) {
+				const name = Object.keys(all).find((n) => all[n].short === arg[j]);
+				const option = name ? all[name] : undefined;
+				const rest = arg.slice(j + 1);
+				if (option?.flag && !rest.startsWith("=")) {
+					yield { arg, name, option };
+					continue;
+				}
+				const attached = rest.replace(/^=/, "");
+				const value = option?.flag ? attached : option ? attached || args[++i] : undefined;
+				yield { arg: option ? arg : `-${arg[j]}`, name: name ?? arg[j], option, value };
+				break;
+			}
+	}
+}
+
+/** What a flag's attached value means, as in `gh`. */
+const BOOLEANS: Record<string, boolean> = { 1: true, t: true, T: true, true: true, TRUE: true, True: true, 0: false, f: false, F: false, false: false, FALSE: false, False: false };
+
+export function parse(command: string, spec: Record<string, Option>, args: string[]): { args: string[]; options: Record<string, any> } {
+	const out = { args: [] as string[], options: {} as Record<string, any> };
+	for (const { arg, name, option, value } of read(spec, args)) {
+		if (name === undefined) {
 			out.args.push(arg);
 			continue;
 		}
-		const long = /^--([^=]+)(?:=(.*))?$/s.exec(arg);
-		const short = /^-([A-Za-z])=?(.*)$/s.exec(arg);
-		const name = long ? long[1] : Object.keys(all).find((n) => all[n].short === short?.[1]);
-		const option = name ? all[name] : undefined;
-		if (!name || !option) throw new Error(`${arg} is not covered on Gitea (forge ${command})`);
-		let value: string | true | undefined = long ? long[2] : short![2] || undefined;
-		if (option.flag) value = true;
-		// The next argument is the value whatever it starts with: a body may start with "- ".
-		else value ??= args[++i];
-		if (value === undefined) throw new Error(`${arg} needs a value`);
-		if (option.many) (out.options[name] ??= []).push(value);
+		if (!option) throw new Error(`${arg} is not covered on Gitea (forge ${command})`);
+		if (option.flag) {
+			const on = value === undefined ? true : BOOLEANS[value];
+			if (on === undefined) throw new Error(`${arg}: --${name} is true or false`);
+			out.options[name] = on;
+		} else if (value === undefined) throw new Error(`${arg} needs a value`);
+		else if (option.many) (out.options[name] ??= []).push(value);
 		else out.options[name] = value;
 	}
 	return out;
@@ -188,16 +219,22 @@ export function printJson(value: unknown, jq: string | undefined): void {
 	process.stdout.write(done.stdout);
 }
 
-/** Runs `args` against the Gitea at `address`; throws what there is to say when it cannot. */
-export function runGitea(args: string[], address: Address, names: string[], repo: string | undefined): void {
+/** The command `args` name, where Gitea's side has it, and the arguments after the name. */
+export function commandOf(args: string[]): { name: string; command: Command | undefined; rest: string[] } {
+	// Built here: the command files import this one.
 	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands };
 	let name = args.slice(0, 2).join(" ");
 	let rest = args.slice(2);
 	// A branch's ref is one `api` path: the branch is the command's argument.
 	const ref = /^(api repos\/\{owner\}\/\{repo\}\/git\/ref\/heads\/)(.+)$/.exec(name);
 	if (ref) [name, rest] = [ref[1], [ref[2], ...rest]];
+	return { name, command: commands[name], rest };
+}
+
+/** Runs `args` against the Gitea at `address`; throws what there is to say when it cannot. */
+export function runGitea(args: string[], address: Address, names: string[], repo: string | undefined): void {
+	const { name, command, rest } = commandOf(args);
 	const { login, repo: found } = locate(address, names, repo);
-	const command = commands[name];
 	if (!command) throw new Error(`\`forge ${name}\` is not covered on Gitea`);
 	const parsed = parse(name, command.options, rest);
 	if (parsed.args.length > command.args) throw new Error(`forge ${name}: argument not covered on Gitea: ${parsed.args[command.args]}`);
