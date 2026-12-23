@@ -55,7 +55,7 @@ const age = (file: string) => (existsSync(file) ? Date.now() - statSync(file).mt
 
 /** Deletes only what lies under the cache root. */
 function remove(root: string, path: string) {
-	if (!resolve(path).startsWith(`${resolve(root)}${sep}`)) throw new Error(`not under ${root}: ${path}`);
+	if (!resolve(path).startsWith(`${resolve(root)}${sep}`)) throw new Error(`not under ${root}: ${path}`); // coverage-ignore: every caller joins its path under root
 	rmSync(path, { recursive: true, force: true });
 }
 
