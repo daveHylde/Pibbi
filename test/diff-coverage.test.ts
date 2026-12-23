@@ -171,3 +171,22 @@ test("diffCoverage judges an added vendor line the tests load, not a vendor file
 	expect(messages[0]).toBe("vendor/pkg/index.js:2: no test reaches this line: throw new Error('patched');");
 	expect(messages.length).toBe(2);
 });
+
+/** A profile of tingfinn/a.go written as `go test` does: each block is `<l>.<c>,<l>.<c> <stmts> <count>`. */
+const goBlocks = (...blocks: string[]) => ["mode: set", ...blocks.map((block) => `example.com/m/a.go:${block}`), ""].join("\n");
+
+test("diffCoverage gives a Go block the same verdict whether its profile starts at the brace (go1.24) or at the first statement (go1.27)", () => {
+	write("tingfinn/a.go", "package a\n\nvar f = func(string) int {\n\treturn 1 // coverage-ignore: x\n} // coverage-ignore: x\n");
+	expect(checkGo(goBlocks("3.26,5.2 1 0"))).toEqual({ code: 0, messages: [] });
+	expect(checkGo(goBlocks("4.2,5.1 1 0"))).toEqual({ code: 0, messages: [] });
+
+	write("tingfinn/a.go", "package a\n\nvar f = func(string) int { // why\n\treturn 1\n} // coverage-ignore: x\n");
+	for (const block of ["3.26,5.2 1 0", "4.2,5.1 1 0"]) {
+		const { messages } = checkGo(goBlocks(block));
+		expect(messages).toHaveLength(2);
+		expect(messages[0]).toBe("tingfinn/a.go:4: no test reaches this line: return 1");
+	}
+
+	write("tingfinn/a.go", "package a\n\nvar f = func() int { return 1 }\n");
+	expect(checkGo(goBlocks("3.20,3.32 1 0")).messages[0]).toBe("tingfinn/a.go:3: no test reaches this line: var f = func() int { return 1 }");
+});
