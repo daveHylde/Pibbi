@@ -202,6 +202,11 @@ test("changelogVerified fails a malformed fragment, naming file and line", () =>
 	]);
 });
 
+test("changelogVerified fails each top-level bullet of a fragment without a bold title", () => {
+	fragment("1-a.md", "- **E.** Text.", "  - nested, untitled", "- Plain.", "* Starred.");
+	expect(changelogVerified(root).messages).toEqual(["changelog.d/1-a.md:5: bullet without a bold title", "changelog.d/1-a.md:6: bullet without a bold title"]);
+});
+
 test("changelogVerified fails a blank line inside a fragment's bullet list", () => {
 	fragment("1-a.md", "- **E.** Text.", "", "- **F.** Text.");
 	expect(changelogVerified(root).messages).toEqual(["changelog.d/1-a.md:4: blank line inside a bullet list; delete it"]);
