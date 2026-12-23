@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
+import { stripVTControlCharacters } from "node:util";
 import wizard from "../extensions/wizard/index.ts";
 import { applyOp, readPlan, writePlan } from "../extensions/wizard/plan.ts";
 import { ASK_USER_OPEN_EVENT, type AskUserOpenRequest } from "../vendor/rpiv-ask-user-question/open-request.ts";
@@ -45,7 +46,7 @@ async function answerCard(user: User, { params }: AskUserOpenRequest) {
 	return { content: [], details: { answers, cancelled: !reply } } as never;
 }
 
-type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean };
+type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean; mode?: "tui" | "rpc" };
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
@@ -102,16 +103,24 @@ function load(opts: Opts = {}) {
 		state = next.state;
 		return { isError: false, result: { details: state } };
 	};
+	// Pi's widgets above the editor: drawn in the order first set, setting one again moves it last
+	const widgets = new Map<string, { render: (width: number) => string[] }>();
+	const setWidget = (key: string, content: string[] | ((tui: object, theme: object) => { render: (width: number) => string[] }) | undefined) => {
+		widgets.delete(key);
+		if (content) widgets.set(key, typeof content === "function" ? content({}, {}) : { render: () => content });
+	};
+	const screen = (width = 80) => [...widgets.values()].flatMap((w) => w.render(width));
 	/** A context as Pi gives one, `user` answering its cards. No other dialog exists here, so one opened fails the test. */
 	const ctx = (user: User = () => "Yes", cwd = "/tmp", ui: object = {}) => ({
 		cwd,
 		user,
 		hasUI: true,
+		mode: opts.mode ?? "tui",
 		isIdle: () => !opts.busy?.(),
 		hasPendingMessages: () => false,
 		sessionManager: { getSessionId: () => opts.session ?? "s1" },
 		executeTool,
-		ui: { notify: () => {}, ...ui },
+		ui: { notify: () => {}, setWidget, ...ui },
 	});
 	const call = (name: string, params: object, c: object = ctx(), signal?: AbortSignal) => tools.get(name).execute("id", params, signal, undefined, c);
 	const command = async (args: string) => {
@@ -120,7 +129,7 @@ function load(opts: Opts = {}) {
 		return notes.join("\n");
 	};
 	const todos = () => state.tasks.filter((t: any) => t.status !== "deleted").map((t: any) => `${t.subject}: ${t.status}`);
-	return { root, agentDir, repoAsked, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, drop: (name: string) => (active = active.filter((n) => n !== name)) };
+	return { root, setWidget, screen, agentDir, repoAsked, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, drop: (name: string) => (active = active.filter((n) => n !== name)) };
 }
 
 const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r", ...more });
@@ -1185,4 +1194,87 @@ test("a closed wizard card is no no: the plan card left unanswered asks for no r
 	const said = (await s.call("wizard_plan", { op: "approve" }, s.ctx(() => undefined))).content[0].text;
 	assert.match(said, /^The plan is not approved\. The card was closed without an answer\. This is neither a yes nor a no/);
 	assert.doesNotMatch(said, /Redraft|said no|what to change/);
+});
+
+/** A session started as Pi starts one: its `session_start` first, then the todo extension shows the todos it replayed. */
+async function session(opts: Opts = {}, todos = true) {
+	const s = load(opts);
+	await s.handlers.get("session_start")!({}, s.ctx());
+	if (todos) s.setWidget("rpiv-todos", ["Todos"]);
+	return s;
+}
+
+test("the goal line stands from the opening of a wizard until it is done, with done steps of all steps not skipped", async () => {
+	const s = await session({}, false);
+	assert.deepEqual(s.screen(), []);
+	await s.call("wizard_start", { goal: "Rotate the Brevo key" });
+	assert.deepEqual(s.screen(), [" Rotate the Brevo key"]);
+	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2"), step("3")] });
+	assert.deepEqual(s.screen(), [" Rotate the Brevo key  0/3"]);
+	await s.call("wizard_plan", { op: "approve" });
+	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await s.call("wizard_plan", { op: "status", id: "1", status: "done" });
+	assert.deepEqual(s.screen(), [" Rotate the Brevo key  1/3"]);
+	await s.call("wizard_plan", { op: "status", id: "3", status: "skipped" });
+	assert.deepEqual(s.screen(), [" Rotate the Brevo key  1/2"]);
+	await s.call("wizard_plan", { op: "add", after: "2", step: step("2a", { added: "found while rotating" }) });
+	assert.deepEqual(s.screen(), [" Rotate the Brevo key  1/3"]);
+	for (const id of ["2", "2a"]) for (const status of ["running", "done"]) await s.call("wizard_plan", { op: "status", id, status });
+	await s.call("wizard_done", { outcome: "rotated" });
+	assert.deepEqual(s.screen(), []);
+});
+
+test("given todos that already exist, when a wizard opens, is reloaded or resumed, the goal line stands above them with the right progress", async () => {
+	const s = await session();
+	await s.call("wizard_start", { goal: "Goal" });
+	assert.deepEqual(s.screen(), [" Goal", "Todos"]);
+	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
+	await s.call("wizard_plan", { op: "approve" });
+	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await s.call("wizard_plan", { op: "status", id: "1", status: "done" });
+
+	await s.handlers.get("session_shutdown")!({ reason: "reload" }, s.ctx());
+	const reloaded = await session({ root: s.root });
+	assert.deepEqual(reloaded.screen(), [" Goal  1/2", "Todos"]);
+
+	await reloaded.call("wizard_plan", { op: "stop" });
+	assert.deepEqual(reloaded.screen(), ["Todos"]);
+	const resumed = await session({ root: s.root, session: "s2" });
+	await resumed.call("wizard_start", { resume: "goal" });
+	// the last done step is to be verified again
+	assert.deepEqual(resumed.screen(), [" Goal  0/2", "Todos"]);
+});
+
+test("the todo extension loads after the wizard, so the goal line's place is taken before any todo's", () => {
+	const { extensions } = JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf8")).pi;
+	const at = (name: string) => extensions.findIndex((e: string) => e.includes(name));
+	assert.ok(at("extensions/wizard/") >= 0 && at("extensions/wizard/") < at("rpiv-todo"));
+});
+
+test("a withdrawn wizard keeps its goal line, and a long goal is cut before its progress is", async () => {
+	const state = tmpDir("wizard-mail-");
+	const s = await session({ env: { XDG_STATE_HOME: state } }, false);
+	await s.call("wizard_start", { goal: "Move the DNS zone to the new registrar", question: "q7" });
+	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+	mkdirSync(join(state, "herr-nilsson", "mail-ids"), { recursive: true });
+	writeFileSync(join(state, "herr-nilsson", "mail-ids", "withdrawn"), "q7\therr-nilsson\tsuperseded\n");
+	await assert.rejects(() => s.call("wizard_done", { outcome: "x" }), /withdrawn/);
+	assert.deepEqual(s.screen(), [" Move the DNS zone to the new registrar  0/1"]);
+	const [cut] = s.screen(20);
+	assert.equal(stripVTControlCharacters(cut), " Move the DN...  0/1");
+	// a plan that cannot be read must not break the drawing of the screen
+	writeFileSync(join(s.root, "move-the-dns-zone-to-t", "plan.json"), "{");
+	assert.deepEqual(s.screen(), []);
+});
+
+test("a client that takes only text lines gets the goal line as text, and has it taken away", async () => {
+	const s = await session({ mode: "rpc" }, false);
+	const after = async (name: string, params: object) => {
+		await s.call(name, params);
+		await s.handlers.get("tool_execution_end")!({ toolName: name }, s.ctx());
+		return s.screen();
+	};
+	assert.deepEqual(await after("wizard_start", { goal: "Goal" }), [" Goal"]);
+	assert.deepEqual(await after("wizard_plan", { op: "set", steps: [step("1")] }), [" Goal  0/1"]);
+	assert.deepEqual(await after("wizard_plan", { op: "stop" }), []);
 });
