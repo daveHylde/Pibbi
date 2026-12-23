@@ -19,10 +19,11 @@
 # `decide:`, `stuck:`, `waiting:` and `ask the user:` get a question id (q<n>), `instruction:` an instruction id (i<n>),
 # from one counter per machine: the receiver reads `decide q17: …` and the sender gets `q17` on stdout. A mail naming an
 # id (`decided q17:`, `ask the user q17:`, `waiting q17:`, `withdraw q17:`) is sent as written. An instruction without
-# `because <reason>` is refused. herr-nilsson batches several items into one mail, each starting a line: each gets its
-# own id (printed one per line, in order) and needs its own reason, and one without refuses the whole mail. From a herr-nilsson (his pane reads a herr-nilsson-<repo> mailbox) to a session, only
-# `instruction:`, `decided`, `ask the user`, `user asks:` and `withdraw q<n>:` are sent; mail from code
-# (MAIL_FROM_CODE=1), to a herr-nilsson or to his own pane is not held to these.
+# `because <reason>` is refused, also one that already names its id. herr-nilsson batches several items into one mail,
+# each starting a line: each gets its own id (printed one per line, in order) and needs its own reason, and one without
+# refuses the whole mail. From a herr-nilsson (his pane reads a herr-nilsson-<repo> mailbox) to a session, only
+# `instruction:`, `decided`, `ask the user`, `user asks:` and `withdraw q<n>:` are sent, and an item of any other kind
+# refuses the whole mail; mail from code (MAIL_FROM_CODE=1), to a herr-nilsson or to his own pane is not held to these.
 # Mail crosses machines, so their counters are apart: without `last`, a counter starts at a multiple of 1000 (100000 to
 # 999000) hashed from /etc/machine-id and the hostname (q417001), so two machines' ids differ in practice, not by proof.
 # Ids: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail-ids/ with `last` (the counter), `lock` and `issued`, one line
@@ -282,10 +283,13 @@ case "$cmd" in
     head=${BASH_REMATCH[1]} body=${BASH_REMATCH[5]}
     mine=$(boxes)
     nilsson=$(grep -m1 '^herr-nilsson-' <<<"$mine")
+    limited=""
     if [ -n "$nilsson" ] && [ -z "${MAIL_FROM_CODE:-}" ] && [[ ! $to =~ ^(herr-nilsson|hr-nilson|daddy)(-|$) ]] &&
-      ! grep -qxF "$to" <<<"$mine" && [[ ! $body =~ $nilssons ]]; then
-      refuse "from herr-nilsson to a session go only instruction: <what>, because <reason> | decided q<n>: … | ask the user: … | user asks: … | withdraw q<n>: <reason> (each may start urgent: or incident:)"
+      ! grep -qxF "$to" <<<"$mine"; then
+      limited=1
     fi
+    kinds_only="from herr-nilsson to a session go only instruction: <what>, because <reason> | decided q<n>: … | ask the user: … | user asks: … | withdraw q<n>: <reason> (each may start urgent: or incident:)"
+    [[ -z $limited || $body =~ $nilssons ]] || refuse "$kinds_only"
     # Every item, the first and each later one that starts a line: what it is, and whether it gets an id.
     split_items "$text"
     heads=() prefixes=() held="" unreasoned=""
@@ -294,12 +298,13 @@ case "$cmd" in
       [[ $part =~ $item ]] || continue
       heads[i]=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
       part=${part#"${heads[i]}"}
+      [[ -z $limited || $part =~ $nilssons ]] || refuse "$kinds_only"
       [[ ! $part =~ ^(decide|stuck|waiting)(\ q[0-9]+)?: ]] || held=1
       if [[ $part =~ $asks ]]; then
         prefixes[i]=q
-      elif [[ $part =~ ^instruction: ]]; then
+      elif [[ $part =~ ^instruction(\ i[0-9]+)?: ]]; then
+        [ -n "${BASH_REMATCH[1]}" ] || prefixes[i]=i
         [[ $part =~ $reason ]] || unreasoned=1
-        prefixes[i]=i
       fi
     done
     [[ -n ${MAIL_FROM_CODE:-} || -z $held ]] || unread_first

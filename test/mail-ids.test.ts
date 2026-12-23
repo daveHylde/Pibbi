@@ -383,11 +383,11 @@ test("a question passed on loses its unread copies on both sides, and whoever kn
 
 test("removing a question from unread mail leaves its other items", () => {
 	const o = org();
-	const batch = "from herr-nilsson: urgent: ask the user q7: A?\nor B?\ndecided q8: yes, because x\nask the user q9: C?\ninstruction i3: stop, because y";
+	const batch = "from herr-nilsson: urgent: ask the user q7: A?\nor B?\ndecided q8: yes, because x\nask the user q9: C?\ninstruction: stop, because y";
 	o.send(HN, "spec1-owner", batch);
 	o.send(HN, "spec1-owner", "from herr-nilsson: withdraw q7: gone");
 	o.send(HN, "spec1-owner", "from herr-nilsson: withdraw q9: gone");
-	assert.equal(o.take("spec1-owner"), "from herr-nilsson: urgent: decided q8: yes, because x\ninstruction i3: stop, because y");
+	assert.equal(o.take("spec1-owner"), "from herr-nilsson: urgent: decided q8: yes, because x\ninstruction i1: stop, because y");
 	// Items on one line cannot be told apart for certain: the mail stays whole and the withdrawal follows.
 	o.send(HN, "spec1-owner", "from herr-nilsson: ask the user q10: A? decided q11: yes, because x");
 	o.send(HN, "spec1-owner", "from herr-nilsson: withdraw q10: gone");
