@@ -445,6 +445,20 @@ printf %s "$body" | ${real} "$@"
 		assert.match((await gitea.api("GET", `${p.at}/git/commits/${mergeCommit.oid}`)).commit.message, /Mine\./);
 	});
 
+	test("an auto-merge turned on again takes the message of the last call", async () => {
+		const p = await project("again");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+		p.forge("pr", "merge", "1", "--squash", "--auto", "--body", "First.");
+		p.forge("pr", "merge", "1", "--squash", "--auto", "--subject", "Second (#1)", "--body", "Second.");
+		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
+		await p.status(head, "success");
+		const merged = await until(() => p.view(1, "state,mergeCommit"), (v) => v.state === "MERGED");
+		const { message } = (await gitea.api("GET", `${p.at}/git/commits/${merged.mergeCommit.oid}`)).commit;
+		assert.match(message, /^Second \(#1\)\n\nSecond\./);
+	});
+
 	test("an issue Gitea refuses to close after the merge is said to be still open", async () => {
 		const p = await project("stays");
 		for (const title of ["spec", "ticket"]) p.forge("issue", "create", "--title", title, "--body", "");
