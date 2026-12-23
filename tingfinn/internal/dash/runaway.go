@@ -45,6 +45,10 @@ const (
 type amount struct {
 	at           time.Time
 	bytes, files uint64
+	// of a place: the command seen filling it, and what of the growth since the
+	// read before was in its entries
+	by               int
+	byBytes, byFiles uint64
 }
 
 // grewBy reports whether a holds that much more than b.
@@ -58,8 +62,8 @@ type spot struct {
 	samples      []amount
 	growingSince time.Time // zero = not growing
 	quietSince   time.Time
-	entries      map[string]amount // the held entries at the last look
-	lookedAt     time.Time
+	entries      map[string]amount // the measured entries at the last look
+	seen         map[string]bool   // the names there were then
 }
 
 // growing adds a and reports whether the place grew within growWindow.
@@ -82,6 +86,20 @@ func (s *spot) growing(a amount) bool {
 		}
 	}
 	return grows
+}
+
+// accounts reports whether the command pid wrote most of the growth: at least
+// half of the bytes, and of the files, that the place gained enough of to grow.
+func (s *spot) accounts(pid int) bool {
+	first, last := s.samples[0], s.samples[len(s.samples)-1]
+	var bytes, files uint64
+	for _, a := range s.samples[1:] {
+		if a.by == pid {
+			bytes, files = bytes+a.byBytes, files+a.byFiles
+		}
+	}
+	most := func(mine, from, to, grow uint64) bool { return to < from+grow || 2*mine >= to-from }
+	return most(bytes, first.bytes, last.bytes, growBytes) && most(files, first.files, last.files, growFiles)
 }
 
 // warning is a command that was told it will be stopped.
@@ -109,6 +127,7 @@ type fillPlace struct {
 	now      amount
 	full     bool // at tmpRed: stopped at once
 	entries  []entryUse
+	seen     map[string]bool // every name there is
 }
 
 // look is what one round of the watch read.
@@ -174,8 +193,12 @@ func (m *Model) tmpLookCmd() tea.Cmd {
 		return nil
 	}
 	m.lookingTmp = true
-	pl := fillPlace{dir: m.TmpDir, now: amount{m.now(), t.usedBytes, t.usedFiles}, full: t.pct() >= tmpRed}
+	pl := fillPlace{dir: m.TmpDir, now: amount{at: m.now(), bytes: t.usedBytes, files: t.usedFiles}, full: t.pct() >= tmpRed}
 	root, states, measure, procs := m.sessionRoot, m.sessionStates, m.measureTmp, m.procs
+	var before map[string]bool
+	if s := m.spots[pl.key]; s != nil {
+		before = s.seen
+	}
 	return func() tea.Msg {
 		l := look{table: procs(), set: readSessionSet(states, root)}
 		held := map[string]bool{}
@@ -184,7 +207,12 @@ func (m *Model) tmpLookCmd() tea.Cmd {
 				held[name] = true
 			}
 		}
-		pl.entries, _ = measure(pl.dir, func(name string) bool { return held[name] })
+		// what is held, and what is new, held or not
+		pl.seen = map[string]bool{}
+		pl.entries, _ = measure(pl.dir, func(name string) bool {
+			pl.seen[name] = true
+			return held[name] || before != nil && !before[name]
+		})
 		l.places = []fillPlace{pl}
 		return applyMsg(func(m *Model) tea.Cmd {
 			m.lookingTmp = false
@@ -220,7 +248,9 @@ func (m *Model) folderLookCmd() tea.Cmd {
 		for _, name := range folders {
 			pl := fillPlace{key: name, dir: filepath.Join(root, name), now: amount{at: now}}
 			pl.entries, _ = measure(pl.dir, nil)
+			pl.seen = map[string]bool{}
 			for _, e := range pl.entries {
+				pl.seen[e.name] = true
 				pl.now.bytes += e.bytes
 				pl.now.files += e.files
 			}
@@ -277,6 +307,8 @@ type holding struct {
 	holders  []int        // the processes that hold one
 	others   bool         // one of them is no command's
 	names    []string     // the filled entries
+	// the growth of the filled entries, and of new ones named as they are
+	bytes, files uint64
 }
 
 // commandOf is p's session and the command of it that p belongs to: the
@@ -303,21 +335,26 @@ func commandOf(all map[int]proc, set sessionSet, p proc) (session, command proc,
 // holdersOf finds who holds the entries of pl that grew since s's last look.
 func (m *Model) holdersOf(pl fillPlace, s *spot, l look, all map[int]proc) holding {
 	h := holding{commands: map[int]proc{}, sessions: map[int]proc{}}
-	filled, entries := map[string]bool{}, map[string]amount{}
+	filled, entries := map[string]amount{}, map[string]amount{} // filled: by how much
 	for _, e := range pl.entries {
-		a := amount{pl.now.at, e.bytes, e.files}
+		a := amount{at: pl.now.at, bytes: e.bytes, files: e.files}
 		entries[e.name] = a
 		before, known := s.entries[e.name]
-		if known && a.grewBy(before, entryBytes, entryFiles) || !known && !s.lookedAt.IsZero() && e.mod.After(s.lookedAt) {
-			filled[e.name] = true
+		switch {
+		case known && a.grewBy(before, entryBytes, entryFiles):
+			filled[e.name] = amount{bytes: a.bytes - min(before.bytes, a.bytes), files: a.files - min(before.files, a.files)}
+		case !known && s.seen != nil && !s.seen[e.name]:
+			filled[e.name] = a
 		}
 	}
-	s.entries, s.lookedAt = entries, pl.now.at
+	s.entries, s.seen = entries, pl.seen
 	warned := m.runs.Warned[pl.key]
+	held := map[string]bool{}
 	for _, p := range l.table {
 		var names []string
 		for _, n := range p.holds(pl.dir) {
-			if filled[n] {
+			held[n] = true
+			if _, ok := filled[n]; ok {
 				names = append(names, n)
 			}
 		}
@@ -346,23 +383,14 @@ func (m *Model) holdersOf(pl fillPlace, s *spot, l look, all map[int]proc) holdi
 		}
 		h.commands[command.PID], h.sessions[command.PID] = command, session
 	}
-	// a session folder nobody is seen filling: its owner's command, when it has one only
-	if pl.key != "" && len(h.holders) == 0 {
-		for _, f := range l.set.folders {
-			owner, ok := all[f.PID]
-			if filepath.Base(f.Path) != pl.key || !ok || owner.Start != f.Started {
-				continue
-			}
-			var own []proc
-			for _, p := range l.table {
-				if p.PPID == owner.PID && p.PGRP != owner.PGRP {
-					own = append(own, p)
-				}
-			}
-			if len(own) == 1 {
-				h.commands[own[0].PID], h.sessions[own[0].PID] = own[0], owner
-				h.names = []string{pl.key}
-			}
+	groups := map[string]bool{}
+	for _, n := range h.names {
+		groups[nameGroup(n)] = true
+	}
+	for n, a := range filled {
+		// one made and done between two looks is nobody's to be seen holding
+		if slices.Contains(h.names, n) || groups[nameGroup(n)] && !held[n] {
+			h.bytes, h.files = h.bytes+a.bytes, h.files+a.files
 		}
 	}
 	return h
@@ -444,6 +472,9 @@ func (m *Model) judgePlace(pl fillPlace, s *spot, l look, all map[int]proc) tea.
 			command, session = c, h.sessions[pid]
 			command.PID = pid
 		}
+		last := &s.samples[len(s.samples)-1]
+		last.by, last.byBytes, last.byFiles = command.PID, h.bytes, h.files
+		clear = growing && s.accounts(command.PID)
 	}
 	w := m.runs.Warned[pl.key]
 	if w != nil {

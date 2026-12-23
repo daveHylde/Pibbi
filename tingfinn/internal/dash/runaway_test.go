@@ -116,6 +116,15 @@ func (o *runOrg) write(d, step time.Duration) []string {
 	return out
 }
 
+// fill has the command write the temp directory up to pct percent.
+func (o *runOrg) fill(pct uint64) {
+	more := (pct - o.pct) * o.use.blocks / 100 * o.use.bsize
+	o.pct = pct
+	s := o.sizes[leak]
+	o.sizes[leak] = [2]uint64{s[0] + more, s[1]}
+	o.level()
+}
+
 // quietly runs d in reads step apart with nothing written.
 func (o *runOrg) quietly(d, step time.Duration) []string {
 	o.t.Helper()
@@ -216,7 +225,7 @@ func TestAtNinetyFivePercentTheCommandIsStoppedAtOnce(t *testing.T) {
 	o := newRunOrg(t)
 	o.write(15*time.Second, 5*time.Second)
 	o.stopped()
-	o.pct = 95
+	o.fill(95)
 	o.write(5*time.Second, 5*time.Second)
 	o.stopped("TERM 200", "TERM 201")
 
@@ -243,7 +252,7 @@ func TestAReusedPidIsNeverSignalled(t *testing.T) {
 	o := newRunOrg(t)
 	o.write(15*time.Second, 5*time.Second)
 	o.reused[201] = "another process"
-	o.pct = 96
+	o.fill(96)
 	o.write(5*time.Second, 5*time.Second)
 	o.stopped("TERM 200")
 }
@@ -257,7 +266,7 @@ func TestAProcessThatLeftTheTreeCountsWhileItWasSeenInIt(t *testing.T) {
 	daemon.PPID = 1
 	other := cmdProc(203, 1, "server")
 	o.table = append(o.table[:4], daemon, other)
-	o.pct = 96
+	o.fill(96)
 	o.write(5*time.Second, 5*time.Second)
 	o.stopped("TERM 200", "TERM 201", "TERM 202")
 }
@@ -480,7 +489,8 @@ func TestAWarningIsSentOnceOverARestartAndSeveralBoards(t *testing.T) {
 
 // The one test with real processes: a made-up pi (a copy of bash under that name)
 // runs a command in its own session, as pi does, which writes until it is
-// stopped. The board sees only that tree.
+// stopped, through a systemd scope as `heavy` runs it where one can be made. The
+// board sees only that tree, and a temp directory as full as what it writes.
 func TestStoppingARealProcessTree(t *testing.T) {
 	if startedAt(os.Getpid()) == "" {
 		t.Skip("no /proc")
@@ -498,12 +508,19 @@ func TestStoppingARealProcessTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	tmp := t.TempDir()
-	// at most 100 MB, should nothing stop it
-	writer := `exec 3>>"$0"; sleep 30 & for i in $(seq 100); do head -c 1048576 /dev/zero >&3; head -c 1048576 /dev/zero >&3; sleep 0.05; done; wait`
+	// at most 400 MB, should nothing stop it
+	writer := `exec 3>>"$0"; sleep 60 & for i in $(seq 200); do head -c 2097152 /dev/zero >&3; sleep 0.05; done; wait`
+	// heavy: a shell that becomes systemd-run's scope, and in it a shell that runs the command
+	run := `exec bash -c "$0" "$1"`
+	if exec.Command("systemd-run", "--user", "--scope", "--quiet", "--collect", "true").Run() == nil {
+		run = `(exec systemd-run --user --scope --quiet --collect -- bash -c 'bash -c "$0" "$1"; exit $?' "$0" "$1"); exit $?`
+	} else {
+		t.Log("no systemd scope can be made: the command runs without one")
+	}
 	if err := os.Mkdir(filepath.Join(tmp, "job"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(pi, "-c", `setsid bash -c "$1" "$2" & echo $!; wait; sleep 30`, "pi", writer, filepath.Join(tmp, "job", "f"))
+	cmd := exec.Command(pi, "-c", `setsid bash -c "$1" "$2" "$3" & wait; sleep 60`, "pi", run, writer, filepath.Join(tmp, "job", "f"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -546,11 +563,20 @@ func TestStoppingARealProcessTree(t *testing.T) {
 
 	o := newRunOrg(t)
 	o.m.TmpDir = tmp
+	// what the directory holds, on a file system 81% full before it
+	written := func() uint64 {
+		var n uint64
+		entries, _ := measureDir(tmp, nil)
+		for _, e := range entries {
+			n += e.bytes
+		}
+		return n
+	}
 	o.m.statTmp = func(dir string) (fsUse, error) {
 		if dir != tmp {
 			return o.disk, nil
 		}
-		o.grown += 50 << 20 // as the writer does
+		o.grown = written()
 		o.level()
 		return o.use, nil
 	}
@@ -565,8 +591,13 @@ func TestStoppingARealProcessTree(t *testing.T) {
 		return syscall.Kill(pid, sig)
 	}
 	var mails []string
-	for i := 0; i < 40 && len(signalled) == 0; i++ {
-		time.Sleep(200 * time.Millisecond)
+	for i := 0; i < 20 && len(signalled) == 0; i++ {
+		// read again when the writer has written enough to count as growing
+		for from, deadline := written(), time.Now().Add(10*time.Second); written() < from+12<<20; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("it stopped writing at %d bytes; mails %q", written(), mails)
+			}
+		}
 		mails = append(mails, o.run(20*time.Second)...)
 	}
 	has(t, mails, "stopped at")
@@ -574,10 +605,10 @@ func TestStoppingARealProcessTree(t *testing.T) {
 	if len(signalled) < 2 {
 		t.Errorf("signalled %v", signalled)
 	}
-	for _, p := range tree() {
-		if p.PPID != 1 && p.PID != cmd.Process.Pid && p.SID != p.PID && p.Comm == "head" {
-			t.Errorf("still writing: %+v", p)
-		}
+	after := written()
+	time.Sleep(500 * time.Millisecond)
+	if now := written(); now != after {
+		t.Errorf("still writing: %d bytes, then %d", after, now)
 	}
 	for _, pid := range signalled {
 		for deadline := time.Now().Add(5 * time.Second); startedAt(pid) == seen[pid] && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
