@@ -29,11 +29,12 @@ const EXPECTED_SECTIONS: Record<string, string> = {
 	pibbi_worktree_changes: "Change repos only in a worktree on its own branch",
 	pibbi_process_waits: "Wait only on processes you started",
 	pibbi_user_input: "Put everything needing the user's input",
-	pibbi_output_style: "Sitrep style for every message",
+	pibbi_output_style: "Sitrep style, every message",
 	pibbi_subagent_dispatch: "Dispatch each subagent on the least capable tier that fits",
-	pibbi_main_thread_writes: "Main owns decisions and writes the code",
+	pibbi_main_thread_writes: "Main decides and writes code",
 	pibbi_one_slice: "Scope a session to one ticket or vertical slice",
 	pibbi_human_steps: "becomes a `ready-for-human` issue",
+	pibbi_live: "Right before a live change, recheck blockers and locks",
 	pibbi_smallest_change: "No abstraction, option or \"for later\" code",
 };
 
