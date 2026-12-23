@@ -1,0 +1,251 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { type Gitea, noDocker, startGitea } from "./gitea.ts";
+import { tmpDir } from "./sandbox.ts";
+
+// The merge train on a real Gitea with a real runner and a protected main: the ready gate, the train order and the train.
+const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/merge-train");
+const CHECK = "Checks / test (pull_request)";
+
+/** The head branch says what its CI does. */
+const WORKFLOW = `name: Checks
+on: pull_request
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          case "$GITHUB_HEAD_REF" in
+            fail*) exit 1 ;;
+            flaky*) [ -f "/tmp/$GITHUB_HEAD_REF" ] || { touch "/tmp/$GITHUB_HEAD_REF"; exit 1; } ;;
+          esac
+`;
+
+describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
+	let gitea: Gitea;
+	let dir: string;
+	let env: Record<string, string>;
+	let state: string;
+	const at = "/repos/tester/train";
+	const agent = tmpDir("agent-");
+
+	before(async () => {
+		gitea = await startGitea();
+		dir = await gitea.repo("train");
+		const bin = tmpDir("herdr-");
+		fs.writeFileSync(path.join(bin, "herdr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		state = tmpDir("state-");
+		env = { ...gitea.env, PATH: `${bin}${path.delimiter}${gitea.env.PATH}`, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent };
+		fs.mkdirSync(path.join(agent, "herr-nilsson"));
+		fs.writeFileSync(path.join(agent, "herr-nilsson/tester_train.decisions.json"), '{"merge_mode":{"mode":"all"}}');
+		await gitea.runner();
+		await file(".gitea/workflows/checks.yml", WORKFLOW, "main");
+		await file("shared.txt", "one\n", "main");
+		await gitea.api("POST", `${at}/labels`, { name: "needs-human", color: "#ff0000" });
+		await gitea.api("POST", `${at}/branch_protections`, {
+			rule_name: "main",
+			enable_push: true,
+			enable_status_check: true,
+			status_check_contexts: [CHECK],
+			block_on_outdated_branch: true,
+		});
+	});
+	after(() => gitea?.stop());
+
+	const file = (name: string, content: string, branch: string, from?: string) =>
+		gitea.api("POST", `${at}/contents/${name}`, {
+			content: Buffer.from(content).toString("base64"),
+			message: `add ${name}`,
+			...(from ? { branch: from, new_branch: branch } : { branch }),
+		});
+
+	async function change(name: string, content: string, branch: string): Promise<void> {
+		const { sha } = await gitea.api("GET", `${at}/contents/${name}`);
+		await gitea.api("PUT", `${at}/contents/${name}`, { content: Buffer.from(content).toString("base64"), message: `change ${name}`, sha, new_branch: branch, branch: "main" });
+	}
+
+	/** A pull request of `branch`, which adds or changes a file. */
+	async function open(branch: string, name = `${branch}.txt`, content = `${branch}\n`, body = ""): Promise<number> {
+		if (name === "shared.txt") await change(name, content, branch);
+		else await file(name, content, branch, "main");
+		return (await gitea.api("POST", `${at}/pulls`, { title: branch, head: branch, base: "main", body })).number;
+	}
+
+	const run = (script: string, args: string[]) =>
+		spawnSync("bash", [path.join(SKILL, script), ...args], { cwd: dir, env, input: "", encoding: "utf8", timeout: 120_000 });
+	const forge = (...args: string[]) => {
+		const done = spawnSync("forge", args, { cwd: dir, env, input: "", encoding: "utf8", timeout: 60_000 });
+		assert.equal(done.status, 0, `forge ${args.join(" ")}: ${done.stderr}`);
+		return done.stdout.replace(/\n$/, "");
+	};
+	const view = (n: number, field: string) => JSON.parse(forge("pr", "view", `${n}`, "--json", field))[field];
+	const gate = (n: number, ...args: string[]) => {
+		const done = run("ready-gate.sh", [...args, `${n}`]);
+		return { code: done.status, out: done.stdout.trim(), err: done.stderr };
+	};
+	const round = () => {
+		const done = run("merge-train.sh", ["--once", "--notify", "overseer"]);
+		assert.equal(done.status, 0, done.stderr);
+		return done.stdout + done.stderr;
+	};
+	const status = () => JSON.parse(fs.readFileSync(path.join(state, "merge-train/tester_train/status.json"), "utf8"));
+	const told = () => fs.readFileSync(path.join(state, "merge-train/tester_train/outbox"), "utf8");
+
+	async function until<T>(what: string, poll: () => T | undefined | false, pause = 3000): Promise<T> {
+		for (const limit = Date.now() + 4 * 60_000; ; ) {
+			const found = poll();
+			if (found) return found;
+			assert.ok(Date.now() < limit, `${what} did not happen`);
+			await new Promise((r) => setTimeout(r, pause));
+		}
+	}
+	const settled = (n: number) =>
+		until(`CI on #${n}`, () => {
+			const done = run("ci-green.sh", [`${n}`]);
+			const running = /running|waiting|queued|pending|no CI run/.test(done.stderr);
+			return !running && { code: done.status };
+		});
+	const log: string[] = [];
+	const rounds = (what: string, done: () => boolean) =>
+		until(what, () => (log.push(round()), done()), 5000);
+
+	test("two queued PRs land one after the other, the train bringing each level", async () => {
+		const first = await open("first");
+		const second = await open("second");
+		await settled(first);
+		await settled(second);
+		await file("moved.txt", "main moved\n", "main");
+
+		for (const n of [first, second]) assert.deepEqual(gate(n), { code: 0, out: `queued #${n}: auto-merge on; the merge train lands it`, err: "" });
+		assert.equal(view(second, "state"), "OPEN");
+
+		const order: number[] = [];
+		await rounds("both PRs merged", () => {
+			for (const n of [first, second]) if (!order.includes(n) && view(n, "state") === "MERGED") order.push(n);
+			// The second is brought level only once the first has landed.
+			if (!order.includes(first)) assert.equal(view(second, "mergeStateStatus"), "BEHIND");
+			return order.length === 2;
+		});
+		assert.deepEqual(order, [first, second]);
+		await rounds("the merges are told", () => told().includes(`merged #${second}.`) || log.join("").includes(`merged #${second}.`));
+		assert.match(log.join(""), new RegExp(`brought #${first} level with main[\\s\\S]*brought #${second} level with main`));
+	});
+
+	test("the ready gate does not queue a PR with a failed check, and the train takes it off after one rerun", async () => {
+		const n = await open("fail-always");
+		await settled(n);
+		const refused = gate(n);
+		assert.equal(refused.code, 1, refused.err);
+		assert.match(refused.out, /^not-ready #\d+: CI: /);
+		forge("pr", "merge", `${n}`, "--squash", "--auto");
+		log.length = 0;
+		await rounds("the PR is pulled", () => status().last_pulled?.pr === n);
+		assert.match(log.join(""), /rerunning the failed jobs once/);
+		assert.match(status().last_pulled.reason, /failed again after one rerun/);
+		assert.equal(view(n, "autoMergeRequest"), null);
+	});
+
+	test("a flaky failure is rerun and the PR lands", async () => {
+		const n = await open("flaky-once");
+		await settled(n);
+		forge("pr", "merge", `${n}`, "--squash", "--auto");
+		log.length = 0;
+		await rounds("the PR merged", () => view(n, "state") === "MERGED");
+		assert.match(log.join(""), /rerunning the failed jobs once/);
+	});
+
+	test("a PR that conflicts is taken off the train", async () => {
+		const n = await open("conflicting", "shared.txt", "theirs\n");
+		await settled(n);
+		await change("shared.txt", "ours\n", "ours");
+		const other = (await gitea.api("POST", `${at}/pulls`, { title: "ours", head: "ours", base: "main" })).number;
+		await settled(other);
+		const refused = gate(other);
+		assert.equal(refused.code, 0, refused.out + refused.err);
+		await rounds("the other merged", () => view(other, "state") === "MERGED");
+		assert.match(gate(n).out, /it conflicts with main/);
+		forge("pr", "merge", `${n}`, "--squash", "--auto");
+		await rounds("the PR is pulled", () => status().last_pulled?.pr === n);
+		assert.equal(status().last_pulled.reason, "it conflicts with main");
+	});
+
+	test("needs-human on the PR keeps it out and pulls a queued one; an approval queues it", async () => {
+		const n = await open("human");
+		await settled(n);
+		await file("moved-again.txt", "x\n", "main");
+		forge("pr", "merge", `${n}`, "--squash", "--auto");
+		forge("pr", "edit", `${n}`, "--add-label", "needs-human");
+		round();
+		assert.match(status().last_pulled.reason, /labelled needs-human/);
+		const verify = gate(n);
+		assert.equal(verify.code, 4, verify.out + verify.err);
+		const changeId = /on change ([0-9a-f]{12}),/.exec(verify.out)![1];
+		forge("pr", "edit", `${n}`, "--remove-label", "needs-human");
+		assert.equal(gate(n, "--approved", changeId).code, 0);
+		await rounds("the PR merged", () => view(n, "state") === "MERGED");
+		assert.equal(view(n, "state"), "MERGED");
+	});
+
+	test("an approval survives a merge of main and not new work, a binary file included", async () => {
+		const n = await open("approval", "approval.bin", "\0one");
+		await gitea.api("POST", `${at}/issues/${n}/labels`, { labels: ["needs-human"] });
+		await settled(n);
+		const changeId = () => /on change ([0-9a-f]{12}),/.exec(gate(n).out)![1];
+		const approved = changeId();
+		await file("elsewhere.txt", "x\n", "main");
+		forge("pr", "update-branch", `${n}`);
+		await settled(n);
+		assert.equal(changeId(), approved);
+		const { sha } = await gitea.api("GET", `${at}/contents/approval.bin?ref=approval`);
+		await gitea.api("PUT", `${at}/contents/approval.bin`, { content: Buffer.from("\0two").toString("base64"), message: "more", sha, branch: "approval" });
+		await settled(n);
+		assert.notEqual(changeId(), approved);
+		forge("pr", "close", `${n}`);
+	});
+
+	test("the train order waits for an earlier PR sharing a file, and the gate honours holds and safe-only paths", async () => {
+		await file("src.txt", "a\nb\nc\nd\ne\nf\ng\nh\n", "main");
+		const earlier = await open("earlier", "both.txt");
+		await file("both-too.txt", "x\n", "earlier");
+		const later = await open("later", "both.txt");
+		const orders = path.join(agent, "herr-nilsson/tester_train.orders.md");
+		fs.writeFileSync(orders, `- order: #${earlier} #${later} first the first\n`);
+		await settled(earlier);
+		await settled(later);
+		assert.match(gate(later).out, /^waiting #\d+: after #\d+ \(shares both\.txt\)/);
+		fs.writeFileSync(orders, "- hold: both.txt not yet\n");
+		assert.equal(gate(later).code, 5);
+		fs.rmSync(orders);
+		for (const n of [earlier, later]) forge("pr", "close", `${n}`);
+	});
+
+	test("a PR branch protection blocks with no check failing or running is pulled after three rounds", async () => {
+		await gitea.api("PATCH", `${at}/branch_protections/main`, { required_approvals: 1 });
+		const n = await open("unreviewed");
+		await settled(n);
+		forge("pr", "merge", `${n}`, "--squash", "--auto");
+		for (let i = 0; i < 3; i++) round();
+		assert.match(status().last_pulled.reason, /blocked with no check failing or running/);
+		assert.equal(status().last_pulled.pr, n);
+		await gitea.api("PATCH", `${at}/branch_protections/main`, { required_approvals: 0, status_check_contexts: ["never-reported"] });
+		assert.equal(view(n, "mergeStateStatus"), "BLOCKED");
+	});
+
+	test("the train names the issues a PR works on", async () => {
+		const issue = async (title: string) => (await gitea.api("POST", `${at}/issues`, { title })).number as number;
+		const spec = await issue("spec");
+		const ticket = await issue("ticket");
+		const closed = await issue("closed");
+		await gitea.api("POST", `${at}/issues/${spec}/dependencies`, { owner: "tester", repo: "train", index: ticket });
+		await gitea.api("PATCH", `${at}/issues/${ticket}`, { body: `Part of #${spec}\n` });
+		const n = await open(`${ticket}-work`, "work.txt", "w\n", `Closes #${closed}`);
+		const done = spawnSync("bash", ["-c", `. "$1" && work_issues ${n} ${ticket}-work 999 999-none`, "bash", path.join(SKILL, "pr-lib.sh")], { cwd: dir, env, encoding: "utf8" });
+		assert.equal(done.status, 1, "there is no pull request 999");
+		const found = spawnSync("bash", ["-c", `. "$1" && work_issues ${n} ${ticket}-work`, "bash", path.join(SKILL, "pr-lib.sh")], { cwd: dir, env, encoding: "utf8" });
+		assert.equal(found.stdout, `${n} ${ticket} ${spec} ${closed}\n`, found.stderr);
+	});
+});
