@@ -234,3 +234,18 @@ test("a result whose path leads out of the checkout through a symlink, or that g
 	assert.match((await m.run(m.command)).stderr, /not written/);
 	assert.ok(!existsSync(join(m.checkout, "coverage/web/lcov.info")));
 });
+
+test("after the job has started, a result or a record that cannot be written is said on stderr, and `done` once", { timeout: 60_000 }, async (t) => {
+	const m = jobbi(t);
+	mkdirSync(join(m.checkout, "coverage/web/lcov.info"), { recursive: true }); // a directory where the file goes
+	m.job(`fs.mkdirSync("coverage/web", { recursive: true }); fs.writeFileSync("coverage/web/lcov.info", "x"); process.exitCode = 3;`);
+	const sent = m.send(m.command, { run: false });
+	await sent.until("ready");
+	mkdirSync(join(m.here, "state", "heavy", "runs.jsonl"), { recursive: true }); // nor can the record be appended
+	sent.answer("run 0");
+	assert.equal(await sent.ended, 3, sent.stderr);
+	assert.deepEqual(sent.messages.filter((x) => !x.startsWith("started")), ["ready", "done 3"]);
+	assert.match(sent.stderr, /coverage\/web\/lcov\.info not written/);
+	assert.match(sent.stderr, /the run was not recorded/);
+	assert.equal(m.log("heavy.log").match(/cmd=bun nx/g)?.length, 1);
+});

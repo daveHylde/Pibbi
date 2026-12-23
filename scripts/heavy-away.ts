@@ -143,14 +143,19 @@ async function movable(size: Size, repo: string, argv: string[]): Promise<Job> {
 
 const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "heavy");
 
+/** Never throws: the job has started, so nothing here may send it again. */
 function record(job: Job, fields: object) {
 	const file = join(stateDir(), "runs.jsonl");
-	mkdirSync(dirname(file), { recursive: true });
 	const line = JSON.stringify({ ...fields, repo: job.repo, cwd: job.cwd, cmd: job.argv, machine: job.host });
-	locked(file, () => appendFileSync(file, `${line}\n`)); // the flock `heavy` takes to append
+	try {
+		mkdirSync(dirname(file), { recursive: true });
+		locked(file, () => appendFileSync(file, `${line}\n`)); // the flock `heavy` takes to append
+	} catch (error) {
+		process.stderr.write(`heavy-away: the run was not recorded: ${(error as Error).message}\n`);
+	}
 }
 
-/** Writes a file the job left, only where the list names it, git ignores it and no symlink leads there. */
+/** Writes a file the job left, only where the list names it, git ignores it and no symlink leads there. Never throws. */
 function writeResult(job: Job, path: string, body: Buffer) {
 	const refuse = (why: string) => void process.stderr.write(`heavy-away: ${path} not written: ${why}\n`);
 	if (!job.entry.results.some((glob) => matches(path, glob))) return refuse("the list does not name it");
@@ -164,8 +169,12 @@ function writeResult(job: Job, path: string, body: Buffer) {
 		}
 	}
 	if (spawnSync("git", ["-C", job.root, "check-ignore", "-q", "--", path]).status !== 0) return refuse("git does not ignore it");
-	mkdirSync(dirname(join(job.root, path)), { recursive: true });
-	writeFileSync(join(job.root, path), body);
+	try {
+		mkdirSync(dirname(join(job.root, path)), { recursive: true });
+		writeFileSync(join(job.root, path), body);
+	} catch (error) {
+		refuse((error as Error).message);
+	}
 }
 
 /** `heavy`'s side of the two descriptors, and what a stop has to do. */
