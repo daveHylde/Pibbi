@@ -21,7 +21,7 @@
 
 ## Next step
 
-All tickets landed. Verify gate on this worktree, fix its findings in one Implementer, delete this file, gate again; then PR body, CI, ready gate.
+All tickets landed; verify gate round 1 found 4 problems, being fixed on branch 354-gate-fixes. Then: land it, delete this file, gate again (follow-up review), PR body, CI, ready gate.
 
 ## Open decisions
 
