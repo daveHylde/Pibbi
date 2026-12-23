@@ -1302,18 +1302,20 @@ A repo has a **full check** (`check`: what must pass before a PR opens) and may
 name a **targeted check** (`targetedCheck`: a shorter command for a piece of the
 work, such as types, lint and the tests tied to the changed files). Without a
 targeted check, every round runs the full check first, then the reviewers. With
-one (and a full check: it does nothing alone), the full check comes last:
+one (and a full check: it does nothing alone), the full check comes last, except
+on a [strict branch](#strict-group):
 
 - **`verify_gate`**: the targeted check, then the reviewers, then, in the same
   call, the full check, but only when the round would pass: no finding open, no
   verdict missing, nothing else unverified. A round with findings ends before
   it; a call that dismisses them unchanged goes on to it. A targeted pass alone
-  never says "go ahead and push". A fix after a failed full check gets a
-  targeted check and a review of the fix before the full check runs again. A
-  working tree changed while the reviewers ran is `NOT VERIFIED`, with no full
-  check.
-- **`task_done`**: the targeted check. On the default branch or a detached HEAD,
-  where no ship follows, the full check.
+  says "go ahead and push" only on an [open PR](#on-an-open-pr). A fix after a
+  failed full check gets a targeted check and a review of the fix before the
+  full check runs again. A working tree changed after the snapshot the reviewers
+  read (while they ran, or rewritten by the targeted check) is `NOT VERIFIED`,
+  with no full check; the next call reviews the change.
+- **`task_done`**: the targeted check. On a strict branch, and on the default
+  branch or a detached HEAD, where no ship follows, the full check.
 - **`/verify`**: the full check, every time, then the reviewers.
 
 The targeted check gets as `"$@"` the code files that still exist and changed
@@ -1335,6 +1337,49 @@ why the full one ran or was not run again, and why it was held back (`Full check
 not run: …`). Without a targeted check it says `Checks`.
 
 Set `targetedCheck` only where CI runs the full check on every PR.
+
+### On an open PR
+
+Once a branch has a recorded full pass and an open PR that is not a draft, a fix
+needs only the targeted check and a review of the fix: `verify_gate` then says
+"go ahead and push" and reports `Full check not run: left to CI on the open PR
+#<n>`. Findings, a missing verdict and everything else that fails closed still
+hold the go ahead back. A [strict branch](#strict-group) is never left to CI,
+also not in the round whose reviewer makes it strict, and neither is a repo with
+an invalid `strictPaths`.
+
+The gate asks for the PR over REST (`gh api`, `pulls?head=<owner>:<branch>`)
+after the reviewers, right where the full check would run. The full check runs
+when there is no PR, any such PR is a draft, only a fork has a branch of that
+name, or `gh` fails, takes more than 30 seconds or answers unclearly. It also
+runs while the branch's last full check or prove-it-works stage did not pass
+(kept per branch in `pibbi-full-owed`, beside the full pass), since CI must not
+be handed a known failure and does not run the proof.
+
+### Strict group
+
+A branch that touches production, databases, login and access, secrets or the
+deletion of data gets the full check in every round: `verify_gate` runs it before
+the reviewers, on the first review and after every fix, and `task_done` runs it
+too. A full pass on the same state is not repeated. The whole branch counts, and
+once it is strict it stays so, also after the path that made it strict is gone.
+It is strict once any of these holds:
+
+- a changed path (a renamed file's old name too) is a built-in strict path:
+  migrations, CI config, infrastructure and deploy, auth and secrets. These are
+  the [merge train](skills/pibbi/merge-train/SKILL.md)'s risky paths without
+  package manifests and lockfiles. Docs do not count, agent prompts do;
+- a changed path matches the repo's `strictPaths`;
+- a reviewer says so. Each ends its report with `STRICT: yes` or `STRICT: no`;
+  any `yes`, or a missing or unclear line, counts;
+- the changed paths cannot be read.
+
+The report says `Strict branch: …` and why. The mark is kept per branch in a
+`pibbi-strict` file in the worktree's git dir, so it outlives the session (not on
+the default branch or a detached HEAD); delete the branch's line there to drop a
+wrong one. A repo without a targeted check runs the full check in every round
+anyway, and its reports do not mention the group; a reviewer's answer is kept
+there too, for when one is named.
 
 ### Rounds
 
@@ -1538,6 +1583,12 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   changes as `check` is, so a branch cannot name or change its own. Unset: the
   full check in every round. A value that is not a command does the same and the
   report says so. Set it only where CI runs the full check on every PR.
+- `strictPaths`: a list of path globs added to the built-in
+  [strict paths](#strict-group), e.g. `["billing/*", "**/ledger.ts"]`. A glob
+  covers the whole path from the repo root; `*` crosses `/`. A repo can add
+  paths, never remove one, and they are read like `targetedCheck`. A value that
+  is not a list of globs runs the full check in every round, and the report says
+  so.
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
   follows on `verify_gate` (see above), e.g. one that builds the app, starts
   it and screenshots the changed page. Read when the task starts, like

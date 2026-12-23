@@ -12,5 +12,6 @@ In the seven days to 23 December 2026, 387 gate runs were on a branch whose chec
 ## Consequences
 
 - A fault only the full check finds shows after the review. Its fix needs a targeted check and a review of the fix before the full check runs again.
-- A targeted pass is no permission to push, and the report names which check ran.
+- A targeted pass is no permission to push, except on a branch with a recorded full pass and an open PR that is not a draft: CI runs the full check there and nothing merges until it is green. The report names which check ran.
 - A repo that names no targeted check keeps the full check in every round.
+- So does a branch in the strict group (production, databases, login and access, secrets, deletion of data), where a late fault costs more than the repeats (#616).

@@ -6,8 +6,7 @@ Worktree: `/home/david/repos/Pibbi.spec-614-one-full-check-last`, branch `spec/6
 ## State
 
 - Done: #615
-- In progress: #616 (written, tests to be confirmed; worktree `/home/david/repos/Pibbi.616-strict-group`)
-- In progress: #617 (written, tests to be confirmed, conflicts with #616; worktree `/home/david/repos/Pibbi.617-open-pr-targeted-only`, one implementer takes both)
+- Done: #616, #617 (one commit, they share `planCheck`)
 - In progress: #618 (written, tests to be confirmed; worktree `/home/david/repos/Pibbi.618-pibbi-targeted-check`)
 - Done: #619
 

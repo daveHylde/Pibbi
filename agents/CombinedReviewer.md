@@ -17,3 +17,4 @@ One quick pass over the change and the code it touches (callers, callees, tests)
 - Skip what tooling enforces: type-check, lint, format, tests.
 - Run nothing; bash only reads (`git diff`, `git show`). A check output the caller passes is judged as given. Modify no files.
 - One finding per line: `- <file>:<line> — <short text>`, then why it matters. Only what you can point at. Style preferences aren't findings.
+- Say whether the change is in the strict group (production, databases, login and access, secrets, deletion of data), on one line: `STRICT: yes` or `STRICT: no`.
