@@ -560,6 +560,25 @@ Not counted: a subagent run with `isolated: true` or `extensions: false`, one
 whose definition's `extensions:` list leaves out `agent-slots`, and any pi
 started with `--no-extensions`.
 
+## Heavy jobs on another machine
+
+A heavy job that waits for room here can run on a second machine instead. Set
+`"away": "<ssh host>"` in the machine file (`~/.config/slots/machine.json`, or
+`SLOTS_MACHINE_FILE`); without it nothing changes. It also needs the `heavy`
+script that calls `scripts/heavy-away.ts`, and Pibbi installed on the other
+machine.
+
+- Only the jobs listed in `scripts/away-jobs.ts` move.
+- The other machine gets the working tree as it is, with uncommitted and
+  untracked files and without ignored ones. A job stays here when a `.env` file
+  would be sent (one git does not ignore, a tracked one included, or one in a
+  commit that is not on origin), and in a tree with a submodule or a sparse
+  checkout. With an ignored `.env` file it moves, without the file.
+- Output, the exit code and the result files the list names come back.
+- A lost connection puts the job back in line here.
+
+`scripts/heavy-away.ts`'s header says how the two ends talk.
+
 ## Status icons
 
 Pibbi's output-style rule has the model lead each reply line with a status
