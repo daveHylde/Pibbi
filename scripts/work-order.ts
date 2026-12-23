@@ -1,10 +1,13 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
  * The order of all of a repo's work (spec #437, ticket #439): `orderWork` calculates it, `readWork` and `readOrders` get
- * it the facts, and run as a command it prints it. It only reads GitHub and starts nothing; `order` also removes
- * the marks of started items.
+ * it the facts, and run as a command it prints it. It only reads GitHub and starts nothing; an `order` that reads it
+ * also removes the marks of started items.
  *
- *   work-order.ts [order] [--repo <owner/name>] [--json]
+ *   work-order.ts [order] [--repo <owner/name>] [--json] [--cached]
+ *                                                            --cached: from the stored work when it is under 6 minutes
+ *                                                            old, without reading GitHub for it (whether a held named
+ *                                                            lock is released is still looked up there every time)
  *   work-order.ts next <issue> [--repo <owner/name>]        puts it first until it starts; refused once started
  *   work-order.ts unnext <issue> [--repo <owner/name>]
  *   work-order.ts pause [--repo <owner/name>]               "paused: <why>" under a pause line, else nothing; reads no GitHub
@@ -30,7 +33,7 @@ import { dirname, join } from "node:path";
 
 import { locked } from "./lock.ts";
 import { blockingHolds, heldLocks, holdText, type Lock, lockNames } from "./named-locks.ts";
-import { remember } from "./slot-line.ts";
+import { REFRESH, remember, storedWork } from "./slot-line.ts";
 import { machine } from "./slots.ts";
 import { unfinishedSpecs } from "./spec-slots.ts";
 
@@ -434,17 +437,35 @@ function print(repo: string, { order, waiting, circles }: WorkOrder) {
 	console.log(out.join("\n"));
 }
 
+/** Reads the repo's work from GitHub, keeps it, and drops the marks of what has started. */
+function readFresh(repo: string) {
+	const work = readWork(repo);
+	try {
+		remember(work, process.env, repo); // under the name asked for: after a rename GitHub answers another
+	} catch (error) {
+		console.error(`work-order: the work is not cached: ${(error as Error).message}`);
+	}
+	const started = work.issues.filter((i) => i.started).map((i) => i.number);
+	try {
+		if (started.length) dropMark(marksFile(), work.repo, ...started);
+	} catch (error) {
+		console.error(`work-order: started marks not removed: ${(error as Error).message}`);
+	}
+	return work;
+}
+
 /** The command; its exit code. */
 export function main(args: string[]): number {
 	const rest = [...args];
 	const at = rest.indexOf("--repo");
 	const named = at < 0 ? undefined : rest.splice(at, 2)[1];
 	const json = rest.includes("--json");
-	const [command = "order", target, ...extra] = rest.filter((a) => a !== "--json");
+	const cached = rest.includes("--cached");
+	const [command = "order", target, ...extra] = rest.filter((a) => a !== "--json" && a !== "--cached");
 	const issue = Number(/^#?([1-9]\d*)$/.exec(target ?? "")?.[1]);
 	const usable = command === "order" ? target === undefined : command === "pause" ? target === undefined && !json : (command === "next" || command === "unnext") && issue > 0 && !json;
-	if (!usable || extra.length || (at >= 0 && !/^[\w.-]+\/[\w.-]+$/.test(named ?? ""))) {
-		console.error("usage: work-order.ts [order] [--json] | next <issue> | unnext <issue> | pause, each with [--repo <owner/name>]");
+	if (!usable || (cached && command !== "order") || extra.length || (at >= 0 && !/^[\w.-]+\/[\w.-]+$/.test(named ?? ""))) {
+		console.error("usage: work-order.ts [order] [--json] [--cached] | next <issue> | unnext <issue> | pause, each with [--repo <owner/name>]");
 		return 2;
 	}
 	try {
@@ -459,18 +480,9 @@ export function main(args: string[]): number {
 		} else if (command === "unnext") {
 			console.log(dropMark(marksFile(), repo, issue) ? `#${issue} of ${repo} is no longer next` : `#${issue} of ${repo} was not marked next`);
 		} else {
-			const work = readWork(repo);
-			try {
-				remember(work);
-			} catch (error) {
-				console.error(`work-order: the work is not cached: ${(error as Error).message}`);
-			}
-			const started = work.issues.filter((i) => i.started).map((i) => i.number);
-			try {
-				if (started.length) dropMark(marksFile(), work.repo, ...started);
-			} catch (error) {
-				console.error(`work-order: started marks not removed: ${(error as Error).message}`);
-			}
+			// What is stored keeps its marks: it may show as started what no longer is, and `next` asks GitHub itself.
+			const stored = cached ? storedWork(repo) : undefined;
+			const work = stored && Date.now() >= stored.at && Date.now() - stored.at < REFRESH ? stored.work : readFresh(repo);
 			const used = unfinishedSpecs();
 			const unfinished = used === undefined ? undefined : { used, limit: machine().unfinishedSpecs };
 			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), locks: heldLocks(), now: new Date(), unfinished });
