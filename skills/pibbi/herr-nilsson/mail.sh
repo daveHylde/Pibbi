@@ -48,18 +48,18 @@ forward() { # <to> <text>
   local to=$1 label target dir rc
   [ -z "${PIBBI_MAIL_FORWARDED:-}" ] && [[ $to =~ ^[a-z][a-z0-9_-]*$ && $to != ci-* ]] || return 1
   [[ $to != herr-nilsson-* && -f "$root/$to/pane" ]] && return 1
-  herdr agent list 2>/dev/null | jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null && return 1
+  timeout 5 herdr agent list 2>/dev/null | jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null && return 1
   dir=$(cd "$(dirname "$0")" && pwd)
   [[ $dir == */.pi/agent/git/* ]] && dir=${dir#*/.pi/agent/git/} || dir=github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson
   while IFS=$'\t' read -r label target; do
-    timeout 10 herdr --machine "$label" agent list 2>/dev/null </dev/null |
+    timeout 5 herdr --machine "$label" agent list 2>/dev/null </dev/null |
       jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null || continue
-    timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$target" \
+    timeout 10 ssh -o BatchMode=yes -o ConnectTimeout=5 -- "$target" \
       "PIBBI_MAIL_FORWARDED=1 bash \"\$HOME/.pi/agent/git/$dir/mail.sh\" send $to \"\$(cat)\"" <<<"$2" && return 0
     rc=$?
     echo "mail.sh: $to on $label: not sent (exit $rc)" >&2
     exit "$rc"
-  done < <(herdr machine list --json 2>/dev/null | jq -r '.[] | select(.enabled) | [.label, .target] | @tsv')
+  done < <(timeout 5 herdr machine list --json 2>/dev/null | jq -r '.[] | select(.enabled) | [.label, .target] | @tsv')
   return 1
 }
 

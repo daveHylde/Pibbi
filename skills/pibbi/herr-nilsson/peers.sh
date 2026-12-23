@@ -53,7 +53,7 @@ fi
 
 dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson"
 agents() { jq -r '.result.agents[] | [.pane_id, .name // ""] | @tsv'; }
-listed=$(herdr agent list 2>/dev/null) && here=$(agents <<<"$listed") || die "herdr agent list failed"
+listed=$(timeout 5 herdr agent list 2>/dev/null) && here=$(agents <<<"$listed") || die "herdr agent list failed"
 
 # Who calls: self is its pane here, so it is not taken for a peer.
 self='' me=$as
@@ -102,7 +102,7 @@ add() {
     if [ -z "$target" ]; then
       lines=$(f="$dir/$name.repos"; eval "$read" 2>/dev/null)
     else
-      lines=$(timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$target" \
+      lines=$(timeout 10 ssh -o BatchMode=yes -o ConnectTimeout=5 -- "$target" \
         "f=\"\${PI_CODING_AGENT_DIR:-\$HOME/.pi/agent}/herr-nilsson/$name.repos\"; $read" 2>/dev/null </dev/null)
     fi || { warn "cannot read the repos of $name on $machine: counting only the one its name carries"; lines=''; }
     peers+=("$name"$'\t'"$machine"$'\t'"$pane"$'\t'"$(held_by "$lines" "$suffix")")
@@ -110,12 +110,12 @@ add() {
 }
 
 add here '' "$here"
-machines=$(herdr machine list --json 2>/dev/null) &&
+machines=$(timeout 5 herdr machine list --json 2>/dev/null) &&
   machines=$(jq -r '.[] | select(.enabled) | [.label, .target] | @tsv' <<<"$machines") ||
   { warn "cannot list the machines: checking only this one"; machines=''; }
 while IFS=$'\t' read -r label target; do
   [ -n "$label" ] || continue
-  if listed=$(timeout 30 herdr --machine "$label" agent list 2>/dev/null </dev/null) && rows=$(agents <<<"$listed" 2>/dev/null); then
+  if listed=$(timeout 5 herdr --machine "$label" agent list 2>/dev/null </dev/null) && rows=$(agents <<<"$listed" 2>/dev/null); then
     add "$label" "$target" "$rows"
   else
     warn "$label is unreachable: its herr-nilssons are not checked"
