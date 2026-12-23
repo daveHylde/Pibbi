@@ -142,6 +142,12 @@ func (m *Model) pingEntries() (out []pingEntry) {
 		e := pingEntry{key: pingKey(w), w: w, ready: ready}
 		if t, _ := m.waitTab(w); t != nil {
 			e.tab, e.was = t, liveKey(w.Machine, t)
+			// A proposal's open card is its own ping, herdr's: no second one.
+			if m.ov.doc != nil {
+				if k, ok := kidFor(m.ov.doc.Kids, w.Machine, *t); ok && k.Proposal {
+					return
+				}
+			}
 		}
 		out = append(out, e)
 	}
