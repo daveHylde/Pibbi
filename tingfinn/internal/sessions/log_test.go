@@ -3,6 +3,7 @@ package sessions
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -302,6 +303,43 @@ func TestOnlyARealSendOpensAQuestion(t *testing.T) {
 	}
 	if got = read(got, piUser(3, "from herr-nilsson: decided q4: x, because y")); got.Decide != "" {
 		t.Errorf("after q4's answer: %q", got.Decide)
+	}
+}
+
+func TestARefusedMailGetsNoOtherMailsID(t *testing.T) {
+	send := func(texts ...string) (cmd string) {
+		for _, text := range texts {
+			cmd += "~/x/mail.sh send herr-nilsson-r '" + text + "'\n"
+		}
+		return cmd
+	}
+	open := func(l Log) (got []string) {
+		for _, q := range l.Asked {
+			got = append(got, q.ID+" "+q.Text)
+		}
+		return got
+	}
+	const no = "mail.sh: not sent: no"
+	two := send("decide: a", "decide: b")
+	for _, c := range []struct {
+		cmd, out string
+		failed   bool
+		want     []string
+	}{
+		{two, "q5\n" + no, true, []string{"q5 decide: a"}},
+		{two, no + "\nq5", false, []string{"q5 decide: b"}},
+		{two, "q5\nagent_blocked: herr-nilsson-r has a selection dialog open; not sent\nagent_blocked", true, []string{"q5 decide: a"}},
+		{two, "q5", true, []string{"q5 decide: a"}}, // its stderr thrown away
+		{send("decide: a", "instruction: stop, because x"), "q5\n" + no, true, []string{"q5 decide: a"}},
+		{send("decide: a\ndecide: b", "decide: c"), "q4\nq5\n" + no, true, []string{"q4 decide: a", "q5 decide: b"}},
+		// A mail that gets no id was refused too: which line is whose cannot be told, so none is reported.
+		{send("decided q1: x", "decide: a", "decide: b"), no + "\nq5\n" + no, true, nil},
+		{send("decided q1: x", "decide: a"), no + "\nq5", false, []string{"q5 decide: a"}},
+	} {
+		l := read(Log{}, piCall(0, "a", c.cmd, ""), piResult(1, "a", c.out, c.failed))
+		if got := open(l); !slices.Equal(got, c.want) {
+			t.Errorf("%q printing %q: open %q, want %q", c.cmd, c.out, got, c.want)
+		}
 	}
 }
 
