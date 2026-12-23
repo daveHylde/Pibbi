@@ -81,10 +81,9 @@ An ask about a running session's work (a change to its spec, a question for it) 
 
 **Rows by number** (the user names an issue or PR):
 
-- **Close** → `<dash> close --decisions <decisions file> --issue <n>` (or `--pr <n>`), never `herdr tab close` for a finished row's tab. It refuses unfinished work, a tab that works or asks, and more: tell the user why, and close nothing another way (dropped work: mail.md).
-- **Open** `#<n>` → put it next (`<skill dir>/../../../scripts/slots.ts next <n> --repo <owner/name>`); when it cannot start, tell them what it waits for.
-- **Move** → its Priority (Issues) or next; nothing else.
-- **Never move their focus** (no `herdr` focus command): name the tab instead.
+- **Close** → `<dash> close --decisions <decisions file> --issue <n>` (or `--pr <n>`), never `herdr tab close` for a finished row. It refuses (unfinished, working, asking): tell the user why; close nothing another way (dropped work: mail.md).
+- **Open** `#<n>` → put it next (`slots.ts next`, You delegate; you decide); cannot start → say what it waits for.
+- **Move** → its Priority (Issues) or next, only.
 
 Slots, locks, blockers, holds and pauses are code's: nothing you order passes them, or a session's context limits.
 
