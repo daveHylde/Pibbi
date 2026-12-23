@@ -1276,7 +1276,8 @@ runtime, such as `.pi/subagent-schedules/`, do not count; the rest of `.pi/` doe
 the gate runs the repo's check on it. No diff: skipped silently. The default
 branch's commits pulled, merged or fast-forwarded in do not count as the task's
 work; any other branch landed there does (a ticket on its spec branch), since
-nothing says it was reviewed. Reviewers run
+nothing says it was reviewed. A diff git cannot read is not skipped: the round
+is not verified. Reviewers run
 when the ticket or spec is done, on `verify_gate` (ship) or `/verify`, and again
 on the fixes made after that; never on `task_done`.
 
@@ -1320,28 +1321,64 @@ reviewed tree snapshot and fork point), so a later
 task or session on that branch (a ship agent fixing CI review comments) does the same. A detached HEAD or the default branch gets no marker and
 is reviewed once per task. An explicit `/verify` ignores the marker and still
 reviews; it writes the marker only when the branch's earlier commits were
-reviewed too (or changed no non-test code since the last review), since `/verify` sees just the task's own work: otherwise the
+reviewed too (nothing a reviewer reads changed before the task since the last review), since `/verify` sees just the task's own work: otherwise the
 round is spent for the task's later `/verify` only, and `verify_gate` goes by
 the branch's last recorded review, or reviews the whole branch without one.
 A review counts only for the branch it was made on. A round that ends not verified keeps the review round
-spent (unless a reviewer timed out or was refused), so a repo with no check is
-not reviewed from scratch every round. Each repo counts its own failing rounds toward the
-3-round cap.
+spent, so a repo with no check is
+not reviewed from scratch every round. Each repo counts its own failing rounds
+toward the 3-round cap.
+
+A reviewer's **verdict** is the last line of its report holding a `FINDINGS:`
+label, when that line holds nothing but the label and `NONE` or a whole number
+(markdown and punctuation aside). Anything else is none: a report cut off
+mid-review, an echo of the instruction (`FINDINGS: <count>`), prose such as
+`Findings: none so far`, a list on the lines below `Findings:`. Such a reviewer
+is launched once more (not one whose agent type is unknown), and if it still
+gives no verdict it is not verified: a round with no other problem ends like
+after a timeout, with no new turn, and `verify_gate` tells the agent to stop
+and report it to you. A round with a missing verdict records no review at all:
+the next `verify_gate` or `/verify` launches the reviewers again, on unchanged
+work too. Findings another reviewer reported beside it go back to be fixed
+once per ship; if the next reviewing `verify_gate` round again lacks a verdict,
+it is not verified, with the findings in the report, whether or not the work
+changed (a failed check or prove-it-works stage still goes back first, under
+its own 3-round cap). After such a round from `/verify`, the agent fixes the
+findings and asks you to run `/verify` again. Work still owed a verdict keeps
+its base however the task ends (a passing `task_done`, a failing check closed,
+the 3-round cap, a `/verify` with nothing new; its check command is then read
+again, as for a new task), and a passing check never marks it as done, so the next `/verify` still reviews it, until a round's reviewers
+all give a verdict or a `/verify` or `verify_gate` round on that repo passes.
 
 A **follow-up to the review** is reviewed too, on its own. The task and the
 marker keep the reviewed state, and a later `verify_gate` or `/verify` round
-sizes the diff since it: when non-test code changed, one CombinedReviewer reads that follow-up diff
-alone. Over `rereviewLines` lines (150 by default) the reviewers are sized over
+reads the diff since it: whatever changed, tests and docs included, one CombinedReviewer reads that follow-up
+diff alone. Over `rereviewLines` lines (150 by default) of non-test code (test
+files and docs do not count toward it) the reviewers are sized over
 it, as for a first review. The new state becomes the reviewed one. The report says
 which way it went: `re-reviewed (151 lines changed since the last review, over
-150)` or `reviewed earlier (no non-test code changed since)`. Test
-files, docs and lockfiles do not count, and neither does the default branch
-merged in or rebased onto since the review. When those changes conflict with
+150)`, `re-reviewed (only tests or docs changed since the last review)` or, with
+nothing to read (no change, or only lockfiles and `.pi` runtime state),
+`reviewed earlier`. A round whose check failed, a `task_done` round, or one with
+a reviewer that gave no verdict claims neither. The default branch
+merged in or rebased onto since the review is not part of the follow-up: a clean
+merge needs no new review. When its changes conflict with
 the reviewed state, the reviewer also reads what the resolution dropped of either
-side. If git cannot show that (a file changed on one side and deleted on the
+side, so a hand-resolved conflict is reviewed, in tests or docs too. If git cannot show that (a file changed on one side and deleted on the
 other, a binary file), or has pruned the reviewed state, the whole branch is
-reviewed again. A workflow change under `.github/workflows/` gets both reviewers,
-whatever its size. A marker written before this only says `reviewed earlier`.
+reviewed again, as it is for a marker written before it kept that state. A
+workflow change under `.github/workflows/` gets both reviewers, whatever its
+size. If git cannot read the follow-up, the round is not verified.
+
+A `verify_gate` round whose check did not fail also says **what the reviewers
+were given beside the whole branch**, both as `git diff --shortstat` counts to
+the same working-tree snapshot: `reviewers got the whole branch: …`, or
+`reviewers got …; whole branch: …; the rest was reviewed earlier`, or, when only
+lockfiles or `.pi` runtime state changed since the review, `no reviewer read …;
+whole branch: …; the rest was reviewed earlier` (still a pass, as in a first
+review), or, with nothing new since the review, `reviewed earlier · whole
+branch: …`. A round with a reviewer that gave no verdict states neither. If git
+cannot count the diff, the round is not verified.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
 `proveItWorks`, every `verify_gate` round whose check ran and passed also has
@@ -1354,10 +1391,11 @@ the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
 branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
-A reviewer that times out (its budget) or is throttled gets one retry with a
-fresh budget; if its retry fails too, or a check or prove-it-works agent times
-out or is throttled, or no check command is configured, the round ends not
-verified. Even then the round logs its findings line, each reviewer that never
+A reviewer without a verdict, a timed-out (its budget) or throttled one
+included, gets one retry with a fresh budget; if its retry gives none either,
+or a check or prove-it-works agent times out or is throttled, or no check
+command is configured, the round ends not verified (unless there is something
+to fix, above). Even then the round logs its findings line, each reviewer that never
 reported marked with its timeout report, so `/retro flush` keeps the run's history.
 If Pibbi was updated while the session ran and an agent type the
 gate launches no longer exists, the round is not verified and asks you to
@@ -1397,7 +1435,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   runs. Read with `check`. A value that is not a positive number up to 35791
   (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.
 - `rereviewLines`: how many changed lines of non-test code since the branch's
-  review one reviewer may read alone; over it, a later `verify_gate` or
+  review one reviewer may take alone (tests and docs beside them do not count); over it, a later `verify_gate` or
   `/verify` round sizes the reviewers over that follow-up (default 150; `0`
   always does). Read with `check`, so
   the branch cannot raise it. The default comes from the session logs to

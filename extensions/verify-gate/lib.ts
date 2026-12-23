@@ -72,17 +72,17 @@ export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
 export const TIMEOUT_KEY = "pibbi.verifyGate.checkTimeoutMinutes";
 export const REREVIEW_KEY = "pibbi.verifyGate.rereviewLines";
 // A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review
-// when it changed non-test code (`followUpLines`): one reviewer up to this many lines, over it sized like a first review. Picked from pibbi-stats (session logs to
+// when it changed anything reviewable: one reviewer up to this many lines of non-test code (`followUpLines`), over it sized like a first review. Picked from pibbi-stats (session logs to
 // 2026-12-16): after 275 review rounds the main session's later edits to non-test code had median 0, p90 102, p95 177
 // lines; over 150 were about 6% of them (16 of 275).
 export const REREVIEW_LINES = 150;
 
-// Test files: their lines do not count toward a re-review. C#'s `FooTests.cs`/`FooTest.cs` by their capital T
+// Test files: their lines do not count toward the re-review threshold. C#'s `FooTests.cs`/`FooTest.cs` by their capital T
 // (case-sensitive), so `Latest.cs` or `Contest.cs` stay code.
 const TEST = /(^|\/)(tests?|__tests__)\/|\.tests?\/|[._-](test|spec)\.\w+$/i;
 const CS_TEST = /Tests?\.cs$/;
-// The changed lines of code files that are not tests: what a follow-up diff is sized by. A file git counts no lines for
-// (binary, mode change, new empty file) counts as one, so it is reviewed too. A workflow is never a test, whatever its name (`e2e-test.yml`).
+// The changed lines of code files that are not tests: what a follow-up diff is held against the threshold by. A file git counts no lines for
+// (binary, mode change, new empty file) counts as one. A workflow is never a test, whatever its name (`e2e-test.yml`).
 export const followUpLines = (diff: FileChange[]): number =>
 	diff.filter(({ file }) => isCode(file) && (WORKFLOW.test(file) || (!TEST.test(file) && !CS_TEST.test(file)))).reduce((n, c) => n + Math.max(c.lines, 1), 0);
 
@@ -266,11 +266,19 @@ const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\
 // pi-subagents refused the spawn as an unknown agent type: it re-reads `agents/*.md` before each launch, but this
 // extension's reviewer names were loaded at session start, so Pibbi was updated under the session.
 export const staleAgent = (t: string) => /could not start: Unknown or disabled agent type/i.test(t);
+// A reviewer's verdict: the last line holding a `FINDINGS:` label holds only that label and `NONE` or a whole number
+// (markdown and punctuation aside). No earlier line counts, so a quoted or echoed label in prose is no verdict.
+const findingsVerdict = (t: string) => {
+	const line = t.split("\n").findLast((l) => /findings:/i.test(l));
+	return line === undefined ? undefined : /^\W*findings:\W*(none|\d+)\W*$/i.exec(line)?.[1].toUpperCase();
+};
 // Timed out or throttled with no report at all: worth one retry with a fresh budget. A real report ends in its verdict
 // line, so one that merely mentions rate limits or timeouts is still judged on that line, and a refused spawn (a type
 // the update removed) is gone for good — neither is retried.
-export const retryable = (t: string, label: string) => last(t, label) === undefined && (/timed out after/i.test(t) || isLimitError(t));
+export const retryable = (t: string, label: string) => (label === "FINDINGS" ? findingsVerdict(t) : last(t, label)) === undefined && (/timed out after/i.test(t) || isLimitError(t));
 const unavailable = (t: string, label: string) => retryable(t, label) || staleAgent(t);
+// A reviewer report that reached a `FINDINGS:` verdict; one without (a crash, a timeout, cut off) reviewed nothing.
+export const hasVerdict = (report: string) => findingsVerdict(report) !== undefined;
 
 // A reviewer report's findings as short texts, for usage stats: its top-level list items (`-`, `*` or `1.`) in the
 // requested `<file>:<line> — <short text>` form, or every top-level item when none has that form. Indented lines
@@ -282,9 +290,10 @@ export function findingsOf(report: string): string[] {
 }
 
 // Judge the reviewers that were launched, the repo's check and the prove-it-works report. Fail closed: a reviewer
-// passes only with FINDINGS: NONE or 0, the prove-it-works agent only with an explicit VERDICT: PASS; a crash, a
-// refused spawn or a missing verdict line finds problems (the prove verdict reads UNKNOWN). A timed-out or throttled
-// agent is `not verified`, never a pass. The check must pass too: its failure, like a prove-it-works failure, is an
+// passes only with FINDINGS: NONE or 0, the prove-it-works agent only with an explicit VERDICT: PASS. A reviewer
+// without a verdict (a crash, a refused spawn, a timeout, `hasVerdict`) is `not verified`, never a pass. A
+// prove-it-works report without one finds problems (it reads UNKNOWN), unless the agent timed out, was throttled or
+// was refused as unknown: then it is `not verified`. The check must pass too: its failure, like a prove-it-works failure, is an
 // undismissable problem; its timeout or its absence (`unconfigured`) leaves the round not verified. No check at all
 // (no code files changed) is no gap. Problems found beat not verified: there is something to fix.
 export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckResult, proveReport?: string): Judgement {
@@ -293,11 +302,11 @@ export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckR
 	let missing = false;
 	let checksOk: boolean | undefined = true;
 	for (const [who, text] of Object.entries(reports) as [Reviewer, string][]) {
-		if (unavailable(text, "FINDINGS")) {
+		if (!hasVerdict(text) || staleAgent(text)) {
 			status[who] = "not verified";
 			missing = true;
 		} else {
-			const clean = ["NONE", "0"].includes(last(text, "FINDINGS") ?? "");
+			const clean = ["NONE", "0"].includes(findingsVerdict(text)!);
 			status[who] = clean ? "clean" : "issues";
 			problems ||= !clean;
 		}
@@ -368,7 +377,8 @@ export const provePrompt = (skill: string, s: ReviewScope): string =>
 
 // One repo's part of a round: `line` for the collapsed summary, `text` with a failing check's output and each report verbatim
 // under its own heading, never merged or reranked. `spent`: the review round went earlier, so this one ran checks only.
-// `why`: why this round re-reviewed, or skipped a re-review (with the follow-up's size), in place of "reviewed earlier".
+// `why`: why this round re-reviewed, in place of "reviewed earlier".
+// `coverage`: what the reviewers were given beside the whole branch, or why that is unknown.
 // `deprecated`: the legacy config key in use, named on the line too, since a passed round posts only the summary.
 export function repoReport(r: {
 	root: string;
@@ -378,6 +388,7 @@ export function repoReport(r: {
 	judgement: Judgement;
 	spent: boolean;
 	why?: string;
+	coverage?: string;
 	deprecated?: string;
 	warning?: string;
 	skill?: string;
@@ -389,6 +400,7 @@ export function repoReport(r: {
 		...r.reviewers.map((who) => `${who} ${r.judgement.status[who]}`),
 		...(r.judgement.prove ? [`Prove-it-works ${r.judgement.prove}`] : []),
 		...(r.why ? [r.why] : r.spent ? ["reviewed earlier"] : []),
+		...(r.coverage ? [r.coverage] : []),
 	].join(" · ");
 	const notes =
 		(r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "") +
@@ -405,7 +417,7 @@ export const overall = (verdicts: Verdict[]): Verdict =>
 	verdicts.includes("problems found") ? "problems found" : verdicts.includes("not verified") ? "not verified" : "passed";
 
 // What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
-// Reviewer findings always go back once (a task gets one review round; later rounds review only the non-test code changed since); a failing
+// Reviewer findings always go back once (a task gets one review round; later rounds review only what changed since); a failing
 // check loops back until it passes or CHECK_ROUNDS rounds have failed it, then the gate hands over to the user.
 // `failedRounds`: the rounds whose check or prove-it-works stage failed, this one included.
 export function nextStep(verdict: Verdict, failedRounds: number, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
