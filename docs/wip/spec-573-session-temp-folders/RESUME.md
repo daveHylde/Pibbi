@@ -7,7 +7,7 @@
 
 ## State
 
-- In progress: #574 (worktree `../Pibbi.574-session-temp-folder`, built, in its full check)
+- In progress: #574 (built, branch `574-session-temp-folder` at `da2b044`, not merged; full check not completed)
 - Blocked: #575, #577 (by #574)
 - Blocked: #576 (by #575)
 
@@ -17,8 +17,16 @@ None.
 
 ## Next step
 
-1. Land #574 when its implementer reports, open the draft PR.
-2. Instruction i731095: with no subagent or background job running, mail herr-nilsson-pibbi `progress: ready to restart` and end the turn; he restarts this session.
-3. After the restart: claim the inbox (`spec573-owner`), then start #575 and #577 in parallel.
+1. Fresh `Implementer` in `../Pibbi.574-session-temp-folder`: `restart.test.ts` "a quit request left behind never quits" failed once in the full run (ENOENT on `answer.json`, 34-character `TMPDIR`): load or path length is unknown, find out. Then the full check through heavy (Go tests, diff coverage and the changelog check have not run green).
+2. Land #574, open the draft PR.
+3. #575 and #577 in parallel. Contract: `docs/session-temp-folders.md`.
 
 Instruction i731085: never hold a heavy slot with a placeholder; run `verify_gate` without a slot.
+
+## Settled
+
+- #575: a process whose `TMPDIR` lies in a session folder counts as using it (a detached merge train outlives its session).
+
+## For the final report
+
+- `bunx` and similar caches under the temp directory are now downloaded once per session.
