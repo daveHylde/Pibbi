@@ -198,7 +198,7 @@ test("a failed fix step needs its own fix, and a retry that fails again needs a 
 	assert.equal(applyOp(plan, { op: "fix", after: "2", step: step("2c", { added: "c" }) }).steps.some((s) => s.id === "2c"), true);
 });
 
-test("a failed step with an answered fix can be skipped, and a skipped fix lets a new one be proposed", () => {
+test("a failed step with a fix can be skipped, and a skipped fix lets a new one be proposed", () => {
 	let plan = applyOp(failedAt("2"), { op: "fix", after: "2", step: step("2a", { added: "a" }) });
 	plan = set(set(plan, "2a", "running"), "2a", "failed");
 	plan = applyOp(plan, { op: "fix", after: "2a", step: step("2b", { added: "b" }) });

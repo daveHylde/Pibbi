@@ -1300,7 +1300,7 @@ test("a crash during the re-verify: resume re-verifies the same step", async () 
 	assert.deepEqual(w.statuses(), ["1 done", "2 running", "3 pending"]);
 });
 
-test("resume of a step failed without a fix: the re-verify comes first, then the fix step dialog", async () => {
+test("resume of a step failed without a fix: the re-verify comes first, then the fix step", async () => {
 	const w = await crashed([...ran("1"), ...ran("2", "failed")]);
 	const a = await w.resume();
 	assert.match(a.told, /step 2 failed/i);
@@ -1311,7 +1311,7 @@ test("resume of a step failed without a fix: the re-verify comes first, then the
 	await assert.rejects(() => a.set("3", "running"), /step 2 failed/);
 });
 
-test("resume of a failed step with an approved fix, cut off while it ran again: it stays stopped until it passes", async () => {
+test("resume of a failed step with a fix, cut off while it ran again: it stays stopped until it passes", async () => {
 	const fix = { op: "fix", after: "2", step: { ...step("2a"), added: "x" } };
 	const w = await crashed([...ran("1"), ...ran("2", "failed"), fix, ...ran("2a"), { op: "status", id: "2", status: "running" }]);
 	const a = await w.resume();
