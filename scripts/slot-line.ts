@@ -12,7 +12,7 @@
  * a spec slot before a slot of its own line is free for it.
  *
  * The line is `${XDG_STATE_HOME:-~/.local/state}/slots/line.json`. Each repo's order is read from GitHub into
- * `slots/order/` by a process of its own, at most every 4 minutes, so asking never waits for GitHub.
+ * `slots/order/`; the line reads one by a process of its own, at most every 6 minutes, so asking never waits for GitHub.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -63,7 +63,8 @@ type Env = NodeJS.ProcessEnv;
 const LONG_WAIT = 600_000;
 /** A waiter that asks asks every few seconds; a silent one (stopped, or gone on to run) is passed over. */
 export const SILENT = 30_000;
-const REFRESH = 240_000;
+/** A stored read younger than this is not read again: by the line, nor by `order --cached`. */
+export const REFRESH = 360_000;
 /** An order older than this counts as unreadable. */
 const TOO_OLD = 600_000;
 const SPEC_OWNER = /^spec(\d+)(?:-[\w.-]+)?-owner$/;
@@ -113,16 +114,16 @@ export function readJson<T>(file: string): T | undefined {
 	}
 }
 
-/** True when nobody has begun a read of the repo within REFRESH. */
-function due(file: string): boolean {
+/** True when nobody has begun a read of the repo within `age`. */
+function due(file: string, age = REFRESH): boolean {
 	try {
-		return Date.now() - statSync(`${file}.try`).mtimeMs >= REFRESH;
+		return Date.now() - statSync(`${file}.try`).mtimeMs >= age;
 	} catch {
 		return true;
 	}
 }
 
-/** Keeps the work just read of a repo, for the line and the count of unfinished specs. */
+/** Keeps the work just read of a repo, for the line, the count of unfinished specs and `order --cached`. */
 export function remember(work: Work, env: Env = process.env, repo = work.repo): void {
 	const file = orderFile(repo, env);
 	mkdirSync(join(storeDir(env), "order"), { recursive: true, mode: 0o700 });
@@ -154,11 +155,14 @@ export function workOf(repo: string, env: Env, now: number): Work | undefined {
 /** When this process last started a read, per cache file: the child's `.try` comes only once it runs. */
 const started = new Map<string, number>();
 
-/** The repo's work as last read, of any age; an old or missing one is read again in the background. */
-export function lastWork(repo: string, env: Env, now: number): { at: number; work: Work } | undefined {
+/** The repo's work as last read, of any age; undefined when none is stored or it cannot be read. */
+export const storedWork = (repo: string, env: Env = process.env) => readJson<{ at: number; work: Work }>(orderFile(repo, env));
+
+/** The repo's work as last read, of any age; one missing or `age` old is read again in the background. */
+export function lastWork(repo: string, env: Env, now: number, age = REFRESH): { at: number; work: Work } | undefined {
 	const file = orderFile(repo, env);
-	const cached = readJson<{ at: number; work: Work }>(file);
-	if ((!cached || now - cached.at >= REFRESH) && Date.now() - (started.get(file) ?? 0) >= REFRESH && due(file)) {
+	const cached = storedWork(repo, env);
+	if ((!cached || now - cached.at >= age) && Date.now() - (started.get(file) ?? 0) >= age && due(file, age)) {
 		started.set(file, Date.now());
 		spawn(process.execPath, ["--experimental-strip-types", SLOTS, "line", "refresh", "--repo", repo], { env, detached: true, stdio: "ignore" }).unref();
 	}

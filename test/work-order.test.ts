@@ -431,7 +431,7 @@ test("slots.ts hands order, next and unnext to the command, and says so in its u
 	assert.match(slots("order", "--repo", "O/R").stdout, /^Order of O\/R\n 1\. #1 issue 1 — next /);
 	assert.equal(JSON.parse(slots("order", "--json").stdout).order.length, 1);
 	assert.match(slots("unnext", "1").stdout, /no longer next/);
-	assert.match(slots("bogus").stderr, /order \[--json\] \| next\|unnext <issue>/);
+	assert.match(slots("bogus").stderr, /order \[--json\] \[--cached\] \| next\|unnext <issue>/);
 });
 
 test("next and unnext store marks in the per-user file, and the order follows them", () => {

@@ -61,7 +61,7 @@ type orderItem struct {
 	Reason   string  // why it stands there, or what it waits for
 }
 
-// workOrder is `slots.ts order --json`.
+// workOrder is what `slots.ts order --json --cached` prints.
 type workOrder struct{ Order, Waiting []orderItem }
 
 // place is where the order has an issue: n counts from 1 in line, 0 waiting;
@@ -223,8 +223,9 @@ func (m *Model) slotsLoad() tea.Cmd {
 	return tea.Batch(status, m.orderLoad())
 }
 
-// orderLoad reads the order, which reads GitHub. A read asked for while one
-// runs, as after n, follows it.
+// orderLoad reads the order, from what `order` last stored while that is under
+// 6 minutes old, else from GitHub. A read asked for while one runs, as after n,
+// follows it.
 func (m *Model) orderLoad() tea.Cmd {
 	if m.ov.busyOrder {
 		m.ov.orderAgain = true
@@ -234,7 +235,7 @@ func (m *Model) orderLoad() tea.Cmd {
 	run, script, repo := m.slots, m.SlotsScript, m.repo
 	return func() tea.Msg {
 		o := &workOrder{}
-		err := slotsJSON(run, script, o, "order", "--json", "--repo", repo)
+		err := slotsJSON(run, script, o, "order", "--json", "--cached", "--repo", repo)
 		return applyMsg(func(m *Model) tea.Cmd {
 			m.ov.busyOrder = false
 			m.ov.orderErr = ""
