@@ -29,8 +29,8 @@ export const visible = (text: string) =>
 		.replace(/[\0-\x08\x0b-\x1f]/g, (c) => String.fromCharCode(0x2400 + c.charCodeAt(0)))
 		.replace(/(?<!\p{Extended_Pictographic}(?=\ufe0f))[\x7f-\x9f\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
 
-/** Opens the card with one question. Throws when the user never saw it, or not all of it, and when `signal` stopped the call: none of these is an answer. */
-export async function ask(pi: ExtensionAPI, ctx: ExtensionContext, toolCallId: string, question: string, options: Option[], signal?: AbortSignal): Promise<Answer> {
+/** Opens the card with one question, carrying the mail question `id` if the wizard has one. Throws when the user never saw it, or not all of it, when `signal` stopped the call and when `id` was withdrawn: none of these is an answer. */
+export async function ask(pi: ExtensionAPI, ctx: ExtensionContext, toolCallId: string, question: string, options: Option[], signal?: AbortSignal, id?: string): Promise<Answer> {
 	const stopped = () => {
 		if (signal?.aborted) throw new Error("The call was stopped before the user answered: nothing ran or changed.");
 	};
@@ -38,12 +38,13 @@ export async function ask(pi: ExtensionAPI, ctx: ExtensionContext, toolCallId: s
 	const shown = options.map((o) => ({ ...o, ...(o.preview === undefined ? {} : { preview: visible(o.preview) }) }));
 	if ((ctx as { mode?: string }).mode === "rpc" && shown.some((o) => (o.preview?.length ?? 0) > RPC_PREVIEW_CHARS))
 		throw new Error(`This client shows at most ${RPC_PREVIEW_CHARS} characters of a script, so the user cannot read all of this one here and nothing ran. Split it into smaller steps, or go on with the wizard in a terminal session.`);
-	const request: AskUserOpenRequest = { toolCallId, params: { questions: [{ question: visible(question), header: "Q1", options: shown }] }, ctx, signal };
+	const request: AskUserOpenRequest = { toolCallId, params: { id, questions: [{ question: visible(question), header: "Q1", options: shown }] }, ctx, signal };
 	pi.events.emit(ASK_USER_OPEN_EVENT, request);
 	if (!request.result) throw new Error("The ask_user_question card is not loaded, so the user was not asked and nothing ran. Tell them; a restart of pi may bring it back.");
 	const { content, details } = await request.result;
 	stopped();
-	if (details.error) throw new Error(content.map((c) => c.text).join("\n"));
+	// the card's own words say who withdrew it and why
+	if (details.withdrawn || details.error) throw new Error(content.map((c) => c.text).join("\n"));
 	const answer = details.cancelled ? undefined : details.answers[0];
 	if (!answer) return {};
 	const note = [answer.notes, details.globalNote].filter(Boolean).join("\n");

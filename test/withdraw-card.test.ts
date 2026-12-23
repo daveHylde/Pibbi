@@ -58,7 +58,7 @@ function session() {
 	registerAskUserQuestionTool(pi);
 	inbox(pi, { intervalMs: 10, env });
 	let busy = true;
-	const ctx = { hasUI: true, isIdle: () => !busy, hasPendingMessages: () => false };
+	const ctx = { hasUI: true, isIdle: () => !busy, hasPendingMessages: () => false, sessionManager: { getBranch: () => [] } };
 	const emit = (name: string, e: object = {}) => handlers.get(name)!(e, ctx);
 	emit("session_start");
 

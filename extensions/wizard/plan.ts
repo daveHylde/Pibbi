@@ -17,6 +17,10 @@
  * for neither done nor failed. Both carry `check` until they are done, which needs a passed verify (op `passed`, which
  * `wizard_run` applies on exit 0) after the resume; while the re-verify is open nothing else runs. A step that had only
  * asked the user, with nothing but a verify run (`unrun`), goes back to what it was and gets no `check`.
+ *
+ * A wizard may carry the id of the mail question that asks for it (`question`). Op `withdraw`, when that question was
+ * taken back, holds it (`withdrawn`): nothing is run, added or skipped, and only a running step's end is recorded, until the
+ * user approves (op `approve`) a plan drafted anew (op `set`).
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -55,7 +59,16 @@ export interface Plan {
 	steps: Step[];
 	/** ISO time the user approved the plan; absent while it is a draft. */
 	approved?: string;
+	/** The id of the mail question that asks for this wizard (`q17`); its cards carry it. */
+	question?: string;
+	/** Set once that question was withdrawn, until the user approves a new plan. redrafted: `set` has replaced the plan since. */
+	withdrawn?: { question: string; by: string; reason: string; redrafted?: boolean };
 }
+
+/** What every refused run of a withdrawn wizard says. */
+export const refusal = ({ question, by, reason }: NonNullable<Plan["withdrawn"]>) =>
+	`The wizard's question ${question} was withdrawn by ${by}: ${reason}. The user did not answer it: this is neither a yes nor a no. ` +
+	"No step runs until the user has approved a new plan (wizard_plan op set, then approve); op stop leaves the wizard unfinished.";
 
 /** A step as the agent writes it: no status (it starts pending). */
 export type StepInput = Omit<Step, "status"> & { status?: Status };
@@ -68,7 +81,10 @@ export type PlanOp =
 	| { op: "fix"; after: string; step: StepInput }
 	/** `unrun`: the step left running that never got further than its question to the user. */
 	| { op: "resume"; unrun?: string }
-	| { op: "passed"; id: string };
+	| { op: "passed"; id: string }
+	| { op: "question"; question: string }
+	/** The plan's question was taken back. */
+	| { op: "withdraw"; by: string; reason: string };
 
 type Env = Record<string, string | undefined>;
 
@@ -225,18 +241,27 @@ function checkVerify(plan: Plan, step: Step, status: Status): void {
 /** The plan after `op`, or an Error saying why the write is invalid. The input plan is never changed. */
 export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 	const steps = plan.steps.map((s) => ({ ...s }));
+	const held = plan.withdrawn;
+	if (held) {
+		const ends = op.op === "status" && (op.status === "done" || op.status === "failed") && steps.find((s) => s.id === op.id)?.status === "running";
+		if (op.op === "add" || op.op === "fix" || (op.op === "status" && !ends) || (op.op === "approve" && !held.redrafted)) throw new Error(refusal(held));
+		if (op.op === "resume") return plan;
+	}
 	switch (op.op) {
 		case "set": {
-			if (plan.approved) throw new Error("the plan is already approved; amend it with add or status");
+			if (plan.approved && !held) throw new Error("the plan is already approved; amend it with add or status");
 			if (!op.steps?.length) throw new Error("a plan needs at least one step");
 			const next: Step[] = [];
 			for (const s of op.steps) next.push(checkStep(s, next));
-			return { goal: plan.goal, steps: next };
+			const { approved: _, ...draft } = plan;
+			return { ...draft, steps: next, ...(held ? { withdrawn: { ...held, redrafted: true } } : {}) };
 		}
-		case "approve":
+		case "approve": {
 			if (plan.approved) throw new Error("the plan is already approved");
 			if (!steps.length) throw new Error("the plan has no steps to approve");
-			return { ...plan, steps, approved: now.toISOString() };
+			const { withdrawn: _, ...fresh } = plan;
+			return { ...fresh, steps, approved: now.toISOString() };
+		}
 		case "status": {
 			if (!STATUSES.includes(op.status)) throw new Error(`status must be one of ${STATUSES.join(", ")}`);
 			const i = find(plan, op.id);
@@ -290,6 +315,13 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 			s.passed = true;
 			return { ...plan, steps };
 		}
+		case "question":
+			if (!/^q\d+$/.test(op.question ?? "")) throw new Error("question is the id mail.sh printed for the mail that asks for the wizard, like q17");
+			return { ...plan, question: op.question };
+		case "withdraw": {
+			const { question, ...rest } = plan;
+			return { ...rest, withdrawn: { question: question!, by: op.by, reason: op.reason } };
+		}
 		default:
 			throw new Error(`unknown op "${(op as { op: string }).op}"`);
 	}
@@ -308,6 +340,7 @@ function current(plan: Plan): Step | undefined {
 export function renderPlan(plan: Plan): string {
 	const lines = [`Goal: ${plan.goal}`];
 	lines.push(plan.approved ? `Progress: ${plan.steps.filter((s) => s.status === "done").length}/${plan.steps.length}` : "DRAFT: waiting for your approval. Nothing runs before it.");
+	if (plan.withdrawn) lines.push(`WITHDRAWN by ${plan.withdrawn.by}: ${plan.withdrawn.reason}. Nothing runs until the user approves a new plan.`);
 	lines.push("");
 	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${s.risky ? "  (asks you first)" : ""}${s.added ? `  (added: ${s.added})` : ""}${s.check ? CHECK[s.check] : ""}`);
 	const step = plan.approved ? current(plan) : undefined;

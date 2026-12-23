@@ -197,7 +197,7 @@ test("given an open wizard question, when it is withdrawn, then no step runs unt
 	assert.equal(s.plan().question, undefined, "the withdrawn id is gone");
 	assert.ok(!s.todos().some((t: string) => t.startsWith("Withdrawn")));
 	await status(s, "1", "running");
-	assert.match(await s.call("wizard_run", { id: "1", command: "echo fine" }), /exit 0\nfine/);
+	assert.match(await s.call("wizard_run", { id: "1", command: "echo fine" }), /exit 0[\s\S]*^fine$/m);
 	s.stop();
 });
 
@@ -236,7 +236,7 @@ test("given a running step, when the wizard is withdrawn, then the step finishes
 	await tick();
 	s.withdraw();
 	const result = await run;
-	assert.match(result, /exit 0\nthrough/);
+	assert.match(result, /exit 0[\s\S]*^through$/m);
 	assert.match(result, /withdrawn by herr-nilsson: the plan changed/);
 	await assert.rejects(() => status(s, "2", "running"), REFUSED);
 	await status(s, "1", "done");
@@ -267,8 +267,9 @@ test("between steps, with no card open, the withdrawal is saved at once and reac
 	assert.equal(s.notes.length, 1);
 	await s.idle();
 	await tick();
-	assert.equal(s.sent.length, 1);
-	assert.match(s.sent[0], /^from herr-nilsson: withdraw q17: the plan changed\n\nWizard goal carries q17[^\n]*did not answer/);
+	const delivered = s.sent.filter((m) => m.includes("withdraw q17")); // beside the wizard's own start message
+	assert.equal(delivered.length, 1);
+	assert.match(delivered[0], /^from herr-nilsson: withdraw q17: the plan changed\n\nWizard goal carries q17[^\n]*did not answer/);
 	await allRefused(s);
 	s.stop();
 });

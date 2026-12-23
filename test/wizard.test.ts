@@ -64,7 +64,7 @@ function load(opts: Opts = {}) {
 	const pi = {
 		getActiveTools: () => active,
 		setActiveTools: (names: string[]) => (active = names),
-		events: { emit: (n: string, e: any) => {
+		events: { on: () => {}, emit: (n: string, e: any) => {
 			if (n === "herdr:blocked") blocked.push(e.active);
 			if (n === ASK_USER_OPEN_EVENT && !opts.noCard) e.result = answerCard(e.ctx.user, e);
 		} },
