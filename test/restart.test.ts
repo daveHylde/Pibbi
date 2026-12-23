@@ -218,7 +218,7 @@ async function until(check: () => boolean, ms = 15_000) {
 }
 
 // The tests wait more than they work, and each has its own pane, state and install.
-describe("restart.sh", { concurrency: 6 }, () => {
+describe("restart.sh", { concurrency: 3 }, () => {
 	test("restart.sh restarts a session on the same conversation, name, pane, directory and flags, never the prompt", async (t) => {
 		const flags = ["--mcp-project-servers", "allow", "--approve", "--model", "a b/c", "-e", "./x y.ts", "--api-key", "sk-secret", "--plan", "--thinking=low"];
 		const o = await fleet(t, { args: (session) => [...flags.slice(0, 3), "--continue", ...flags.slice(3), "--session", session, "--fork", "abc", "-r", "--resume", "--session-id", "i", "do the whole task again", "@notes.md", "--", "and more"] });

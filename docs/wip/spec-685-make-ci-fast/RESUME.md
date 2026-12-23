@@ -1,23 +1,14 @@
 # Resume: spec 685, make CI fast
 
 - Ticket (its own spec): https://github.com/daveHylde/Pibbi/issues/685
-- Worktree: `/home/david/repos/Pibbi.spec-685-make-ci-fast`; based on `spec/614-one-full-check-last` (PR #631), merges after it.
+- Worktree: `/home/david/repos/Pibbi.spec-685-make-ci-fast`; PR #687 into main (#631 is merged and taken in).
 
 ## State
 
-- In progress: #685 (part A merged: workflow, shards, coverage merge, docs; part B, slow tests, not started)
+- In progress: #685 (all built and merged here; proof runs done; timed runs and PR text being finished)
 
 ## Next
 
-1. Part B: three `Implementer` subagents, each told to read `/tmp/685-brief.md` (copies of it, the two scripts and the CI
-   times in `~/.pi/agent/herr-nilsson/spec685/`), worktrees made, nothing written yet. They were refused at 14:10Z because
-   the session was about to restart.
-   - `Pibbi.685-slow-tests`: rollout, restart, restart-board
-   - `Pibbi.685-slow-gate`: verify-gate, dispatch, ci-watch (#640 touches verify-gate tests too: prefer shared helpers)
-   - `Pibbi.685-slow-inbox`: nilsson-inbox, implementer, tingfinn (its go test repeats `test:go`: move the vet there),
-     retro-check, slot-line, start, agent-slots
-2. PR #687 (draft, base `spec/614-one-full-check-last`; goes to main once #631 merged). First split run: 51351914915.
-   Check that a superseded run ends `cancelled` although the final job has `if: always()`.
-3. Proof runs the ticket asks for (red test per shard and in Go, cancelled shard, workflow_dispatch), before/after table.
-   Unsplit CI baseline: run 51349292085, 1812 tests, 11m45.
-4. `verify_gate`, delete this file, ready gate.
+1. Timed PR runs so far: 51360652527, 51366601500. Figures: `/tmp/685-table.py <run>...` (copy in `~/.pi/agent/herr-nilsson/spec685/`).
+2. Only once #612 is merged (herr-nilsson, i731363; no subagents before that either): delete this file (`no docs/wip on main`
+   is red until then), `verify_gate`, ready gate.
