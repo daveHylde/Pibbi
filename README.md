@@ -530,7 +530,7 @@ subagent, and waits in line when none is free. An idle one holds none. The
 machine file's `agent` number says how many there are (`scripts/slots.ts
 status`); `extensions/agent-slots.ts` takes and gives them back.
 
-- A session keeps its slot while its command runs or waits for a heavy slot, and
+- A session keeps its slot while its command runs, or waits as a heavy job, and
   gives it back when its run ends. A killed process's slots are free at once.
 - A session waiting for subagents (`Agent`, `get_subagent_result` with `wait`,
   `verify_gate`) lends its slot to the first of them, and waits in line when it
@@ -546,6 +546,15 @@ A waiting session says `waiting for an agent slot (3 ahead)` in its status line,
 a waiting subagent in its row. Esc stops waiting. When the slot command or its
 files cannot be used, the agent works on without a slot and says so once.
 `PIBBI_AGENT_SLOTS=off` turns the whole thing off.
+
+Heavy jobs (test runs, builds, run under dotfiles' `heavy`) take no slot number
+but a share of the machine file's `room` in cores and GB. Each has a size from S
+to XXL, taken from its earlier runs, starts when that fits beside the running
+ones and is held to its cores. A later job that fits passes one that does not,
+until that one has waited 10 minutes; part of the room is for S jobs only.
+`scripts/slots.ts status --json` gives the room taken and each running or
+waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
+number of jobs at once.
 
 Not counted: a subagent run with `isolated: true` or `extensions: false`, one
 whose definition's `extensions:` list leaves out `agent-slots`, and any pi
@@ -1888,7 +1897,9 @@ Pibbi's own checks need Node 22+ and a `pi` on `PATH`, and Docker for the Gitea 
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
+npm run test:go # tingfinn's Go tests and vet, with coverage
 npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and changelog entry crumbs
+                    # (unsplit; CI runs the same parts as test:shard, test:go and a final job)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and
                 # verifies the shipped rules, skills, roles, profiles, tools and
@@ -1896,18 +1907,39 @@ npm run smoke   # package-load smoke: loads the manifest in an isolated agent
 npm run typecheck
 ```
 
-The verify gate's full check here is `typecheck`, `check:diff` and `smoke`, the
-same three CI runs. After a fix it runs the targeted check instead: `typecheck`,
+A test file too slow for one process runs in parts (`test/parts.ts`): the
+`<name>.part<n>.test.ts` files beside `<name>.test.ts` run the rest of its tests,
+so run one whole as `node --experimental-strip-types --test "test/<name>*.test.ts"`.
+
+The verify gate's full check here is `typecheck`, `check:diff` and `smoke`. CI
+(`.github/workflows/smoke.yml`) runs the same, split over jobs:
+
+| Jobs | Run |
+|---|---|
+| `tests (pi …, shard i/4)` | the node tests, split over 4 jobs (`npm run test:shard`, `SHARD=i/4`), with coverage |
+| `go tests` | the Go tests and vet with coverage (`npm run test:go`); fails without Go |
+| `load smoke (pi 1.7.0)`, `pi latest` | the type check and the load smoke, on the pinned pi and on `latest` |
+| `pi 1.7.0` | the final job: fails unless the shards, the Go tests and the 1.7.0 smoke succeeded, then judges diff coverage once on all shards and Go, and the "Verified by" and changelog checks |
+
+A pull request and a push run the node tests on the pinned pi 1.7.0 only; the
+daily and hand-started (`workflow_dispatch`) runs run them on `latest` too. A new
+push to a PR cancels that PR's older runs, and no other run cancels one. The
+branch rules require `pi 1.7.0` and `pi latest`, so those names stay. Each shard's
+artifact holds its `junit.xml`, with the time of every test. No step retries a
+failed test.
+
+After a fix it runs the targeted check instead: `typecheck`,
 then the tests tied to the changed files (`scripts/targeted-check.ts`), or the
 whole suite when a changed code file is tied to none.
 
-`npm test` and `check:diff` run through `scripts/own-tmp.ts`: a test that leaves
+`npm test`, `check:diff` and CI's test jobs run through `scripts/own-tmp.ts`: a test that leaves
 something in the temp directory fails the run, which names it. The run's
 directory is removed afterwards, and what a killed run left goes with the next
 run, once none of its processes is alive.
 
-Inside a `heavy` slot (`HEAVY_SLOT` set) both, and the targeted check, run 4 test processes at a time (in
-Go, `-p` and `-parallel`); elsewhere node and Go keep their own default, one per
+Under `heavy` both, and the targeted check, run as many test processes at a time as
+the job has cores (`HEAVY_CORES`; 4 under a `heavy` that gives only `HEAVY_SLOT`),
+in Go as `-p` and `-parallel`; elsewhere node and Go keep their own default, one per
 hardware thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
 
 The Gitea tests run `forge` against a throwaway Gitea 28.5 in Docker
@@ -1916,7 +1948,7 @@ pinned `tea` into `~/.cache/pibbi-test`. Without Docker they are skipped and say
 so; CI never skips them.
 
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
-every push and once a day against both the pinned Pi release and `latest`, so an
+every PR, every push it builds and once a day against both the pinned Pi release and `latest`, so an
 upstream release that breaks the manifest shows up as a red build rather than a
 broken install. It also asserts the gallery metadata and that a v1.0 checkout
 keeps the user's settings while showing the new changelog entry. `npm run smoke`

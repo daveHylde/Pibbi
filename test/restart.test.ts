@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, test } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { CARRY_ON } from "../extensions/drain.ts";
 import { tmpDir } from "./sandbox.ts";
 
@@ -119,14 +120,16 @@ else if (group === "agent" && verb === "start") {
 } else process.exit(2);
 `;
 
-const started: number[] = [];
-// After each test: what it left running would slow down every later one.
-afterEach(() => {
-	for (const pid of started.splice(0)) try { process.kill(pid, "SIGKILL"); } catch {}
-});
+// Never the sync calls for what takes long: the tests run at once.
+const execFileP = promisify(execFile);
 
-function fleet(opts: { args?: (session: string) => string[]; name?: string | null; oldCode?: boolean } = {}) {
+async function fleet(t: TestContext, opts: { args?: (session: string) => string[]; name?: string | null; oldCode?: boolean } = {}) {
 	const T = tmpDir("restart-");
+	const started: number[] = [];
+	// After the test: what it left running would slow down the others.
+	t.after(() => {
+		for (const pid of started) try { process.kill(pid, "SIGKILL"); } catch {}
+	});
 	const bin = path.join(T, "bin");
 	const state = path.join(T, "state");
 	fs.mkdirSync(bin);
@@ -141,7 +144,7 @@ function fleet(opts: { args?: (session: string) => string[]; name?: string | nul
 	execFileSync("git", ["init", "--quiet", install]);
 	execFileSync("git", ["-C", install, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "one"]);
 	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: T, TEST_PID: String(process.pid), XDG_STATE_HOME: state, PIBBI_WIZARD_STATE: path.join(T, "wizards"), HERDR_PANE_ID: "w1:p1", PIBBI_RESTART_WAIT: "2" };
-	execFileSync(path.join(bin, "herdr"), ["agent", "start", name ?? "x", "--kind", "pi", "--pane", PANE, "--", ...(opts.args?.(session) ?? ["--session", session])], { env });
+	await execFileP(path.join(bin, "herdr"), ["agent", "start", name ?? "x", "--kind", "pi", "--pane", PANE, "--", ...(opts.args?.(session) ?? ["--session", session])], { env });
 	const world = () => JSON.parse(fs.readFileSync(path.join(T, "world.json"), "utf8"))[0];
 	const set = (change: object) => {
 		const w = { ...world(), ...change };
@@ -151,10 +154,12 @@ function fleet(opts: { args?: (session: string) => string[]; name?: string | nul
 	if (!name) set({ name: undefined });
 	const first = world().pid as number;
 	started.push(first);
-	const run = (args: string[] = [NAME], extra: NodeJS.ProcessEnv = {}) => {
-		const r = spawnSync("bash", [SCRIPT, ...args], { env: { ...env, ...extra }, encoding: "utf8", timeout: 60_000 });
+	const run = async (args: string[] = [NAME], extra: NodeJS.ProcessEnv = {}) => {
+		const r = await new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
+			const child = execFile("bash", [SCRIPT, ...args], { env: { ...env, ...extra }, encoding: "utf8", timeout: 60_000 }, (_error, out, err) => resolve({ code: child.exitCode, out, err }));
+		});
 		if (world().pid) started.push(world().pid);
-		return { code: r.status, out: r.stdout, err: r.stderr };
+		return r;
 	};
 	const read = (f: string) => (fs.existsSync(path.join(T, f)) ? fs.readFileSync(path.join(T, f), "utf8") : "");
 	const herdr = () => read("herdr.log").trim().split("\n").slice(1);
@@ -201,477 +206,480 @@ function fleet(opts: { args?: (session: string) => string[]; name?: string | nul
 		}
 	};
 	const drainMark = () => (files("drain").includes(`${NAME}.json`) ? JSON.parse(read(`state/pibbi/drain/${NAME}.json`)) : undefined);
-	return { T, state, session, first, env, run, start, callAgent, published, drainMark, read, herdr, touch, world, set, argv, alive, files, mail };
+	return { started, T, state, session, first, env, run, start, callAgent, published, drainMark, read, herdr, touch, world, set, argv, alive, files, mail };
 }
 
 const tick = (ms = 300) => new Promise((r) => setTimeout(r, ms));
-async function until(check: () => boolean, ms = 15_000) {
+async function until(check: () => boolean, ms = 60_000) {
 	for (const from = Date.now(); !check(); ) {
 		if (Date.now() - from > ms) assert.fail("timed out waiting");
 		await tick(20);
 	}
 }
 
-test("restart.sh restarts a session on the same conversation, name, pane, directory and flags, never the prompt", () => {
-	const flags = ["--mcp-project-servers", "allow", "--approve", "--model", "a b/c", "-e", "./x y.ts", "--api-key", "sk-secret", "--plan", "--thinking=low"];
-	const o = fleet({ args: (session) => [...flags.slice(0, 3), "--continue", ...flags.slice(3), "--session", session, "--fork", "abc", "-r", "--resume", "--session-id", "i", "do the whole task again", "@notes.md", "--", "and more"] });
-	const r = o.run();
-	assert.equal(r.code, 0, r.err);
-	assert.notEqual(o.world().pid, o.first);
-	assert.equal(o.alive(o.first), false);
-	assert.deepEqual(o.argv(), [...flags, "--session", o.session]);
-	assert.equal(o.world().name, NAME);
-	assert.equal(o.world().cwd, o.T);
-	assert.equal(o.read("session.jsonl"), "the conversation\n");
-	assert.match(r.out, new RegExp(`resume by hand: cd ${o.T} && pi --mcp-project-servers allow .*--api-key \\\\\\*\\\\\\*\\\\\\* .*--session ${o.session}`));
-	assert.doesNotMatch(r.out, /sk-secret/);
-	assert.ok(!o.herdr().some((c) => / focus|--focus/.test(c)), o.herdr().join("\n"));
-	assert.match(o.read("marks.log"), new RegExp(`^${NAME}\\.json \\{"name":"${NAME}","pane":"${PANE}","pid":${o.first},"sessionFile":"${o.session}","since":\\d+,"expires":\\d+\\}`, "m"));
-	assert.deepEqual(o.files("restarting"), []);
-	assert.deepEqual(o.files("quit"), []);
-});
-
-test("restart.sh by pane claims the inbox again and mail sent mid-restart is delivered to the new process", async () => {
-	const o = fleet();
-	o.mail("claim", NAME);
-	o.touch("mail-on-quit");
-	const r = o.run([PANE]);
-	assert.equal(r.code, 0, r.err);
-	assert.match(r.out, new RegExp(`inbox ${NAME}`));
-	await tick();
-	assert.equal(o.read("delivered.log"), `${o.world().pid} sent mid-restart\n`);
-	assert.equal(fs.readFileSync(path.join(o.state, "herr-nilsson/mail", NAME, "pane"), "utf8"), `${PANE}\n`);
-});
-
-test("an unnamed session is restarted and stays unnamed", () => {
-	const o = fleet({ name: null });
-	const r = o.run([PANE]);
-	assert.equal(r.code, 0, r.err);
-	assert.equal(o.world().name, undefined);
-	assert.ok(o.herdr().includes(`agent rename ${PANE} --clear`));
-});
-
-test("restart.sh refuses, with the reason, what it may not restart, and leaves it running", () => {
-	const o = fleet();
-	const refused = (pattern: RegExp, args?: string[], env?: NodeJS.ProcessEnv) => {
-		const r = o.run(args, env);
-		assert.equal(r.code, 1, r.out);
-		assert.match(r.err, pattern);
-		assert.ok(o.alive(o.first));
-	};
-	for (const status of ["working", "blocked"]) {
-		o.set({ status });
-		refused(new RegExp(`refused: ${NAME} is ${status}`));
-	}
-	o.set({ status: "idle" });
-	refused(/outside herdr cannot be restarted/, ["nobody"]);
-	refused(/own pane/, [NAME], { HERDR_PANE_ID: PANE });
-	o.set({ session: undefined });
-	refused(/no session file/);
-	o.set({ session: path.join(o.T, "never-written.jsonl") });
-	refused(/no session file/);
-	fs.writeFileSync(path.join(o.T, "bin/herdr"), "#!/bin/sh\nexit 1\n");
-	refused(/only a session in herdr/);
-	assert.equal(o.run([]).code, 2);
-});
-
-test("a turn or a queued message that started just before the quit wins", () => {
-	const o = fleet();
-	// herdr still says idle: only the session itself knows.
-	for (const [file, reason] of [["busy", "in a turn"], ["queued", "queued messages"]]) {
-		o.touch(file);
-		const r = o.run(["--old-code", NAME]);
-		assert.equal(r.code, 1);
-		assert.match(r.err, new RegExp(`refused: ${NAME}: ${reason}`));
-		assert.ok(o.alive(o.first));
-		assert.ok(!o.herdr().some((c) => c.startsWith("agent send-keys") || c.startsWith("agent start " + NAME + " --kind pi --pane " + PANE + " --timeout")));
-		assert.deepEqual([o.files("restarting"), o.files("quit"), o.files("failed")], [[], [], []]);
-		fs.rmSync(path.join(o.T, file));
-	}
-});
-
-test("a session on older code does not answer: nothing changes, unless --old-code quits it by keys", () => {
-	const o = fleet({ oldCode: true });
-	const no = o.run();
-	assert.equal(no.code, 1);
-	assert.match(no.err, /did not answer .*--old-code/);
-	assert.ok(o.alive(o.first));
-	assert.deepEqual([o.files("restarting"), o.files("quit"), o.files("failed")], [[], [], []]);
-	assert.ok(!o.herdr().some((c) => c.startsWith("agent send-keys")));
-
-	o.touch("editor");
-	const typed = o.run(["--old-code", NAME]);
-	assert.equal(typed.code, 4);
-	assert.match(typed.err, /did not quit .*unsent text/s);
-	assert.match(typed.err, new RegExp(`resume by hand: .*--session ${o.session}`));
-	assert.ok(o.alive(o.first));
-
-	fs.rmSync(path.join(o.T, "editor"));
-	const yes = o.run(["--old-code", NAME]);
-	assert.equal(yes.code, 0, yes.err);
-	assert.ok(o.herdr().includes(`agent send-keys ${PANE} ctrl+d`));
-	assert.notEqual(o.world().pid, o.first);
-});
-
-test("a quit request left behind never quits: expired, or for another conversation", async () => {
-	const o = fleet();
-	const file = path.join(o.state, "pibbi/quit", `${o.first}.json`);
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	for (const stale of [{ expires: Date.now() - 1, sessionFile: o.session }, { expires: Date.now() + 60_000, sessionFile: "/other.jsonl" }]) {
-		fs.writeFileSync(file, JSON.stringify({ id: "1", pid: o.first, ...stale }));
-		await tick();
-		assert.ok(o.alive(o.first));
-		assert.ok(!fs.existsSync(file));
-	}
-	assert.match(fs.readFileSync(path.join(o.state, "pibbi/quit", `${o.first}.answer.json`), "utf8"), /"ok":false,"reason":"it is on another conversation/);
-});
-
-test("it fails and says what is missing when the session does not come back or loses its name", () => {
-	const gone = fleet();
-	gone.touch("start-fails");
-	const r = gone.run();
-	assert.equal(r.code, 4);
-	assert.match(r.err, /is not back\. Missing: a ready agent \(agent did not become ready\).*a new pi process.*the same session file/);
-	assert.match(r.err, new RegExp(`session: ${gone.session}\\n.*resume by hand: cd ${gone.T} && pi --session ${gone.session}`));
-	assert.deepEqual(gone.files("restarting"), []);
-
-	const nameless = fleet();
-	nameless.touch("lose-name");
-	const l = nameless.run();
-	assert.equal(l.code, 4);
-	assert.match(l.err, new RegExp(`Missing: the name '${NAME}' \\(herdr agent rename ${PANE} ${NAME}\\); \\n`));
-});
-
-test("--retry starts a session that did not come back: same conversation and flags, once, and never one with a secret", () => {
-	const o = fleet({ args: (session) => ["--model", "a b/c", "--session", session] });
-	assert.equal(o.run(["--retry", NAME]).code, 1, "nothing failed yet");
-	o.touch("start-fails");
-	assert.equal(o.run().code, 4);
-	assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
-	assert.equal(o.run(["--retry", NAME]).code, 4);
-	assert.deepEqual(o.files("failed"), [`${NAME}.json`], "kept for the next try");
-	fs.rmSync(path.join(o.T, "start-fails"));
-	const r = o.run(["--retry", NAME]);
-	assert.equal(r.code, 0, r.err);
-	assert.ok(o.alive(o.world().pid));
-	assert.equal(o.world().name, NAME);
-	assert.deepEqual(o.argv(), ["--model", "a b/c", "--session", o.session]);
-	assert.deepEqual([o.files("failed"), o.files("restarting")], [[], []]);
-	const { pid } = o.world();
-	assert.equal(o.run(["--retry", NAME]).code, 1);
-	assert.equal(o.world().pid, pid);
-
-	const secret = fleet({ args: (session) => ["--api-key", "sk-secret", "--session", session] });
-	secret.touch("start-fails");
-	assert.equal(secret.run().code, 4);
-	assert.deepEqual(secret.files("failed"), []);
-});
-
-test("--retry leaves a pane alone that something else runs in, is in another directory or, with --unfocused, is focused", () => {
-	const o = fleet();
-	o.touch("start-fails");
-	assert.equal(o.run().code, 4);
-	fs.rmSync(path.join(o.T, "start-fails"));
-	for (const [file, reason] of [["elsewhere", /is in \/elsewhere, not/], ["focused", /is focused/]] as const) {
-		o.touch(file);
-		const no = o.run(["--unfocused", "--retry", NAME]);
-		assert.equal(no.code, 1);
-		assert.match(no.err, reason);
-		fs.rmSync(path.join(o.T, file));
-	}
-	assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
-	// A pi somebody started in the pane meanwhile.
-	o.set({ pid: spawn("sleep", ["60"], { stdio: "ignore" }).pid! });
-	started.push(o.world().pid);
-	const r = o.run(["--retry", NAME]);
-	assert.equal(r.code, 1);
-	assert.match(r.err, /something else runs in pane/);
-	assert.ok(!o.herdr().slice(-3).some((c) => c.startsWith("agent start")));
-});
-
-test("--turn quits only once the turn is free, and keeps it after a success", async () => {
-	const o = fleet();
-	const turn = path.join(o.T, "turn");
-	fs.writeFileSync(turn, "w1:p9\n");
-	const d = o.start(["--drain", "--turn", turn, NAME]);
-	await until(() => o.drainMark() !== undefined);
-	await tick(1500);
-	assert.ok(o.alive(o.first));
-	fs.rmSync(turn);
-	assert.equal(await d.done, 0, d.got.err);
-	assert.notEqual(o.world().pid, o.first);
-	assert.equal(fs.readFileSync(turn, "utf8"), `${PANE}\n`);
-});
-
-test("a drain ends when it waits too long for its turn, its session goes on to another conversation or its caller is gone", async () => {
-	const o = fleet();
-	const turn = path.join(o.T, "turn");
-	fs.writeFileSync(turn, "w1:p9\n");
-	const late = o.run(["--drain", "--wait", "1", "--turn", turn, NAME]);
-	assert.equal(late.code, 1);
-	assert.match(late.err, /was not safe within 1s \(another session has the turn\)/);
-	assert.equal(o.drainMark(), undefined);
-
-	o.touch("question");
-	await until(() => o.published()?.safe === false);
-	const caller = spawn("bash", ["-c", 'bash "$@" & wait', "caller", SCRIPT, "--drain", "--with-caller", NAME], { env: o.env, stdio: "ignore" });
-	await until(() => o.drainMark() !== undefined);
-	caller.kill("SIGKILL");
-	await until(() => o.drainMark() === undefined);
-	o.touch("answered");
-
-	const d = o.start(["--drain", "--turn", turn, NAME]);
-	await until(() => o.drainMark() !== undefined);
-	o.touch("handoff");
-	assert.equal(await d.done, 1);
-	assert.match(d.got.err, /went on to another conversation/);
-	assert.equal(o.drainMark(), undefined);
-	assert.ok(o.alive(o.first));
-	assert.equal(fs.readFileSync(turn, "utf8"), "w1:p9\n");
-	assert.deepEqual(o.files("failed"), []);
-});
-
-test("a session that quits only after the command gave up, or whose command is killed, can still be started with --retry", async () => {
-	for (const killed of [false, true]) {
-		const o = fleet();
-		o.touch("slow-exit");
-		const turn = path.join(o.T, "turn");
-		const d = o.start(["--drain", "--turn", turn, NAME]);
-		if (killed) {
-			await until(() => o.files("quit").includes(`${o.first}.answer.json`));
-			d.child.kill("SIGKILL");
-			await d.done;
-			for (const f of o.files("restarting")) fs.rmSync(path.join(o.state, "pibbi/restarting", f)); // expired
-		} else assert.equal(await d.done, 4, d.got.err);
-		assert.equal(fs.readFileSync(turn, "utf8"), `${PANE}\n`, "no other session quits after it");
-		await until(() => !o.alive(o.first));
-		assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
-		const r = o.run(["--retry", NAME]);
+// Each test has its own pane, state and install. More at a time gains nothing in CI: they are limited by the CPU.
+describe("restart.sh", { concurrency: 3 }, () => {
+	test("restart.sh restarts a session on the same conversation, name, pane, directory and flags, never the prompt", async (t) => {
+		const flags = ["--mcp-project-servers", "allow", "--approve", "--model", "a b/c", "-e", "./x y.ts", "--api-key", "sk-secret", "--plan", "--thinking=low"];
+		const o = await fleet(t, { args: (session) => [...flags.slice(0, 3), "--continue", ...flags.slice(3), "--session", session, "--fork", "abc", "-r", "--resume", "--session-id", "i", "do the whole task again", "@notes.md", "--", "and more"] });
+		const r = await o.run();
 		assert.equal(r.code, 0, r.err);
-		assert.deepEqual(o.files("failed"), []);
-	}
-});
-
-test("an interrupt before the session takes the quit request withdraws it, and nothing is left to retry", async () => {
-	const o = fleet({ oldCode: true });
-	const d = o.start([NAME]);
-	await until(() => o.files("quit").includes(`${o.first}.json`));
-	assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
-	d.child.kill("SIGTERM");
-	assert.equal(await d.done, 130);
-	assert.deepEqual([o.files("quit"), o.files("failed"), o.files("restarting")], [[], [], []]);
-	assert.ok(o.alive(o.first));
-});
-
-test("--retry never opens a conversation that is open in another pi, in herdr or not", () => {
-	const o = fleet();
-	o.touch("start-fails");
-	assert.equal(o.run().code, 4);
-	fs.rmSync(path.join(o.T, "start-fails"));
-	const started = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ").pop()!.split(" ")[19];
-	const file = path.join(o.state, "pibbi/sessions/other.json");
-	fs.writeFileSync(file, JSON.stringify({ pid: process.pid, started, sessionFile: o.session }));
-	const r = o.run(["--retry", NAME]);
-	assert.equal(r.code, 1);
-	assert.match(r.err, new RegExp(`the conversation of ${NAME} is open in pid ${process.pid}`));
-	fs.writeFileSync(file, JSON.stringify({ pid: process.pid, started: "1", sessionFile: o.session }));
-	assert.equal(o.run(["--retry", NAME]).code, 0, "a dead pi's file whose pid is used again");
-});
-
-test("another conversation in the pane is a failure, whatever herdr reports, and gets none of the mail", async () => {
-	for (const oldCode of [false, true]) {
-		const o = fleet();
-		o.mail("claim", NAME);
-		fs.copyFileSync(o.session, `${o.T}/other.jsonl`);
-		o.touch("opens-other");
-		if (oldCode) o.touch("old-code");
-		o.touch("mail-on-quit");
-		const r = o.run(oldCode ? ["--old-code", NAME] : [NAME]);
-		assert.equal(r.code, 4, r.out);
-		assert.match(r.err, oldCode ? /Missing: the same session file \(not in pi's arguments\)/ : /Missing: the same session file \(pi opened .*other\.jsonl\)/);
-		assert.match(r.err, new RegExp(`resume by hand: .*mail is held until then: .*mail\\.sh claim ${NAME}`));
-		const box = path.join(o.state, "herr-nilsson/mail", NAME);
-		assert.equal(fs.readFileSync(`${box}/pane`, "utf8"), `restarting ${PANE}\n`);
-		await tick();
-		assert.equal(o.read("delivered.log"), "");
-	}
-});
-
-test("text left at the shell prompt is cleared before pi is started", () => {
-	const o = fleet();
-	assert.equal(o.run().code, 0);
-	const log = o.herdr();
-	const at = log.findIndex((l) => l.startsWith("agent start"));
-	assert.ok(at > 0 && log.slice(0, at).includes(`pane send-keys ${PANE} ctrl+u`), log.join("\n"));
-});
-
-test("a restarting mark refuses a second restart until it expires, as after a crash", () => {
-	const o = fleet();
-	const mark = path.join(o.state, "pibbi/restarting", `${NAME}.json`);
-	fs.mkdirSync(path.dirname(mark), { recursive: true });
-	fs.writeFileSync(mark, JSON.stringify({ name: NAME, expires: Date.now() + 60_000 }));
-	const r = o.run();
-	assert.equal(r.code, 1);
-	assert.match(r.err, /already being restarted/);
-	assert.ok(fs.existsSync(mark), "another command's mark is left alone");
-	assert.ok(o.alive(o.first));
-
-	fs.writeFileSync(mark, JSON.stringify({ name: NAME, expires: Date.now() - 1 }));
-	const again = o.run();
-	assert.equal(again.code, 0, again.err);
-	assert.deepEqual(o.files("restarting"), []);
-});
-
-test("the scripts' clock is right in the first 100 ms of a second, and none asks date for milliseconds", () => {
-	const dir = path.dirname(SCRIPT);
-	const at = (time: string) =>
-		execFileSync("bash", ["-c", 'source "$1"; unset EPOCHREALTIME; EPOCHREALTIME=$2; now_ms', "_", path.join(dir, "agent-checks.sh"), time], { encoding: "utf8" }).trim();
-	assert.equal(at("1766400000.007123"), "1766400000007");
-	assert.equal(at("1766400000,042999"), "1766400000042");
-	for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".sh"))) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), "utf8"), /^[^#]*%3N/m, f);
-});
-
-test("--drain waits for the running subagent and its result, restarts, and the session carries on exactly once", async () => {
-	const o = fleet();
-	o.touch("subagent");
-	await until(() => o.published()?.safe === false);
-	o.set({ status: "working" });
-	const d = o.start();
-	await until(() => o.drainMark() !== undefined);
-	assert.match((await o.callAgent())!.reason, /end your turn/);
-	await until(() => /waiting for spec7-owner: subagents are running/.test(d.got.out));
-	o.set({ status: "idle" });
-	o.touch("subagent-done");
-	await until(() => /not reached the session/.test(d.got.out));
-	assert.ok(o.alive(o.first), "a finished subagent's result is not delivered yet");
-	o.touch("deliver");
-	assert.equal(await d.done, 0, d.got.err);
-	assert.notEqual(o.world().pid, o.first);
-	// It failed once in CI and never here, so a next time says what the new session saw.
-	await until(() => o.read("delivered.log") !== "").catch((e) => {
-		const facts = { now: Date.now(), mark: o.drainMark(), oldRuns: o.alive(o.first), newRuns: o.alive(o.world().pid), piErr: o.read("pi.err") };
-		throw new Error(`no carry-on: ${JSON.stringify(facts)}`, { cause: e });
+		assert.notEqual(o.world().pid, o.first);
+		assert.equal(o.alive(o.first), false);
+		assert.deepEqual(o.argv(), [...flags, "--session", o.session]);
+		assert.equal(o.world().name, NAME);
+		assert.equal(o.world().cwd, o.T);
+		assert.equal(o.read("session.jsonl"), "the conversation\n");
+		assert.match(r.out, new RegExp(`resume by hand: cd ${o.T} && pi --mcp-project-servers allow .*--api-key \\\\\\*\\\\\\*\\\\\\* .*--session ${o.session}`));
+		assert.doesNotMatch(r.out, /sk-secret/);
+		assert.ok(!o.herdr().some((c) => / focus|--focus/.test(c)), o.herdr().join("\n"));
+		assert.match(o.read("marks.log"), new RegExp(`^${NAME}\\.json \\{"name":"${NAME}","pane":"${PANE}","pid":${o.first},"sessionFile":"${o.session}","since":\\d+,"expires":\\d+\\}`, "m"));
+		assert.deepEqual(o.files("restarting"), []);
+		assert.deepEqual(o.files("quit"), []);
 	});
-	await tick();
-	assert.equal(o.read("delivered.log"), `${o.world().pid} ${CARRY_ON}\n`);
-	assert.deepEqual([o.files("drain"), o.files("restarting"), o.files("quit")], [[], [], []]);
-});
 
-test("a drained session that did not come back carries on after the --retry that starts it, however late", async () => {
-	const o = fleet();
-	o.touch("subagent");
-	await until(() => o.published()?.safe === false);
-	const d = o.start();
-	await until(() => o.drainMark() !== undefined);
-	o.touch("start-fails");
-	o.touch("subagent-done");
-	o.touch("deliver");
-	assert.equal(await d.done, 4, d.got.err);
-	for (const f of o.files("drain")) fs.rmSync(path.join(o.state, "pibbi", "drain", f)); // expired long ago
-	assert.equal(o.run(["--retry", NAME]).code, 4);
-	fs.rmSync(path.join(o.T, "start-fails"));
-	const r = o.run(["--retry", NAME]);
-	assert.equal(r.code, 0, r.err);
-	await until(() => o.read("delivered.log") !== "");
-	assert.equal(o.read("delivered.log"), `${o.world().pid} ${CARRY_ON}\n`);
-});
+	test("restart.sh by pane claims the inbox again and mail sent mid-restart is delivered to the new process", async (t) => {
+		const o = await fleet(t);
+		o.mail("claim", NAME);
+		o.touch("mail-on-quit");
+		const r = await o.run([PANE]);
+		assert.equal(r.code, 0, r.err);
+		assert.match(r.out, new RegExp(`inbox ${NAME}`));
+		await tick();
+		assert.equal(o.read("delivered.log"), `${o.world().pid} sent mid-restart\n`);
+		assert.equal(fs.readFileSync(path.join(o.state, "herr-nilsson/mail", NAME, "pane"), "utf8"), `${PANE}\n`);
+	});
 
-test("--drain restarts a session that was idle when asked, and leaves it idle", async () => {
-	const o = fleet();
-	const d = o.start();
-	assert.equal(await d.done, 0, d.got.err);
-	assert.notEqual(o.world().pid, o.first);
-	await tick(600);
-	assert.equal(o.read("delivered.log"), "");
-	assert.deepEqual(o.files("drain"), []);
-});
+	test("an unnamed session is restarted and stays unnamed", async (t) => {
+		const o = await fleet(t, { name: null });
+		const r = await o.run([PANE]);
+		assert.equal(r.code, 0, r.err);
+		assert.equal(o.world().name, undefined);
+		assert.ok(o.herdr().includes(`agent rename ${PANE} --clear`));
+	});
 
-test("--drain waits while a question is open, without answering it", async () => {
-	const o = fleet();
-	o.touch("question");
-	await until(() => o.published()?.safe === false);
-	o.set({ status: "blocked" });
-	const d = o.start();
-	await until(() => /a question is open/.test(d.got.out));
-	await tick(1500);
-	assert.ok(o.alive(o.first));
-	assert.ok(!o.herdr().some((c) => c.startsWith("agent send") || c.startsWith("agent prompt")));
-	o.set({ status: "idle" });
-	o.touch("answered");
-	assert.equal(await d.done, 0, d.got.err);
-});
+	test("restart.sh refuses, with the reason, what it may not restart, and leaves it running", async (t) => {
+		const o = await fleet(t);
+		const refused = async (pattern: RegExp, args?: string[], env?: NodeJS.ProcessEnv) => {
+			const r = await o.run(args, env);
+			assert.equal(r.code, 1, r.out);
+			assert.match(r.err, pattern);
+			assert.ok(o.alive(o.first));
+		};
+		for (const status of ["working", "blocked"]) {
+			o.set({ status });
+			await refused(new RegExp(`refused: ${NAME} is ${status}`));
+		}
+		o.set({ status: "idle" });
+		await refused(/outside herdr cannot be restarted/, ["nobody"]);
+		await refused(/own pane/, [NAME], { HERDR_PANE_ID: PANE });
+		o.set({ session: undefined });
+		await refused(/no session file/);
+		o.set({ session: path.join(o.T, "never-written.jsonl") });
+		await refused(/no session file/);
+		fs.writeFileSync(path.join(o.T, "bin/herdr"), "#!/bin/sh\nexit 1\n");
+		await refused(/only a session in herdr/);
+		assert.equal((await o.run([])).code, 2);
+	});
 
-test("a drain ends on the wait limit, an interrupt or --drain-off, and subagents start as before", async () => {
-	const o = fleet();
-	o.touch("subagent");
-	await until(() => o.published()?.safe === false);
+	test("a turn or a queued message that started just before the quit wins", async (t) => {
+		const o = await fleet(t);
+		// herdr still says idle: only the session itself knows.
+		for (const [file, reason] of [["busy", "in a turn"], ["queued", "queued messages"]]) {
+			o.touch(file);
+			const r = await o.run(["--old-code", NAME]);
+			assert.equal(r.code, 1);
+			assert.match(r.err, new RegExp(`refused: ${NAME}: ${reason}`));
+			assert.ok(o.alive(o.first));
+			assert.ok(!o.herdr().some((c) => c.startsWith("agent send-keys") || c.startsWith("agent start " + NAME + " --kind pi --pane " + PANE + " --timeout")));
+			assert.deepEqual([o.files("restarting"), o.files("quit"), o.files("failed")], [[], [], []]);
+			fs.rmSync(path.join(o.T, file));
+		}
+	});
 
-	const late = o.run(["--drain", "--wait", "0", NAME]);
-	assert.equal(late.code, 1);
-	assert.match(late.err, /was not safe within 0s \(subagents are running\): the drain is called off/);
-	assert.equal(o.drainMark(), undefined);
-	assert.equal(await o.callAgent(), null);
+	test("a session on older code does not answer: nothing changes, unless --old-code quits it by keys", async (t) => {
+		const o = await fleet(t, { oldCode: true });
+		const no = await o.run();
+		assert.equal(no.code, 1);
+		assert.match(no.err, /did not answer .*--old-code/);
+		assert.ok(o.alive(o.first));
+		assert.deepEqual([o.files("restarting"), o.files("quit"), o.files("failed")], [[], [], []]);
+		assert.ok(!o.herdr().some((c) => c.startsWith("agent send-keys")));
 
-	const interrupted = o.start();
-	await until(() => o.drainMark() !== undefined);
-	assert.equal((await o.callAgent())!.block, true);
-	const first = o.drainMark().expires;
-	await until(() => o.drainMark().expires > first); // refreshed while the command waits
-	interrupted.child.kill("SIGTERM");
-	await interrupted.done;
-	assert.equal(o.drainMark(), undefined);
-	assert.equal(await o.callAgent(), null);
+		o.touch("editor");
+		const typed = await o.run(["--old-code", NAME]);
+		assert.equal(typed.code, 4);
+		assert.match(typed.err, /did not quit .*unsent text/s);
+		assert.match(typed.err, new RegExp(`resume by hand: .*--session ${o.session}`));
+		assert.ok(o.alive(o.first));
 
-	const off = o.start();
-	await until(() => o.drainMark() !== undefined);
-	assert.match(o.run(["--drain", NAME]).err, /already being drained/);
-	const called = o.run(["--drain-off", PANE]);
-	assert.equal(called.code, 0, called.err);
-	assert.equal(await off.done, 1);
-	assert.match(off.got.err, /was called off/);
-	assert.equal(await o.callAgent(), null);
-	assert.ok(o.alive(o.first));
-	assert.match(o.run(["--drain-off", NAME]).err, /no drain to call off/);
-});
+		fs.rmSync(path.join(o.T, "editor"));
+		const yes = await o.run(["--old-code", NAME]);
+		assert.equal(yes.code, 0, yes.err);
+		assert.ok(o.herdr().includes(`agent send-keys ${PANE} ctrl+d`));
+		assert.notEqual(o.world().pid, o.first);
+	});
 
-test("the command asks the session right before the quit: a plain restart refuses with every reason, a drain waits on", async () => {
-	const o = fleet();
-	o.touch("subagent");
-	o.touch("editor");
-	await until(() => o.published()?.reasons.length === 2);
-	const refused = o.run();
-	assert.equal(refused.code, 1);
-	assert.match(refused.err, /refused: spec7-owner: unsent text in the editor; subagents are running/);
-	assert.ok(o.alive(o.first));
+	test("a quit request left behind never quits: expired, or for another conversation", async (t) => {
+		const o = await fleet(t);
+		const file = path.join(o.state, "pibbi/quit", `${o.first}.json`);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		for (const stale of [{ expires: Date.now() - 1, sessionFile: o.session }, { expires: Date.now() + 60_000, sessionFile: "/other.jsonl" }]) {
+			fs.writeFileSync(file, JSON.stringify({ id: "1", pid: o.first, ...stale }));
+			await tick();
+			assert.ok(o.alive(o.first));
+			assert.ok(!fs.existsSync(file));
+		}
+		assert.match(fs.readFileSync(path.join(o.state, "pibbi/quit", `${o.first}.answer.json`), "utf8"), /"ok":false,"reason":"it is on another conversation/);
+	});
 
-	const late = fleet();
-	late.touch("late");
-	const d = late.start(["--drain", "--turn", path.join(late.T, "turn"), NAME]);
-	assert.equal(await d.done, 0, d.got.err);
-	assert.match(d.got.out, /waiting for spec7-owner: queued messages/);
-});
+	test("it fails and says what is missing when the session does not come back or loses its name", async (t) => {
+		const gone = await fleet(t);
+		gone.touch("start-fails");
+		const r = await gone.run();
+		assert.equal(r.code, 4);
+		assert.match(r.err, /is not back\. Missing: a ready agent \(agent did not become ready\).*a new pi process.*the same session file/);
+		assert.match(r.err, new RegExp(`session: ${gone.session}\\n.*resume by hand: cd ${gone.T} && pi --session ${gone.session}`));
+		assert.deepEqual(gone.files("restarting"), []);
 
-test("--drain refuses a session that publishes no state, and takes no other option", () => {
-	const o = fleet({ oldCode: true });
-	const r = o.run(["--drain", NAME]);
-	assert.equal(r.code, 1);
-	assert.match(r.err, /publishes no state .*cannot be drained/);
-	assert.deepEqual(o.files("drain"), []);
-	assert.equal(o.run(["--drain", "--old-code", NAME]).code, 2);
-	assert.equal(o.run(["--drain", "--wait", "soon", NAME]).code, 2);
-});
+		const nameless = await fleet(t);
+		nameless.touch("lose-name");
+		const l = await nameless.run();
+		assert.equal(l.code, 4);
+		assert.match(l.err, new RegExp(`Missing: the name '${NAME}' \\(herdr agent rename ${PANE} ${NAME}\\); \\n`));
+	});
 
-test("the restarted session has to run the installed version; one too old to say so is only mentioned", () => {
-	const stale = fleet();
-	stale.touch("stale-version");
-	// The first process already runs stale code, as after an update; so does this one after the restart.
-	const r = stale.run();
-	assert.equal(r.code, 4);
-	assert.match(r.err, /Missing: the installed version \(loaded 0{40}, installed [0-9a-f]{40}\)/);
+	test("--retry starts a session that did not come back: same conversation and flags, once, and never one with a secret", async (t) => {
+		const o = await fleet(t, { args: (session) => ["--model", "a b/c", "--session", session] });
+		assert.equal((await o.run(["--retry", NAME])).code, 1, "nothing failed yet");
+		o.touch("start-fails");
+		assert.equal((await o.run()).code, 4);
+		assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
+		assert.equal((await o.run(["--retry", NAME])).code, 4);
+		assert.deepEqual(o.files("failed"), [`${NAME}.json`], "kept for the next try");
+		fs.rmSync(path.join(o.T, "start-fails"));
+		const r = await o.run(["--retry", NAME]);
+		assert.equal(r.code, 0, r.err);
+		assert.ok(o.alive(o.world().pid));
+		assert.equal(o.world().name, NAME);
+		assert.deepEqual(o.argv(), ["--model", "a b/c", "--session", o.session]);
+		assert.deepEqual([o.files("failed"), o.files("restarting")], [[], []]);
+		const { pid } = o.world();
+		assert.equal((await o.run(["--retry", NAME])).code, 1);
+		assert.equal(o.world().pid, pid);
 
-	const silent = fleet();
-	silent.touch("no-state");
-	const s = silent.run();
-	assert.equal(s.code, 0, s.err);
-	assert.match(s.err, /publishes no state .*version was not checked/);
+		const secret = await fleet(t, { args: (session) => ["--api-key", "sk-secret", "--session", session] });
+		secret.touch("start-fails");
+		assert.equal((await secret.run()).code, 4);
+		assert.deepEqual(secret.files("failed"), []);
+	});
+
+	test("--retry leaves a pane alone that something else runs in, is in another directory or, with --unfocused, is focused", async (t) => {
+		const o = await fleet(t);
+		o.touch("start-fails");
+		assert.equal((await o.run()).code, 4);
+		fs.rmSync(path.join(o.T, "start-fails"));
+		for (const [file, reason] of [["elsewhere", /is in \/elsewhere, not/], ["focused", /is focused/]] as const) {
+			o.touch(file);
+			const no = await o.run(["--unfocused", "--retry", NAME]);
+			assert.equal(no.code, 1);
+			assert.match(no.err, reason);
+			fs.rmSync(path.join(o.T, file));
+		}
+		assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
+		// A pi somebody started in the pane meanwhile.
+		o.set({ pid: spawn("sleep", ["60"], { stdio: "ignore" }).pid! });
+		o.started.push(o.world().pid);
+		const r = await o.run(["--retry", NAME]);
+		assert.equal(r.code, 1);
+		assert.match(r.err, /something else runs in pane/);
+		assert.ok(!o.herdr().slice(-3).some((c) => c.startsWith("agent start")));
+	});
+
+	test("--turn quits only once the turn is free, and keeps it after a success", async (t) => {
+		const o = await fleet(t);
+		const turn = path.join(o.T, "turn");
+		fs.writeFileSync(turn, "w1:p9\n");
+		const d = o.start(["--drain", "--turn", turn, NAME]);
+		await until(() => o.drainMark() !== undefined);
+		await tick(1500);
+		assert.ok(o.alive(o.first));
+		fs.rmSync(turn);
+		assert.equal(await d.done, 0, d.got.err);
+		assert.notEqual(o.world().pid, o.first);
+		assert.equal(fs.readFileSync(turn, "utf8"), `${PANE}\n`);
+	});
+
+	test("a drain ends when it waits too long for its turn, its session goes on to another conversation or its caller is gone", async (t) => {
+		const o = await fleet(t);
+		const turn = path.join(o.T, "turn");
+		fs.writeFileSync(turn, "w1:p9\n");
+		const late = await o.run(["--drain", "--wait", "1", "--turn", turn, NAME]);
+		assert.equal(late.code, 1);
+		assert.match(late.err, /was not safe within 1s \(another session has the turn\)/);
+		assert.equal(o.drainMark(), undefined);
+
+		o.touch("question");
+		await until(() => o.published()?.safe === false);
+		const caller = spawn("bash", ["-c", 'bash "$@" & wait', "caller", SCRIPT, "--drain", "--with-caller", NAME], { env: o.env, stdio: "ignore" });
+		await until(() => o.drainMark() !== undefined);
+		caller.kill("SIGKILL");
+		await until(() => o.drainMark() === undefined);
+		o.touch("answered");
+
+		const d = o.start(["--drain", "--turn", turn, NAME]);
+		await until(() => o.drainMark() !== undefined);
+		o.touch("handoff");
+		assert.equal(await d.done, 1);
+		assert.match(d.got.err, /went on to another conversation/);
+		assert.equal(o.drainMark(), undefined);
+		assert.ok(o.alive(o.first));
+		assert.equal(fs.readFileSync(turn, "utf8"), "w1:p9\n");
+		assert.deepEqual(o.files("failed"), []);
+	});
+
+	test("a session that quits only after the command gave up, or whose command is killed, can still be started with --retry", async (t) => {
+		for (const killed of [false, true]) {
+			const o = await fleet(t);
+			o.touch("slow-exit");
+			const turn = path.join(o.T, "turn");
+			const d = o.start(["--drain", "--turn", turn, NAME]);
+			if (killed) {
+				await until(() => o.files("quit").includes(`${o.first}.answer.json`));
+				d.child.kill("SIGKILL");
+				await d.done;
+				for (const f of o.files("restarting")) fs.rmSync(path.join(o.state, "pibbi/restarting", f)); // expired
+			} else assert.equal(await d.done, 4, d.got.err);
+			assert.equal(fs.readFileSync(turn, "utf8"), `${PANE}\n`, "no other session quits after it");
+			await until(() => !o.alive(o.first));
+			assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
+			const r = await o.run(["--retry", NAME]);
+			assert.equal(r.code, 0, r.err);
+			assert.deepEqual(o.files("failed"), []);
+		}
+	});
+
+	test("an interrupt before the session takes the quit request withdraws it, and nothing is left to retry", async (t) => {
+		const o = await fleet(t, { oldCode: true });
+		const d = o.start([NAME]);
+		await until(() => o.files("quit").includes(`${o.first}.json`));
+		assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
+		d.child.kill("SIGTERM");
+		assert.equal(await d.done, 130);
+		assert.deepEqual([o.files("quit"), o.files("failed"), o.files("restarting")], [[], [], []]);
+		assert.ok(o.alive(o.first));
+	});
+
+	test("--retry never opens a conversation that is open in another pi, in herdr or not", async (t) => {
+		const o = await fleet(t);
+		o.touch("start-fails");
+		assert.equal((await o.run()).code, 4);
+		fs.rmSync(path.join(o.T, "start-fails"));
+		const started = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ").pop()!.split(" ")[19];
+		const file = path.join(o.state, "pibbi/sessions/other.json");
+		fs.writeFileSync(file, JSON.stringify({ pid: process.pid, started, sessionFile: o.session }));
+		const r = await o.run(["--retry", NAME]);
+		assert.equal(r.code, 1);
+		assert.match(r.err, new RegExp(`the conversation of ${NAME} is open in pid ${process.pid}`));
+		fs.writeFileSync(file, JSON.stringify({ pid: process.pid, started: "1", sessionFile: o.session }));
+		assert.equal((await o.run(["--retry", NAME])).code, 0, "a dead pi's file whose pid is used again");
+	});
+
+	test("another conversation in the pane is a failure, whatever herdr reports, and gets none of the mail", async (t) => {
+		for (const oldCode of [false, true]) {
+			const o = await fleet(t);
+			o.mail("claim", NAME);
+			fs.copyFileSync(o.session, `${o.T}/other.jsonl`);
+			o.touch("opens-other");
+			if (oldCode) o.touch("old-code");
+			o.touch("mail-on-quit");
+			const r = await o.run(oldCode ? ["--old-code", NAME] : [NAME]);
+			assert.equal(r.code, 4, r.out);
+			assert.match(r.err, oldCode ? /Missing: the same session file \(not in pi's arguments\)/ : /Missing: the same session file \(pi opened .*other\.jsonl\)/);
+			assert.match(r.err, new RegExp(`resume by hand: .*mail is held until then: .*mail\\.sh claim ${NAME}`));
+			const box = path.join(o.state, "herr-nilsson/mail", NAME);
+			assert.equal(fs.readFileSync(`${box}/pane`, "utf8"), `restarting ${PANE}\n`);
+			await tick();
+			assert.equal(o.read("delivered.log"), "");
+		}
+	});
+
+	test("text left at the shell prompt is cleared before pi is started", async (t) => {
+		const o = await fleet(t);
+		assert.equal((await o.run()).code, 0);
+		const log = o.herdr();
+		const at = log.findIndex((l) => l.startsWith("agent start"));
+		assert.ok(at > 0 && log.slice(0, at).includes(`pane send-keys ${PANE} ctrl+u`), log.join("\n"));
+	});
+
+	test("a restarting mark refuses a second restart until it expires, as after a crash", async (t) => {
+		const o = await fleet(t);
+		const mark = path.join(o.state, "pibbi/restarting", `${NAME}.json`);
+		fs.mkdirSync(path.dirname(mark), { recursive: true });
+		fs.writeFileSync(mark, JSON.stringify({ name: NAME, expires: Date.now() + 60_000 }));
+		const r = await o.run();
+		assert.equal(r.code, 1);
+		assert.match(r.err, /already being restarted/);
+		assert.ok(fs.existsSync(mark), "another command's mark is left alone");
+		assert.ok(o.alive(o.first));
+
+		fs.writeFileSync(mark, JSON.stringify({ name: NAME, expires: Date.now() - 1 }));
+		const again = await o.run();
+		assert.equal(again.code, 0, again.err);
+		assert.deepEqual(o.files("restarting"), []);
+	});
+
+	test("the scripts' clock is right in the first 100 ms of a second, and none asks date for milliseconds", () => {
+		const dir = path.dirname(SCRIPT);
+		const at = (time: string) =>
+			execFileSync("bash", ["-c", 'source "$1"; unset EPOCHREALTIME; EPOCHREALTIME=$2; now_ms', "_", path.join(dir, "agent-checks.sh"), time], { encoding: "utf8" }).trim();
+		assert.equal(at("1766400000.007123"), "1766400000007");
+		assert.equal(at("1766400000,042999"), "1766400000042");
+		for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".sh"))) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), "utf8"), /^[^#]*%3N/m, f);
+	});
+
+	test("--drain waits for the running subagent and its result, restarts, and the session carries on exactly once", async (t) => {
+		const o = await fleet(t);
+		o.touch("subagent");
+		await until(() => o.published()?.safe === false);
+		o.set({ status: "working" });
+		const d = o.start();
+		await until(() => o.drainMark() !== undefined);
+		assert.match((await o.callAgent())!.reason, /end your turn/);
+		await until(() => /waiting for spec7-owner: subagents are running/.test(d.got.out));
+		o.set({ status: "idle" });
+		o.touch("subagent-done");
+		await until(() => /not reached the session/.test(d.got.out));
+		assert.ok(o.alive(o.first), "a finished subagent's result is not delivered yet");
+		o.touch("deliver");
+		assert.equal(await d.done, 0, d.got.err);
+		assert.notEqual(o.world().pid, o.first);
+		// It failed once in CI and never here, so a next time says what the new session saw.
+		await until(() => o.read("delivered.log") !== "").catch((e) => {
+			const facts = { now: Date.now(), mark: o.drainMark(), oldRuns: o.alive(o.first), newRuns: o.alive(o.world().pid), piErr: o.read("pi.err") };
+			throw new Error(`no carry-on: ${JSON.stringify(facts)}`, { cause: e });
+		});
+		await tick();
+		assert.equal(o.read("delivered.log"), `${o.world().pid} ${CARRY_ON}\n`);
+		assert.deepEqual([o.files("drain"), o.files("restarting"), o.files("quit")], [[], [], []]);
+	});
+
+	test("a drained session that did not come back carries on after the --retry that starts it, however late", async (t) => {
+		const o = await fleet(t);
+		o.touch("subagent");
+		await until(() => o.published()?.safe === false);
+		const d = o.start();
+		await until(() => o.drainMark() !== undefined);
+		o.touch("start-fails");
+		o.touch("subagent-done");
+		o.touch("deliver");
+		assert.equal(await d.done, 4, d.got.err);
+		for (const f of o.files("drain")) fs.rmSync(path.join(o.state, "pibbi", "drain", f)); // expired long ago
+		assert.equal((await o.run(["--retry", NAME])).code, 4);
+		fs.rmSync(path.join(o.T, "start-fails"));
+		const r = await o.run(["--retry", NAME]);
+		assert.equal(r.code, 0, r.err);
+		await until(() => o.read("delivered.log") !== "");
+		assert.equal(o.read("delivered.log"), `${o.world().pid} ${CARRY_ON}\n`);
+	});
+
+	test("--drain restarts a session that was idle when asked, and leaves it idle", async (t) => {
+		const o = await fleet(t);
+		const d = o.start();
+		assert.equal(await d.done, 0, d.got.err);
+		assert.notEqual(o.world().pid, o.first);
+		await tick(600);
+		assert.equal(o.read("delivered.log"), "");
+		assert.deepEqual(o.files("drain"), []);
+	});
+
+	test("--drain waits while a question is open, without answering it", async (t) => {
+		const o = await fleet(t);
+		o.touch("question");
+		await until(() => o.published()?.safe === false);
+		o.set({ status: "blocked" });
+		const d = o.start();
+		await until(() => /a question is open/.test(d.got.out));
+		await tick(1500);
+		assert.ok(o.alive(o.first));
+		assert.ok(!o.herdr().some((c) => c.startsWith("agent send") || c.startsWith("agent prompt")));
+		o.set({ status: "idle" });
+		o.touch("answered");
+		assert.equal(await d.done, 0, d.got.err);
+	});
+
+	test("a drain ends on the wait limit, an interrupt or --drain-off, and subagents start as before", async (t) => {
+		const o = await fleet(t);
+		o.touch("subagent");
+		await until(() => o.published()?.safe === false);
+
+		const late = await o.run(["--drain", "--wait", "0", NAME]);
+		assert.equal(late.code, 1);
+		assert.match(late.err, /was not safe within 0s \(subagents are running\): the drain is called off/);
+		assert.equal(o.drainMark(), undefined);
+		assert.equal(await o.callAgent(), null);
+
+		const interrupted = o.start();
+		await until(() => o.drainMark() !== undefined);
+		assert.equal((await o.callAgent())!.block, true);
+		const first = o.drainMark().expires;
+		await until(() => o.drainMark().expires > first); // refreshed while the command waits
+		interrupted.child.kill("SIGTERM");
+		await interrupted.done;
+		assert.equal(o.drainMark(), undefined);
+		assert.equal(await o.callAgent(), null);
+
+		const off = o.start();
+		await until(() => o.drainMark() !== undefined);
+		assert.match((await o.run(["--drain", NAME])).err, /already being drained/);
+		const called = await o.run(["--drain-off", PANE]);
+		assert.equal(called.code, 0, called.err);
+		assert.equal(await off.done, 1);
+		assert.match(off.got.err, /was called off/);
+		assert.equal(await o.callAgent(), null);
+		assert.ok(o.alive(o.first));
+		assert.match((await o.run(["--drain-off", NAME])).err, /no drain to call off/);
+	});
+
+	test("the command asks the session right before the quit: a plain restart refuses with every reason, a drain waits on", async (t) => {
+		const o = await fleet(t);
+		o.touch("subagent");
+		o.touch("editor");
+		await until(() => o.published()?.reasons.length === 2);
+		const refused = await o.run();
+		assert.equal(refused.code, 1);
+		assert.match(refused.err, /refused: spec7-owner: unsent text in the editor; subagents are running/);
+		assert.ok(o.alive(o.first));
+
+		const late = await fleet(t);
+		late.touch("late");
+		const d = late.start(["--drain", "--turn", path.join(late.T, "turn"), NAME]);
+		assert.equal(await d.done, 0, d.got.err);
+		assert.match(d.got.out, /waiting for spec7-owner: queued messages/);
+	});
+
+	test("--drain refuses a session that publishes no state, and takes no other option", async (t) => {
+		const o = await fleet(t, { oldCode: true });
+		const r = await o.run(["--drain", NAME]);
+		assert.equal(r.code, 1);
+		assert.match(r.err, /publishes no state .*cannot be drained/);
+		assert.deepEqual(o.files("drain"), []);
+		assert.equal((await o.run(["--drain", "--old-code", NAME])).code, 2);
+		assert.equal((await o.run(["--drain", "--wait", "soon", NAME])).code, 2);
+	});
+
+	test("the restarted session has to run the installed version; one too old to say so is only mentioned", async (t) => {
+		const stale = await fleet(t);
+		stale.touch("stale-version");
+		// The first process already runs stale code, as after an update; so does this one after the restart.
+		const r = await stale.run();
+		assert.equal(r.code, 4);
+		assert.match(r.err, /Missing: the installed version \(loaded 0{40}, installed [0-9a-f]{40}\)/);
+
+		const silent = await fleet(t);
+		silent.touch("no-state");
+		const s = await silent.run();
+		assert.equal(s.code, 0, s.err);
+		assert.match(s.err, /publishes no state .*version was not checked/);
+	});
 });

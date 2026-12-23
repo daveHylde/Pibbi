@@ -164,7 +164,8 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 
 		assert.notEqual(done.status, 0, done.stdout);
 		assert.match(done.stderr, /head .*moved/);
-		assert.notEqual(p.view(1, "headRefOid").headRefOid, head);
+		// Gitea takes a push into the pull request a moment after the branch has it.
+		assert.notEqual((await until(() => p.view(1, "headRefOid"), (v) => v.headRefOid !== head)).headRefOid, head);
 		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
 	});
 

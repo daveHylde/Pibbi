@@ -98,9 +98,13 @@ board files: the goal (`snapshot` only), the merge mode, what waits on you, what
 At the top, a dashboard: two cards stacked on the left and the **Pull requests** column on the right; on a pane under
 about 90 columns the cards sit side by side (one to a row when very narrow) with Pull requests below them:
 
-- **Slots** (with `--slots`): used and total spec, agent and heavy slots, yellow when full, and the
+- **Slots** (with `--slots`): used and total spec and agent slots, then the taken and total cores and memory of
+  heavy jobs, yellow when full, the part kept for S jobs (`S only 4 cores 4G`), and the
   limit on unfinished specs, as `unfinished <used>/<limit>` once the command counts them, else `unfinished limit
-  <limit>`. A command that fails or is missing is one `✘ error` line in the card; the slots it could still read and the
+  <limit>`. Below, each running (`●`) and waiting (`◌`) heavy job with its size, repo and command (the local CI
+  runner's read `CI`), 6 at most, `+n more` and their sizes past that. Without a room in the machine file, or from an older slot
+  command, the card shows used and total heavy slots instead, and no jobs. The `slots:` line of `--snapshot` gives
+  the same, the jobs as their sizes. A command that fails or is missing is one `✘ error` line in the card; the slots it could still read and the
   last order stay. From 80% full, a `/tmp` line shows how full the temp directory's file system, or your quota on
   it, is ([A full /tmp](#a-full-tmp)).
 - **Actions**: the repo's GitHub Actions runs worth a look, counted in its title (`✘` failing, `▲` slow, `◌` queued,
@@ -230,7 +234,8 @@ PR with its state, then **Current activity** (a line per tab and tab-less
 session, as Off board's sessions) and **Upcoming** (the `upcoming` items as a tree, see `upcoming` below, each with
 its PR), then Open PRs.
 
-The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
+The file is re-read on change; herdr refreshes every 5 seconds on this machine and every 2 minutes on others,
+GitHub every 5 minutes, `r` now.
 
 ## Watch
 
