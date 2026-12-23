@@ -46,7 +46,7 @@ async function answerCard(user: User, { params }: AskUserOpenRequest) {
 	return { content: [], details: { answers, cancelled: !reply } } as never;
 }
 
-type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean; mode?: "tui" | "rpc" };
+type Opts = { root?: string; session?: string; failOn?: string; noPage?: boolean; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean; mode?: "tui" | "rpc" };
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
@@ -82,6 +82,7 @@ function load(opts: Opts = {}) {
 				repoAsked.push(o?.cwd);
 				return opts.repo === "" ? { code: 1, stdout: "", stderr: "not a git repository" } : { code: 0, stdout: `${opts.repo ?? "o/r"}\n`, stderr: "" };
 			}
+			if (cmd === "sh") return { code: opts.noPage ? 1 : 0, stdout: "", stderr: "" };
 			const key = args.slice(0, 2).join(" ");
 			if (opts.failOn === key) return { code: 1, stdout: "", stderr: `${key} failed` };
 			if (key === "pane split") return { code: 0, stdout: JSON.stringify({ result: { pane: { pane_id: "w1:p1" } } }), stderr: "" };
@@ -650,6 +651,82 @@ test("a secret: after the user's yes one pane opens below the session, closes wi
 	assert.match(readFileSync(join(s.wdir, "pane.sh"), "utf8"), /^exec bash '.*step\.sh' '.*goal' '1' '--secret' 'API_TOKEN' '--to' 'cat; cat >&2' '1\. Copy the token'\n$/);
 	noTrace(s.wdir, /FAKE-token/);
 	assert.doesNotMatch(user.shell.screen(), /FAKE-token/);
+});
+
+const PAGE = "https://example.test/keys";
+/** A wizard at a step of the user's: `run` calls it with only its id, `replies` answering its cards. */
+async function theirs(opts: Opts = {}, more: object = { url: PAGE }) {
+	const s = await running(opts, [step("1", { actor: "you", ...more }), step("2")]);
+	await s.set("1", "running");
+	const shown: Card[] = [];
+	const opened = () => s.calls.filter((c) => c[0] === "sh").map((c) => c.at(-1));
+	const run = async (...replies: Reply[]) => (await s.call("wizard_run", { id: "1" }, s.ctx((card) => (shown.push(card), replies.shift())))).content[0].text as string;
+	return { ...s, shown, opened, run };
+}
+
+test("a step of the user's with a page opens it only on a Go, then asks what they found", async () => {
+	const s = await theirs();
+	for (const no of [{ choice: "Go", note: "wait" }, { said: "Go" }, undefined] as Reply[]) assert.match(await s.run(no), /^No page was opened/);
+	assert.deepEqual(s.opened(), []);
+	s.shown.length = 0;
+	assert.match(await s.run("Go", "It is not there"), /not done and still runs/);
+	assert.deepEqual(s.opened(), [PAGE]);
+	assert.deepEqual(s.shown.map((c) => c.options.map((o) => o.label)), [["Go", "Later"], ["Done", "It is not there", "Later"]]);
+	assert.ok(s.shown.every((c) => c.question === "We need step 1.\n\n1. Do it"), s.shown[0].question);
+	assert.match(await s.run("Go", "Done"), /no proof.*verify: true/);
+});
+
+test("without a page only the second card shows; a page that does not open is said on it, with its link", async () => {
+	const none = await theirs({}, {});
+	await none.run("Done");
+	assert.deepEqual(none.shown.map((c) => c.options[0].label), ["Done"]);
+	assert.deepEqual(none.opened(), []);
+	const broken = await theirs({ noPage: true });
+	await broken.run("Go", "Done");
+	assert.match(broken.shown[1].question, new RegExp(`could not be opened: ${PAGE}$`));
+});
+
+test("Later, on the card before a page or after it, stops the wizard to be resumed", async () => {
+	for (const replies of [["Later"], ["Go", "Later"]] as Reply[][]) {
+		const s = await theirs();
+		assert.match(await s.run(...replies), /Later/);
+		assert.match(await s.command("list"), /0\/2  resumable/);
+		assert.equal(s.opened().length, replies.length - 1);
+	}
+});
+
+test("one Go covers one pane that takes several secrets, each to its own sink, and none is anywhere else", async () => {
+	const dir = tmpDir("wizard-sinks-");
+	const pane = (command: string) => {
+		const t = pty(command);
+		void t.waitFor(/ONE[^\n]*no echo\): /).then(() => t.send("FAKE-first-000\r"));
+		void t.waitFor(/TWO[^\n]*no echo\): /).then(() => t.send("FAKE-second-00\r"));
+	};
+	const s = await running({ pane });
+	await s.set("1", "running");
+	let cards = 0;
+	const params = { id: "1", secret: "ONE", to: `cat > ${dir}/one`, more: [{ secret: "TWO", to: `cat > ${dir}/two` }], tell: "Paste both" };
+	const result = await s.call("wizard_run", params, s.ctx(() => (cards++, "Go")));
+	assert.match(result.content[0].text, /received ONE[\s\S]*received TWO/);
+	assert.equal(cards, 1);
+	assert.equal(s.calls.filter((c) => c[2] === "split").length, 1);
+	assert.equal(readFileSync(join(dir, "one"), "utf8"), "FAKE-first-000");
+	assert.equal(readFileSync(join(dir, "two"), "utf8"), "FAKE-second-00");
+	noTrace(s.wdir, /FAKE-(first|second)/);
+	assert.doesNotMatch(JSON.stringify([result, s.calls]), /FAKE-(first|second)/);
+});
+
+test("a saved step with longer text than is allowed now still opens and its card shows it", async () => {
+	const s = await theirs({}, {});
+	const file = join(s.wdir, "plan.json");
+	const plan = readPlan(file)!;
+	const long = "word ".repeat(100).trim();
+	delete plan.steps[0].intro;
+	delete plan.steps[0].clicks;
+	Object.assign(plan.steps[0], { why: long });
+	writeFileSync(file, JSON.stringify(plan));
+	await s.run("Done");
+	assert.equal(s.shown[0].question, `Step 1. ${long}`);
 });
 
 test("the pane takes the focus only when the session's own pane has it at that moment", async () => {
