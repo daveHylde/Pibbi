@@ -17,3 +17,4 @@ Check the change against the spec only. Bugs and standards are someone else's.
 - **No quotable spec line, no finding.**
 - Read only.
 - One finding per line: `- <file>:<line> — <short text>`, then the quoted spec line.
+- Say whether the change is in the strict group (production, databases, login and access, secrets, deletion of data), on one line: `STRICT: yes` or `STRICT: no`.

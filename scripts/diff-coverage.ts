@@ -1,13 +1,16 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
  * Fails when a line this branch adds under extensions/, scripts/, tingfinn/ (Go) or vendor/ never
- * ran in the test suite, so a guard no test reaches is caught before review. `npm run check:diff`
- * runs the tests with `--experimental-test-coverage --test-reporter=lcov` and, when Go is installed,
- * `go test -coverprofile` in tingfinn/, and passes both files:
+ * ran in the test suite, so a guard no test reaches is caught before review. The tests run with
+ * `--experimental-test-coverage --test-reporter=lcov` and the Go tests of tingfinn/ with
+ * `go test -coverprofile`:
  *
- *   diff-coverage.ts <lcov.info> [go.cover]
+ *   diff-coverage.ts [--go|--require-go <go.cover>] <lcov.info>...
  *
- * Without the Go profile tingfinn/ lines are not judged. A vendor/ file is judged only when the
+ * `npm run check:diff` passes its one lcov file and `--go`: without the profile (no Go installed)
+ * tingfinn/ lines are not judged. CI runs the node tests in shards and passes every shard's lcov file,
+ * a line any of them ran counting as run, and `--require-go`, which fails without the profile. A
+ * missing, unreadable or empty lcov file always fails. A vendor/ file is judged only when the
  * tests load it (a patch in a file no test loads cannot be told from untouched upstream code).
  * Node's coverage follows the node processes a test spawns, so a script a test runs counts too.
  * It counts blocks, so an untaken `if` body is caught; an untaken ternary arm or `&&` operand is
@@ -28,21 +31,28 @@ const NOT_JUDGED = /\.test\.[cm]?[jt]s$|_test\.go$|^(extensions|scripts)\/(.*\/)
 const IGNORE = /\/\/\s*coverage-ignore:\s*\S/;
 const GO_NO_STATEMENT = /^\s*([{}()[\],;\s]*|\}\s*else\s*\{)\s*(\/\/.*)?$/;
 
+const USAGE = "Usage: diff-coverage.ts [--go|--require-go <go.cover>] <lcov.info>...";
+
 export function diffCoverage(args: string[], cwd: string): { code: number; messages: string[] } {
-	if (args.length < 1 || args.length > 2) return { code: 2, messages: ["Usage: diff-coverage.ts <lcov.info> [go.cover]"] };
+	const reports = [...args];
+	const at = reports.findIndex((a) => a === "--go" || a === "--require-go");
+	const [goFlag, goFile] = at < 0 ? [] : reports.splice(at, 2);
+	if (!reports.length || (goFlag && !goFile)) return { code: 2, messages: [USAGE] };
 	const fork = forkPoint(cwd);
 	if (!fork) return { code: 0, messages: [] };
-	let report: string;
-	try {
-		report = readFileSync(args[0], "utf8");
-	} catch {
-		return { code: 1, messages: [`diff-coverage: cannot read ${args[0]}; run the tests with coverage first`] };
+	const hits: Hits = new Map();
+	for (const file of reports) {
+		const report = read(file);
+		if (!report || !/^SF:/m.test(report))
+			return { code: 1, messages: [`diff-coverage: cannot read ${file}, or it holds no coverage; run the tests with coverage first`] };
+		parseLcov(report, fork.root, hits);
 	}
-	const hits = parseLcov(report, fork.root);
-	const goProfile = args[1] && existsSync(args[1]) ? readFileSync(args[1], "utf8") : null;
-	if (goProfile) parseGoCover(goProfile, fork.root, hits);
+	const goProfile = goFile && (goFlag === "--require-go" || existsSync(goFile)) ? read(goFile) : null;
+	const goBlocks = goProfile ? parseGoCover(goProfile, fork.root, hits) : 0;
+	if (goFlag === "--require-go" && !goBlocks)
+		return { code: 1, messages: [`diff-coverage: cannot read ${goFile}, or it covers nothing; run the Go tests with coverage first`] };
 	const byFile = new Map<string, { line: number; text: string }[]>();
-	const keep = (f: string) => JUDGED.test(f) && !NOT_JUDGED.test(f) && (!f.endsWith(".go") || goProfile !== null);
+	const keep = (f: string) => JUDGED.test(f) && !NOT_JUDGED.test(f) && (!f.endsWith(".go") || Boolean(goProfile));
 	for (const { file, line, text } of addedLines(fork.root, fork.base, keep))
 		if (text.trim() && !IGNORE.test(text) && !(file.endsWith(".go") && GO_NO_STATEMENT.test(text))) byFile.set(file, [...(byFile.get(file) ?? []), { line, text }]);
 
@@ -63,32 +73,44 @@ export function diffCoverage(args: string[], cwd: string): { code: number; messa
 	return { code: problems.length ? 1 : 0, messages: problems };
 }
 
-/** `file → (line → hit count)`, lcov's SF paths made relative to the repo root. */
-function parseLcov(report: string, root: string) {
-	const hits = new Map<string, Map<number, number>>();
+type Hits = Map<string, Map<number, number>>;
+
+function read(file: string): string | null {
+	try {
+		return readFileSync(file, "utf8");
+	} catch {
+		return null;
+	}
+}
+
+/** Adds an lcov report to `hits` (`file → (line → hit count)`), its SF paths made relative to the repo root. */
+function parseLcov(report: string, root: string, hits: Hits) {
 	let counts = new Map<number, number>();
 	for (const entry of report.split("\n")) {
-		if (entry.startsWith("SF:")) hits.set(relative(root, resolve(root, entry.slice(3))), (counts = new Map()));
-		else if (entry.startsWith("DA:")) {
+		if (entry.startsWith("SF:")) {
+			const file = relative(root, resolve(root, entry.slice(3)));
+			counts = hits.get(file) ?? hits.set(file, new Map()).get(file)!;
+		} else if (entry.startsWith("DA:")) {
 			const [line, count] = entry.slice(3).split(",").map(Number);
-			counts.set(line, count);
+			counts.set(line, (counts.get(line) ?? 0) + count);
 		}
 	}
-	return hits;
 }
 
 /**
  * Adds a `go test -coverprofile` file (`<module>/<path>.go:<l>.<c>,<l>.<c> <stmts> <count>`) to
- * `hits`: every line of a block takes the block's count, the highest where blocks share a line.
- * A block starting at a `{` or after a `case x:` that ends its line counts from the next line. The module path
- * maps to tingfinn/ in the repo.
+ * `hits` and returns how many of the module's blocks it holds: every line of a block takes the block's
+ * count, the highest where blocks share a line. A block starting at a `{` or after a `case x:` that ends
+ * its line counts from the next line. The module path maps to tingfinn/ in the repo.
  */
-function parseGoCover(profile: string, root: string, hits: Map<string, Map<number, number>>) {
+function parseGoCover(profile: string, root: string, hits: Hits): number {
 	const module = /^module\s+(\S+)/m.exec(readFileSync(join(root, "tingfinn/go.mod"), "utf8"))?.[1] ?? "";
 	const sources = new Map<string, string[]>();
+	let blocks = 0;
 	for (const entry of profile.split("\n")) {
 		const m = /^(.+\.go):(\d+)\.(\d+),(\d+)\.\d+ \d+ (\d+)$/.exec(entry);
 		if (!m || !m[1].startsWith(`${module}/`)) continue;
+		blocks++;
 		const file = `tingfinn/${m[1].slice(module.length + 1)}`;
 		const counts = hits.get(file) ?? hits.set(file, new Map()).get(file)!;
 		const source = sources.get(file) ?? sources.set(file, readFileSync(join(root, file), "utf8").split("\n")).get(file)!;
@@ -97,6 +119,7 @@ function parseGoCover(profile: string, root: string, hits: Map<string, Map<numbe
 		const opening = /^\{?\s*(\/\/.*)?$/.test(Buffer.from(source[start - 1]).subarray(column - 1).toString());
 		for (let line = opening ? start + 1 : start; line <= end; line++) counts.set(line, Math.max(counts.get(line) ?? 0, count));
 	}
+	return blocks;
 }
 
 if (import.meta.main) {

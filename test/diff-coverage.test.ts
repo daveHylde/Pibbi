@@ -84,7 +84,7 @@ test("diffCoverage leaves out tests, nested vendored files and paths outside the
 	write("vendor/remote-pi/dist/index.js", "x();\n");
 	write("test/x.test.ts", "x();\n");
 	write("smoke.ts", "x();\n");
-	expect(check("")).toEqual({ code: 0, messages: [] });
+	expect(check(lcov("extensions/old.ts", [1]))).toEqual({ code: 0, messages: [] });
 });
 
 test("diffCoverage fails closed on a missing lcov file", () => {
@@ -94,7 +94,10 @@ test("diffCoverage fails closed on a missing lcov file", () => {
 });
 
 test("diffCoverage prints usage without exactly one lcov argument", () => {
-	expect(diffCoverage([], root)).toEqual({ code: 2, messages: ["Usage: diff-coverage.ts <lcov.info> [go.cover]"] });
+	const usage = { code: 2, messages: ["Usage: diff-coverage.ts [--go|--require-go <go.cover>] <lcov.info>..."] };
+	expect(diffCoverage([], root)).toEqual(usage);
+	expect(diffCoverage(["--go", "go.cover"], root)).toEqual(usage);
+	expect(diffCoverage(["lcov.info", "--require-go"], root)).toEqual(usage);
 });
 
 test("diffCoverage reads paths right under diff.noprefix and skips a deleted file and an untracked symlink", () => {
@@ -140,11 +143,11 @@ function goCover(...blocks: [string, number, number, number][]) {
 	return ["mode: set", ...blocks.map(([file, start, end, count]) => `example.com/m/${file}:${start}.2,${end}.10 1 ${count}`), ""].join("\n");
 }
 
-function checkGo(report: string | null) {
-	write("cov/lcov.info", "");
+function checkGo(report: string | null, flag = "--go") {
+	write("cov/lcov.info", lcov("extensions/old.ts", [1]));
 	write("tingfinn/go.mod", "module example.com/m\n");
 	if (report !== null) write("cov/go.cover", report);
-	return diffCoverage([join(root, "cov/lcov.info"), join(root, "cov/go.cover")], root);
+	return diffCoverage([join(root, "cov/lcov.info"), flag, join(root, "cov/go.cover")], root);
 }
 
 test("diffCoverage judges an added tingfinn Go line from the go cover profile", () => {
@@ -255,3 +258,66 @@ test("diffCoverage does not judge an added Go line that holds no statement, so g
 		"tingfinn/a.go:26: no test reaches this line: *x++",
 	]);
 });
+
+/** Four shard reports; `perShard[i]` are shard i + 1's counts for extensions/old.ts, null where it never loaded the file. */
+function checkShards(perShard: (number[] | null)[]) {
+	const files = perShard.map((hits, i) => {
+		write(`cov/shard-${i + 1}.lcov`, lcov(hits ? "extensions/old.ts" : "extensions/elsewhere.ts", hits ?? [1]));
+		return join(root, `cov/shard-${i + 1}.lcov`);
+	});
+	return diffCoverage(files, root);
+}
+
+for (const shard of [1, 2, 3, 4]) {
+	test(`diffCoverage passes a line only shard ${shard} of 4 reaches`, () => {
+		write("extensions/old.ts", "export const a = 1;\nexport const b = 2;\n");
+		expect(checkShards([1, 2, 3, 4].map((i) => [1, i === shard ? 1 : 0]))).toEqual({ code: 0, messages: [] });
+	});
+
+	test(`diffCoverage passes a file only shard ${shard} of 4 loads`, () => {
+		write("extensions/old.ts", "export const a = 1;\nexport const b = 2;\n");
+		expect(checkShards([1, 2, 3, 4].map((i) => (i === shard ? [1, 1] : null)))).toEqual({ code: 0, messages: [] });
+	});
+}
+
+test("diffCoverage fails a line no shard reaches", () => {
+	write("extensions/old.ts", "export const a = 1;\nexport const b = 2;\n");
+	const { code, messages } = checkShards([[1, 0], null, [1, 0], [1, 0]]);
+	expect(code).toBe(1);
+	expect(messages[0]).toBe("extensions/old.ts:2: no test reaches this line: export const b = 2;");
+});
+
+test("diffCoverage judges Go beside several lcov files", () => {
+	write("tingfinn/go.mod", "module example.com/m\n");
+	write("tingfinn/a.go", "package a\nfunc f() {\n\treturn\n}\n");
+	write("cov/1.lcov", lcov("extensions/old.ts", [1]));
+	write("cov/2.lcov", lcov("extensions/old.ts", [1]));
+	const run = () => diffCoverage([join(root, "cov/1.lcov"), join(root, "cov/2.lcov"), "--require-go", join(root, "cov/go.cover")], root);
+	write("cov/go.cover", goCover(["a.go", 2, 2, 1], ["a.go", 3, 3, 0]));
+	expect(run().messages[0]).toBe("tingfinn/a.go:3: no test reaches this line: return");
+	write("cov/go.cover", goCover(["a.go", 2, 4, 1]));
+	expect(run().code).toBe(0);
+});
+
+for (const [name, text] of [["missing", null], ["empty", ""], ["without any record", "TN:\n"]] as const) {
+	test(`diffCoverage fails one shard's lcov file ${name}, naming it`, () => {
+		write("cov/1.lcov", lcov("extensions/old.ts", [1]));
+		if (text !== null) write("cov/2.lcov", text);
+		const { code, messages } = diffCoverage([join(root, "cov/1.lcov"), join(root, "cov/2.lcov")], root);
+		expect(code).toBe(1);
+		expect(messages[0]).toContain("cov/2.lcov");
+	});
+}
+
+test("diffCoverage fails an unreadable lcov file", () => {
+	mkdirSync(join(root, "cov/1.lcov"), { recursive: true });
+	expect(diffCoverage([join(root, "cov/1.lcov")], root).code).toBe(1);
+});
+
+for (const [name, text] of [["missing", null], ["empty", ""], ["without any block of the module", "mode: set\n"]] as const) {
+	test(`diffCoverage with --require-go fails a go cover profile ${name}, even with no Go line added`, () => {
+		const { code, messages } = checkGo(text, "--require-go");
+		expect(code).toBe(1);
+		expect(messages[0]).toContain("go.cover");
+	});
+}

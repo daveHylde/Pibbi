@@ -37,6 +37,8 @@ jobs:
 
       - run: npm test
 
+      - run: npm run test:go
+
       # The version on the tag must be the one npm takes: refuse to publish a
       # version the registry already has, instead of skipping silently.
       - run: |
