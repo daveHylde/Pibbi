@@ -23,7 +23,8 @@
  *
  * A wizard may carry the id of the mail question that asks for it (`question`). Op `withdraw`, when that question was
  * taken back, holds it (`withdrawn`): nothing is run, added or skipped, and only a running step's end is recorded, until the
- * user approves (op `approve`) a plan drafted anew (op `set`).
+ * user approves (op `approve`) a plan drafted anew (op `set`). One thing still runs: the verify of a running step with
+ * `applies` (index.ts's `wizard_run`), so that what it changed on a live system can be set done and recorded.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -72,10 +73,18 @@ export interface Plan {
 	withdrawn?: { question: string; by: string; reason: string; redrafted?: boolean };
 }
 
-/** What every refused run of a withdrawn wizard says. */
-export const refusal = ({ question, by, reason }: NonNullable<Plan["withdrawn"]>) =>
-	`The wizard's question ${question} was withdrawn by ${by}: ${reason}. The user did not answer it: this is neither a yes nor a no. ` +
-	"No step runs until the user has approved a new plan (wizard_plan op set, then approve); op stop leaves the wizard unfinished.";
+/** What a withdrawn wizard with an applying step running still lets happen; empty without one. */
+export function stillVerify(plan: Plan): string {
+	const s = plan.steps.find((s) => s.status === "running" && s.applies);
+	return s
+		? ` Step ${s.id} is still running and applies ${applied(s.applies!)}: its verify alone is still allowed (wizard_run with command and verify: true); once it has passed, set the step done, which records the apply, before any redraft.`
+		: "";
+}
+
+/** What every refused run of the withdrawn wizard of `plan` says. */
+export const refusal = (plan: Plan) =>
+	`The wizard's question ${plan.withdrawn!.question} was withdrawn by ${plan.withdrawn!.by}: ${plan.withdrawn!.reason}. The user did not answer it: this is neither a yes nor a no. ` +
+	`No step runs until the user has approved a new plan (wizard_plan op set, then approve); op stop leaves the wizard unfinished.${stillVerify(plan)}`;
 
 /** A step as the agent writes it: no status (it starts pending). */
 export type StepInput = Omit<Step, "status"> & { status?: Status };
@@ -88,7 +97,8 @@ export type PlanOp =
 	| { op: "fix"; after: string; step: StepInput }
 	/** `unrun`: the step left running that never got further than its question to the user. */
 	| { op: "resume"; unrun?: string }
-	| { op: "passed"; id: string }
+	/** The step's verify passed; `passed: false`: it is run again, so the last pass no longer counts. */
+	| { op: "passed"; id: string; passed?: boolean }
 	| { op: "question"; question: string }
 	/** The plan's question was taken back. */
 	| { op: "withdraw"; by: string; reason: string };
@@ -257,7 +267,7 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 	const held = plan.withdrawn;
 	if (held) {
 		const ends = op.op === "status" && (op.status === "done" || op.status === "failed") && steps.find((s) => s.id === op.id)?.status === "running";
-		if (op.op === "add" || op.op === "fix" || (op.op === "status" && !ends) || (op.op === "approve" && !held.redrafted)) throw new Error(refusal(held));
+		if (op.op === "add" || op.op === "fix" || (op.op === "status" && !ends) || (op.op === "approve" && !held.redrafted)) throw new Error(refusal(plan));
 		if (op.op === "resume") return plan;
 	}
 	switch (op.op) {
@@ -327,7 +337,7 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 		case "passed": {
 			const s = steps[find(plan, op.id)];
 			if (s.status !== "running" || (!s.check && !s.applies)) throw new Error(`step ${op.id} has no open verify`);
-			s.passed = true;
+			s.passed = op.passed ?? true;
 			return { ...plan, steps };
 		}
 		case "question":

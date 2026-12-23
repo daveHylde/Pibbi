@@ -20,7 +20,8 @@
  *
  * The wizard may carry the id of the mail question that asks for it (`question`, on every card). A withdrawal of it, read
  * from mail.sh's list of them, so wherever and whenever its mail was read, holds the wizard (see plan.ts): the open card
- * closes, a running step finishes, and nothing further runs until the user approves a new plan.
+ * closes, a running step finishes, and nothing further runs until the user approves a new plan, but for the verify of a
+ * running step with `applies`, so that the apply can still be recorded.
  *
  * A step may name the issues it applies (`applies`). Set done, which takes a passed verify, its applied records are
  * written for the repo of the wizard's directory (applied.ts), unless this machine has no decisions file for it.
@@ -42,7 +43,7 @@ import { ledgerDir, mailRoot } from "../nilsson-inbox.ts";
 import { idleSender } from "../send-when-idle.ts";
 import { record } from "./applied.ts";
 import { ask, askFix, askRun, isYes, STOP, visible, words, type Answer, type Ask } from "./ask.ts";
-import { applied, applyOp, checkLength, LIMITS, newPlan, readPlan, refusal, refuseMasterPassword, renderPlan, runningStep, slugify, STAGES, startedAt, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
+import { applied, applyOp, checkLength, LIMITS, newPlan, readPlan, refusal, refuseMasterPassword, renderPlan, runningStep, slugify, STAGES, startedAt, stateDir, stillVerify, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
 type Exec = ExtensionAPI["exec"];
@@ -381,8 +382,9 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	// The inbox announces each unread withdrawal here until the session has its mail; `note` goes to the session with it.
 	pi.events.on(ASK_USER_ANSWER_EVENT, (data) => {
 		const event = data as { id?: string; withdrawn?: unknown; note?: string };
-		if (!open || !event.withdrawn || heed(open)?.withdrawn?.question !== event.id) return;
-		event.note = `Wizard ${basename(open)} carries ${event.id} and is withdrawn: the user did not answer it, so this is neither a yes nor a no. No step of it runs until they approve a new plan (wizard_plan op set, then approve).`;
+		const plan = open && event.withdrawn ? heed(open) : undefined;
+		if (!open || !plan?.withdrawn || plan.withdrawn.question !== event.id) return;
+		event.note = `Wizard ${basename(open)} carries ${event.id} and is withdrawn: the user did not answer it, so this is neither a yes nor a no. No step of it runs until they approve a new plan (wizard_plan op set, then approve).${stillVerify(plan)}`;
 	});
 
 	/** Opens a new wizard, or an interrupted one, in this session; returns what its agent is told. */
@@ -395,8 +397,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		attach(dir, ctx.sessionManager.getSessionId());
 		ui = ctx.ui;
 		if (goal.question) writePlan(join(dir, "plan.json"), applyOp(readPlan(join(dir, "plan.json"))!, { op: "question", question: goal.question }));
-		const held = heed(dir)?.withdrawn;
-		return [`Wizard ${basename(dir)} is open in this session. State: ${dir}.`, KICKOFF, ...(plan ? [resumePrompt(dir, plan)] : []), ...(held ? [refusal(held)] : [])].join(" ");
+		const now = heed(dir);
+		return [`Wizard ${basename(dir)} is open in this session. State: ${dir}.`, KICKOFF, ...(plan ? [resumePrompt(dir, plan)] : []), ...(now?.withdrawn ? [refusal(now)] : [])].join(" ");
 	};
 
 	pi.on("session_start", async (_e, ctx) => {
@@ -480,8 +482,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		const dir = current();
 		const id = readPlan(planOf(dir))?.question;
 		const taken = async () => {
-			const held = id ? heed(dir)?.withdrawn : undefined;
-			if (held?.question !== id) return undefined;
+			const held = id ? heed(dir) : undefined;
+			if (held?.withdrawn?.question !== id) return undefined;
 			await sync(ctx);
 			return held;
 		};
@@ -515,9 +517,11 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			if (r.code !== 0 || !r.stdout.trim()) throw new Error(`gh repo view failed: ${(r.stderr || r.stdout).trim()}`);
 			return `\nRecorded as applied: ${what} (${record(ledgerDir(env), r.stdout.trim(), step.applies!, basename(dir))})`;
 		} catch (e) {
+			// a withdrawn wizard runs no done step again
+			const again = heed(dir)?.withdrawn ? "Have" : `Set step ${step.id} running, verify and set it done again, or have`;
 			return (
-				`\nNOT RECORDED as applied: ${what}: ${(e as Error).message}. The waits on them stay: tell the user. Set step ${step.id} running, verify and set it done again, ` +
-				"or have herr-nilsson record each with the board command applied add --issue <n> --stage <stage>."
+				`\nNOT RECORDED as applied: ${what}: ${(e as Error).message}. The waits on them stay: tell the user. ` +
+				`${again} herr-nilsson record each with the board command applied add --issue <n> --stage <stage>.`
 			);
 		}
 	};
@@ -574,7 +578,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"fix: after a step failed, propose the step that fixes it (after: the failed id); this asks the user, so do not ask first: they say yes, stop the wizard, or tell you what to change. " +
 				"While a step is failed nothing else runs; once its fix step is done, set it running again. " +
 				"stop: only when the user says so, leave the wizard unfinished; it can be resumed. " +
-				"question: give the wizard the id (q17) mail.sh printed for the mail that asks for it; its cards carry it, and once it is withdrawn nothing runs until the user approves a plan drafted anew (set, then approve).",
+				"question: give the wizard the id (q17) mail.sh printed for the mail that asks for it; its cards carry it, and once it is withdrawn nothing runs until the user approves a plan drafted anew (set, then approve), but for the verify of a running step with applies.",
 			parameters: Type.Object({
 				op: Type.Union([Type.Literal("set"), Type.Literal("approve"), Type.Literal("status"), Type.Literal("add"), Type.Literal("fix"), Type.Literal("stop"), Type.Literal("question")]),
 				question: Type.Optional(Type.String({ description: "question: the id, like q17" })),
@@ -601,7 +605,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				if (op.op === "question") {
 					writePlan(planFile, applyOp(readPlan(planFile)!, op));
 					const plan = heed(dir)!;
-					return text(`${renderPlan(plan)}${plan.withdrawn ? refusal(plan.withdrawn) : ""}${await sync(ctx)}`);
+					return text(`${renderPlan(plan)}${plan.withdrawn ? refusal(plan) : ""}${await sync(ctx)}`);
 				}
 				if (op.op === "status" && runningStep(dir) === op.id) throw new Error(`step ${op.id} is still running: wait for its end in ${join(dir, "stage.log")}`);
 				if (op.op === "fix") {
@@ -698,9 +702,10 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				if (!command && !env.HERDR_PANE_ID) throw new Error("This needs herdr, to open a pane: give the user the command to run in a terminal of their own, with its target, what it changes and whether it can be undone, and ask here when it is done.");
 				await settle(dir, ctx);
 				const plan = heed(dir);
-				if (plan?.withdrawn) throw new Error(refusal(plan.withdrawn));
-				const failed = plan && unansweredFailure(plan);
 				const found = plan?.steps.find((s) => s.id === id);
+				// the one thing a withdrawal does not stop: what a running apply changed must still be verified, to be recorded
+				if (plan?.withdrawn && !(command && verify && found?.status === "running" && found.applies)) throw new Error(refusal(plan));
+				const failed = plan && unansweredFailure(plan);
 				// the one thing a failure does not stop: the re-verify a resume asks for first
 				if (failed && found?.check !== "reverify") throw new Error(`step ${failed.id} failed: nothing runs until the user has answered on a fix step (wizard_plan op fix)`);
 				if (found?.status !== "running") throw new Error(`step ${id} is not running: set it running with wizard_plan first`);
@@ -720,7 +725,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				}
 
 				// only a verify with nothing run after it says what is there now
-				if (found.applies && found.passed) writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "status", id, status: "running" }));
+				if (found.applies && found.passed) writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "passed", id, passed: false }));
 				const marker = markerOf(dir, id);
 				rmSync(marker, { force: true });
 				const from = existsSync(logFile) ? statSync(logFile).size : 0;
@@ -752,8 +757,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const tail = out.split("\n").slice(-TAIL_LINES).join("\n");
 				// a withdrawal stops no running step: what it did is told and recorded, then the wizard is held
 				const after = async () => {
-					const held = heed(dir)?.withdrawn;
-					return held ? `\n\n${refusal(held)}${await sync(ctx)}` : "";
+					const held = heed(dir);
+					return held?.withdrawn ? `\n\n${refusal(held)}${await sync(ctx)}` : "";
 				};
 				if (!ended && !lost) {
 					const why = signal?.aborted ? "stopped waiting" : `timed out after ${limit}s`;
@@ -788,7 +793,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const dir = current();
 				await settle(dir, ctx);
 				const plan = heed(dir);
-				if (plan?.withdrawn) throw new Error(refusal(plan.withdrawn));
+				if (plan?.withdrawn) throw new Error(refusal(plan));
 				if (!plan?.approved) throw new Error("the plan is not approved: nothing is done yet. If the user wants no wizard, use wizard_plan op stop");
 				const left = plan.steps.find((s) => s.status !== "done" && s.status !== "skipped");
 				if (left) throw new Error(`step ${left.id} is not done or skipped: finish and verify it first`);

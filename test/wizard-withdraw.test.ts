@@ -413,7 +413,7 @@ test("a verify that fails after one that passed, the wizard withdrawn, records n
 	await verify(s);
 	s.withdraw();
 	assert.match(await verify(s, "false"), /step 1 failed/);
-	await assert.rejects(() => status(s, "1", "done"), /not running/);
+	await assert.rejects(() => status(s, "1", "done"), REFUSED);
 	await assert.rejects(() => verify(s), REFUSED);
 	assert.deepEqual(records(s), []);
 	s.stop();
