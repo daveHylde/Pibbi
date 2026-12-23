@@ -14,5 +14,5 @@
 
 - Done: #580
 - Done: #581
-- In progress: #582
+- In progress: #582 (second implementer, on from the wip commit)
 - Not started: #583

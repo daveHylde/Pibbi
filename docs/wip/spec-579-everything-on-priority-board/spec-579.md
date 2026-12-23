@@ -78,7 +78,8 @@ No priority · 14
 25. As David in the designer role, I want what waits on me and what needs attention shown, whatever its labels.
 26. As David, I want my messages to herr-nilsson and his replies kept visible, without a section for them.
 27. As herr-nilsson, I want the `snapshot` output unchanged, so that my instructions and counts still hold.
-28. As herr-nilsson, I want my instructions to say what David sees now, so that I do not send him to a list that is gone.
+28. As David, I want specs on the board and not their tickets, so that one line per session tells me what is being done and how far it is.
+29. As herr-nilsson, I want my instructions to say what David sees now, so that I do not send him to a list that is gone.
 
 ## Implementation Decisions
 
@@ -134,9 +135,25 @@ No priority · 14
 - The Pull requests card's own `!` for a PR without an owner
 - Setting a Priority or taking up triage issues from the board
 
+## Footprint
+
+An estimate, not a promise, compared with the other open specs on 23 December 2026.
+
+- **Features:** tingfinn's Priority board takes over what Waiting on you, Off board, Incidents, Rollout, Parked, Needs triage and Messages told; `tab` between numbered items.
+- **GUI areas:** tingfinn's screen below the cards, its `i` text and `?` help.
+- **Configuration and infrastructure:** none. The watch file keeps what a problem is about; the order command's JSON gets one field.
+- **Likely files:** `tingfinn/internal/dash/` (`waiting.go`, `priority.go`, `ledger.go`, `rollout.go`, `parked.go`, `field.go`, `rows.go`, `board.go`, `watch.go`, `actions.go`, `snapshot.go`, `model.go` and their tests), `tingfinn/README.md`, `scripts/work-order.ts`, `skills/pibbi/herr-nilsson/` (`SKILL.md`, `board.md`, `mail.md`, `work.md`), `GLOSSARY.md`, `CHANGELOG.md`, `test/work-order.test.ts`.
+
+Overlaps:
+
+- #589 (not started) changes the same board code and needs what this spec decides: this one goes first, and its ticket #598 is already blocked by this spec.
+- #584 (started) adds a cached read to `scripts/work-order.ts` and edits `slots.go`; #582 adds one field to the same JSON. Harmless: whoever lands second merges, and an older cached order may lack the field.
+- #573 (started) edits the `/tmp` line in the Slots card and the snapshot. Harmless: other code in the same files; #577 changes the snapshot there on purpose.
+- #627, #588, #585, #603 and #614 edit other sentences of the same instruction files. #526 changes where changelog entries go. Harmless.
+
 ## Further Notes
 
 - "Git status" is read as the Pull requests and Actions cards and "resource overview" as Slots.
-- Decided by David on 23 Dec 2026: numbered `▶` with lines staying put; No issue first, above Urgent; a line for every issue that needs triage; planned work without an issue shown as `◷`.
+- Decided by David on 23 Dec 2026: numbered `▶` with lines staying put; No issue first, above Urgent; a line for every issue that needs triage, except a spec's own tickets; planned work without an issue shown as `◷`.
 - The tickets are a chain, as they change the same layout code.
 
