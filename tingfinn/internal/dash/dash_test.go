@@ -138,7 +138,7 @@ func TestDashSections(t *testing.T) {
 		"PULL REQUESTS 3  ● train · safe-only", "⇶1  ◐0  ✘1  ⏸0  ✔0 today", "1 #42 Add feature  queued  an update from main", "! #44 Orphan       ready   needs an owner", "  #43 Fix bug      fix     failed CI",
 		"▶ Waiting on you · 1", "  approve the schema  [2] kid-a #5",
 		"Priority board     done  session  PR",
-		"High · 1", "▶ #5 Overview tab  1/3   ● 2 r    ✘   with you: approve the",
+		"High · 1", "▶ #5 Overview tab  1/3   [2] ●    ✘",
 		"Medium · 1", "  #8 Docs pass\n",
 		"No priority · 1", "  #10 Someday",
 		"Off board · 2   PR  tab",
@@ -150,11 +150,14 @@ func TestDashSections(t *testing.T) {
 	}
 	// The tabs show no status text and no next step; the train is on the dashboard.
 	for _, gone := range []string{"ship the dashboard", "next: the train", "next: kid-a fixes CI", "· idle", "· working", "next: write tests",
-		"merge mode:", "Merge train\n", "next to land", "[1] herr-nilsson-r", "Tabs\n", "Open PRs", "Plan ahead",
+		"with you:", "merge mode:", "Merge train\n", "next to land", "[1] herr-nilsson-r", "Tabs\n", "Open PRs", "Plan ahead",
 		"Current activity", "Upcoming", "#7 Keys", "Cards", "MERGE MODE", "WORK", "1 step planned", "set 2026-12-18"} {
 		if strings.Contains(s, gone) {
 			t.Errorf("overview still shows %q:\n%s", gone, s)
 		}
+	}
+	if got := iText(t, m, 5); !strings.Contains(got, "with you: approve the") {
+		t.Errorf("i lacks what waits on you: %s", got)
 	}
 }
 
@@ -741,7 +744,7 @@ func TestDashMessageInboxes(t *testing.T) {
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
-	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "● 2 r    ✘"} {
+	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "[2] ●    ✘"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -808,9 +811,9 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
 	for _, want := range []string{
-		"  approve the schema  [2] kid-a",                         // waiting, from the decisions file
-		"▶ #5 Overview tab  1/3   ● 2 r    ✘   with you: approve", // a kid, from the sessions file, on its board issue
-		"? Hotfix login  —  no tab  stray-fix",                    // an adopted kid, from the decisions file
+		"  approve the schema  [2] kid-a",      // waiting, from the decisions file
+		"▶ #5 Overview tab  1/3   [2] ●    ✘",  // a kid, from the sessions file, on its board issue
+		"? Hotfix login  —  no tab  stray-fix", // an adopted kid, from the decisions file
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board missing %q:\n%s", want, s)
@@ -819,7 +822,7 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	snap := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	snap.herdr = m.herdr
 	out := snap.Snapshot()
-	for _, want := range []string{"goal: ship the dashboard", "merge mode: safe-only (set 2026-12-18)",
+	for _, want := range []string{"with you: approve", "goal: ship the dashboard", "merge mode: safe-only (set 2026-12-18)",
 		"● [2] kid-a · working · #5 Overview tab · working · PR #43",
 		"stray-fix (no tab) · adopted · Hotfix login · working"} {
 		if !strings.Contains(out, want) {
@@ -1163,14 +1166,14 @@ func TestDashFinishedSessionTabIsFlagged(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.ov.doc.Kids[0].State = "done"
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "finished, close the tab") {
+	if s := iText(t, m, 5); !strings.Contains(s, "finished, close the tab") {
 		t.Errorf("finished session's tab was not flagged:\n%s", s)
 	}
 	m.ov.doc.Kids[0].State = "working"
 	m.ov.tabs[""][1].Agents = nil
 	m.ov.tabs[""][1].Label = "kid-a"
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "● 2 r    ✘   with you: approve the schema · agent gone") {
+	if s := iText(t, m, 5); !strings.Contains(s, "with you: approve the schema · agent gone") {
 		t.Errorf("tab without its agent was not flagged:\n%s", s)
 	}
 }

@@ -104,10 +104,13 @@ func TestSlotsErrorKeepsTheBoard(t *testing.T) {
 	f.orderErr = errors.New("work-order: could not read o/r from GitHub: no network")
 	withSlots(t, m, f)
 	s := screenText(m)
-	for _, want := range []string{"SLOTS  ✘ error", "work-order: could", "specs  ███", "#3117 Keycloak", "Urgent · opened 3 days ago"} {
+	for _, want := range []string{"SLOTS  ✘ error", "work-order: could", "specs  ███", "#3117 Keycloak"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("screen missing %q:\n%s", want, s)
 		}
+	}
+	if got := iText(t, m, 3117); !strings.Contains(got, "Urgent · opened 3 days ago") {
+		t.Errorf("the last order's reason is gone: %s", got)
 	}
 	f.status, f.statusErr, f.orderErr = "", errors.New("slots: /x/slots.ts not found"), nil
 	withSlots(t, m, f)
@@ -131,29 +134,39 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 	got := section(rows, "Priority board")[1:]
 	text := strings.Join(got, "\n")
 	at := 0
-	for _, line := range []struct{ start, reason string }{
-		{"Next · 1", ""},
-		{"1   #4200 Unsorted", "next · opened 1 day ago"},
-		{"Urgent · 1", ""},
-		{"2   #3117 Keycloak", "Urgent · opened 3 days ago"},
-		{"High · 1", ""},
-		{"3   #2481 Secrets spec", "High · started · unblocks 2 · opened 9 days ago"},
-		{"#3174", ""},
-		{"4   └─ #3999 Untouched sub", "High (from #2481) · opened 2 days ago"},
-		{"Medium · 1", ""},
-		{"–   #3068 Sops key", "lock db held by o/r#2481"},
-		{"Low · 2", ""},
-		{"5   #7777 Not on the project", "Low · opened 1 day ago"},
-		{"–   #4000 Stray fix", "blocked by #3117; labelled on-hold"},
-		{"–   #4100 Odd level", "no Priority"},
+	for _, line := range []struct {
+		start  string
+		n      int
+		reason string // in i, not on the line
+	}{
+		{"Next · 1", 0, ""},
+		{"1   #4200 Unsorted", 4200, "next · opened 1 day ago"},
+		{"Urgent · 1", 0, ""},
+		{"2   #3117 Keycloak", 3117, "Urgent · opened 3 days ago"},
+		{"High · 1", 0, ""},
+		{"3   #2481 Secrets spec", 2481, "High · started · unblocks 2 · opened 9 days ago"},
+		{"#3174", 0, ""},
+		{"4   └─ #3999 Untouched sub", 3999, "High (from #2481) · opened 2 days ago"},
+		{"Medium · 1", 0, ""},
+		{"–   #3068 Sops key", 3068, "lock db held by o/r#2481"},
+		{"Low · 2", 0, ""},
+		{"5   #7777 Not on the project", 7777, "Low · opened 1 day ago"},
+		{"–   #4000 Stray fix", 4000, "blocked by #3117; labelled on-hold"},
+		{"–   #4100 Odd level", 4100, "no Priority"},
 	} {
 		i := slices.IndexFunc(got[at:], func(l string) bool { return strings.Contains(l, line.start) })
 		if i < 0 {
 			t.Fatalf("no line %q after line %d:\n%s", line.start, at, text)
 		}
 		at += i
-		if !strings.Contains(got[at], line.reason) {
-			t.Errorf("line %q lacks %q", got[at], line.reason)
+		if line.reason == "" {
+			continue
+		}
+		if strings.Contains(got[at], line.reason) {
+			t.Errorf("line %q shows the reason %q", got[at], line.reason)
+		}
+		if full := iText(t, m, line.n); !strings.Contains(full, line.reason) {
+			t.Errorf("i on #%d lacks %q: %s", line.n, line.reason, full)
 		}
 	}
 	for _, ref := range []string{"#4200 ", "#3117 ", "#7777 ", "#3999 "} {
@@ -170,9 +183,6 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 		}
 	}
 	m.Update(tea.WindowSizeMsg{Width: 90, Height: 80})
-	if s := screenText(m); !strings.Contains(s, "lock db held by o/r#2481") {
-		t.Errorf("a narrow pane cuts the reason:\n%s", s)
-	}
 	selectRow(t, m, "#3068")
 	key(t, m, "i")
 	if s := screenText(m); !strings.Contains(s, "order") || !strings.Contains(s, "lock db held by o/r#2481") {
@@ -328,15 +338,18 @@ func TestOrderReasonAfterWhatWaitsOnYou(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 200, Height: 80})
 	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "you: ask", What: "#4000 merge it?"}}
 	withSlots(t, m, &fakeSlots{status: statusJSON, order: `{"order":[{"number":4000,"reason":"REASON"}]}`})
-	for _, l := range section(m.ovRows(200, false), "Priority board") {
-		if strings.Contains(l, "▶") && strings.Contains(l, "#4000") {
-			if i, j := strings.Index(l, "merge it?"), strings.Index(l, "REASON"); i < 0 || j < i {
-				t.Errorf("reason missing or first: %q", l)
-			}
-			return
+	full := iText(t, m, 4000)
+	var snap string
+	for _, l := range section(m.ovRows(snapshotWidth, true), "Priority board") {
+		if strings.Contains(l, "#4000") {
+			snap = l
 		}
 	}
-	t.Error("the waiting line is gone")
+	for _, got := range []string{full, snap} {
+		if i, j := strings.Index(got, "merge it?"), strings.Index(got, "REASON"); i < 0 || j < i {
+			t.Errorf("reason missing or first: %q", got)
+		}
+	}
 }
 
 // A ready item nobody has started says which full slot it waits for; a spec
