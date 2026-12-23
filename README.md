@@ -1419,7 +1419,7 @@ modifies no files and ends with its evidence (commands run, their output,
 screenshot paths) and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS,
 including a missing verdict line, counts as a failing check: it goes back to
 the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
-(the check's cap, 10 minutes unless `checkTimeoutMinutes` sets it) leaves the
+(the check's cap, 20 minutes unless `checkTimeoutMinutes` sets it) leaves the
 branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
@@ -1450,7 +1450,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 - `check`: a shell command run before any reviewer, with the changed code
   files (deleted files and docs left out) as its arguments, `"$@"`; it may
-  ignore them. Capped at 10 minutes (`checkTimeoutMinutes` changes it), not
+  ignore them. Capped at 20 minutes (`checkTimeoutMinutes` changes it), not
   counting a wait for a `heavy` slot (above); past that its whole process group
   is killed and the round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
@@ -1464,9 +1464,9 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   it and screenshots the changed page. Read when the task starts, like
   `check`. Unset or empty: no prove-it-works stage.
 - `checkTimeoutMinutes`: the cap for `check` and the prove-it-works agent, in
-  minutes (default 10), e.g. `25` for a slow full test suite (a wait for a
+  minutes (default 20), e.g. `30` for a slow full test suite (a wait for a
   `heavy` slot does not count). Read with `check`. A value that is not a positive number up to 35791
-  (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.
+  (Node's timer limit, about 24 days) keeps 20 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.
 - `rereviewLines`: how many changed lines of non-test code since the branch's
   review one reviewer may take alone (tests and docs beside them do not count); over it, a later `verify_gate` or
   `/verify` round sizes the reviewers over that follow-up (default 150; `0`

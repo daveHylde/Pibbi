@@ -18,7 +18,7 @@ export const reviewTimeoutMs = (lines: number): number => Math.min(REVIEW_MAX_MS
 // The repo's check: still running after its cap (CHECK_TIMEOUT_MS unless `pibbi.verifyGate.checkTimeoutMinutes` sets
 // one; through `heavy` it counts from the slot, not the wait in line) it is killed (not verified); a failing one goes back to the agent for fixing until CHECK_ROUNDS rounds have
 // failed it, in any mode, unless the temp directory was full (`fullTmp`: not verified). The prove-it-works agent gets the same cap.
-export const CHECK_TIMEOUT_MS = 10 * 60_000;
+export const CHECK_TIMEOUT_MS = 20 * 60_000;
 export const CHECK_ROUNDS = 3;
 // The characters of a failing check's output kept in the report; the rest goes to a log file.
 export const CHECK_TAIL = 1500;

@@ -39,9 +39,8 @@ export function execGroup(
 				killed = true;
 				try {
 					if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-				} catch {
-					// The group is already gone.
-				}
+				} catch { // coverage-ignore: the group is already gone
+				} // coverage-ignore: end of that catch
 			}, options.timeout);
 		};
 		const signal = options.startSignal ? (child.stdio[3] as Readable) : undefined;
