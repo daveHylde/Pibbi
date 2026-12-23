@@ -362,12 +362,14 @@ ${noted}`,
 		if (missing.length) throw new Error(`the proposal lacks ${missing.join(", ")}`);
 		const named = field(proposal.note);
 		const note = notes.find((n) => noteKey(n).toLowerCase() === named.toLowerCase());
-		if (named && !note) throw new Error(`the proposal names a note that was not offered: ${clean(named)}`);
+		const odd = proposal.note != null && typeof proposal.note !== "string";
+		if (odd || (named && !note)) throw new Error(`the proposal names a note that was not offered: ${clean(String(proposal.note))}`);
 		// A private repo's note must not reach a public one.
 		if (note && repo !== note.repo) throw new Error(`the proposal names another repo than the note's: ${repo}`);
 		const picked = Array.isArray(proposal.problems) ? problems.filter((_, i) => (proposal.problems as unknown[]).includes(i + 1)) : [];
+		// Crediting it with all friction would skip the guard above, with a private note's text among what the model read.
+		if (notes.length && !note && !picked.length) throw new Error("the proposal names no note, and no problem from the list");
 		const used = picked.length || note ? picked : problems;
-		if (!note && !used.length) throw new Error("the proposal names no note, and there is no measured friction");
 		const open = JSON.parse(command("gh", ["issue", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,title"])) as { number: number; title: string }[];
 		const verdict = ask(
 			CHALLENGER,
