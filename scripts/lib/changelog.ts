@@ -18,7 +18,7 @@ export function fragmentsIn(root: string): string[] {
 }
 
 /** A top-level bullet's title: its first bold run, after a `**Breaking:**` tag. */
-const entryTitle = (line: string) => line.replace(/^- \*\*Breaking:\*\* /, "- ").match(/^- \*\*(.+?)\*\*/)?.[1];
+export const entryTitle = (line: string) => line.replace(/^- \*\*Breaking:\*\* /, "- ").match(/^- \*\*(.+?)\*\*/)?.[1];
 
 /** For each line, the title of the entry it sits in: its bullet and the indented or blank lines under it. */
 export function titleOfEachLine(lines: string[]): (string | undefined)[] {
