@@ -2,8 +2,7 @@ package dash
 
 // `tingfinn tmp-clean` removes old leftovers in the temp directory; README.md
 // ("Cleaning /tmp") has the rules. The command knows no directory of its own:
-// main.go gives it both roots, and what reads and removes them is Linux's
-// (tmpclean_linux.go).
+// main.go gives it both roots.
 
 import (
 	"errors"
@@ -12,6 +11,12 @@ import (
 	"io"
 	"path/filepath"
 )
+
+// runClean does the run. Only Linux says what processes use, so only there is
+// anything removed (tmpclean_linux.go).
+var runClean = func(Commands, bool) (string, error) { // coverage-ignore: replaced on Linux, where the tests run
+	return "", errors.New("tmp-clean: removed nothing: only Linux says what processes use") // coverage-ignore: replaced on Linux, where the tests run
+} // coverage-ignore: closes the default above
 
 // tmpClean runs `tmp-clean`.
 func (c Commands) tmpClean(args []string) (string, error) {
@@ -32,7 +37,7 @@ func (c Commands) tmpClean(args []string) (string, error) {
 			return "", fmt.Errorf("tmp-clean: %w", err)
 		}
 	}
-	return c.clean(dry)
+	return runClean(c, dry)
 }
 
 // cleanRoot is dir with its links resolved, when it is one tmp-clean may work

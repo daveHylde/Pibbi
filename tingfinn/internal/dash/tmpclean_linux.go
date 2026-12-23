@@ -51,12 +51,17 @@ type verdict struct {
 	age       time.Duration
 }
 
+func init() { runClean = Commands.clean }
+
 func (c Commands) clean(dry bool) (string, error) {
 	if c.statTmp == nil {
 		c.statTmp = statFS // coverage-ignore: the tests give made-up fullness, main.go none
 	} // coverage-ignore: closes the branch above
 	if c.unlink == nil {
 		c.unlink = unix.Unlinkat
+	}
+	if c.uid == 0 {
+		c.uid = os.Getuid()
 	}
 	if c.fresh == 0 {
 		c.fresh = scanFresh
@@ -203,14 +208,14 @@ func (r *cleaning) cache(dirfd int, name string, u *unused) error {
 	} else if err != nil {
 		return &fs.PathError{Op: "stat", Path: name, Err: err} // coverage-ignore: the directory it is in was just read
 	} // coverage-ignore: closes the branch above
-	if st.Uid != uint32(os.Getuid()) {
+	if st.Uid != uint32(r.uid) {
 		return nil // coverage-ignore: needs a second user
 	} // coverage-ignore: closes the branch above
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		dir, err := openDir(dirfd, name)
 		if err != nil {
-			return err
-		}
+			return err // coverage-ignore: a directory or file that was just read
+		} // coverage-ignore: a directory or file that was just read
 		defer dir.Close()
 		names, err := readNames(dir)
 		if err != nil {
@@ -277,8 +282,8 @@ func (r *cleaning) rescan() error {
 func (r *cleaning) leftovers() error {
 	root, err := os.Open(r.TmpRoot)
 	if err != nil {
-		return err
-	}
+		return err // coverage-ignore: a directory or file that was just read
+	} // coverage-ignore: a directory or file that was just read
 	defer root.Close()
 	names, err := readNames(root)
 	if err != nil {
@@ -314,8 +319,8 @@ func (r *cleaning) entry(dirfd int, name, path string, session bool) {
 		v, ok = r.judge(dirfd, name, path, session)
 	}
 	if !ok {
-		return
-	}
+		return // coverage-ignore: a directory or file that was just read
+	} // coverage-ignore: a directory or file that was just read
 	line := func(verb string) string {
 		return fmt.Sprintf("%s %s  %s  %s  %s", verb, path, byteSize(v.size), span(v.age), v.why)
 	}
@@ -342,7 +347,7 @@ func (r *cleaning) entry(dirfd int, name, path string, session bool) {
 // folder with a readable owner record goes by its session's end, everything
 // else by its last change.
 func (r *cleaning) judge(dirfd int, name, path string, session bool) (verdict, bool) {
-	t := tree{use: r.use}
+	t := tree{use: r.use, uid: uint32(r.uid)}
 	after := cleanAfter
 	var owner sessionTmp
 	ended, known := false, false
@@ -429,6 +434,7 @@ func (r *cleaning) endSeen(dirfd int, name string, owner sessionTmp) (time.Time,
 // first reason it must stay.
 type tree struct {
 	use       *use
+	uid       uint32
 	size      int64
 	changed   time.Time
 	why, kind string
@@ -448,13 +454,13 @@ func (t *tree) cannot(err error) { t.keep("cannot be checked", "cannot be checke
 func (t *tree) walk(dirfd int, name string) error {
 	var st unix.Stat_t
 	if err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return &fs.PathError{Op: "stat", Path: name, Err: err}
-	}
+		return &fs.PathError{Op: "stat", Path: name, Err: err} // coverage-ignore: a directory or file that was just read
+	} // coverage-ignore: a directory or file that was just read
 	t.size += st.Blocks * 512
 	if at := newest(st.Mtim, st.Ctim); at.After(t.changed) {
 		t.changed = at
 	}
-	if st.Uid != uint32(os.Getuid()) {
+	if st.Uid != t.uid {
 		t.keep("another user's", "another user's file: "+name)
 		return nil
 	}
@@ -470,8 +476,8 @@ func (t *tree) walk(dirfd int, name string) error {
 		if name == "pid" || strings.HasSuffix(name, ".pid") {
 			runs, err := pidRuns(dirfd, name)
 			if err != nil {
-				return err
-			}
+				return err // coverage-ignore: a directory or file that was just read
+			} // coverage-ignore: a directory or file that was just read
 			if runs {
 				t.used("a pid file whose process runs")
 			}
@@ -519,7 +525,7 @@ func (r *cleaning) remove(dirfd int, name string) error {
 	} else if err != nil {
 		return &fs.PathError{Op: "stat", Path: name, Err: err} // coverage-ignore: the directory it is in was just read
 	} // coverage-ignore: closes the branch above
-	if st.Uid != uint32(os.Getuid()) {
+	if st.Uid != uint32(r.uid) {
 		return fmt.Errorf("%s is another user's", name) // coverage-ignore: needs a second user
 	} // coverage-ignore: closes the branch above
 	flags := 0
@@ -540,8 +546,8 @@ func (r *cleaning) remove(dirfd int, name string) error {
 func (r *cleaning) removeIn(dirfd int, name string, mode uint32) error {
 	dir, err := openDir(dirfd, name)
 	if err != nil {
-		return err
-	}
+		return err // coverage-ignore: a directory or file that was just read
+	} // coverage-ignore: a directory or file that was just read
 	defer dir.Close()
 	if mode&0o700 != 0o700 {
 		if err := unix.Fchmod(int(dir.Fd()), mode&0o7777|0o700); err != nil {

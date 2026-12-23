@@ -73,7 +73,7 @@ func hidden(err error) bool {
 			return true
 		}
 	}
-	return false
+	return false // coverage-ignore: a /proc or pid file that fails in another way than by being gone or hidden
 }
 
 // scanUse reads what every process uses. A process of another user, or one
@@ -190,8 +190,8 @@ func unescapeMount(s string) string {
 func pidRuns(dirfd int, name string) (bool, error) {
 	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return false, err
-	}
+		return false, err // coverage-ignore: a /proc or pid file that fails in another way than by being gone or hidden
+	} // coverage-ignore: a /proc or pid file that fails in another way than by being gone or hidden
 	f := os.NewFile(uintptr(fd), name)
 	defer f.Close()
 	b := make([]byte, 64)

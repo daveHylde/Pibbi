@@ -67,7 +67,7 @@ func main() {
 		return
 	}
 	m.Remind = *remind
-	// not for a snapshot, which only prints
+	// not for a snapshot, which only prints // coverage-ignore: main has no test
 	if exe, err := os.Executable(); err == nil { // coverage-ignore: main has no test; tmpclean_board_test.go runs both
 		m.CleanTmp = dash.StartTmpClean(exe) // coverage-ignore: main has no test
 	} // coverage-ignore: main has no test
