@@ -675,3 +675,33 @@ test("order --cached finds what it stored under the name asked for, though GitHu
 	}
 	assert.equal(calls(), 2, "one read: the issues and the branches");
 });
+
+test("the command marks who David approved, read fresh also with --cached; a record it cannot read approves nobody and says so (#686)", () => {
+	const { run, state } = fake([issuePage([node(1, { issueFieldValues: prio("High") }), node(2, { issueFieldValues: prio("Low") })])]);
+	const record = path.join(state, "herr-nilsson", "dispatch", "o_r.approvals.json");
+	const approved = () => {
+		const r = run("--json", "--cached");
+		assert.equal(r.code, 0, r.err);
+		const { order, approvals } = JSON.parse(r.out);
+		return { approved: order.map((i: { approved: boolean }) => i.approved), approvals };
+	};
+	assert.deepEqual(approved(), { approved: [false, false], approvals: undefined });
+	fs.mkdirSync(path.dirname(record), { recursive: true });
+	fs.writeFileSync(record, JSON.stringify({ version: 1, repo: "O/R", entries: [{ issue: 2, approved: day(20), how: "x" }, { issue: 1, approved: day(20), how: "x", ended: day(21), end: "withdrawn" }] }));
+	assert.deepEqual(approved(), { approved: [false, true], approvals: undefined });
+	assert.match(run().out, / 2\. #2 [^\n]*ago · approved$/m);
+	assert.doesNotMatch(run().out, /#1 [^\n]*approved/);
+	fs.writeFileSync(record, "{");
+	const broken = approved();
+	assert.deepEqual(broken.approved, [false, false]);
+	assert.match(broken.approvals, /is not an approval record/);
+	assert.match(run().out, /is not an approval record/);
+});
+
+test("holds prints the hold-spec lines of the standing orders without reading GitHub (#686)", () => {
+	const { run, orders, dir } = fake([]);
+	assert.deepEqual(JSON.parse(run("holds").out), []);
+	orders("- hold-spec: #4 waits\n- pause: x\n* hold-spec: 7\n");
+	assert.deepEqual(JSON.parse(run("holds", "--repo", "O/R").out), [{ issue: 4, why: "waits" }, { issue: 7, why: "" }]);
+	assert.ok(!fs.existsSync(path.join(dir, "gh.log")));
+});
