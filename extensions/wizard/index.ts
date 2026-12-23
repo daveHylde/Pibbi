@@ -402,10 +402,13 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		line.draw();
 	};
 	const release = async () => {
-		if (open) await removeBrowser(exec, open);
-		if (open) rmSync(join(open, "owner"), { force: true });
+		const dir = open;
+		if (!dir) return;
+		rmSync(join(dir, "owner"), { force: true });
 		open = undefined;
 		line.draw();
+		// last: a wizard with no owner is one the next session cleans up, should this be cut off
+		await removeBrowser(exec, dir);
 	};
 
 	const heed = (dir: string): Plan | undefined => {
