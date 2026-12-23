@@ -1,11 +1,13 @@
 /**
  * The Gitea side of `forge`: which tea login a repository is on, requests through `tea api` (the token stays in tea's own
- * file), `gh`'s options and its `--json`/`--jq` output. The commands themselves are in forge-issues.ts and forge-prs.ts.
+ * file), `gh`'s options and its `--json`/`--jq` output. The commands themselves are in forge-issues.ts, forge-prs.ts and
+ * forge-runs.ts.
  */
 import { spawnSync } from "node:child_process";
 import type { Address } from "../forge.ts";
 import { issueCommands } from "./forge-issues.ts";
 import { prCommands } from "./forge-prs.ts";
+import { runCommands } from "./forge-runs.ts";
 
 /** An option of a command, under its `gh` name. Without `flag` it takes a value; `many` collects every one. */
 export interface Option {
@@ -188,12 +190,16 @@ export function printJson(value: unknown, jq: string | undefined): void {
 
 /** Runs `args` against the Gitea at `address`; throws what there is to say when it cannot. */
 export function runGitea(args: string[], address: Address, names: string[], repo: string | undefined): void {
-	const commands: Record<string, Command> = { ...issueCommands, ...prCommands };
-	const name = args.slice(0, 2).join(" ");
+	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands };
+	let name = args.slice(0, 2).join(" ");
+	let rest = args.slice(2);
+	// A branch's ref is one `api` path: the branch is the command's argument.
+	const ref = /^(api repos\/\{owner\}\/\{repo\}\/git\/ref\/heads\/)(.+)$/.exec(name);
+	if (ref) [name, rest] = [ref[1], [ref[2], ...rest]];
 	const { login, repo: found } = locate(address, names, repo);
 	const command = commands[name];
 	if (!command) throw new Error(`\`forge ${name}\` is not covered on Gitea`);
-	const parsed = parse(name, command.options, args.slice(2));
+	const parsed = parse(name, command.options, rest);
 	if (parsed.args.length > command.args) throw new Error(`forge ${name}: argument not covered on Gitea: ${parsed.args[command.args]}`);
 	command.run({ api: new Api(login), repo: found, ...parsed });
 }
