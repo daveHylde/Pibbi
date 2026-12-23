@@ -12,9 +12,10 @@
  * Node's coverage follows the node processes a test spawns, so a script a test runs counts too.
  * It counts blocks, so an untaken `if` body is caught; an untaken ternary arm or `&&` operand is
  * not (a coding-standards item). A changed file no test loads fails as a whole. Tests are not judged.
- * Go 1.24 starts a block at its `{` or after its `case x:`, Go 1.27 at its first statement, so for
+ * Go 1.24 and 1.27 bound a block differently (1.24 at its braces, 1.27 at its statements), so for
  * both a `{` or `case x:` that ends its line (a `//` comment aside) is not part of the block, and an
- * added Go line that is only a `//` comment is not judged.
+ * added Go line that holds no statement (only brackets, commas and semicolons, or `} else {`, with or
+ * without a `//` comment) is not judged.
  * Opt out per line with a trailing `// coverage-ignore: <reason>` (the reason is required).
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -25,6 +26,7 @@ import { addedLines, forkPoint } from "./lib/added-lines.ts";
 const JUDGED = /^((extensions|scripts|vendor)\/.*\.(m?[jt]s|cjs)|tingfinn\/.*\.go)$/;
 const NOT_JUDGED = /\.test\.[cm]?[jt]s$|_test\.go$|^(extensions|scripts)\/(.*\/)?(vendor|dist)\//;
 const IGNORE = /\/\/\s*coverage-ignore:\s*\S/;
+const GO_NO_STATEMENT = /^\s*([{}()[\],;\s]*|\}\s*else\s*\{)\s*(\/\/.*)?$/;
 
 export function diffCoverage(args: string[], cwd: string): { code: number; messages: string[] } {
 	if (args.length < 1 || args.length > 2) return { code: 2, messages: ["Usage: diff-coverage.ts <lcov.info> [go.cover]"] };
@@ -42,7 +44,7 @@ export function diffCoverage(args: string[], cwd: string): { code: number; messa
 	const byFile = new Map<string, { line: number; text: string }[]>();
 	const keep = (f: string) => JUDGED.test(f) && !NOT_JUDGED.test(f) && (!f.endsWith(".go") || goProfile !== null);
 	for (const { file, line, text } of addedLines(fork.root, fork.base, keep))
-		if (text.trim() && !IGNORE.test(text) && !(file.endsWith(".go") && text.trim().startsWith("//"))) byFile.set(file, [...(byFile.get(file) ?? []), { line, text }]);
+		if (text.trim() && !IGNORE.test(text) && !(file.endsWith(".go") && GO_NO_STATEMENT.test(text))) byFile.set(file, [...(byFile.get(file) ?? []), { line, text }]);
 
 	const problems: string[] = [];
 	for (const [file, lines] of byFile) {
