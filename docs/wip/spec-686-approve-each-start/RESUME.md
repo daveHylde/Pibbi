@@ -12,4 +12,4 @@
 
 ## Open decisions
 
-- The issue's four assumptions: built as written unless herr-nilsson says otherwise.
+- Decided (q731325): the issue's four assumptions are built as written; David saw the main points and said go.
