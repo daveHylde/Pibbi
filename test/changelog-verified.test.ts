@@ -271,3 +271,8 @@ test("changelogVerified checks every Verified by on one line", () => {
 	fragment("1-a.md", "- **Frag.** Verified by a repro. Verified by `test/x.test.ts`.");
 	expect(changelogVerified(root).messages).toEqual([unchanged("changelog.d/1-a.md:3", "test/x.test.ts")]);
 });
+
+test("changelogVerified reads a continuation line starting with an issue reference as part of the sentence", () => {
+	fragment("1-a.md", "- **Frag.** Verified by the repro of", "  #463 and `test/x.test.ts`.");
+	expect(changelogVerified(root).messages).toEqual([unchanged("changelog.d/1-a.md:4", "test/x.test.ts")]);
+});
