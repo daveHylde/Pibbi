@@ -420,7 +420,8 @@ function run(file: string, state: State, checkout: string, now: number): void {
 	if (now - state.hourly >= HOUR) state.hourly = now;
 	state.ran = now;
 	save(file, state);
-	const title = problems[0]?.error.slice(0, 80) ?? clean(notes[0].title).slice(0, 80);
+	// no note's title: a failed or dropped run proposed none, and its title is listed as not to be repeated
+	const title = problems[0]?.error.slice(0, 80) ?? "open retro notes";
 	try {
 		const result = deliberate(state, problems, notes, checkout);
 		if (typeof result === "string") state.history.push({ title, outcome: "dropped", reason: result, at: now, problems });
