@@ -53,7 +53,7 @@ function fixture(options: { git: boolean }) {
 	const t = tmpDir("slim-sync-");
 	const bin = join(t, "bin");
 	mkdirSync(bin);
-	for (const [name, body] of [["pi", PI_STUB], ["gh", GH_STUB], ["wt", WT_STUB]]) {
+	for (const [name, body] of [["pi", PI_STUB], ["gh", GH_STUB], ["wt", WT_STUB], ["go", "#!/bin/sh\n"]]) {
 		writeFileSync(join(bin, name), body);
 		chmodSync(join(bin, name), 0o755);
 	}
@@ -64,7 +64,7 @@ function fixture(options: { git: boolean }) {
 	cpSync(SCRIPT, join(root, "scripts", "slim-sync"));
 	writeFileSync(join(root, "extensions", "slim.ts"), "// slim\n");
 	writeFileSync(join(root, "config", "slim-baseline.json"), "{}\n");
-	writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fx", scripts: { test: "node -e 0", typecheck: "node -e 0" } }));
+	writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fx", scripts: { test: "node -e 0", typecheck: "node -e 0", "test:go": `echo test:go >> "${join(t, "calls.log")}"` } }));
 	writeFileSync(join(root, "package-lock.json"), JSON.stringify({ name: "fx", lockfileVersion: 3, requires: true, packages: { "": { name: "fx" } } }));
 	writeFileSync(join(root, ".gitignore"), "node_modules\n");
 	if (options.git) {
@@ -115,6 +115,7 @@ test("drift in a dev checkout becomes a PR on a slim-sync/* branch; main is neve
 	expect(changed).toEqual(["config/slim-baseline.json", "extensions/slim.ts"]);
 
 	const calls = fx.calls();
+	expect(calls).toMatch(/^test:go$/m); // `npm test` leaves the Go tests out
 	expect(calls).toMatch(/gh pr create .*--base main .*--head slim-sync\/9\.9\.9/);
 	// Both the check and the fix run on the session's own model.
 	const runs = calls.split("\n").filter((l) => l.startsWith("pi -p"));
