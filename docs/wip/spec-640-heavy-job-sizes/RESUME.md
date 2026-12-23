@@ -33,8 +33,8 @@ Agreed with spec684-owner: they add `line fits heavy --size <s>`, `heavy --now <
 
 main is merged in. Bare and green after the merges: room, slot-line, slots, spec-slots, heavy-size, test-limit, typecheck, tingfinn `internal/dash`. `tests/heavy/line` passed in the builder's run. Never run yet: the container tests `tests/heavy/run`, the CI runner tests, check:diff, the verify gate.
 
-1. One CombinedReviewer on the dotfiles diff `5c00762..HEAD` in `$D/dotfiles-643` (branch `wip/pibbi-643`, last `ddbefe8`); it was refused because of the restart. Ask for: jobs that wait forever or leave locks or listeners; too much running beside the earlier `heavy` and CI's user; going live before the installed Pibbi has `line wait` and before `sizes/` exists; replacing the script while jobs run; tests that could touch real files; unmet criteria of #643.
-2. Fix blocking findings. Mail spec684-owner when `line wait` or `wait_for_room` changes (told so far: `4f1f190`).
+1. Reviewed (`5c00762..ddbefe8`): 3 blocking findings, so do not take it live: two savers of one user can block each other forever; 5 s of listener silence means an uncapped fallback; unchecked numbers from `sizes/` in bash arithmetic. Agent `fix-heavy-643` fixes these and the minor ones on `wip/pibbi-643`. Left as it was: SIGTERM to `heavy` alone leaves its job running. Update `heavy` only through git (new inode), never in place.
+2. Have the fixes read by one reviewer. Mail spec684-owner when `line wait` or `wait_for_room` changes (told so far: `4f1f190`).
 3. Once #631 is merged (#634 is): merge main, verify_gate, PR ready, ready gate. It closes #641, #642, #643 and #645, not #640, #644 or #646.
 4. Then `heavy` live: merge dotfiles main into `wip/pibbi-643`, push it to dotfiles main. PENDING.md there has a setup step for the user (`system/heavy/setup`); on the CI host update the installed Pibbi before `ci-runner/setup`.
 5. Mail spec684-owner that #643 is merged. Measure the handover live: in the sandbox 418 to 1196 ms before, 119 to 212 ms now; the cause of the 91 to 145 s waits is not proven.
