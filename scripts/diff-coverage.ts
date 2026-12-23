@@ -13,7 +13,8 @@
  * It counts blocks, so an untaken `if` body is caught; an untaken ternary arm or `&&` operand is
  * not (a coding-standards item). A changed file no test loads fails as a whole. Tests are not judged.
  * Go 1.24 starts a block at its `{`, Go 1.27 at its first statement, so for both a `{` that ends
- * its line (a `//` comment aside) is not part of the block.
+ * its line (a `//` comment aside) is not part of the block, and an added Go line that is only a
+ * `//` comment is not judged.
  * Opt out per line with a trailing `// coverage-ignore: <reason>` (the reason is required).
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -41,7 +42,7 @@ export function diffCoverage(args: string[], cwd: string): { code: number; messa
 	const byFile = new Map<string, { line: number; text: string }[]>();
 	const keep = (f: string) => JUDGED.test(f) && !NOT_JUDGED.test(f) && (!f.endsWith(".go") || goProfile !== null);
 	for (const { file, line, text } of addedLines(fork.root, fork.base, keep))
-		if (text.trim() && !IGNORE.test(text)) byFile.set(file, [...(byFile.get(file) ?? []), { line, text }]);
+		if (text.trim() && !IGNORE.test(text) && !(file.endsWith(".go") && text.trim().startsWith("//"))) byFile.set(file, [...(byFile.get(file) ?? []), { line, text }]);
 
 	const problems: string[] = [];
 	for (const [file, lines] of byFile) {
