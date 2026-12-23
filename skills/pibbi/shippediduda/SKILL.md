@@ -55,7 +55,7 @@ Push only once the gate passes, in every mode. The repo's docs and CI say which 
 
 1. **Checks.** Tests covering the change plus affected lint and build. Fix root causes; never skip or loosen a check. Write the PR body while slow ones run.
 2. **Review.** Stage the task's paths.
-   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait. It runs checks and reviews itself. Its reviewers read the whole branch once: fix every real finding (or dismiss it with a reason) and call it again; later calls rerun the checks and review only the non-test code changed since that review (one reviewer, more over the repo's `rereviewLines`, 150 by default). Its report says which.
+   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait. It runs checks and reviews itself. Its reviewers read the whole branch once: fix every real finding (or dismiss it with a reason) and call it again; later calls rerun the checks and review only what changed since that review, tests and docs included (one reviewer, more over the repo's `rereviewLines` of non-test code, 150 by default). Its report says which.
    - Without `verify_gate`, review the staged diff for **test** (checks pass), **correctness** (logic, edge cases, lines not needed) and **spec** (repo standards, does what was asked), in parallel subagents where you have them. Fix real findings and rerun the checks they touch; record wrong ones with the reason.
 
 The gate passes when the checks are green and no real finding is open. A failure outside the task (broken `<default>`, flaky test) gets its own commit when the fix is small and clearly right; else ask before widening the PR.
@@ -76,7 +76,7 @@ Report what you linked, or that you found none.
 
 Conventional subject, PR reference where it fits. The body says what changed and why, not which files. One commit per coherent change; unrelated refactors go elsewhere.
 
-Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs/wip/` in this commit (`git ls-files docs/wip`), and the doc `handoff_session` committed at the repo's `pibbi.handoff.path`.
+Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs/wip/` in this commit (`git ls-files docs/wip`), and the doc `handoff_session` committed at the repo's `pibbi.handoff.path`, or one a session moved into the branch from the default branch.
 
 ## 7. Push and open or update the PR
 
