@@ -6,7 +6,7 @@ Ticket worktree: `/home/david/repos/Pibbi.549-check-through-heavy`, branch `549-
 
 ## State
 
-- In progress: #549 (implementer started)
+- Merged: #549 (next: verify_gate)
 
 ## Design
 
@@ -17,5 +17,4 @@ Ticket worktree: `/home/david/repos/Pibbi.549-check-through-heavy`, branch `549-
 
 ## Next
 
-Merge the ticket, draft PR (Closes #549), `verify_gate`, CI, ready gate. In the `done:` mail: the standing orders'
-"hold one heavy slot while verify_gate runs" rule must go once this is installed; it would then use two slots, or deadlock.
+Draft PR (Closes #549), `verify_gate` (no placeholder slot: i731082), delete this file, CI, ready gate. `done:` mail: timings, and that the heavy-slot order (until #549 installed) ends.
