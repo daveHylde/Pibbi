@@ -17,20 +17,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { addedLines, changedFiles, fileAt, filesAt, forkPoint } from "./lib/added-lines.ts";
-import { blankLinesBetweenBullets, entryTitle, FRAGMENT_DIR, fragmentProblems, fragmentsIn, isFragment, repeatedTitles, sortFragments, titleOfEachLine } from "./lib/changelog.ts";
+import { blankLinesBetweenBullets, entryTitle, FRAGMENT_DIR, fragmentProblems, fragmentsIn, isFragment, repeatedTitles, sortFragments, titleOfEachLine, unreleased } from "./lib/changelog.ts";
 
 const VERIFIED = /Verified by (.*?)(?:\.\s|\.$|$)/;
 const TEST_PATH = /`([^`\s]+\.test\.[cm]?[jt]s)`/g;
 
 const namedTests = (text: string) => [...(VERIFIED.exec(text)?.[1] ?? "").matchAll(TEST_PATH)].map(([, test]) => test);
-
-/** The `## [Unreleased]` section from its heading on, and the 1-based line of that heading (0 without one). */
-function unreleased(changelog: string): { start: number; section: string[] } {
-	const lines = changelog.split("\n");
-	const start = lines.indexOf("## [Unreleased]") + 1;
-	const next = lines.findIndex((l, i) => i >= start && l.startsWith("## "));
-	return { start, section: start ? lines.slice(start - 1, next === -1 ? lines.length : next) : [] };
-}
 
 export function changelogVerified(cwd: string): { code: number; messages: string[] } {
 	const fork = forkPoint(cwd);

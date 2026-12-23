@@ -17,6 +17,14 @@ export function fragmentsIn(root: string): string[] {
 	return existsSync(dir) ? sortFragments(readdirSync(dir).map((name) => `${FRAGMENT_DIR}/${name}`)) : [];
 }
 
+/** The `## [Unreleased]` section from its heading on, and the 1-based line of that heading (0 without one). */
+export function unreleased(changelog: string): { start: number; section: string[] } {
+	const lines = changelog.split("\n");
+	const start = lines.indexOf("## [Unreleased]") + 1;
+	const next = lines.findIndex((l, i) => i >= start && l.startsWith("## "));
+	return { start, section: start ? lines.slice(start - 1, next === -1 ? lines.length : next) : [] };
+}
+
 /** A top-level bullet's title: its first bold run, after a `**Breaking:**` tag. */
 export const entryTitle = (line: string) => line.replace(/^- \*\*Breaking:\*\* /, "- ").match(/^- \*\*(.+?)\*\*/)?.[1];
 
