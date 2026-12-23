@@ -1589,7 +1589,7 @@ hand.
 
 One template wraps no skill: `/spec-n-ticket [context]` chains `/to-spec` and
 `/to-tickets` on the same conversation, for the usual case where the spec is the
-only review gate. It follows the `/to-spec` template, so it keeps its editor
+only review gate. It follows the `/to-spec` template, so it keeps its spec
 review; _Cancel_ stops before any tickets, and _Publish_ hands the published spec
 issue to the `to-tickets` skill. The two stay separate commands because
 `/to-tickets` also takes plans, conversations, wayfinder maps and old specs, gets
@@ -1707,6 +1707,10 @@ directory is made inside `$TMPDIR` (in a Pibbi session, its
 [temp folder](#session-temp-folders)) and removed afterwards, and what a killed
 run left there goes with the next run in the same directory, once none of its
 processes is alive.
+
+Inside a `heavy` slot (`HEAVY_SLOT` set) both run 4 test processes at a time (in
+Go, `-p` and `-parallel`); elsewhere node and Go keep their own default, one per
+hardware thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
 
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
 every push and once a day against both the pinned Pi release and `latest`, so an
