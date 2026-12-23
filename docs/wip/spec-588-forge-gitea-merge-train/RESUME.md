@@ -15,7 +15,7 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 
 PR #612 (#590-#593) merged 23 Dec as 0fbcaa8. The rest goes on this branch in one PR (Closes #588, #594-#596, #695).
 Go given 23 Dec (i731403): #595 and #695 first; #594 once spec688-owner's PR (#688, #689; spec/688-pr-state-over-rest) is
-merged, as both change the merge train and the ready gate; then #596. Main taken in at 0fbcaa8.
+merged, as both change the merge train and the ready gate; then #596. Main taken in at c2f8f5b (#686).
 Low review leftovers: 593.md and the comment on #596.
 Every implementer reads brief.md in ~/.pi/agent/herr-nilsson/spec-588-notes. No local full check: only in verify_gate at the end.
 
@@ -30,3 +30,5 @@ it is turned on): same behaviour, nothing to close.
 Open decisions: none.
 
 Overlap with #686 (approvals in `scripts/work-order.ts`) and #640 (`scripts/slots.ts`): other lines, the second one merges.
+
+Until David is back (i731413): push and fetch with `git -c url.https://github.com/.insteadOf=git@github.com: push`, no config change.
