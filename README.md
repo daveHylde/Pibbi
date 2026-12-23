@@ -997,6 +997,25 @@ starts [tingfinn](tingfinn/README.md) beside him if it is not running, and with
 it the merge train and the dispatcher. A failure comes to his inbox in one line.
 Headless sessions are left alone.
 
+### One herr-nilsson per repo
+
+`skills/pibbi/herr-nilsson/peers.sh take <owner/name>` records that the
+herr-nilsson asking has a repo, and `drop` gives it up; `list [--json]` shows
+every other live herr-nilsson with its machine, pane, inbox and repos. Each keeps
+its list in `~/.pi/agent/herr-nilsson/<its agent name>.repos` on its own machine.
+`take` checks this machine and every enabled `herdr machine list` one (another
+machine's file is read over `ssh`) and exits 3, naming the holder, when a live
+one has the repo or runs under the same name. A live herr-nilsson always holds
+the repo its name carries; one that is not live holds nothing. An unreachable
+machine is warned about and skipped, and two `take`s at the same moment are not
+guarded against.
+
+At start a herr-nilsson records its peers in its ledger and runs `peers.sh hello`,
+which mails each one once that it exists. It mails a peer only what changes that
+peer's work. `peers.sh wizards` lists the sessions on this machine with a wizard
+open (exit 3 if any): the rollout holds while there is one, and a herr-nilsson
+runs it before updating Pibbi by hand.
+
 ### herr-nilsson never blocks
 
 In a pane that claimed a `herr-nilsson-<repo>` inbox,
@@ -1007,6 +1026,10 @@ steps run in the background and mail him, other work goes to a subagent or a new
 session. After an `edit` or `write` of his ledger or standing orders, the result
 says what `pages.sh check` finds wrong with them. Other panes and his subagents
 are untouched; files a bash command writes are not checked.
+
+In any session inside a herdr pane, mailbox or not, its subagents too, the same
+extension refuses a bash command that moves the user's focus (`herdr … focus`,
+`--focus`); text that only mentions it passes, as far as the command tells.
 
 ### Session inboxes
 
@@ -1025,6 +1048,15 @@ flight when the session closes, is delivered later or by the next session. The
 messages of `/wizard` and of a bare `/name` skill command typed while pi is busy
 are held the same way. A sender whose
 target has no inbox falls back to `herdr agent prompt`.
+
+`mail.sh send` reaches other machines too: a name that is no live agent here and
+is one on an enabled `herdr machine list` machine gets the mail there, from that
+machine's installed `mail.sh` over `ssh`. A name with a mailbox here keeps its
+mail here, live or not, since session names repeat across machines; only a
+`herr-nilsson-*` name, unique among them, is delivered past a mailbox left here.
+An agent live nowhere, as during a restart, and `ci-*` boxes keep theirs here
+too. An unreachable machine is skipped; a remote send that fails exits
+non-zero and says so.
 
 No model turn polls: an idle pane is woken only by mail and by the reminder
 after a compaction.
@@ -1134,7 +1166,8 @@ machine through, and `skills/pibbi/herr-nilsson/rollout.sh` runs the rollout as
 a process of its own. Green means the `smoke` run on `main` for that exact commit
 succeeded (read with `gh`). It updates Pibbi alone (`pi update --extension`),
 waits for CI again if `main` moved meanwhile, and restarts sessions that publish
-old code. Sessions an earlier rollout quit and did not get back are
+old code. While any session on the machine, yours too, has a wizard open
+(`peers.sh wizards`), it neither updates nor restarts: it looks again next time. Sessions an earlier rollout quit and did not get back are
 started again before anything else, at most twice. Agent sessions (with a claimed inbox) come
 first. First one alone: a session that failed last time, else one that is safe with no mail waiting (none
 may be so for 10 minutes before a busy one is drained); when it is back, the

@@ -33,7 +33,8 @@ case "$1 $2" in
 esac
 [ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
 EOF
-  printf '#!/bin/bash\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
+  # mail.sh only looks up where an agent lives: not logged, so herdr.log holds what was told.
+  printf '#!/bin/bash\ncase "$1 $2" in "agent list"|"machine list") exit 0 ;; esac\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
   chmod +x "$T/bin/gh" "$T/bin/herdr"
 }
 

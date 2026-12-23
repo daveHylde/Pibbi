@@ -17,7 +17,8 @@ function tmpState() {
 /** Run mail.sh with XDG_STATE_HOME=state and the given pane. */
 function mail(state: string, args: string[], opts: { pane?: string; input?: string } = {}) {
 	return execFileSync("bash", [MAIL, ...args], {
-		env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: opts.pane ?? "" },
+		// PIBBI_MAIL_FORWARDED: the mail stays here, so no real herdr machine is asked for the name.
+		env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: opts.pane ?? "", PIBBI_MAIL_FORWARDED: "1" },
 		input: opts.input ?? "",
 		encoding: "utf8",
 	});

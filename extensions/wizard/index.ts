@@ -9,8 +9,8 @@
  * Every question of the wizard itself is the normal `ask_user_question` card (ask.ts). What the user can do or answer in
  * the open, the agent asks in the chat. Only what must stay out of the context or needs their hands in a terminal gets a
  * pane, for that one thing: a value they paste (`secret`) or a small script they type into or touch a key for
- * (`interactive`). The user says yes in the session first, so they are there when the pane takes the focus and nothing
- * meant for it is typed into the chat. The pane says what to do there and runs step.sh in place of its shell, so it closes when the step ends; the agent gets the result, never the input. The agent's own commands
+ * (`interactive`). The user says yes in the session first, so they are there when the pane opens. It takes the focus, so that nothing
+ * meant for it is typed into the chat, only when the session's own pane has it at that moment: a user's focus is never moved. The pane says what to do there and runs step.sh in place of its shell, so it closes when the step ends; the agent gets the result, never the input. The agent's own commands
  * run in the background, logged to `stage.log`.
  *
  * On a step marked risky every run asks the user first, in one short question ({@link askRun}): what runs, the target, what
@@ -434,7 +434,9 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		// herdr types the command into the pane's shell, so a script of several lines goes through a file
 		const launcher = join(dir, "pane.sh");
 		writeFileSync(launcher, `exec bash ${args.map(quote).join(" ")}\n`, { mode: 0o600 });
-		const { pane } = await herdr(exec, "pane", "split", env.HERDR_PANE_ID!, "--direction", "down", "--ratio", "0.6", "--cwd", cwd, "--focus");
+		// a user who is elsewhere stays there; a herdr that does not say counts as elsewhere
+		const own = await herdr(exec, "pane", "get", env.HERDR_PANE_ID!).catch(() => undefined);
+		const { pane } = await herdr(exec, "pane", "split", env.HERDR_PANE_ID!, "--direction", "down", "--ratio", "0.6", "--cwd", cwd, own?.pane?.focused ? "--focus" : "--no-focus");
 		const id: string = pane.pane_id;
 		try {
 			await herdr(exec, "pane", "run", id, `exec bash ${quote(launcher)}`);
@@ -537,7 +539,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"command: a shell command of yours (the step's own, or its verify), run in the background with no input; the full output goes to the stage log and you get the exit code and the log tail. " +
 				"interactive: one small script you write for this one thing, which the user types into or touches a key for (sudo, gh auth login, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
-				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command. The user says yes on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. " +
+				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command. The user says yes on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. It takes the focus only when this session's pane has it then: before the call, say in the chat which tab to type in; never move the user's focus. " +
 				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
 				"On a risky step this asks the user first, naming what runs, the target, what changes and whether it can be undone, with the command and the script files it names one choice away, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
 				"What the user can do or answer in the open is asked in this session instead, not here. " +
@@ -582,7 +584,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const logFile = join(dir, "stage.log");
 				const busy = runningStep(dir);
 				if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${logFile} before running anything else`);
-				// a pane always asks, as it takes the focus
+				// a pane always asks, as it is for the user's hands
 				if (!command || (found.risky && !verify)) {
 					const code = (command ?? interactive ?? to)!;
 					const read = () => scriptsIn(code, cwd).map(({ file }) => ({ file, code: readFileSync(file, "utf8") }));

@@ -51,7 +51,7 @@ One small step at a time:
 
 Ask for one action, in numbered lines of plain words: where to go (the exact page or window), what to do there, what they will see, and what to answer. For a secret, say in the chat where to find the value and how to copy it, before you call `wizard_run`.
 
-A pane runs one small script you write on demand for that one thing, at most 20 lines: no menus, no stages. What needs no hands is a `command` of its own, before or after it. `tell` is the pane's first one or two lines: what it does, and what to type, paste or touch. The user says yes on a card, the pane opens with the focus, shows `tell`, runs, shows the result and closes. Read the outcome before you prepare the next step.
+A pane runs one small script you write on demand for that one thing, at most 20 lines: no menus, no stages. What needs no hands is a `command` of its own, before or after it. `tell` is the pane's first one or two lines: what it does, and what to type, paste or touch. The user says yes on a card, the pane opens below, shows `tell`, runs, shows the result and closes. Never move the user's focus; name the tab instead: the pane takes the focus only when your own pane has it at that moment, so before the call, say in the chat which tab to type in (`herdr tab get` gives its label) and that the pane is below. Read the outcome before you prepare the next step.
 
 When the user answers a card in their own words, or with a note, that is not a yes: nothing ran, and you get the words. Act on them, then ask again.
 

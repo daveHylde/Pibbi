@@ -45,7 +45,7 @@ async function answerCard(user: User, { params }: AskUserOpenRequest) {
 	return { content: [], details: { answers, cancelled: !reply } } as never;
 }
 
-type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean };
+type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; away?: boolean };
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
@@ -78,6 +78,8 @@ function load(opts: Opts = {}) {
 			if (opts.failOn === key) return { code: 1, stdout: "", stderr: `${key} failed` };
 			if (key === "pane split") return { code: 0, stdout: JSON.stringify({ result: { pane: { pane_id: "w1:p1" } } }), stderr: "" };
 			if (key === "pane run") opts.pane?.(args[3]);
+			// `away`: the user is looking somewhere else than the session's own pane
+			if (key === "pane get" && args[2] === env.HERDR_PANE_ID) return { code: 0, stdout: JSON.stringify({ result: { pane: { pane_id: args[2], focused: !opts.away } } }), stderr: "" };
 			return { code: 0, stdout: "", stderr: "" };
 		},
 	};
@@ -467,12 +469,23 @@ test("a secret: after the user's yes one pane opens below the session, closes wi
 	const result = await s.call("wizard_run", params, s.ctx((card) => (shown.push(card.question), "Yes")));
 	assert.equal(result.content[0].text, "received API_TOKEN, 24 chars, sink exit 0");
 	assert.equal(shown[0], "Run step 1: Step 1?\n\nStores API_TOKEN, which you paste, with: cat; cat >&2");
-	assert.deepEqual(s.calls[0], ["herdr", "pane", "split", "w1:p0", "--direction", "down", "--ratio", "0.6", "--cwd", "/tmp", "--focus"]);
-	assert.deepEqual(s.calls[1].slice(0, 4), ["herdr", "pane", "run", "w1:p1"]);
-	assert.equal(s.calls[1][4], `exec bash '${join(s.wdir, "pane.sh")}'`, "exec: the pane closes with the step");
+	assert.deepEqual(s.calls[0], ["herdr", "pane", "get", "w1:p0"]);
+	assert.deepEqual(s.calls[1], ["herdr", "pane", "split", "w1:p0", "--direction", "down", "--ratio", "0.6", "--cwd", "/tmp", "--focus"]);
+	assert.deepEqual(s.calls[2].slice(0, 4), ["herdr", "pane", "run", "w1:p1"]);
+	assert.equal(s.calls[2][4], `exec bash '${join(s.wdir, "pane.sh")}'`, "exec: the pane closes with the step");
 	assert.match(readFileSync(join(s.wdir, "pane.sh"), "utf8"), /^exec bash '.*step\.sh' '.*goal' '1' '--secret' 'API_TOKEN' '--to' 'cat; cat >&2' '1\. Copy the token'\n$/);
 	noTrace(s.wdir, /FAKE-token/);
 	assert.doesNotMatch(user.shell.screen(), /FAKE-token/);
+});
+
+test("the pane takes the focus only when the session's own pane has it at that moment", async () => {
+	// each ends the run without a pane script: one cannot start its command, one is taken for closed
+	for (const opts of [{ away: true, failOn: "pane run" }, { failOn: "pane get" }]) {
+		const s = await running(opts);
+		await s.set("1", "running");
+		await s.call("wizard_run", { id: "1", interactive: "gh auth login", tell: "log in" }).catch(() => {});
+		assert.equal(s.calls.find((c) => c[2] === "split")!.at(-1), "--no-focus", JSON.stringify(opts));
+	}
 });
 
 test("a paste that was not stored changed nothing: the step still runs and can be tried again", async () => {
