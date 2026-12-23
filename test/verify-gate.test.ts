@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { expect } from "./expect.ts";
-import verifyGate from "../extensions/verify-gate/index.ts";
+import verifyGate, { findHeavy } from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
 import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
@@ -622,7 +622,9 @@ const passReply: Reply = () => "FINDINGS: NONE";
 // statfs of a file system with this much of its inodes and space used, in percent.
 const tmpUse = (inodes: number, space: number) => ({ files: 1000, ffree: 1000 - inodes * 10, blocks: 1000, bfree: 1000 - space * 10, bavail: 1000 - space * 10 });
 
-async function gateHost(settings?: object, files: Record<string, string> = {}) {
+// `heavy`: the slot command the gate finds; none by default, so no test depends on the machine it runs on. null: the
+// gate looks on PATH itself.
+async function gateHost(settings?: object, files: Record<string, string> = {}, heavy: string | null | undefined = undefined) {
 	const { mkdir, writeFile } = await import("node:fs/promises");
 	const { dirname, join } = await import("node:path");
 	const dir = await tempDir("vg-host-");
@@ -699,14 +701,16 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		},
 	};
 	let disk = tmpUse(50, 50); // how full the temp directory's file system says it is, faked
-	// The check runs through the group runner: recorded, `sleep` stands in for a timeout.
+	// The check runs through the group runner: recorded, `sleep` stands in for a timeout. Through `heavy` it is run for
+	// real, by the runner itself.
 	const load = () => verifyGate(pi as any, async (command, args, opts) => {
 		execs.push({ command, args, timeout: opts.timeout });
 		order.push("check");
+		if (command !== "bash") return execGroup(command, args, opts);
 		if (args.join(" ").includes("sleep")) return { code: 137, stdout: "", stderr: "", killed: true };
 		const p = sh(command, args, opts.cwd);
 		return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr, killed: false };
-	}, async () => disk);
+	}, async () => disk, heavy === null ? undefined : () => heavy);
 	load();
 	const ctx = {
 		cwd: dir,
@@ -2439,6 +2443,79 @@ test("checkTimeoutMinutes sets the check's cap and the report says so; an invali
 	expect(bad.execs.map((e) => e.timeout)).toEqual([CHECK_TIMEOUT_MS]);
 	expect(bad.messages.at(-1)).toContain("passed");
 	expect(bad.messages.at(-1)).toContain(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10`);
+});
+
+// A stand-in for `heavy` in a temp directory: notes the call, waits `wait` seconds in line, then runs the command.
+async function fakeHeavy(wait = 0) {
+	const dir = await tempDir("vg-heavy-");
+	const path = join(dir, "heavy");
+	const calls = join(dir, "calls");
+	writeFileSync(path, `#!/usr/bin/env bash\necho called >> '${calls}'\nsleep ${wait}\n"$@"\n`);
+	await chmod(path, 0o755);
+	return { dir, path, calls: () => (existsSync(calls) ? readFileSync(calls, "utf8") : "") };
+}
+
+test("with heavy, the check goes through it with its changed files as \"$@\", and its exit code and output reach the report", async () => {
+	const heavy = await fakeHeavy();
+	const check = 'printf "<%s>" "$0" "$@"; if [ -e /proc/$$/fd/3 ]; then echo fd3-open; fi; exit 7';
+	const h = await gateHost({ check }, {}, heavy.path);
+	await h.write("a b.ts", "1\n");
+	await h.write(`it's "q".ts`, "1\n");
+	await h.taskDone();
+	expect(heavy.calls()).toBe("called\n");
+	expect(h.execs.map((e) => e.command)).toEqual([heavy.path]);
+	const report = h.messages.at(-1)!;
+	expect(report).toContain(`<check><a b.ts><it's "q".ts>`);
+	expect(report).toContain("exit 7");
+	expect(report.includes("fd3-open\n")).toBe(false);
+});
+
+test("with heavy, the check's cap starts after the wait in line", async () => {
+	const settings = { checkTimeoutMinutes: 0.01 }; // 600 ms
+	const waits = await gateHost({ ...settings, check: "true" }, {}, (await fakeHeavy(1.5)).path);
+	await waits.write("a.ts", "2\n");
+	await waits.taskDone();
+	expect(waits.execs.map((e) => e.timeout)).toEqual([600]);
+	expect(waits.messages.at(-1)).toContain("passed");
+	const slow = await gateHost({ ...settings, check: "sleep 30" }, {}, (await fakeHeavy()).path);
+	await slow.write("a.ts", "2\n");
+	await slow.taskDone();
+	expect(slow.messages.at(-1)).toContain("Checks not verified (timed out)");
+	expect(slow.messages.at(-1)).toContain("killed after 0.01 minutes");
+});
+
+test("without heavy, the check is run by bash itself", async () => {
+	const h = await gateHost({ check: "true" });
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.execs).toEqual([{ command: "bash", args: ["-c", "true", "check", "a.ts"], timeout: CHECK_TIMEOUT_MS }]);
+});
+
+test("the gate takes the heavy on PATH", async () => {
+	const heavy = await fakeHeavy();
+	const h = await gateHost({ check: "true" }, {}, null);
+	await h.write("a.ts", "2\n");
+	const path = process.env.PATH;
+	process.env.PATH = `${heavy.dir}:${path}`;
+	try {
+		await h.taskDone();
+	} finally {
+		process.env.PATH = path;
+	}
+	expect(h.execs.map((e) => e.command)).toEqual([heavy.path]);
+	expect(heavy.calls()).toBe("called\n");
+});
+
+test("findHeavy: the first executable file called heavy in an absolute PATH entry", async () => {
+	const [none, plain, folder] = [await tempDir("vg-path-"), await tempDir("vg-path-"), await tempDir("vg-path-")];
+	writeFileSync(join(plain, "heavy"), "", { mode: 0o644 });
+	await mkdir(join(folder, "heavy"));
+	const first = await fakeHeavy();
+	const second = await fakeHeavy();
+	expect(findHeavy([none, plain, folder, first.dir, second.dir].join(":"))).toBe(first.path);
+	expect(findHeavy([none, plain, folder].join(":"))).toBe(undefined);
+	expect(findHeavy("")).toBe(undefined);
+	expect(findHeavy(undefined)).toBe(undefined);
 });
 
 const proving = { ...passing, proveItWorks: "prove-app" };
