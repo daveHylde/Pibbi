@@ -94,10 +94,11 @@ test("a mail that names an id, an answer without one and other mail get no new i
 	for (const text of [
 		"from herr-nilsson: decided q17: A, because it is smaller",
 		"from herr-nilsson: ask the user q17: A or B?",
-		"from herr-nilsson: withdraw q18: #3 settles it",
 		"from herr-nilsson: decided: A, because it is smaller",
 		"from herr-nilsson: user asks: why?",
 		"from herr-nilsson: incident: decided q17: stop",
+		"from herr-nilsson: ask the user q18: C?",
+		"from herr-nilsson: withdraw q18: #3 settles it",
 		"waiting q17: a card",
 		"from spec1-owner: progress: instruction i1 was half done",
 	]) {
@@ -202,7 +203,7 @@ test("other kinds of mail, and mail from code, are sent with mail unread", () =>
 		["from spec1-owner: progress: half", {}],
 		["done: merged", {}],
 		["ask the user: A?", {}],
-		["withdraw q3: settled", {}],
+		["withdraw q1: settled", {}],
 		["decide: merge?", { MAIL_FROM_CODE: "1" }],
 	] as const) {
 		assert.equal(o.send(OWNER, "herr-nilsson-x", text, more).status, 0, text);
@@ -264,7 +265,7 @@ test("only who asked a question or passed it on may withdraw it, herr-nilsson al
 	o.take("spec1-owner");
 	refused(OWNER, "herr-nilsson-x", "from spec1-owner: withdraw q2: it was only sent to me", /q2 is not yours/);
 	// Passed on in a later item of a batch: still his.
-	sent(HN, "spec2-owner", "from herr-nilsson: decided q1: A, because x\nask the user q7: C?");
+	sent(HN, "spec2-owner", "from herr-nilsson: decided: A, because x\nask the user q7: C?");
 	o.take("spec2-owner");
 	sent(HN, "spec2-owner", "from herr-nilsson: withdraw q7: passed on by him");
 	o.take("spec2-owner");

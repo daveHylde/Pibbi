@@ -488,6 +488,9 @@ test("/implement-spec's session owns its PR: it runs the ready gate, waits on de
 	// The local env sits in a pane of the session's own tab, beside it, never below it (Jobbi retro 2026-12-21, #357); a wizard runs in the session (#406).
 	assert.match(body, /\*\*Verify round\.\*\* When the gate says `verify`, the user checks the PR before it merges: its local env in panes split off your own tab, never in tabs of their own, its checks in a wizard you run in your own session/);
 	assert.match(body, /\*\*User steps\.\*\* A step only the user can do .*? becomes a wizard you run with them in your own session/);
+	// The mail for a stopped or resumed wizard gets an id of its own: without it on the wizard, no withdrawal reaches it.
+	assert.match(body, /stopped at step <id> .*?pass it as `question` on that resume\./);
+	assert.match(body, /and the same `waiting:`, whose id you set on the wizard \(`wizard_plan` op `question`\)\./);
 	assert.doesNotMatch(body, /herdr tab create|herdr pane run|from wizard |exit 129|\.wizards|write_env|bash -n/);
 	assert.match(body, /herdr pane split \$HERDR_PANE_ID --direction right /);
 	assert.doesNotMatch(body, /--direction down/);

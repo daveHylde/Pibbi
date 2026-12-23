@@ -56,8 +56,8 @@ Pibbi adds:
 
   2. **Done** (`wizard_done`) → check what you can yourself (`gh secret list`, the PR's approvals, the page), mail herr-nilsson `done: wizard <slug>: <what it unblocked>` and carry on.
   3. **A step fails** → act on it unasked: find the cause in the stage log, fix what lies outside the wizard, check the fix, and go on with the user from there.
-  4. **The user stops it**, not finished → mail herr-nilsson `waiting: wizard <slug> stopped at step <id> in tab <your tab's label>: <what is left>`, and go on with it (`wizard_start` with `resume: <slug>`) when they say so.
-  5. **Taking over from a session that ended**, by a handoff or a crash: `/wizard list` and the kickoff name its unfinished wizard; `wizard_start` with `resume: <slug>`, and the same `waiting:`.
+  4. **The user stops it**, not finished → mail herr-nilsson `waiting: wizard <slug> stopped at step <id> in tab <your tab's label>: <what is left>`, and go on with it (`wizard_start` with `resume: <slug>`) when they say so. Set the id that send prints on the wizard, so a withdrawal of it holds the wizard: it is closed now, so pass it as `question` on that resume.
+  5. **Taking over from a session that ended**, by a handoff or a crash: `/wizard list` and the kickoff name its unfinished wizard; `wizard_start` with `resume: <slug>`, and the same `waiting:`, whose id you set on the wizard (`wizard_plan` op `question`).
 
   Without the `wizard` skill (hidden in this repo), put the steps as a numbered checklist on your card (and `waiting:`) and carry on once the user answers that they are done.
 - **Locks.** Before starting a ticket labelled `lock:<name>`, or any ticket of a spec so labelled, run `slots.ts take <ticket>` (Pibbi's `scripts/slots.ts`): exit 0 → start it; exit 3 → it names the lock and holder, so build the tickets `slots.ts tickets <spec>` says can start, and ask again before each. None left → one blocking wait per call, `sleep 270; <slots.ts> take <ticket>`, repeated while it exits 3 (your place in line lapses an hour after your last ask). Any other exit → do not start it. The locks stay yours until the spec's PR is merged or closed.

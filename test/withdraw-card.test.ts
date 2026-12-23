@@ -44,6 +44,9 @@ function session() {
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" };
 	const mail = (args: string[], pane = "") => execFileSync("bash", [MAIL, ...args], { env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: pane }, encoding: "utf8" });
 	mail(["claim", "spec1-owner"], "w1:p1");
+	// The tests withdraw q17 without sending it: record it as asked, with no asker.
+	fs.mkdirSync(path.join(state, "herr-nilsson/mail-ids"), { recursive: true });
+	fs.appendFileSync(path.join(state, "herr-nilsson/mail-ids/issued"), "q17\t\tspec1-owner\task the user\n");
 	const events = createEventBus();
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => unknown>();
 	const sent: string[] = [];

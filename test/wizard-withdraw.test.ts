@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
 import { test as nodeTest } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -49,6 +50,9 @@ function session(state = tmpDir("wizard-withdraw-")) {
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PIBBI_WIZARD_STATE: path.join(state, "wizards") };
 	const mail = (args: string[], pane = "") => execFileSync("bash", [MAIL, ...args], { env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: pane }, encoding: "utf8" });
 	mail(["claim", "spec1-owner"], "w1:p1");
+	// The tests withdraw ids they never sent: record them as asked, with no asker.
+	fs.mkdirSync(path.join(state, "herr-nilsson/mail-ids"), { recursive: true });
+	fs.appendFileSync(path.join(state, "herr-nilsson/mail-ids/issued"), "q17\t\tspec1-owner\task the user\nq20\t\tspec1-owner\task the user\n");
 	const events = createEventBus();
 	const handlers = new Map<string, ((e: unknown, ctx: unknown) => unknown)[]>();
 	const sent: string[] = [];
