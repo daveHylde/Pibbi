@@ -1,5 +1,6 @@
 # Cases for test/ready-gate.test.ts: the merge-train skill's ready gate decides what happens to a ready PR.
 # Each test_ function runs in its own bash with $T a fresh temp dir and $GATE the script.
+export GH_REST="${CASES%/*}/gh-rest.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -15,6 +16,7 @@ setup_gate() {
   echo '{"nameWithOwner":"o/r"}' >"$T/gh/repo.json"
   cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash
+. "$GH_REST"
 echo "$*" >>"$T/gh.log"
 q=. f=""
 args=("$@")
@@ -45,7 +47,7 @@ case "$1 $2" in
   "pr edit") [ -f "$T/gh/fail-edit" ] && exit 1; exit 0 ;;
   *) exit 0 ;;
 esac
-[ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
+[ -f "$T/gh/$f" ] && jq -rc "$q" "$T/gh/$f"
 EOF
   printf '#!/bin/bash\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
   printf '#!/bin/bash\necho "$*" >>"$T/sleep.log"\n' >"$T/bin/sleep"
@@ -75,7 +77,7 @@ ready_pr() {
 
 # threads RESOLVED…: the PR's review threads, true or false each
 threads() {
-  printf '%s\n' "$@" | jq -n '{data: {repository: {pullRequest: {reviewThreads: {nodes: [inputs | {isResolved: .}]}}}}}' >"$T/gh/threads.json"
+  printf '%s\n' "$@" | jq -n '{data: {repository: {pullRequest: {reviewThreads: {nodes: [inputs | {isResolved: ., comments: {nodes: []}}]}}}}}' >"$T/gh/threads.json"
 }
 
 # closes N [owner/repo]: PR 12 closes issue N, in the shape `gh pr view --json closingIssuesReferences` returns
@@ -92,7 +94,7 @@ run_gate() {
 }
 
 inbox() { cat "$T/state/herr-nilsson/mail/herr-nilsson-r/new/"*.msg 2>/dev/null; }
-queued() { grep -qx 'pr merge 12 --squash --auto' "$T/gh.log"; }
+queued() { grep -q '^pr merge 12 --squash --auto --subject ' "$T/gh.log"; }
 
 test_queues_a_green_pr_under_all() {
   setup_gate
@@ -878,7 +880,8 @@ test_gives_up_on_an_unknown_mergeability_after_three_more_reads() {
   pr_is '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN"'
   run_gate 12
   [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
-  [ "$(grep -c '^pr view 12 .*mergeable' "$T/gh.log")" = 4 ] || fail "reads: $(cat "$T/gh.log")"
+  # Four of the gate, one of ci-green.sh, which asks for the head.
+  [ "$(grep -c '^pr view 12 .*mergeable' "$T/gh.log")" = 5 ] || fail "reads: $(cat "$T/gh.log")"
 }
 
 test_an_unreadable_auto_merge_setting_exits_2() {
@@ -898,4 +901,15 @@ test_an_auto_merge_setting_the_token_cannot_see_counts_as_on() {
   run_gate 12
   [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
   [ "$OUT" = "queued #12: auto-merge on; the merge train lands it" ] || fail "said: $OUT"
+}
+
+# PR #687, 2026-12-23: the default message quoted a commit's [skip ci], so CI on main was skipped after the merge.
+test_the_squash_message_never_skips_ci() {
+  setup_gate
+  sed -i 's/^echo "\$\*" >>"\$T\/gh.log"$/&\n[ "$1 $2" != "pr merge" ] || cat >"$T\/body"/' "$T/bin/gh"
+  jq '.title = "Fix it [ci skip]"' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE: $OUT"
+  grep -qxF 'pr merge 12 --squash --auto --subject Fix it (#12) --body-file -' "$T/gh.log" || fail "subject: $(cat "$T/gh.log")"
+  [ "$(cat "$T/body")" = $'* feat: a thing\n\nWhy.' ] || fail "body: $(cat "$T/body")"
 }

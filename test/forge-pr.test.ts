@@ -345,6 +345,14 @@ printf %s "$body" | ${real} "$@"
 		assert.match(p.fails("pr", "merge", "1", "--squash"), /try again/i);
 	});
 
+	test("a squash message quotes the commits, oldest first, without what skips CI", async () => {
+		const p = await project("squash-message");
+		await p.feature();
+		await p.commit("feat", "b");
+		p.forge("pr", "edit", "1", "--title", "Both [skip ci]");
+		assert.match(p.forge("pr", "squash-message", "1"), /^Both \(#1\)\n\n\* .*\ba\b.*\n\n\* .*\bb\b.*$/);
+	});
+
 	test("a PR's checks answer with GitHub's result words", async () => {
 		const p = await project("checks");
 		const head = await p.feature();

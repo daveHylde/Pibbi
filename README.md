@@ -1641,7 +1641,11 @@ The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
 else the git remote (`upstream`, then `github`, then `origin`):
 
 - **GitHub**, or no remote with a host: `gh` gets the same arguments and input,
-  and its output and exit code come back unchanged.
+  and its output and exit code come back unchanged. The reads Pibbi repeats most
+  (`pr view`, `pr list`, `issue view` and `repo view` with `--json`, `pr checks`)
+  and `pr update-branch` go over GitHub's REST API instead, with the same answer:
+  `gh` uses GraphQL for them, whose hourly quota all your sessions share. A call
+  that asks for something REST does not have goes to `gh`.
 - **A host with a tea login**: Gitea. HTTPS and SSH remotes both work, also when
   the SSH host or port differs from the web address.
 - **Any other host** is an error. Add the login with
