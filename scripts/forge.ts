@@ -1,5 +1,5 @@
 /**
- * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0002). The repo argument, else the git remote,
+ * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0005). The repo argument, else the git remote,
  * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named thread commands
  * `gh` does not have (lib/forge-threads.ts); a host with a tea login → Gitea
  * (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts), by the path of scripts/bin/forge outside.

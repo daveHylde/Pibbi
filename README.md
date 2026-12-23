@@ -1624,7 +1624,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 ## Forge
 
 `forge` does what `gh` does, on the forge the repo lives on
-([why it speaks `gh`'s language](docs/adr/0002-forge-speaks-gh.md)). A session
+([why it speaks `gh`'s language](docs/adr/0005-forge-speaks-gh.md)). A session
 has it on its `PATH`; a script outside one calls it by path,
 `<Pibbi>/scripts/bin/forge`. Pibbi's other tools still call `gh`.
 
