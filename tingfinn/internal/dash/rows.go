@@ -28,12 +28,14 @@ import (
 // status.json, needs-triage issues and the GitHub Actions runs.
 
 // Refresh cadence: files are checked every tick and redraw on change; herdr
-// on this machine every ovLocalEvery ticks, other machines and GitHub every
-// ovSlowEvery ticks: every session shares GitHub's hourly GraphQL quota (#688).
+// on this machine every ovLocalEvery ticks, on other machines every
+// ovRemoteEvery (no longer than tabGrace: the watch judges their tabs), GitHub
+// every ovSlowEvery: every session shares its hourly GraphQL quota (#688).
 const (
-	ovTick       = time.Second
-	ovLocalEvery = 5
-	ovSlowEvery  = 300
+	ovTick        = time.Second
+	ovLocalEvery  = 5
+	ovRemoteEvery = 120
+	ovSlowEvery   = 300
 )
 
 type ovState struct {
@@ -80,7 +82,7 @@ type ovState struct {
 	board      []forge.Issue // the priority board; nil until read
 	boardErr   string
 	triage     []gh.TriageIssue
-	slowAt     time.Time // last GitHub/remote load started
+	slowAt     time.Time // last GitHub load started
 	remoteRead bool      // the machine list was read once
 
 	ticks                         int
@@ -175,8 +177,12 @@ func (m *Model) ovFiles(force bool) bool {
 }
 
 // ovLoad starts the live loads: herdr on this machine (local), and herdr on
-// other machines plus GitHub (slow). A load still running is not doubled.
-func (m *Model) ovLoad(local, slow bool) tea.Cmd {
+// other machines plus GitHub (slow).
+func (m *Model) ovLoad(local, slow bool) tea.Cmd { return m.ovLoadEach(local, slow, slow) }
+
+// ovLoadEach is ovLoad with other machines (remote) and GitHub (slow) apart. A
+// load still running is not doubled.
+func (m *Model) ovLoadEach(local, remote, slow bool) tea.Cmd {
 	var cmds []tea.Cmd
 	h, repo, c, fb, gen := m.herdr, m.repo, m.c, m.Forge, m.ov.docGen
 	var waiting []nilsson.Waiting
@@ -202,7 +208,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 	if slow {
 		m.ov.slowAt = time.Now()
 	}
-	if slow && !m.ov.busyRemote {
+	if remote && !m.ov.busyRemote {
 		m.ov.busyRemote = true
 		cmds = append(cmds, func() tea.Msg {
 			cx, cancel := ctx()
