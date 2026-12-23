@@ -426,10 +426,10 @@ func TestHeadIsTheNewestCommitOfTheBranchAndItsTicketBranches(t *testing.T) {
 	is("", merged, "the merged ticket branch removed")
 
 	// The fallbacks: the branch's own tip.
-	is("gone", "", "a missing branch")
-	git(dir, 0, "branch", "fresh", "main")
+	is("spec/gone", "", "a missing branch")
+	git(dir, 0, "branch", "spec/fresh", "main")
 	git(dir, 0, "branch", "fresh-child", "other")
-	is("fresh", base, "no own commit")
+	is("spec/fresh", base, "no own commit")
 	git(dir, 0, "switch", "-q", "main")
 	unpushed := commit(dir, 60)
 	git(dir, 0, "switch", "-q", "-c", "off-main")
@@ -443,4 +443,32 @@ func TestHeadIsTheNewestCommitOfTheBranchAndItsTicketBranches(t *testing.T) {
 	is("spec/1", merged, "a git error")
 	git(dir, 0, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
 	is("spec/1", merged, "no origin/HEAD")
+
+	// Only a spec branch looks past its own tip, and at no other spec.
+	git(dir, 0, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	git(dir, 0, "switch", "-q", "-c", "5-ticket", "spec/1")
+	mine := commit(dir, 80)
+	git(dir, 0, "switch", "-q", "spec/1")
+	tip := commit(dir, 90)
+	git(dir, 0, "switch", "-q", "4-ticket")
+	sibling := commit(dir, 95)
+	is("5-ticket", mine, "a ticket branch beside its spec and a sibling")
+	git(dir, 0, "switch", "-q", "-c", "spec/2", "spec/1")
+	commit(dir, 100)
+	is("spec/1", sibling, "another spec stacked on this one")
+
+	// for-each-ref alone failing, or saying nothing, leaves the branch's own tip.
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for what, status := range map[string]int{"for-each-ref failing": 1, "for-each-ref printing nothing": 0} {
+		wrapper := fmt.Sprintf("#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = for-each-ref ] && exit %d; done\nexec '%s' \"$@\"\n", status, real)
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		is("spec/1", tip, what)
+	}
 }
