@@ -79,6 +79,9 @@ type Model struct {
 	statTmp func(dir string) (fsUse, error)
 	listTmp func(dir string, each func(name string, mod time.Time)) error
 	tmp     tmpFull
+	// CleanTmp starts a run of tmp-clean; nil starts none.
+	CleanTmp  func() error
+	cleanedAt time.Time
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
 	ReadyGate string
 	// SlotsScript is Pibbi's scripts/slots.ts; "" = no slots card and no order.

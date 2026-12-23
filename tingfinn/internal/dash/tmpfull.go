@@ -1,8 +1,8 @@
 package dash
 
 // How full the temp directory's file system is: read once a minute, shown in the
-// slots card from tmpWarn and mailed by the watch. Nothing is deleted and no
-// work is held back.
+// slots card from tmpWarn and mailed by the watch. From tmpWarn the board also
+// starts tmp-clean (tmpclean_board.go). No work is held back.
 
 import (
 	"cmp"
@@ -135,7 +135,7 @@ func (m *Model) tmpCmd() tea.Cmd {
 		}
 		return applyMsg(func(m *Model) tea.Cmd {
 			m.tmp = t
-			return nil
+			return m.cleanTmpCmd(t.pct())
 		})
 	}
 }
