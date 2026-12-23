@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { sizeCommand } from "./heavy-size.ts";
 import { locked } from "./lock.ts";
 import { machine, startTime, storeDir } from "./slots.ts";
 import { admit } from "./spec-slots.ts";
@@ -280,11 +281,12 @@ export function leave(kind: LineKind, holder: { pid: number; id: string }, env: 
 	change(env, (line) => line.flatMap((w) => (!is(w, kind, holder.pid, holder.id) ? [w] : kind === "heavy" ? [{ ...w, running: true }] : [])));
 }
 
-const USAGE = "usage: slots.ts line turn <heavy|agent> --pid <n> --id <s> --held <n> [--slots <n>] [--waited <seconds>] | line leave <heavy|agent> --pid <n> --id <s> | line refresh --repo <owner/name>";
+const USAGE = "usage: slots.ts line turn <heavy|agent> --pid <n> --id <s> --held <n> [--slots <n>] [--waited <seconds>] | line leave <heavy|agent> --pid <n> --id <s> | line refresh --repo <owner/name> | line size … (heavy-size.ts)";
 
 /** `slots.ts line …`; its exit code. */
 export function lineCommand(args: string[]): number {
 	const [command, ...rest] = args;
+	if (command === "size") return sizeCommand(rest);
 	const kind = command === "refresh" ? undefined : rest.shift();
 	const given = new Map<string, string>();
 	while (rest.length) given.set(rest.shift()!, rest.shift() ?? "");
