@@ -7,11 +7,11 @@ import { type Api, type Call, type Command, HttpError, json, type Option } from 
 
 const lower = (s: string) => s.toLowerCase();
 /** A list option's values, each of which may be a comma list. */
-const values = (option: string[] | undefined) => (option ?? []).flatMap((v) => v.split(",")).map((v) => v.trim()).filter(Boolean);
+export const values = (option: string[] | undefined) => (option ?? []).flatMap((v) => v.split(",")).map((v) => v.trim()).filter(Boolean);
 
-const me = (api: Api, logins: string[]) => logins.map((login) => (login === "@me" ? (api.request("GET", "/user").login as string) : login));
+export const me = (api: Api, logins: string[]) => logins.map((login) => (login === "@me" ? (api.request("GET", "/user").login as string) : login));
 
-function body({ options }: Call): string | undefined {
+export function body({ options }: Call): string | undefined {
 	const file = options["body-file"];
 	return file === undefined ? options.body : readFileSync(file === "-" ? 0 : file, "utf8");
 }
@@ -30,7 +30,7 @@ function labels(api: Api, repo: string): any[] {
 const named = (known: any[], name: string) => known.find((l) => l.name === name) ?? known.find((l) => lower(l.name) === lower(name));
 
 /** The ids of these labels; one that does not exist is an error, before anything is changed. */
-function labelIds(api: Api, repo: string, names: string[]): number[] {
+export function labelIds(api: Api, repo: string, names: string[]): number[] {
 	if (!names.length) return [];
 	const known = labels(api, repo);
 	return names.map((name) => {
@@ -49,10 +49,10 @@ function issuePath({ repo, args }: Call): string {
 	return `/repos/${repo}/issues/${number}`;
 }
 
-const label = (l: any) => ({ name: l.name, description: l.description, color: l.color });
-const user = (u: any) => ({ login: u.login });
+export const label = (l: any) => ({ name: l.name, description: l.description, color: l.color });
+export const user = (u: any) => ({ login: u.login });
 
-function issueFields(api: Api, repo: string): Record<string, (issue: any) => unknown> {
+export function issueFields(api: Api, repo: string): Record<string, (issue: any) => unknown> {
 	return {
 		number: (i) => i.number,
 		title: (i) => i.title,
@@ -73,9 +73,9 @@ function issueFields(api: Api, repo: string): Record<string, (issue: any) => unk
 /** Gitea gives all comments at once: the endpoint takes no page. */
 const comments = (api: Api, path: string): any[] => api.request("GET", `${path}/comments`);
 
-const BODY: Record<string, Option> = { body: { short: "b" }, "body-file": { short: "F" } };
-const JSON_OPTIONS: Record<string, Option> = { json: {}, jq: { short: "q" } };
-const LIMIT: Record<string, Option> = { limit: { short: "L" } };
+export const BODY: Record<string, Option> = { body: { short: "b" }, "body-file": { short: "F" } };
+export const JSON_OPTIONS: Record<string, Option> = { json: {}, jq: { short: "q" } };
+export const LIMIT: Record<string, Option> = { limit: { short: "L" } };
 
 const comment = (call: Call, path: string, text: string) => call.api.request("POST", `${path}/comments`, { body: text });
 
@@ -229,7 +229,7 @@ export const issueCommands: Record<string, Command> = {
 };
 
 /** The first `--limit` (30, as gh) that match. */
-function take(items: Iterable<any>, options: Record<string, any>, matches: (item: any) => boolean): any[] {
+export function take(items: Iterable<any>, options: Record<string, any>, matches: (item: any) => boolean): any[] {
 	const limit = Number(options.limit ?? 30);
 	if (!Number.isInteger(limit) || limit < 1) throw new Error(`--limit ${options.limit}: not a positive number`);
 	const found: any[] = [];

@@ -250,7 +250,7 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		const [thread] = p.json("pr", "threads", "1");
 		assert.deepEqual(
 			{ isResolved: thread.isResolved, isOutdated: thread.isOutdated, path: thread.path, line: thread.line, comments: thread.comments.map((c: any) => [c.author.login, c.body]) },
-			{ isResolved: false, isOutdated: false, path: "a", line: 1, comments: [["reviewer", "Why?"]] },
+			{ isResolved: false, isOutdated: null, path: "a", line: 1, comments: [["reviewer", "Why?"]] },
 		);
 		p.forge("pr", "reply", thread.id, "--body", "Because.");
 		assert.deepEqual(p.json("pr", "threads", "1")[0].comments.map((c: any) => c.body), ["Why?", "Because."]);
@@ -305,7 +305,7 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		const failed = run(p.dir, ["pr", "checks", "1"]);
 		assert.equal(failed.status, 1, failed.stderr);
 		const json = run(p.dir, ["pr", "checks", "1", "--json", "name,state,bucket"]);
-		assert.equal(json.status, 1);
+		assert.equal(json.status, 0, "as gh: with --json the answer is in the JSON");
 		assert.deepEqual(
 			JSON.parse(json.stdout).map((c: any) => [c.name, c.bucket, c.state]).sort(),
 			[

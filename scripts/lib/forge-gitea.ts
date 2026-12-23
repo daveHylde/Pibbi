@@ -1,10 +1,11 @@
 /**
  * The Gitea side of `forge`: which tea login a repository is on, requests through `tea api` (the token stays in tea's own
- * file), `gh`'s options and its `--json`/`--jq` output. The commands themselves are in forge-issues.ts.
+ * file), `gh`'s options and its `--json`/`--jq` output. The commands themselves are in forge-issues.ts and forge-prs.ts.
  */
 import { spawnSync } from "node:child_process";
 import type { Address } from "../forge.ts";
 import { issueCommands } from "./forge-issues.ts";
+import { prCommands } from "./forge-prs.ts";
 
 /** An option of a command, under its `gh` name. Without `flag` it takes a value; `many` collects every one. */
 export interface Option {
@@ -44,6 +45,12 @@ export class Api {
 
 	/** One request. tea exits 0 whatever the status, so the status is read from the headers it prints. */
 	request(method: string, path: string, body?: unknown): any {
+		const text = this.text(path, method, body);
+		return text.trim() ? JSON.parse(text) : undefined;
+	}
+
+	/** One request's answer as it came. */
+	text(path: string, method = "GET", body?: unknown): string {
 		const data = body === undefined ? [] : ["-d", "@-"];
 		const done = spawnSync("tea", ["api", "--login", this.login, "-i", "-X", method, ...data, path], {
 			input: body === undefined ? "" : JSON.stringify(body),
@@ -53,14 +60,14 @@ export class Api {
 		const status = Number(/^HTTP\/[\d.]+ (\d{3})/m.exec(done.stderr ?? "")?.[1]);
 		if (!status) throw new Error(`${method} ${path}: ${done.stderr?.trim() || done.error?.message}`);
 		if (status >= 400) throw new HttpError(status, `${method} ${path}: HTTP ${status}: ${done.stdout.trim()}`);
-		return done.stdout.trim() ? JSON.parse(done.stdout) : undefined;
+		return done.stdout;
 	}
 
 	/** Every item of a paged list. The server caps a page at its own size, so the end is an empty page. */
 	*all(path: string): Generator<any> {
 		for (let page = 1; ; page++) {
 			const items = this.request("GET", `${path}${path.includes("?") ? "&" : "?"}limit=50&page=${page}`);
-			if (!items.length) return;
+			if (!items?.length) return; // an empty timeline page is null
 			yield* items;
 		}
 	}
@@ -115,7 +122,7 @@ function servesOverSsh(login: string, address: Address, names: string[], repo: s
 	}
 }
 
-function parse(command: string, spec: Record<string, Option>, args: string[]): { args: string[]; options: Record<string, any> } {
+export function parse(command: string, spec: Record<string, Option>, args: string[]): { args: string[]; options: Record<string, any> } {
 	const all: Record<string, Option> = { repo: { short: "R" }, ...spec };
 	const out = { args: [] as string[], options: {} as Record<string, any> };
 	for (let i = 0; i < args.length; i++) {
@@ -150,21 +157,26 @@ export function json(items: any, fields: Record<string, (item: any) => unknown>,
 	const unknown = wanted.filter((f) => !Object.hasOwn(fields, f));
 	if (unknown.length) throw new Error(`--json ${unknown.join(",")}: not covered on Gitea (covered: ${Object.keys(fields).join(",")})`);
 	const pick = (item: any) => Object.fromEntries(wanted.map((f) => [f, fields[f](item)]));
-	const text = JSON.stringify(Array.isArray(items) ? items.map(pick) : pick(items));
-	if (options.jq === undefined) {
+	printJson(Array.isArray(items) ? items.map(pick) : pick(items), options.jq);
+	return true;
+}
+
+/** `value` as `gh` prints it, filtered by `--jq`'s expression where there is one. */
+export function printJson(value: unknown, jq: string | undefined): void {
+	const text = JSON.stringify(value);
+	if (jq === undefined) {
 		console.log(text);
-		return true;
+		return;
 	}
 	// gh prints a null as an empty line.
-	const done = spawnSync("jq", ["-r", "-c", `(\n${options.jq}\n) | if . == null then "" else . end`], { input: text, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-	if (done.status !== 0) throw new Error(`jq: ${done.stderr?.trim() || "not installed; --jq needs it on Gitea"}`);
+	const done = spawnSync("jq", ["-r", "-c", `(\n${jq}\n) | if . == null then "" else . end`], { input: text, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+	if (done.status !== 0) throw new Error(`jq: ${done.stderr?.trim() || "not installed; --jq needs it"}`);
 	process.stdout.write(done.stdout);
-	return true;
 }
 
 /** Runs `args` against the Gitea at `address`; throws what there is to say when it cannot. */
 export function runGitea(args: string[], address: Address, names: string[], repo: string | undefined): void {
-	const commands: Record<string, Command> = issueCommands;
+	const commands: Record<string, Command> = { ...issueCommands, ...prCommands };
 	const name = args.slice(0, 2).join(" ");
 	const { login, repo: found } = locate(address, names, repo);
 	const command = commands[name];
