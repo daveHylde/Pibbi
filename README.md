@@ -23,7 +23,7 @@ so `scripts/pibbi-setup --check` reports what a host is still missing and the
 wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
 the local resources it vouches for), an optional `pi-lsp.json` for servers
 outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
-`https://router.requesty.ai`), and a marker so the first-load notice stops. Credentials are
+`https://router.requesty.ai`), a [`forge`](#forge) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
@@ -1639,8 +1639,16 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 `forge` does what `gh` does, on the forge the repo lives on
 ([why it speaks `gh`'s language](docs/adr/0005-forge-speaks-gh.md)). A session
-has it on its `PATH`; a script outside one calls it by path,
-`<Pibbi>/scripts/bin/forge`. Pibbi's other tools still call `gh`.
+has it on its `PATH`. A script outside one finds it through a link in
+`~/.local/bin`, which `scripts/pibbi-setup` offers to make and never puts over a
+`forge` it did not make; on a machine already set up, with `<Pibbi>` the
+directory pi installed the package in:
+
+```bash
+ln -s <Pibbi>/scripts/bin/forge ~/.local/bin/forge
+```
+
+Pibbi's other tools still call `gh`.
 
 The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
 else the git remote (`upstream`, then `github`, then `origin`):
@@ -1661,14 +1669,33 @@ On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
 
 For pull requests it covers `pr create`, `view`, `list`, `edit`, `ready`,
 `close`, `reopen`, `comment`, `diff`, `checks`, `merge` and `update-branch`,
-`repo view`, and `api zen` as the reachability call. Anything else, a command,
-an option or a `--json` field, fails and names itself.
+`repo view`, `auth status` for this repository's host, and `--version`. Anything
+else, a command, an option or a `--json` field, fails and names itself.
 
+<<<<<<< HEAD
 CI on Gitea is its Actions: `run list` (`--commit`, `--branch`), `run view`
 (`--log-failed`), `run rerun` (`--failed`), `run cancel`, `pr checks --watch`
 (`--fail-fast`, `--interval`) and the two `api` paths for a branch's tip and the
 branches under a prefix, `repos/{owner}/{repo}/git/ref/heads/<branch>` and
 `…/git/matching-refs/heads/<prefix>`. `ci-watch.sh` and the merge
+=======
+CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
+`--event`, `--status`), `run view` (`--log`, `--log-failed`, `--attempt`),
+`run download` (`--name`, `--dir`; it needs `unzip`), `run rerun` (`--failed`),
+`run cancel`, `workflow run` (`-f key=value`, `--ref`), `pr checks --watch`
+(`--fail-fast`, `--interval`) and `pr view --json statusCheckRollup`.
+
+`api` answers these and no other path, with `--jq`:
+
+- `zen`, the reachability call.
+- `repos/{owner}/{repo}/git/ref/heads/<branch>`, a branch's tip.
+- `repos/{owner}/{repo}/actions/runs/<id>`, and its `/jobs` or
+  `/attempts/<n>/jobs`.
+- `repos/{owner}/{repo}/commits/<sha>/statuses` (`--paginate`, `--slurp`,
+  `per_page`).
+
+`ci-watch.sh` and the merge
+>>>>>>> 695-forge-jobbi-calls
 train's `ci-green.sh` call `forge`, so both work there.
 
 Three commands are `forge`'s own, on both forges, since GitHub offers them only
@@ -1677,8 +1704,11 @@ for every one), `pr reply <id> --body` and `pr resolve <id>`. It differs from `g
 
 - A commit's `run list` also has each check that is only a commit status, with
   no run behind it, as a run with `databaseId` 0, which cannot be rerun.
-- `run view --log-failed` prints a failed job's whole log: Gitea's is not cut
-  into steps.
+- `run view --log` and `--log-failed` print a job's whole log: Gitea's is not
+  cut into steps, so the step column is `UNKNOWN STEP`.
+- `run download` finds only artifacts uploaded as `upload-artifact` v4 does.
+- `workflow run` refuses an unknown or missing input and a value outside a
+  `choice`'s options, as GitHub does and Gitea does not.
 - A label that does not exist is an error, and nothing is changed.
 - `close` takes no `--reason` but `completed`: Gitea keeps none.
 - `issue list --search` takes words and `in:title`; `pr list --search` also

@@ -1,5 +1,9 @@
 /**
+<<<<<<< HEAD
  * `forge pr …`, `forge repo view`, `forge api zen` and the branch tip and branch list `forge api` calls on Gitea. A draft is a `WIP:` title; auto-merge is "merge when
+=======
+ * `forge pr …` and `forge repo view` on Gitea. A draft is a `WIP:` title; auto-merge is "merge when
+>>>>>>> 695-forge-jobbi-calls
  * checks succeed", which only the timeline shows; Gitea has no thread object, so a thread is one review's comments on a
  * line, resolved on its first.
  *
@@ -16,7 +20,7 @@ const title = (pr: any): string => pr.title.replace(WIP, "");
 const branch = (pr: any): string => pr.head.label.replace(/^[^:]*:/, "");
 const state = (pr: any): string => (pr.merged ? "MERGED" : pr.state.toUpperCase());
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const tip = (api: Api, repo: string, name: string): string => api.request("GET", `/repos/${repo}/branches/${name.split("/").map(encodeURIComponent).join("/")}`).commit.id;
+export const tip = (api: Api, repo: string, name: string): string => api.request("GET", `/repos/${repo}/branches/${name.split("/").map(encodeURIComponent).join("/")}`).commit.id;
 const pulls = (api: Api, repo: string, query = "state=all"): Iterable<any> => api.all(`/repos/${repo}/pulls?${query}`);
 
 function currentBranch(): string {
@@ -42,6 +46,9 @@ const issue = (repo: string, pr: any) => `/repos/${repo}/issues/${pr.number}`;
 
 // Checks: the latest commit status of each context, in `gh pr checks`' words.
 
+/** Whether a commit status is an Actions job's, which links to its run; any other is only a status. */
+export const isJobStatus = (repo: string, status: any): boolean => status.target_url.startsWith("/") && status.target_url.includes(`/${repo}/actions/runs/`);
+
 export function latestStatuses(api: Api, repo: string, sha: string): any[] {
 	const latest = new Map<string, any>();
 	for (const status of api.all(`/repos/${repo}/commits/${encodeURIComponent(sha)}/statuses`))
@@ -62,7 +69,26 @@ function checks(api: Api, repo: string, pr: any): any[] {
 		// Actions reports a cancelled job as failed; only its description tells.
 		const [bucket, word] = /^Cancell?ed/.test(s.description) ? ["cancel", "CANCELLED"] : words[s.status];
 		const link = s.target_url.startsWith("/") ? new URL(s.target_url, pr.html_url).href : s.target_url;
-		return { name: s.context, bucket, state: word, link, description: s.description, startedAt: s.created_at, completedAt: s.updated_at };
+		return { name: s.context, bucket, state: word, link, description: s.description, startedAt: s.created_at, completedAt: s.updated_at, job: isJobStatus(repo, s) };
+	});
+}
+
+/** `gh`'s statusCheckRollup: an Actions job as a check run, any other commit status as a status context. */
+function rollup(api: Api, repo: string, pr: any): any[] {
+	return checks(api, repo, pr).map((c) => {
+		if (!c.job) return { __typename: "StatusContext", context: c.name, state: c.state, targetUrl: c.link, startedAt: c.startedAt };
+		const pending = c.bucket === "pending";
+		return {
+			__typename: "CheckRun",
+			name: c.name,
+			// Gitea names a job's status `<workflow> / <job> (<event>)`.
+			workflowName: c.name.split(" / ")[0],
+			status: !pending ? "COMPLETED" : /^(Waiting|Blocked)/.test(c.description) ? "QUEUED" : "IN_PROGRESS",
+			conclusion: pending ? "" : c.state,
+			startedAt: c.startedAt,
+			completedAt: pending ? "0001-01-01T00:00:00Z" : c.completedAt,
+			detailsUrl: c.link,
+		};
 	});
 }
 
@@ -165,6 +191,7 @@ function prFields(api: Api, repo: string): Record<string, (pr: any) => unknown> 
 		closingIssuesReferences: (p) => closing(api, repo, p),
 		mergeable: (p) => mergeable(api, repo, p),
 		mergeStateStatus: (p) => mergeStateStatus(api, repo, p),
+		statusCheckRollup: (p) => rollup(api, repo, p),
 		autoMergeRequest: (p) => autoMerge(api, repo, p),
 		reviewRequests: (p) => (p.requested_reviewers ?? []).map(user),
 		reviewDecision: (p) => reviewDecision(api, repo, p),
@@ -559,6 +586,7 @@ export const prCommands: Record<string, Command> = {
 			if (!json(found, fields, options)) console.log(`name:\t${found.full_name}\ndescription:\t${found.description}`);
 		},
 	},
+<<<<<<< HEAD
 	// A branch's tip, as ci-watch.sh asks for it; the one `gh api` path there is an answer for.
 	"api repos/{owner}/{repo}/git/ref/heads/": {
 		args: 1,
@@ -581,4 +609,6 @@ export const prCommands: Record<string, Command> = {
 	},
 	// The reachability check of the instruction texts.
 	"api zen": { args: 0, options: {}, run: ({ api }) => console.log(`Gitea ${api.request("GET", "/version").version} answers`) },
+=======
+>>>>>>> 695-forge-jobbi-calls
 };

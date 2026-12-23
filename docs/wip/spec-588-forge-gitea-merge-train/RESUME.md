@@ -10,7 +10,7 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 - Done: #592
 - Done: #593
 - Done: #595
-- In progress: #695 (695-forge-jobbi-calls)
+- Done: #695
 - To do: #594 (built on 594-forge-merge-train, a27d76c, before #688; not merged here)
 - Blocked: #596 (#594)
 

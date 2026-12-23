@@ -1,0 +1,75 @@
+/**
+ * `forge api …` and `forge auth status` on Gitea. `api` answers the paths listed here and no other, in GitHub's shape;
+ * `{owner}/{repo}` stands for the repository, as in `gh`.
+ */
+import { type Api, type Call, type Command, printJson } from "./forge-gitea.ts";
+import { tip } from "./forge-prs.ts";
+import { paged } from "./forge-runs.ts";
+
+interface Route {
+	/** What follows `repos/{owner}/{repo}/`, without the query. */
+	path: RegExp;
+	/** The query parameters and the options it takes, besides `--jq` unless `plain`. */
+	query?: string[];
+	options?: string[];
+	answer(call: Call, part: string, query: URLSearchParams): unknown;
+}
+
+const run = (api: Api, repo: string, path: string) => api.request("GET", `/repos/${repo}/actions/runs/${path}`);
+
+/** Every job of a run or of one of its attempts. */
+function jobs({ api, repo }: Call, ref: string): unknown {
+	const found = [...paged(api, `/repos/${repo}/actions/runs/${ref}/jobs?`, "jobs")];
+	return { total_count: found.length, jobs: found };
+}
+
+/** A commit's statuses, the newest first, with Gitea's `status` also under GitHub's name. */
+function statuses({ api, repo, options }: Call, sha: string, query: URLSearchParams): unknown {
+	if (options.slurp && !options.paginate) throw new Error("--slurp needs --paginate");
+	if (options.slurp && options.jq !== undefined) throw new Error("--slurp does not go with --jq");
+	const all = [...api.all(`/repos/${repo}/commits/${encodeURIComponent(sha)}/statuses`)].map((s) => ({ ...s, state: s.status }));
+	// As in gh: one page of them, without --paginate.
+	if (!options.paginate) return all.slice(0, Number(query.get("per_page") ?? 30));
+	return options.slurp ? [all] : all;
+}
+
+const ROUTES: Route[] = [
+	// A branch's tip, as ci-watch.sh asks for it.
+	{ path: /^git\/ref\/heads\/(.+)$/, answer: ({ api, repo }, name) => ({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }) },
+	{ path: /^actions\/runs\/(\d+)$/, answer: ({ api, repo }, id) => run(api, repo, id) },
+	{ path: /^actions\/runs\/(\d+(?:\/attempts\/\d+)?)\/jobs$/, answer: jobs },
+	{ path: /^commits\/([^?]+)\/statuses$/, query: ["per_page"], options: ["paginate", "slurp"], answer: statuses },
+];
+
+function api(call: Call): void {
+	const [path, search = ""] = (call.args[0] ?? "").split(/\?(.*)/s);
+	const given = Object.keys(call.options);
+	const only = (allowed: string[]) => {
+		const extra = given.find((name) => !allowed.includes(name));
+		if (extra) throw new Error(`--${extra} is not covered on Gitea (forge api ${path})`);
+	};
+	// The reachability check of the instruction texts.
+	if (path === "zen" && !search) {
+		only([]);
+		console.log(`Gitea ${call.api.request("GET", "/version").version} answers`);
+		return;
+	}
+	const rest = /^\/?repos\/\{owner\}\/\{repo\}\/(.*)$/.exec(path)?.[1];
+	const query = new URLSearchParams(search);
+	const route = rest === undefined ? undefined : ROUTES.find((r) => r.path.test(rest));
+	if (!route || [...query.keys()].some((key) => !route.query?.includes(key))) throw new Error(`\`forge api ${call.args[0] ?? ""}\` is not covered on Gitea`);
+	only(["jq", ...(route.options ?? [])]);
+	printJson(route.answer(call, route.path.exec(rest!)![1], query), call.options.jq);
+}
+
+/** Whether the login for this repository's Gitea works; another host's is not looked at. */
+function authStatus({ api }: Call): void {
+	const user = api.request("GET", "/user");
+	const { host } = new URL(user.html_url);
+	console.log(`${host}\n  ✓ Logged in to ${host} account ${user.login} (tea login ${api.login})`);
+}
+
+export const apiCommands: Record<string, Command> = {
+	api: { args: 1, options: { jq: { short: "q" }, paginate: { flag: true }, slurp: { flag: true } }, run: api },
+	"auth status": { args: 0, options: { hostname: { short: "h" } }, run: authStatus },
+};
