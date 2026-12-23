@@ -94,7 +94,7 @@ esac
 	fs.writeFileSync(retro, `#!/usr/bin/env bash
 echo "$*" >>"${T}/retro.log"
 case $1 in
-  check) cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
+  check) [ ! -f "${T}/check-err" ] || cat "${T}/check-err" >&2; cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
   measure) [ ! -f "${T}/measure-fail" ] || { echo "o/x#430: HTTP 502" >&2; exit 1; } ;;
   repo-dir) [ -d "${T}/tools" ] && echo "${T}/tools" ;;
 esac
@@ -1113,6 +1113,17 @@ test("dispatch.sh asks for the measurements before the check, and a failing one 
 	assert.equal(r.code, 0);
 	assert.match(r.out, /retro measure: o\/x#430: HTTP 502/);
 	assert.match(fs.readFileSync(path.join(o.T, "retro.log"), "utf8"), /^measure [^\n]*\ncheck /m);
+});
+
+test("dispatch.sh says what a successful retro check wrote to stderr, and its verdict still counts", async () => {
+	const o = org();
+	fs.writeFileSync(path.join(o.T, "check-err"), "retro-check: the retro notes were not read: gh: HTTP 502\n");
+	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
+	const r = o.run();
+	assert.equal(r.code, 0);
+	assert.match(r.out, /retro check: retro-check: the retro notes were not read: gh: HTTP 502/);
+	for (let i = 0; i < 100 && !retroCalls(o, "run").length; i++) await new Promise((done) => setTimeout(done, 50));
+	assert.equal(retroCalls(o, "run").length, 1);
 });
 
 test("dispatch.sh opens one retro card session for an agreed suggestion, and none while it is open", () => {
