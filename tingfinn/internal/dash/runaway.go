@@ -7,6 +7,7 @@ package dash
 // is clear which one it is; else herr-nilsson is told.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -369,10 +370,10 @@ func (m *Model) holdersOf(pl fillPlace, s *spot, l look, all map[int]proc) holdi
 		}
 		// one that left its parent is still the warned command's
 		if warned != nil && warned.Tree[p.PID] == p.Start {
-			if root, ok := all[warned.PID]; ok {
+			if root, ok := all[warned.PID]; ok && warned.Tree[root.PID] == root.Start {
 				p = root
-			} else {
-				h.commands[warned.PID], h.sessions[warned.PID] = p, all[warned.Session]
+			} else if session, ok := all[warned.Session]; ok && session.Start == warned.SessionStart {
+				h.commands[warned.PID], h.sessions[warned.PID] = p, session
 				continue
 			}
 		}
@@ -401,9 +402,11 @@ func (m *Model) holdersOf(pl fillPlace, s *spot, l look, all map[int]proc) holdi
 func grow(table []proc, pid int, tree map[int]string) {
 	alive := func(p proc) bool { s, ok := tree[p.PID]; return ok && s == p.Start }
 	all := byPID(table)
-	// pid is another process's now: neither it nor its group is the command's
+	// The group of pid is the command's while its first process is the one seen,
+	// or one seen in the tree is in it: empty, its number is anyone's again.
 	root, running := all[pid]
-	reused := running && tree[pid] != "" && tree[pid] != root.Start
+	ours := running && (tree[pid] == "" || tree[pid] == root.Start) ||
+		slices.ContainsFunc(table, func(p proc) bool { return alive(p) && p.PGRP == pid })
 	for again := true; again; {
 		again = false
 		for _, p := range table {
@@ -411,7 +414,7 @@ func grow(table []proc, pid int, tree map[int]string) {
 				continue
 			}
 			parent, ok := all[p.PPID]
-			if ok && alive(parent) || !reused && (p.PID == pid || p.PGRP == pid) {
+			if ok && alive(parent) || ours && (p.PID == pid || p.PGRP == pid) {
 				tree[p.PID], again = p.Start, true
 			}
 		}
@@ -458,6 +461,23 @@ func targets(table []proc, set sessionSet, tree map[int]string) (out []proc, kep
 	return out, kept
 }
 
+// stoppable are the processes of w's tree that may be signalled, as table and
+// set show them; kept says why none is: a herr-nilsson's command, or those that
+// fill the place are protected.
+func stoppable(table []proc, set sessionSet, w *warning, holders []int) (free []proc, kept string) {
+	if strings.HasPrefix(set.label(w.Session, w.SessionStart), "herr-nilsson") {
+		return nil, "herr-nilsson's"
+	}
+	free, kept = targets(table, set, w.Tree)
+	all := byPID(table)
+	alive := slices.DeleteFunc(slices.Clone(holders), func(pid int) bool { _, ok := all[pid]; return !ok })
+	mayStop := func(pid int) bool { return slices.ContainsFunc(free, func(p proc) bool { return p.PID == pid }) }
+	if len(free) == 0 || len(alive) > 0 && !slices.ContainsFunc(alive, mayStop) {
+		return nil, cmp.Or(kept, "not to be found")
+	}
+	return free, ""
+}
+
 // judgePlace warns, stops or tells for one place.
 func (m *Model) judgePlace(pl fillPlace, s *spot, l look, all map[int]proc) tea.Cmd {
 	now, growing := pl.now.at, s.growing(pl.now)
@@ -493,7 +513,7 @@ func (m *Model) judgePlace(pl fillPlace, s *spot, l look, all map[int]proc) tea.
 			if pl.full {
 				why = fmt.Sprintf("%s reached %d%%", pl.dir, tmpRed)
 			}
-			return m.stop(pl, h, w, l, why)
+			return m.stop(pl, h, w, why)
 		}
 		return nil
 	}
@@ -508,18 +528,11 @@ func (m *Model) judgePlace(pl fillPlace, s *spot, l look, all map[int]proc) tea.
 	}
 	w = &warning{Cmd: commandLine(command), PID: command.PID, Session: session.PID, SessionStart: session.Start, At: now, Tree: map[int]string{}}
 	grow(l.table, w.PID, w.Tree)
-	free, kept := targets(l.table, l.set, w.Tree)
-	herrNilsson := strings.HasPrefix(l.set.label(session.PID, session.Start), "herr-nilsson")
-	mayStop := func(pid int) bool { return slices.ContainsFunc(free, func(p proc) bool { return p.PID == pid }) }
-	if herrNilsson || len(free) == 0 || len(h.holders) > 0 && !slices.ContainsFunc(h.holders, mayStop) {
-		if herrNilsson {
-			kept = "herr-nilsson's"
-		}
-		return m.tellOnce(pl, l, fmt.Sprintf("`%s` (session %s) fills it, but it is %s; nothing is stopped",
-			w.Cmd, l.set.label(session.PID, session.Start), kept))
+	if _, kept := stoppable(l.table, l.set, w, h.holders); kept != "" {
+		return m.tellKept(pl, l, w, kept)
 	}
 	if pl.full {
-		return m.stop(pl, h, w, l, fmt.Sprintf("%s reached %d%%", pl.dir, tmpRed))
+		return m.stop(pl, h, w, fmt.Sprintf("%s reached %d%%", pl.dir, tmpRed))
 	}
 	m.runs.Warned[pl.key] = w
 	at := now.Add(warnFor).Format("15:04:05")
@@ -561,6 +574,12 @@ func (m *Model) filling(pl fillPlace, names []string) string {
 		return fmt.Sprintf("the session folder %s, which holds %s", pl.dir, size(pl.now.bytes))
 	}
 	return fmt.Sprintf("%s, %d%% full (%s)", pl.dir, m.tmp.pct(), strings.Join(parts, ", "))
+}
+
+// tellKept tells herr-nilsson, once, that w fills the place and is not stopped.
+func (m *Model) tellKept(pl fillPlace, l look, w *warning, kept string) tea.Cmd {
+	return m.tellOnce(pl, l, fmt.Sprintf("`%s` (session %s) fills it, but it is %s; nothing is stopped",
+		w.Cmd, l.set.label(w.Session, w.SessionStart), kept))
 }
 
 // tellOnce tells herr-nilsson, once, why nothing is stopped, with what is known
@@ -650,31 +669,48 @@ func (m *Model) send(l look, session proc, toSession, toNilsson string) tea.Cmd 
 }
 
 // stop stops the command w: SIGTERM, then SIGKILL for what is left after
-// killGrace. A pid is signalled only while it is the process that was seen.
-func (m *Model) stop(pl fillPlace, h holding, w *warning, l look, why string) tea.Cmd {
+// killGrace. Right before each, the processes and sessions are read again: the
+// session must be the one that was warned, and nothing signalled protected. A
+// pid is signalled only while it is the process that was seen.
+func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 	delete(m.runs.Warned, pl.key)
 	m.runs.Stopped[pl.key] = pl.now.at
-	free, _ := targets(l.table, l.set, w.Tree)
-	session := byPID(l.table)[w.Session]
-	st, _ := l.set.state(session)
-	label := l.set.label(w.Session, w.SessionStart)
 	what := m.filling(pl, h.names)
 	_, tell := m.nilssonTeller()
 	started, kill, sleep, procs, tree := m.started, m.kill, m.sleep, m.procs, maps.Clone(w.Tree)
-	signal := func(ps []proc, sig syscall.Signal) {
-		for _, p := range ps {
+	root, states := m.sessionRoot, m.sessionStates
+	// signal sends sig to what may still be stopped; kept says why nothing may.
+	signal := func(sig syscall.Signal) (l look, kept string) {
+		l = look{table: procs(), set: readSessionSet(states, root)}
+		grow(l.table, w.PID, tree) // and what it started meanwhile
+		now := *w
+		now.Tree = tree
+		free, kept := stoppable(l.table, l.set, &now, h.holders)
+		if started(w.Session) != w.SessionStart {
+			return l, "of a session that has ended"
+		}
+		for _, p := range free {
 			if started(p.PID) == p.Start {
 				kill(p.PID, sig)
 			}
 		}
+		return l, kept
 	}
 	return func() tea.Msg {
-		signal(free, syscall.SIGTERM)
+		l, kept := signal(syscall.SIGTERM)
+		if kept != "" {
+			return applyMsg(func(m *Model) tea.Cmd {
+				delete(m.runs.Stopped, pl.key)
+				cmd := m.tellKept(pl, l, w, kept)
+				m.saveRunaways()
+				return cmd
+			})
+		}
+		session := byPID(l.table)[w.Session]
+		st, _ := l.set.state(session)
+		label := l.set.label(w.Session, w.SessionStart)
 		sleep(killGrace)
-		table := procs()
-		grow(table, w.PID, tree) // and what it started meanwhile
-		left, _ := targets(table, l.set, tree)
-		signal(left, syscall.SIGKILL)
+		signal(syscall.SIGKILL)
 		return mailRunaway(tell, st,
 			fmt.Sprintf("urgent: stopped `%s` and the processes it started: it filled %s, and %s; your code is not the reason it was stopped, the machine was running out of space. Remove what it wrote before you run it again.", w.Cmd, what, why),
 			fmt.Sprintf("stopped `%s` (session %s): it filled %s, and %s", w.Cmd, label, what, why))
