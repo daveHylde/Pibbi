@@ -8,9 +8,14 @@
 - Changed by David 23 Dec 2026: specs, not tickets, on the board; in the spec and #580-#583, built in #580
 - Tickets run only their targeted test files, through `heavy`, never a placeholder; the full check runs once, in `verify_gate` (no slot) before ship, and in CI (i731127)
 - Offline copies of the spec and tickets beside this file (GitHub has the original): spec-579.md, ticket-582.md, ticket-583.md
-- Resumed 23 Dec 16:12: approved by David in the standing orders. Changelog entries are fragments now (`changelog.d/<ticket>-<slug>.md`)
-- #582 is in /home/david/repos/Pibbi.582-blocked-and-pending-icons, all committed, no subagent running; branch pushed to origin only as a backup: delete it there when #582 lands. Icons, the order's `blocked` field, `◷` lines, `?` help and first README and CHANGELOG text are built
-- Next for #582, by a fresh `Implementer` (model claude-bridge/claude-sonnet-5-6): check every criterion one by one; check README, CHANGELOG, code comments and herr-nilsson's sentences about the place; test an upcoming item moved to `waiting`; settle `TestPriorityBoardSessionCell` (failed in the first agent's last run, the dash package passed in the second's); then typecheck, vet, gofmt, cover profile, `test/work-order.test.ts` and the dash tests on the final commit
+- STOPPED again 23 Dec by herr-nilsson (i731366: David scales down to #640, #685, #686, #688, #689): start nothing until he says go on. Main is merged in; changelog entries are fragments (`changelog.d/<ticket>-<slug>.md`), never `CHANGELOG.md`
+- #582 is in /home/david/repos/Pibbi.582-blocked-and-pending-icons, all committed (6102bc8), no subagent running; branch pushed to origin only as a backup: delete it there when #582 lands. Icons, the order's `blocked` field, `◷` lines, `?` help and first README and CHANGELOG text are built
+- Next for #582, by a fresh `Implementer` (model claude-bridge/claude-sonnet-5-6) in its worktree:
+  - Two new tests fail on purpose: `TestAPlanNamingItsIssueInItsTextIsOnThatLine` (`#10 …` in `what` with no `issue` lands under No issue) and `TestHelpSaysWhatThePlaceIconsMean` (help must say "the limit on unfinished specs")
+  - Planned fix: resolve the leading `#n` on the screen only, in `title`, `hint`, the planned map and No issue, using all of an issue's items (any item's merge or apply wait gives `⊘`); `snapshot` stays unchanged
+  - Docs: tingfinn/README.md (blank line before "Blocked and pending"; the `upcoming` schema bullet; `i` wording for a finished wait), `board.md` line 23 ("draws the items as a tree" is `snapshot` only), comments on `boardRows` and `noIssue`
+  - Not run yet: `test/work-order.test.ts`, typecheck, `go vet`, added-line coverage. The dash tests passed before the two new ones
+  - `TestPriorityBoardSessionCell` passed every run (20 alone, 30 with the board tests, 5 shuffled); probably an old log from before the expectations changed, not flaky
 - Then merge #582 here, build #583, `verify_gate`, CI, ready gate
 - Open decisions: none
 
@@ -18,5 +23,5 @@
 
 - Done: #580
 - Done: #581
-- In progress: #582 (built, being checked)
+- In progress: #582 (stopped, two failing tests to make pass)
 - Not started: #583
