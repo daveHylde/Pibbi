@@ -14,6 +14,8 @@ export const runPart = (n: number) => {
  */
 export function inParts(of: number): typeof test {
 	let at = 0;
+	// Else a run of the file alone looks like a run of all its tests.
+	console.error(`part ${part} of ${of} only: run the tests of every part with "test/<name>*.test.ts"`);
 	return ((...args: Parameters<typeof test>) => {
 		if (at++ % of === part - 1) return test(...args);
 	}) as typeof test;
