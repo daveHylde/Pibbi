@@ -106,3 +106,9 @@ test("the wizard skill names the length limits the extension refuses at", () => 
 	assert.ok(added === reason && target === undo);
 	assert.ok(skill.includes(`\`title\` ${title} characters, \`intro\` ${intro} in at most three sentences, each of at most four \`clicks\` ${click}, \`added\` and \`reason\` ${added}, \`target\` and \`undo\` ${target}, \`verify\` ${verify}; the \`goal\` ${goal}, a pane's \`tell\` ${tell} and a \`secret\`'s name ${secret}.`));
 });
+
+test("the wizard skill keeps a hidden browser's page with a new secret out of the context", () => {
+	const body = flat("skills/engineering/wizard/SKILL.md");
+	assert.match(body, /API or a command first, then the wizard's hidden browser, then the user/);
+	assert.match(body, /new secret never reaches your context: no snapshot, screenshot/);
+});
