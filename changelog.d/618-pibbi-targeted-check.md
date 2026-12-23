@@ -1,0 +1,3 @@
+### Added
+
+- **Pibbi names its targeted check, and CI runs what its full check runs (#618, spec #614).** `.pi/settings.json` sets `targetedCheck`: the type check, then `scripts/targeted-check.ts`, which runs the changed tests, the tests that name a changed file, the Go tests of changed packages and the tests that read the repo or the file's directory, and the whole suite when a changed code file is tied to no test or none is given. The full check now runs the load smoke too and is capped at 20 minutes (`checkTimeoutMinutes`), and CI runs the type check. Verified by `test/targeted-check.test.ts`.

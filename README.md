@@ -196,7 +196,8 @@ After `pi update --extensions`, the next fresh launch shows Pi's "Extension
 Updates" block with the [changelog](CHANGELOG.md) entries newer than the version
 you ran before. Only the package's own files change: the update reconciles the
 checkout and leaves your settings, roles, profiles and rule toggles as they are.
-Releases bump the version and add the changelog entry in the same commit — the
+Each change writes its entry as a file in [`changelog.d/`](changelog.d/README.md); a
+release bumps the version and joins them into the changelog in one commit — the
 maintainer checklist is [`docs/RELEASE.md`](docs/RELEASE.md).
 
 ### Session state
@@ -1821,7 +1822,7 @@ Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
-npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs
+npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and changelog entry crumbs
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and
                 # verifies the shipped rules, skills, roles, profiles, tools and
