@@ -47,5 +47,5 @@
 ## Next
 
 1. Merge each finished ticket (`git merge --no-ff`, trailer `Ticket: #<n>`), tick it in PR #521, end its leftover runs, `wt remove -D` its worktree, mail `progress:`.
-2. #504 is merged, and main with #356 and #517 (4b6b5ef); full check on that commit: /tmp/spec499-check1.log. #505 is the last ticket.
+2. #504 is merged, and main with #356 and #517 (4b6b5ef). The full check there failed only on test/withdraw-card.test.ts (its fake session lacks `getBranch`, new from main); 2aa7220 on the #505 branch fixes it. After #505: merge main again (#480, #483), then the full check.
 3. Then: fix round notes above, full check through heavy, verify_gate with a held heavy slot, delete this file, rewrite the PR body (what changes on cards and wizards; rules budget 5600 → 6000 B; a herr-nilsson on old rules gets free text refused), CI, ready gate.
