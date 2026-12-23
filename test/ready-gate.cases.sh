@@ -829,6 +829,16 @@ test_with_auto_merge_off_a_pr_that_cannot_merge_now_is_not_ready() {
   not_ready "GitHub has not said it can merge (UNKNOWN) and auto-merge is off in this repo: run the gate again"
 }
 
+test_a_block_that_open_threads_explain_names_no_branch_rule() {
+  setup_gate
+  auto_merge false
+  pr_is '.mergeStateStatus = "BLOCKED"'
+  threads false
+  run_gate 12
+  not_ready "1 unresolved review threads"
+  [[ $OUT != *"branch rule"* ]] || fail "blamed a branch rule: $OUT"
+}
+
 test_with_auto_merge_on_a_behind_or_blocked_pr_queues_for_the_train() {
   setup_gate
   for state in BEHIND BLOCKED UNKNOWN; do
