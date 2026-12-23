@@ -220,6 +220,12 @@ test("status counts the busy heavy slots among the machine's number, from heavy'
 	assert.equal(spawnSync("flock", ["-n", join(dir, "slot.1"), "true"]).status, 0, "counting keeps no lock");
 });
 
+test("with a room the text status gives taken and total cores and memory and the part for S, not a count of heavy slots", async (t) => {
+	const m = machine('{"spec": 1, "agent": 1, "heavy": 2, "unfinishedSpecs": 10, "room": {"cores": 16, "memoryGb": 32, "small": {"cores": 2, "memoryGb": 3}}}');
+	await job(t, m.env.SLOTS_HEAVY_DIR, 1); // no size stated: an M
+	assert.equal(m.run(["status"]).stdout, "spec 0/1\nagent 0/1\ncores 4/16, 2 for S\nmemory 4/32 GB, 3 GB for S\nunfinished specs: limit 10\n");
+});
+
 test("a heavy lock file that cannot be read is an error, not a free slot", () => {
 	const m = machine(ONE);
 	const file = join(m.env.SLOTS_HEAVY_DIR, "slot.1");
