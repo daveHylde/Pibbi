@@ -9,7 +9,6 @@ import { tmpDir } from "./sandbox.ts";
 
 const step = (id: string, extra: object = {}) => ({ id, title: `Step ${id}`, actor: "agent" as const, why: `why ${id}`, verify: `verify ${id}`, risk: `risk ${id}`, ...extra });
 const drafted = (): Plan => applyOp(newPlan("Retire wg0"), { op: "set", steps: [step("1", { actor: "you" }), step("2"), step("3")] });
-const approved = (): Plan => applyOp(drafted(), { op: "approve" });
 
 test("a slug is the goal in lowercase words, and the state dir is under the overridable root", () => {
 	assert.equal(slugify("Retire the  wg0 VPN!"), "retire-the-wg0-vpn");
@@ -21,14 +20,13 @@ test("a slug is the goal in lowercase words, and the state dir is under the over
 test("no step drives the password manager or asks for its master password; saying why not is fine", () => {
 	const step = (over: Partial<StepInput>): StepInput => ({ id: "9", title: "T", actor: "you", why: "w", verify: "v", risk: "r", ...over });
 	assert.throws(() => applyOp(newPlan("g"), { op: "set", steps: [step({ title: "Type the KeePass master password" })] }), /refused: step 9's title contains "master password"/);
-	assert.throws(() => applyOp(approved(), { op: "add", after: "1", step: step({ added: "a", verify: "keepassxc-cli ls db" }) }), /refused: step 9's verify/);
+	assert.throws(() => applyOp(drafted(), { op: "add", after: "1", step: step({ added: "a", verify: "keepassxc-cli ls db" }) }), /refused: step 9's verify/);
 	assert.equal(applyOp(newPlan("g"), { op: "set", steps: [step({ risk: "none: keepassxc-cli is never run" })] }).steps.length, 1);
 });
 
-test("set drafts every step as pending and unapproved; the plan round-trips through its file", () => {
+test("set drafts every step as pending; the plan round-trips through its file", () => {
 	const plan = drafted();
 	assert.deepEqual(plan.steps.map((s) => s.status), ["pending", "pending", "pending"]);
-	assert.equal(plan.approved, undefined);
 	const file = join(tmpDir("wizard-plan-"), "plan.json");
 	assert.equal(readPlan(file), undefined);
 	writePlan(file, plan);
@@ -42,61 +40,103 @@ test("the plan tool rejects invalid writes and leaves the plan as it was", () =>
 	bad({ op: "set", steps: [step("1", { actor: "robot" })] }, /actor must be you or agent/);
 	bad({ op: "set", steps: [step("1", { why: " " })] }, /why is required/);
 	bad({ op: "set", steps: [step("1", { status: "done" })] }, /pending/);
-	bad({ op: "set", steps: [step("1")] }, /already approved/, approved());
-	bad({ op: "status", id: "9", status: "done" }, /no step "9"/, approved());
-	bad({ op: "status", id: "1", status: "bogus" }, /status must be/, approved());
-	bad({ op: "approve" }, /no steps/, newPlan("g"));
+	bad({ op: "set", steps: [step("1")] }, /has run something/, applyOp(drafted(), { op: "status", id: "1", status: "running" }));
+	bad({ op: "status", id: "9", status: "done" }, /no step "9"/, drafted());
+	bad({ op: "status", id: "1", status: "bogus" }, /status must be/, drafted());
+	bad({ op: "approve" }, /only a withdrawn wizard/, drafted());
 	bad({ op: "nope" }, /unknown op/);
 });
 
-test("no step can run until the plan is approved", () => {
-	assert.throws(() => applyOp(drafted(), { op: "status", id: "1", status: "running" }), /not approved/);
-	const running = applyOp(approved(), { op: "status", id: "1", status: "running" });
+test("a drafted plan runs at once; a new set replaces it only while nothing of it has run", () => {
+	const redrafted = applyOp(drafted(), { op: "set", steps: [step("9")] });
+	assert.deepEqual(redrafted.steps.map((s) => s.id), ["9"]);
+	const running = applyOp(drafted(), { op: "status", id: "1", status: "running" });
 	assert.equal(running.steps[0].status, "running");
 	assert.throws(() => applyOp(running, { op: "status", id: "2", status: "running" }), /step 1 is already running/);
 	assert.equal(applyOp(running, { op: "status", id: "1", status: "done" }).steps[0].status, "done");
+	// set pending again, it has still run
+	const back = applyOp(running, { op: "status", id: "1", status: "pending" });
+	assert.throws(() => applyOp(back, { op: "set", steps: [step("9")] }), /has run something/);
+});
+
+const gate = { signoff: "production", target: "the prod zone", undo: "no" };
+
+test("a step that needs a sign-off names production or irreversible, with target and undo; risky is gone", () => {
+	const one = (extra: object) => applyOp(newPlan("g"), { op: "set", steps: [step("1", extra)] }).steps[0];
+	for (const signoff of ["production", "irreversible"]) assert.equal(one({ ...gate, signoff }).signoff, signoff);
+	assert.throws(() => one({ ...gate, signoff: "staging" }), /signoff is production or irreversible/);
+	for (const field of ["target", "undo"]) assert.throws(() => one({ ...gate, [field]: " " }), new RegExp(`${field} is required`));
+	assert.throws(() => one({ risky: true, target: "t", undo: "no" }), /risky is gone: .*signoff/);
+});
+
+test("an agent step that applies to prod is refused without a sign-off, when drafted, added or proposed as a fix", () => {
+	const prod = { applies: [{ issue: 7, stage: "prod" }] };
+	const refused = /step 9 applies to prod: .*signoff/;
+	assert.throws(() => applyOp(newPlan("g"), { op: "set", steps: [step("9", prod)] }), refused);
+	assert.throws(() => applyOp(drafted(), { op: "add", after: "1", step: step("9", { ...prod, added: "a" }) }), refused);
+	assert.throws(() => applyOp(failedAt("2"), { op: "fix", after: "2", step: step("9", { ...prod, added: "a" }) }), refused);
+	for (const extra of [{ ...prod, ...gate }, { ...prod, actor: "you" }, { applies: [{ issue: 7, stage: "staging" }] }])
+		applyOp(newPlan("g"), { op: "set", steps: [step("9", extra)] });
+});
+
+test("a skipped step keeps why it was skipped; taken up again, it loses that", () => {
+	for (const reason of [undefined, " "]) assert.throws(() => applyOp(drafted(), { op: "status", id: "2", status: "skipped", reason }), /reason/);
+	assert.throws(() => applyOp(drafted(), { op: "status", id: "2", status: "skipped", reason: "x".repeat(201) }), /reason is 201 characters/);
+	const plan = applyOp(drafted(), { op: "status", id: "2", status: "skipped", reason: "already set" });
+	assert.equal(plan.steps[1].skipped, "already set");
+	assert.match(renderPlan(plan), /– 2 {2}Step 2 {2}\[agent\] {2}\(skipped: already set\)/);
+	assert.equal(applyOp(plan, { op: "status", id: "2", status: "pending" }).steps[1].skipped, undefined);
 });
 
 test("a step names the issues it applies, each with a stage; a missing or unknown one refuses the plan", () => {
-	const set = (applies: unknown) => applyOp(newPlan("g"), { op: "set", steps: [step("1", { applies: applies as never })] });
+	const set = (applies: unknown) => applyOp(newPlan("g"), { op: "set", steps: [step("1", { actor: "you", applies: applies as never })] });
 	assert.deepEqual(set([{ issue: 7, stage: "staging" }]).steps[0].applies, [{ issue: 7, stage: "staging" }]);
 	assert.equal(set([]).steps[0].applies, undefined);
 	for (const applies of [[{ issue: 7 }], [{ issue: 7, stage: "production" }], [{ stage: "prod" }], [{ issue: 0, stage: "prod" }], [{ issue: 1.5, stage: "prod" }], [null], { issue: 7, stage: "prod" }])
 		assert.throws(() => set(applies), /step 1: applies names each issue by its number with a stage, staging or prod/);
-	assert.match(renderPlan(set([{ issue: 7, stage: "prod" }])), /· 1  Step 1  \[agent\]  \(applies #7 prod\)/);
-});
-
-test("approval is recorded in the plan with a time", () => {
-	const plan = applyOp(drafted(), { op: "approve" }, new Date("2026-12-21T10:00:00Z"));
-	assert.equal(plan.approved, "2026-12-21T10:00:00.000Z");
+	assert.match(renderPlan(set([{ issue: 7, stage: "prod" }])), /· 1  Step 1  \[you\]  \(applies #7 prod\)/);
 });
 
 test("a step added later carries its reason and sits after the step it follows", () => {
-	const plan = applyOp(approved(), { op: "add", after: "2", step: step("2a", { added: "2 failed: disk full" }) });
+	const plan = applyOp(drafted(), { op: "add", after: "2", step: step("2a", { added: "2 failed: disk full" }) });
 	assert.deepEqual(plan.steps.map((s) => s.id), ["1", "2", "2a", "3"]);
 	assert.equal(plan.steps[2].added, "2 failed: disk full");
-	assert.throws(() => applyOp(approved(), { op: "add", after: "2", step: step("2a") }), /added reason/);
-	assert.throws(() => applyOp(approved(), { op: "add", after: "9", step: step("9a", { added: "x" }) }), /no step "9"/);
-	assert.throws(() => applyOp(approved(), { op: "add", after: "1", step: step("2", { added: "x" }) }), /duplicate step id "2"/);
+	assert.throws(() => applyOp(drafted(), { op: "add", after: "2", step: step("2a") }), /added reason/);
+	assert.throws(() => applyOp(drafted(), { op: "add", after: "9", step: step("9a", { added: "x" }) }), /no step "9"/);
+	assert.throws(() => applyOp(drafted(), { op: "add", after: "1", step: step("2", { added: "x" }) }), /duplicate step id "2"/);
 });
 
-test("render: a draft shows every step and that it awaits approval", () => {
+test("render: a redraft of a withdrawn wizard shows every step and that it awaits approval", () => {
+	const held = applyOp(applyOp(applyOp(drafted(), { op: "question", question: "q1" }), { op: "withdraw", by: "hn", reason: "changed" }), { op: "set", steps: [step("1", { actor: "you" }), step("2")] });
 	assert.equal(
-		renderPlan(drafted()),
+		renderPlan(held, true),
 		[
 			"Goal: Retire wg0",
 			"DRAFT: waiting for your approval. Nothing runs before it.",
 			"",
 			"· 1  Step 1  [you]",
 			"· 2  Step 2  [agent]",
-			"· 3  Step 3  [agent]",
 			"",
 		].join("\n"),
 	);
 });
 
+test("a withdrawn wizard is held until its redraft is approved or carries a new question id", () => {
+	const held = applyOp(applyOp(drafted(), { op: "question", question: "q1" }), { op: "withdraw", by: "hn", reason: "changed" });
+	const redraft = (plan: Plan) => applyOp(plan, { op: "set", steps: [step("1")] });
+	const question = (plan: Plan, id: string) => applyOp(plan, { op: "question", question: id });
+	// a new id alone releases nothing that was withdrawn
+	assert.ok(question(held, "q2").withdrawn);
+	assert.ok(redraft(held).withdrawn);
+	assert.ok(question(redraft(held), "q1").withdrawn, "the withdrawn id is no new one");
+	assert.equal(question(redraft(held), "q2").withdrawn, undefined);
+	assert.equal(redraft(question(held, "q2")).withdrawn, undefined);
+	assert.equal(applyOp(redraft(held), { op: "approve" }).withdrawn, undefined);
+	assert.throws(() => applyOp(held, { op: "approve" }), /withdrawn/);
+});
+
 test("render: progress, markers and the current step's why, verify and risk", () => {
-	let plan = approved();
+	let plan = drafted();
 	assert.throws(() => applyOp(plan, { op: "status", id: "1", status: "done" }), /step 1 is not running/);
 	plan = applyOp(plan, { op: "status", id: "1", status: "running" });
 	plan = applyOp(plan, { op: "status", id: "1", status: "done" });
@@ -121,8 +161,8 @@ test("render: progress, markers and the current step's why, verify and risk", ()
 });
 
 test("render: the next pending step is current when none runs; failed, skipped and added steps are marked", () => {
-	let plan = applyOp(approved(), { op: "add", after: "1", step: step("1a", { added: "1 failed" }) });
-	plan = applyOp(plan, { op: "status", id: "2", status: "skipped" });
+	let plan = applyOp(drafted(), { op: "add", after: "1", step: step("1a", { added: "1 failed" }) });
+	plan = applyOp(plan, { op: "status", id: "2", status: "skipped", reason: "r" });
 	plan = applyOp(plan, { op: "status", id: "1", status: "failed" });
 	const text = renderPlan(plan);
 	assert.match(text, /✘ 1  Step 1  \[you\]/);
@@ -136,8 +176,8 @@ test("render: the next pending step is current when none runs; failed, skipped a
 	assert.match(renderPlan(finished), /Progress: 4\/5/);
 });
 
-const failedAt = (id: string, plan = approved()) => applyOp(applyOp(plan, { op: "status", id, status: "running" }), { op: "status", id, status: "failed" });
-const set = (plan: Plan, id: string, status: Plan["steps"][number]["status"]) => applyOp(plan, { op: "status", id, status });
+const failedAt = (id: string, plan = drafted()) => applyOp(applyOp(plan, { op: "status", id, status: "running" }), { op: "status", id, status: "failed" });
+const set = (plan: Plan, id: string, status: Plan["steps"][number]["status"]) => applyOp(plan, { op: "status", id, status, reason: "r" });
 
 test("a failed step stops the plan: nothing runs, finishes or is skipped until the user has answered on a fix step", () => {
 	const plan = failedAt("2");
@@ -147,7 +187,7 @@ test("a failed step stops the plan: nothing runs, finishes or is skipped until t
 });
 
 test("a fix step goes after the failed one, which runs again only once the fix is done", () => {
-	assert.throws(() => applyOp(approved(), { op: "fix", after: "1", step: step("1a", { added: "x" }) }), /step 1 has not failed/);
+	assert.throws(() => applyOp(drafted(), { op: "fix", after: "1", step: step("1a", { added: "x" }) }), /step 1 has not failed/);
 	assert.throws(() => applyOp(failedAt("2"), { op: "fix", after: "2", step: step("2a") }), /added reason/);
 	let plan = applyOp(failedAt("2"), { op: "fix", after: "2", step: step("2a", { added: "disk full" }) });
 	assert.deepEqual(plan.steps.map((s) => s.id), ["1", "2", "2a", "3"]);

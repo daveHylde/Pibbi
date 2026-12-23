@@ -5,7 +5,7 @@ description: Walk the user, in this session and one step at a time, through step
 
 # Wizard
 
-A **wizard** is a plan you run with the user in this session: they approve it, it shows as the session's todos, and the two of you take it one step at a time in the chat. What the wizard asks them, it asks on the normal question card. A pane opens only for what cannot be in your context or needs their hands in a terminal (a secret, sudo, a login, a YubiKey touch), for that one thing, and closes itself.
+A **wizard** is a plan you run by yourself in this session, asking the user only for what only they can do or should sign off. It starts when you draft it, shows as the session's todos and goes one step at a time; you own the plan, the checks, the fixes and any undo. What the wizard asks them, it asks on the normal question card. A pane opens only for what cannot be in your context or needs their hands in a terminal (a secret, sudo, a login, a YubiKey touch), for that one thing, and closes itself.
 
 Start one for a procedure that needs the user's hands: a secret, a dashboard, a login, an approval, a hardware key, a check by eye. A step you can do yourself, you do yourself.
 
@@ -19,28 +19,32 @@ A wizard always belongs to a running session in charge of it: the one that owns 
 
 ## Start one
 
-Read the repo first, so the plan holds facts instead of questions: env files and their examples, compose files, framework config, CI workflows (every `secrets.*` and `vars.*` reference is a value to set up).
+Read the repo first, so the plan holds facts instead of questions: env files and their examples, compose files, framework config, CI workflows (every `secrets.*` and `vars.*` reference is a value to set up). Look for a script there before you write one; a second one-off wizard of the same kind means the shared part becomes a script in the repo, with tests.
 
 Call `wizard_start` with `goal` and `brief`: what a session taking over after a crash would need, never a secret value. It adds `wizard_plan`, `wizard_run` and `wizard_done` to this session. When its result says they come with the next message, end your turn: that message is sent by itself. The user can also start one with `/wizard <goal>`; `/wizard list` shows the unfinished ones and `/wizard resume <slug>` goes on with one. Its brief, plan and stage log stay in its state directory.
 
 ### The plan
 
-Draft the whole plan with `wizard_plan` (op `set`). Every step has an `id`, `title`, `actor` (`you`, the user, or `agent`), `why`, `verify` and `risk`, and is one action small enough to verify on its own. The user reads these on a card, so each is one short line and a longer one is refused: `title` 80 characters, `why`, `risk` and `added` 200, `target` and `undo` 120, `verify` 300; the `goal` 120, a pane's `tell` 200 and a `secret`'s name 80. Background goes in the chat. A cleanup a step leaves (shred a key backup, revoke a temporary token) is a step of its own, verified gone.
+Draft the whole plan with `wizard_plan` (op `set`). Every step has an `id`, `title`, `actor` (`you`, the user, or `agent`), `why`, `verify` and `risk`, and is one action small enough to verify on its own. The user reads these on a card, so each is one short line and a longer one is refused: `title` 80 characters, `why`, `risk`, `added` and `reason` 200, `target` and `undo` 120, `verify` 300; the `goal` 120, a pane's `tell` 200 and a `secret`'s name 80. Background goes in the chat. A cleanup a step leaves (shred a key backup, revoke a temporary token) is a step of its own, verified gone.
 
 Do every step you can yourself, by command or API: `you` is for what only the user's hands, eyes or accounts can do.
 
-A step that changes a real system (an apply, a deploy, a migration) or cannot be undone is `risky`, with a `target` (account, cluster, root or files) and an `undo` (whether it can be undone, and how). `wizard_run` then asks the user before it runs anything of the step, on one card that names what runs, the target, what changes (`risk`) and whether it can be undone, with the command and the script files it names behind "Show the script"; what those call in turn is not on the card, so name it in `risk` when it matters. Never ask for the same yes in the chat. Only a command you mark `verify` runs unasked. A step the user does in the open, on a dashboard say, is not `risky`: doing it is their yes, and your request in the chat names the target, the change and the undo. A risky step gets a preflight step of yours before it, which:
+**Count the user's actions before you draft, and cut them.** Put the secrets and the hardware-key touches that only unlock or read in one pane, early; a touch that approves a change stays with that change. One yes covers one decision: apply, commit and PR of the same reviewed change are one; going live and deleting the old credential are separate. Your own checks are not steps: they belong to the step they prove.
 
-- checks every input the change needs, so it cannot stop halfway on a missing key, profile or variable;
-- fast-forwards a clean worktree that is behind main, and stops on a dirty or diverged one.
+A step that changes production or cannot be undone needs a **sign-off**: `signoff` (`production` or `irreversible`), with a `target` (account, cluster, root or files) and an `undo` (whether it can be undone, and how). Reading, unlocking and an undoable change outside production need none. An `agent` step that applies to `prod` without one is refused. `wizard_run` then asks the user right before each run of the step, on one card that names what runs, the target, what changes (`risk`) and whether it can be undone, with the command and the script files it names behind "Show the script"; what those call in turn is not on the card, so name it in `risk` when it matters. Never ask for the same yes in the chat; a touch on a shown change is that yes. Only a command you mark `verify` runs unasked. A step the user does in the open, on a dashboard say, needs no `signoff`: doing it is their yes, and your request in the chat names the target, the change and the undo. Before the change of a step with a sign-off, in that step:
 
-A YubiKey touch or PIN authorizes one named action, in a step of its own that is `risky`. Its `title` names the command and the target.
+- check every input the change needs, so it cannot stop halfway on a missing key, profile or variable;
+- fast-forward a clean worktree that is behind main (that command changes files, so it is no `verify`), and stop on a dirty or diverged one.
 
-A step that carries a change out on a live system for an issue (an apply, deploy or migration, yours or the user's; a merge is none) names it in `applies`: `[{"issue": 12, "stage": "prod"}]`, the stage `staging` or `prod`. The board holds the work that waits on that apply until it is recorded. The record is written when the step is set `done` after a passed verify with nothing run since, so that step's `verify` is a command that shows the change is live, run after it: a user's "done" is not enough. Name an issue on the step that completes its apply in that stage, not on a preflight or a plan. When the result says `NOT RECORDED`, tell the user and do as it says. A step added with op `add` that has `applies` asks the user first.
+A YubiKey touch or PIN authorizes one named action: the step's `title` names the command and the target.
 
-Before op `approve`, reread each `you` step as the user: could they do it without thinking? If not, rewrite or split it.
+A touch on a change you showed the user is their yes to applying it: touch and apply are one `interactive` run of the step that makes the change, behind one card, and no later step, card or chat question asks for that yes again. Before the run, show the change in the chat (the plan output, the diff) and save it where the script can read it. The script compares what it would apply with that and applies only what you showed, a saved plan file say. If it differs, it applies nothing, writes the difference, free of secrets, to a file and exits non-zero: read it, name the difference in the chat and, in the fix step, show the new change; the next run's card is a new sign-off. The verify and `applies` stay as for any change. The yes is for that one run: another target or a later production change asks anew. A touch that only unlocks or reads, before a change was shown, is no yes to a change.
 
-The user approves the whole plan before anything runs (op `approve`). A step needed afterwards goes in with op `add` and an `added` reason, and you say so in the chat. The todos follow the plan: change them only through `wizard_plan`, never with `todo`.
+A step that carries a change out on a live system for an issue (an apply, deploy or migration, yours or the user's; a merge is none) names it in `applies`: `[{"issue": 12, "stage": "prod"}]`, the stage `staging` or `prod`. The board holds the work that waits on that apply until it is recorded. The record is written when the step is set `done` after a passed verify with nothing run since, so that step's `verify` is a command that shows the change is live, run after it: a user's "done" is not enough. Name an issue on the step that completes its apply in that stage, not on a preflight or a plan. When the result says `NOT RECORDED`, tell the user and do as it says.
+
+Before op `set`, reread each `you` step as the user: could they do it without thinking? If not, rewrite or split it.
+
+Op `set` starts the wizard: put no plan before the user. A step needed afterwards goes in with op `add` and an `added` reason, one no longer needed is `skipped` with a `reason`, and you say so in the chat; once something has run, `set` replaces the plan no more. The todos follow the plan: change them only through `wizard_plan`, never with `todo`.
 
 ### Each step
 
@@ -48,18 +52,18 @@ One small step at a time:
 
 1. Set it `running`.
 2. Do it: your own commands with `wizard_run`'s `command`; what the user does or answers in the open, asked in the chat, ending your turn; what must not enter the chat, with `secret` and `to` or `interactive`.
-3. Run its `verify` with `wizard_run`, marked `verify: true`. Exit 0 means passed; output showing it did not work means failed, whatever the exit code, so set the step `failed`. For a check only the user can judge, their reply is the verify (not on a step with `applies`); right after a resume, setting such a `you` step `done` asks them.
+3. Run its `verify` with `wizard_run`, marked `verify: true`. Exit 0 means passed; a `verify` that exits non-zero marks nothing: correct the check, or set the step `failed`. Output showing it did not work means failed, whatever the exit code, so set the step `failed`. For a check only the user can judge, their reply is the verify (not on a step with `applies`); right after a resume, setting such a `you` step `done` asks them.
 4. Set it `done` only once its verify has passed.
 
 Ask for one action, in numbered lines of plain words: where to go (the exact page or window), what to do there, what they will see, and what to answer. For a secret, say in the chat where to find the value and how to copy it, before you call `wizard_run`.
 
-A pane runs one small script you write on demand for that one thing, at most 20 lines: no menus, no stages. What needs no hands is a `command` of its own, before or after it. `tell` is the pane's first one or two lines: what it does, and what to type, paste or touch. The user says yes on a card, the pane opens below, shows `tell`, runs, shows the result and closes. Never move the user's focus; name the tab instead: the pane takes the focus only when your own pane has it at that moment, so before the call, say in the chat which tab to type in (`herdr tab get` gives its label) and that the pane is below. Read the outcome before you prepare the next step.
+A pane runs one small script you write on demand for that one thing, at most 20 lines: no menus, no stages. What needs no hands is a `command` of its own, before or after it, but the compare and apply a touch approves, which run in its script. `tell` is the pane's first one or two lines: what it does, and what to type, paste or touch. The user says yes on a card, the pane opens below, shows `tell`, runs, shows the result and closes. Never move the user's focus; name the tab instead: the pane takes the focus only when your own pane has it at that moment, so before the call, say in the chat which tab to type in (`herdr tab get` gives its label) and that the pane is below. Read the outcome before you prepare the next step.
 
 When the user answers a card in their own words, or with a note, that is not a yes: nothing ran, and you get the words. Act on them, then ask again.
 
 Query what an API can tell you (logs, metrics, settings) yourself. After the last verify, call `wizard_done` with a one-line outcome, then carry on with the work it unblocked.
 
-A failed step stops the run. Show the log tail and your diagnosis in the chat, then propose a fix step (op `fix`): it asks the user itself, so never ask first. They accept it, stop the wizard, or tell you how to change it. Accepted, it runs without another question of yours. Once it is done, set the failed step `running` again, run what it still needs, and verify it. When the user wants to stop, op `stop` leaves the wizard unfinished, to be resumed later.
+A failed step stops the run. Show the log tail and your diagnosis in the chat, then add a fix step (op `fix`) and run it: it needs no yes, unless it is itself something only the user can do or sign off. The third failed fix of one step stops the wizard: tell the user in the chat, with your diagnosis. Once a fix is done, set the failed step `running` again, run what it still needs, and verify it. When the user wants to stop, op `stop` leaves the wizard unfinished, to be resumed later.
 
 ### Secrets
 
@@ -74,7 +78,7 @@ A command that decrypts with SOPS on a pasted age key takes it from `SOPS_AGE_KE
 
 A wizard never opens the password manager or asks for its master password. For a value kept there, name the exact entry and field, and have the user copy it and paste it at the prompt. `wizard_plan` and `wizard_run` refuse a step, a command or a script it names that contains `keepassxc-cli`, `kdbx` or "master password".
 
-When a mail question asks for this wizard, give the wizard its id: `question` on `wizard_start`, or `wizard_plan` op `question` once the mail is sent. Its cards then carry the id, and once it is withdrawn nothing runs but the verify of a running step with `applies` (`wizard_run`, `command` with `verify: true`): run it and set the step `done`, so the apply is recorded. A step you asked the user to run and that never started gets neither. Then draft the plan anew with `set` and have the user approve it. A withdrawal is neither their yes nor their no.
+When a mail question asks for this wizard, give the wizard its id: `question` on `wizard_start`, or `wizard_plan` op `question` once the mail is sent. Its cards then carry the id, and once it is withdrawn nothing runs but the verify of a running step with `applies` (`wizard_run`, `command` with `verify: true`): run it and set the step `done`, so the apply is recorded. A step you asked the user to run and that never started gets neither. Then draft the plan anew with `set`, and either have the user approve it (op `approve`) or, when a new request asks for it, give the wizard that id (op `question`). A withdrawal is neither their yes nor their no.
 
 Without herdr no pane can open: give the user that one command to run in a terminal of their own, with its target, what it changes and whether it can be undone.
 
@@ -82,7 +86,9 @@ Without herdr no pane can open: give the user that one command to run in a termi
 
 The code does not check these:
 
-- Mark a command `verify` only when it changes nothing: on a risky step it runs without the user's yes.
+- Whether a step touches production or cannot be undone is not something the code can see: give every one that does a `signoff`.
+- That a touch's script applies only the change shown is yours to write: the card and the touch cover whatever it runs.
+- Mark a command `verify` only when it changes nothing: on a step with a sign-off it runs without the user's yes.
 - On a step with `applies`, any `verify` command that exits 0 counts as passed: only its own verify, run after the change, may be the last thing before `done`.
 - Run the step's real verify: `wizard_run` accepts any command, and `done` only that the step was running.
 - A step a resume marks cut off may have finished or stopped halfway: verify it before running it again.

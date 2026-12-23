@@ -39,7 +39,7 @@ function cards(keys: string[][], { signal, ui, mode = "tui" }: { signal?: AbortS
 	return { shown, call, ask: ((question, options) => ask(pi, ctx, "call-1", question, options, signal)) as Ask };
 }
 
-const step: Step = { id: "2", title: "Delete the old DNS zone", actor: "agent", why: "w", verify: "v", risk: "Lookups of old.example stop", target: "DNS account 42", undo: "no", risky: true, status: "running" };
+const step: Step = { id: "2", title: "Delete the old DNS zone", actor: "agent", why: "w", verify: "v", risk: "Lookups of old.example stop", target: "DNS account 42", undo: "no", signoff: "irreversible", status: "running" };
 const run = { code: Array.from({ length: 12 }, (_, i) => `echo part ${i}`).join("\n"), pane: true, files: [] };
 
 test("a run is asked on the real card, short; Show the script shows all of it above the yes", async () => {

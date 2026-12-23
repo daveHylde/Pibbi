@@ -10,7 +10,7 @@
 ## State
 
 - Merged: #560
-- In progress: #561 (built, not merged; #621 goes on the same branch)
-- In progress: #621 (added by herr-nilsson 23 Dec; a touch on a shown change is the yes to applying it; the spec PR closes it)
-- Waiting: #562 (after #561 and #621)
+- Merged: #561
+- Merged: #621
+- In progress: #562
 - Waiting: #563 (after #562)

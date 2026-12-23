@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **A YubiKey touch on a shown change is the yes to applying it (#621, spec #559).** The user was asked again, after the touch, whether to carry the change out. The wizard skill now has touch and apply in one `interactive` run behind one card; the script applies only the change shown, and one that differs is not applied, is named to the user and gets a new sign-off. Verified by `test/wizard.test.ts` and `test/wizard-docs.test.ts`.
+- **A wizard runs without a plan approval and asks only for a sign-off (#561, spec #559).** A wizard with one real action of the user's showed three cards. A drafted plan now starts at once; adding, fixing and skipping steps ask nobody and keep their reason. `signoff` (`production` or `irreversible`) replaces `risky`, an agent step that applies to prod without one is refused, a failing `verify` marks no step failed, and the third failed fix of a step stops the wizard. A withdrawn wizard is held until its redraft is approved or carries a new question id. Verified by `test/wizard.test.ts`, `test/wizard-plan.test.ts` and `test/wizard-withdraw.test.ts`.
+
 ### Added
 
 - **The wizard's goal and progress stand above the todos (#560, spec #559).** While a wizard is open, one line of its own shows its goal and, once there is a plan, done steps of all steps not skipped (`Rotate the Brevo key  2/5`), also when you had todos before it opened, and after a reload or a resume. A client that takes only text lines gets it as text. Verified by `test/wizard.test.ts`.
