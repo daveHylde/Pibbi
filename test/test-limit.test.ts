@@ -34,6 +34,7 @@ function limits(script: string, env: Record<string, string>) {
 		const inherited = { ...process.env };
 		delete inherited.TEST_CONCURRENCY;
 		delete inherited.HEAVY_SLOT;
+		delete inherited.HEAVY_CORES;
 		const calls = join(dir, "calls");
 		execFileSync("sh", ["-c", scripts[script]], { cwd: dir, env: { ...inherited, ...env, PATH: `${dir}:${process.env.PATH}`, CALLS: calls } });
 		return readFileSync(calls, "utf8")
@@ -53,8 +54,9 @@ const limited = (n: number) => expected(`node --test-concurrency=${n}`, `go -p=$
 for (const [name, env, wanted] of [
 	["no limit outside heavy", {}, unlimited],
 	["4 inside a heavy slot", { HEAVY_SLOT: "1" }, limited(4)],
+	["the job's cores under heavy", { HEAVY_SLOT: "1", HEAVY_CORES: "12" }, limited(12)],
 	["TEST_CONCURRENCY sets the limit", { TEST_CONCURRENCY: "2" }, limited(2)],
-	["TEST_CONCURRENCY wins over heavy", { TEST_CONCURRENCY: "6", HEAVY_SLOT: "1" }, limited(6)],
+	["TEST_CONCURRENCY wins over heavy", { TEST_CONCURRENCY: "6", HEAVY_SLOT: "1", HEAVY_CORES: "8" }, limited(6)],
 ] as const) {
 	test(`npm test, check:diff and CI's test scripts: ${name}`, () => {
 		assert.deepEqual(Object.fromEntries(Object.keys(wanted).map((script) => [script, limits(script, env)])), wanted);
