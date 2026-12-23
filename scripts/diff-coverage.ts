@@ -80,7 +80,8 @@ function parseLcov(report: string, root: string) {
 /**
  * Adds a `go test -coverprofile` file (`<module>/<path>.go:<l>.<c>,<l>.<c> <stmts> <count>`) to
  * `hits`: every line of a block takes the block's count, the highest where blocks share a line.
- * A block starting at a `{` or after a `case x:` that ends its line counts from the next line. The module path maps to tingfinn/ in the repo.
+ * A block starting at a `{` or after a `case x:` that ends its line counts from the next line. The module path
+ * maps to tingfinn/ in the repo.
  */
 function parseGoCover(profile: string, root: string, hits: Map<string, Map<number, number>>) {
 	const module = /^module\s+(\S+)/m.exec(readFileSync(join(root, "tingfinn/go.mod"), "utf8"))?.[1] ?? "";
