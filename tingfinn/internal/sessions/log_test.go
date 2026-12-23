@@ -344,6 +344,7 @@ func TestARefusedMailGetsNoOtherMailsID(t *testing.T) {
 		// The other machine refused: its line and this one are one outcome.
 		{two, no + "\n" + far(4) + "\nq5", false, []string{"q5 decide: b"}},
 		{two, "agent_blocked: w has a selection dialog open; not sent\nagent_blocked\n" + far(3) + "\nq5", false, []string{"q5 decide: b"}},
+		{two, "agent_blocked\nagent_blocked: w has a selection dialog open; not sent\n" + far(3) + "\nq5", false, []string{"q5 decide: b"}},
 		// A refusal here, then another mail's ssh failure: two outcomes.
 		{send("decide: a", "decide: b", "decide: c"), no + "\n" + far(255) + "\nq5", false, []string{"q5 decide: c"}},
 	} {
