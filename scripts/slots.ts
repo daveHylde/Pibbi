@@ -3,8 +3,9 @@
  * The slot command: what this machine may run at once (GLOSSARY.md). Only free slots decide; CPU, memory and AI usage
  * are never read (docs/adr/0001-slots-decide-not-machine-load.md). Extensions import the exported functions.
  *
- *   slots.ts status [--json]                      used and total spec, agent and heavy slots, and the limit on
- *                                                 unfinished specs, with its count when known
+ *   slots.ts status [--json]                      used and total spec and agent slots, the taken and total cores and
+ *                                                 memory of heavy jobs and the part for S (without a room, the heavy
+ *                                                 slots), and the limit on unfinished specs, with its count when known
  *   slots.ts claim agent --pid <n> --id <s>       take a slot for the holder; exits 3 at once when none is free
  *   slots.ts release agent --pid <n> --id <s>     give it back
  *   slots.ts claim|release spec --spec <n> …      a spec's spec slot: spec-slots.ts
@@ -30,8 +31,8 @@
  * The store, shared by every repo, is `${XDG_STATE_HOME:-~/.local/state}/slots/`; every change happens under its flock.
  *
  * Heavy jobs are not started here: they hold the flocks dotfiles' `heavy` script takes, on `slot.<n>` in /run/heavy, or
- * `${XDG_RUNTIME_DIR:-/run/user/<uid>}/heavy` without it (SLOTS_HEAVY_DIR names another folder). `status` counts them,
- * and with `--json` gives the room taken and each running or waiting job (room.ts).
+ * `${XDG_RUNTIME_DIR:-/run/user/<uid>}/heavy` without it (SLOTS_HEAVY_DIR names another folder). `status` gives the
+ * room they take (room.ts), or without a room counts them, and with `--json` each running or waiting job too.
  *
  * The numbers come from the machine file, `${XDG_CONFIG_HOME:-~/.config}/slots/<hostname>.json`, or the file
  * SLOTS_MACHINE_FILE names: {"spec": 10, "agent": 16, "heavy": 4, "unfinishedSpecs": 20,
@@ -305,7 +306,10 @@ function main(args: string[]): number {
 		const s = status();
 		if (rest.length) console.log(JSON.stringify(s));
 		else {
-			for (const kind of ["spec", "agent", "heavy"] as const) console.log(`${kind} ${s[kind].used}/${s[kind].total}`);
+			for (const kind of ["spec", "agent"] as const) console.log(`${kind} ${s[kind].used}/${s[kind].total}`);
+			const { cores, memoryGb } = s.room;
+			if (cores.total === null) console.log(`heavy ${s.heavy.used}/${s.heavy.total}`);
+			else console.log(`cores ${cores.used}/${cores.total}, ${cores.small} for S\nmemory ${memoryGb.used}/${memoryGb.total} GB, ${memoryGb.small} GB for S`);
 			const { used, limit } = s.unfinishedSpecs;
 			console.log(`unfinished specs: ${used === undefined ? `limit ${limit}` : `${used}/${limit}`}`);
 		}
