@@ -12,9 +12,9 @@
  * Node's coverage follows the node processes a test spawns, so a script a test runs counts too.
  * It counts blocks, so an untaken `if` body is caught; an untaken ternary arm or `&&` operand is
  * not (a coding-standards item). A changed file no test loads fails as a whole. Tests are not judged.
- * Go 1.24 starts a block at its `{`, Go 1.27 at its first statement, so for both a `{` that ends
- * its line (a `//` comment aside) is not part of the block, and an added Go line that is only a
- * `//` comment is not judged.
+ * Go 1.24 starts a block at its `{` or after its `case x:`, Go 1.27 at its first statement, so for
+ * both a `{` or `case x:` that ends its line (a `//` comment aside) is not part of the block, and an
+ * added Go line that is only a `//` comment is not judged.
  * Opt out per line with a trailing `// coverage-ignore: <reason>` (the reason is required).
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -78,7 +78,7 @@ function parseLcov(report: string, root: string) {
 /**
  * Adds a `go test -coverprofile` file (`<module>/<path>.go:<l>.<c>,<l>.<c> <stmts> <count>`) to
  * `hits`: every line of a block takes the block's count, the highest where blocks share a line.
- * A block starting at a `{` that ends its line counts from the next line. The module path maps to tingfinn/ in the repo.
+ * A block starting at a `{` or after a `case x:` that ends its line counts from the next line. The module path maps to tingfinn/ in the repo.
  */
 function parseGoCover(profile: string, root: string, hits: Map<string, Map<number, number>>) {
 	const module = /^module\s+(\S+)/m.exec(readFileSync(join(root, "tingfinn/go.mod"), "utf8"))?.[1] ?? "";
@@ -91,7 +91,7 @@ function parseGoCover(profile: string, root: string, hits: Map<string, Map<numbe
 		const source = sources.get(file) ?? sources.set(file, readFileSync(join(root, file), "utf8").split("\n")).get(file)!;
 		const [start, column, end, count] = m.slice(2).map(Number);
 		// The profile's columns count bytes.
-		const opening = /^\{\s*(\/\/.*)?$/.test(Buffer.from(source[start - 1]).subarray(column - 1).toString());
+		const opening = /^\{?\s*(\/\/.*)?$/.test(Buffer.from(source[start - 1]).subarray(column - 1).toString());
 		for (let line = opening ? start + 1 : start; line <= end; line++) counts.set(line, Math.max(counts.get(line) ?? 0, count));
 	}
 }
