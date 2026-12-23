@@ -15,6 +15,9 @@
 - In progress: dotfiles part, Implementer `away-heavy-c` on `wip/pibbi-684-b`, worktree `~/repos/dotfiles.684-heavy-away-b`,
   with `wip/pibbi-643` at 4e601ba merged in. Nothing goes live, nothing to the dotfiles main
 
+- In progress: fixes from the review of the Pibbi part, Implementer `away-fixes`, worktree `Pibbi.684-review-fixes`, branch
+  `684-review-fixes`; merge it here only when no `heavy` test runs against this worktree
+
 ## Left
 
 1. `tests/heavy/line` on `wip/pibbi-684-b`: 156 ok, 1 FAIL ("nor a new one by old ones", under "old and new side by
