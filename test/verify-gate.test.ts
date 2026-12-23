@@ -3726,6 +3726,21 @@ test("the full check runs when git cannot tell what changed since the last full 
 	expect(text).toContain("git could not read what changed since the last full pass");
 });
 
+test("merging the default branch in after a full pass is not a docs-only fix: the targeted check runs", async () => {
+	const h = await targetedHost();
+	await h.verifyGate();
+	h.gh = openPr;
+	h.execs.length = 0;
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("main.ts", "from main\n");
+	h.commit("main moves");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "1-x"]);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+	expect(await h.verifyGate()).not.toContain("only docs changed");
+	expect(commands(h)).toEqual(["targeted"]);
+});
+
 test("a docs-only fix after a full pass runs no targeted check; a deletion does, without files", async () => {
 	const h = await targetedHost();
 	await h.write("b.ts", "1\n");
