@@ -892,3 +892,22 @@ test("a yes that fails between the edit and the label removal is retried by the 
 	assert.equal(edits(b).at(-1), "issue edit 7 -R o/x --remove-label needs-triage");
 	assert.equal(b.read().history[0].outcome, "accepted");
 });
+
+test("a yes retried after needs-triage was already removed records it as accepted and sets the Priority, editing nothing", () => {
+	const b = suggested();
+	fs.writeFileSync(path.join(b.T, "fields.json"), JSON.stringify({ data: { repository: { issueFields: { nodes: [{ id: "F1", name: "Priority", options: [{ id: "O_h", name: "High" }] }] } } } }));
+	fs.writeFileSync(b.state, JSON.stringify({ ...b.read(), suggestion: { ...b.read().suggestion, priorities: ["High"] } }));
+	fs.writeFileSync(path.join(b.T, "unlabel-fail"), "");
+	assert.equal(b.answer("yes", "--priority", "High").code, 1);
+	// GitHub had applied the removal after all
+	const view = path.join(b.T, "view.json");
+	const issue = JSON.parse(fs.readFileSync(view, "utf8"));
+	fs.writeFileSync(view, JSON.stringify({ ...issue, labels: [{ name: "ready-for-agent" }], body: `${issue.body}\n\nAdded since.` }));
+	const made = edits(b).length;
+	const r = b.answer("yes", "--priority", "High");
+	assert.equal(r.code, 0, r.err);
+	assert.equal(r.out, "the note is now the work: https://github.com/o/x/issues/7, Priority High");
+	assert.equal(edits(b).length, made);
+	assert.equal(b.read().suggestion, undefined);
+	assert.equal(b.read().history[0].outcome, "accepted");
+});
