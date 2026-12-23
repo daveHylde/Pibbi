@@ -9,12 +9,13 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 - Done: #591
 - Done: #592
 - Done: #593
-- In progress: #595 (595-forge-work-order), #695 (695-forge-jobbi-calls)
+- Done: #595
+- In progress: #695 (695-forge-jobbi-calls)
 - To do: #594 (built on 594-forge-merge-train, a27d76c, before #688; not merged here)
-- Blocked: #596 (#594, #595)
+- Blocked: #596 (#594)
 
-PR #612 (#590-#593) merged 23 Dec as 0fbcaa8. The rest goes on this branch in one PR (Closes #588, #594-#596, #695).
-Go given 23 Dec (i731403): #595 and #695 first; #594 once spec688-owner's PR (#688, #689; spec/688-pr-state-over-rest) is
+PR #612 (#590-#593) merged 23 Dec as 0fbcaa8. The rest goes on this branch in PR #699 (Closes #588, #594-#596, #695).
+Go given 23 Dec (i731403): #595 and #695 first; #594 once spec688-owner's PR #698 (#688, #689; spec/688-pr-state-over-rest) is
 merged, as both change the merge train and the ready gate; then #596. Main taken in at c2f8f5b (#686).
 Low review leftovers: 593.md and the comment on #596.
 Every implementer reads brief.md in ~/.pi/agent/herr-nilsson/spec-588-notes. No local full check: only in verify_gate at the end.
