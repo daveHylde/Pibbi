@@ -436,3 +436,17 @@ test("a running step that applies nothing gets no verify once the wizard is with
 	await assert.rejects(() => verify(s), REFUSED);
 	s.stop();
 });
+
+test("a withdrawal saved while a done step's apply is being recorded stays saved", async () => {
+	let during = async () => {};
+	const s = await applying(async () => (await during(), "o/r"));
+	await verify(s);
+	during = async () => {
+		s.withdraw();
+		await until(() => s.plan().withdrawn);
+	};
+	assert.match(await status(s, "1", "done"), /WITHDRAWN by herr-nilsson[\s\S]*Recorded as applied: #7 prod/);
+	assert.equal(s.plan().withdrawn?.by, "herr-nilsson");
+	assert.equal(s.plan().steps[0].status, "done");
+	s.stop();
+});
