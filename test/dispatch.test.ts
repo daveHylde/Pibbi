@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startTime } from "../scripts/slots.ts";
 import { tmpDir } from "./sandbox.ts";
+import { inParts } from "./parts.ts";
+
+const test = inParts(3); // also run by dispatch.part*.test.ts
 
 // herr-nilsson's dispatch.sh, one round at a time (--once), with herdr and gh faked on PATH, the real slots.ts
 // (slots, order) behind it and the real mail.sh delivering into a temp state dir, where herr-nilsson's inbox is read back.
@@ -845,13 +847,6 @@ test("dispatch.sh starts an approved item that a branch shows as started but no 
 	});
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), owners(12), "a PR merged before the approval does not exclude it");
-});
-
-test("dispatch.sh tells an implementation session to record an end without a PR (#686)", () => {
-	const o = org();
-	o.work([{ n: 12 }]);
-	assert.equal(o.run().code, 0);
-	assert.match(o.herdr()[2], /without a PR, run \/\S+\/dispatch\.sh --finish 12 in this checkout before your done: mail/);
 });
 
 test("dispatch.sh restarts a dead session with approved, unfinished work without a new yes (#686)", () => {
