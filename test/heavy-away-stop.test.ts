@@ -169,6 +169,17 @@ test("stopping a moved job exits as soon as it is confirmed gone, not after the 
 	assert.ok(Date.now() - from < 8000, `${Date.now() - from} ms`);
 });
 
+for (const stream of ["stdout", "stderr"] as const)
+	test(`a reader of ${stream} that goes away, as head does, stops the job there`, { timeout: 60_000 }, async (t) => {
+		const m = machines(t);
+		m.job(`fs.writeFileSync(base + "/pids", String(process.pid)); setInterval(() => process.${stream}.write("line\\n"), 20);`);
+		const sent = m.send();
+		await sent.until(() => sent[stream].includes("line"));
+		sent.child[stream]!.destroy();
+		assert.equal(await sent.ended, 141);
+		assert.ok(!alive(Number(m.read(join(m.base, "pids")))));
+	});
+
 test("a job that cannot be stopped there is not said to be: send exits after its wait", { skip: !SCOPES, timeout: 60_000 }, async (t) => {
 	const { m, sent, pids } = await running(t, true);
 	write(join(m.there, "bin", "systemctl"), "#!/bin/sh\n[ \"$2\" != show ] || echo active\n", 0o755);

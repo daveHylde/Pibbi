@@ -297,8 +297,9 @@ export async function serve(): Promise<void> {
 	let stopped = true;
 	try {
 		if ((await wire.message())?.v !== PROTOCOL) return;
-		const root = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "heavy-away");
-		mkdirSync(root, { recursive: true, mode: 0o700 });
+		const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "heavy-away");
+		mkdirSync(cache, { recursive: true, mode: 0o700 });
+		const root = realpathSync(cache); // as the paths compared with it are
 		const rootLock = join(root, "lock");
 		locked(rootLock, () => cleanUp(root));
 

@@ -215,15 +215,13 @@ class Caller {
 		setTimeout(() => process.exit(code), STOP_WAIT * second()).unref();
 	}
 
-	/** The seconds `heavy` had waited when it said `run`. */
-	async run(wire: Wire): Promise<number | undefined> {
-		while (!this.#answers.length && !wire.gone) {
-			const lost = () => this.#wake?.();
-			wire.stop.signal.addEventListener("abort", lost, { once: true });
-			await new Promise<void>((resolve) => (this.#wake = resolve));
-			wire.stop.signal.removeEventListener("abort", lost);
-		}
-		return this.#answers.shift();
+	/**
+	 * The seconds `heavy` had waited when it said `run`, which it does to every `ready`. Awaited even when the connection
+	 * is gone by then: left unread, it would answer the next try's `ready`.
+	 */
+	async run(): Promise<number> {
+		while (!this.#answers.length) await new Promise<void>((resolve) => (this.#wake = resolve));
+		return this.#answers.shift()!;
 	}
 
 	done() {
@@ -271,15 +269,18 @@ async function session(job: Job, caller: Caller): Promise<number> {
 			const from = Date.now();
 			copy = await snapshot(job.root);
 			await push(job, copy, `${job.host}:${repo}`, options, id);
+			const copySeconds = Math.max(0.001, (Date.now() - from) / 1000);
 			copy.dispose();
 			wire.send({ t: "code", commit: copy.commit });
 			const answer = await wire.message();
 			if (answer?.t === "full") continue;
 			expect(answer, "ready", errors);
-			const copySeconds = Math.max(0.001, (Date.now() - from) / 1000);
 			say("ready");
-			const waited = await caller.run(wire);
-			if (waited === undefined) throw new Skip("connection lost");
+			const waited = await caller.run();
+			if (wire.gone) {
+				say("full");
+				throw new Skip("connection lost");
+			}
 			const asked = Date.now();
 			caller.wire = wire;
 			wire.send({ t: "run" });

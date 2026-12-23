@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { Wire } from "../scripts/away-wire.ts";
-import { fakeServe, git, machines, PIBBI, succeeded, write } from "./away-fake.ts";
+import { fakeServe, git, machines, PIBBI, SCOPES, succeeded, write } from "./away-fake.ts";
 
 type Machines = ReturnType<typeof machines>;
 
@@ -29,6 +29,7 @@ test("without the setting, off the list, naming a path of this machine, or short
 	await never(machines(t, { away: null }), /off/);
 	const m = machines(t);
 	await never(m, /not on the list/, "npm run lint");
+	await never(m, /no runtime directory/, "npm run test", { env: { XDG_RUNTIME_DIR: join(m.base, "none") } });
 	await never(m, /not on the list/, "npm run test", { repo: "acme/one" });
 	await never(m, /path of this machine/, "node --test --test-name-pattern=/etc/x test/a.test.ts");
 	await never(m, /path of this machine/, "node --test --test-name-pattern ~x test/a.test.ts");
@@ -229,6 +230,37 @@ test("no room there for the install: it waits, and runs once there is", async (t
 	rmSync(join(m.there, "full"));
 	assert.equal(await sent.ended, 0);
 	assert.deepEqual(sent.messages.filter((x) => !x.startsWith("started")), ["ready", "done 0"]);
+});
+
+test("a connection lost between `ready` and `run`: that `run` does not start the next try", { timeout: 60_000 }, async (t) => {
+	const m = machines(t);
+	const sent = m.send("npm run test", { run: false });
+	await sent.until("ready");
+	process.kill(Number(m.read(join(m.base, "serve.pids")).trim().split("\n").at(-1)), "SIGKILL");
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	sent.answer("run 1");
+	await sent.until(() => sent.messages.length === 4);
+	assert.deepEqual([...sent.messages], ["ready", "full", "skip there connection lost", "ready"]);
+	await new Promise((resolve) => setTimeout(resolve, 1500));
+	assert.equal(sent.messages.length, 4, "it waits for its own answer");
+	assert.equal(m.log("heavy.log"), "");
+	sent.answer("run 2");
+	assert.equal(await sent.ended, 0);
+	assert.equal(sent.messages.at(-1), "done 0");
+	assert.equal(m.log("heavy.log").match(/npm run test/g)?.length, 1);
+});
+
+test("a worktree where the install left something that cannot be ended starts no job", { skip: !SCOPES }, async (t) => {
+	const m = machines(t, { unit: 20, files: { "package-lock.json": "one" } });
+	write(join(m.there, "bin", "npm"), "#!/bin/sh\n", 0o755);
+	write(join(m.there, "scope"), "");
+	write(join(m.there, "bin", "systemctl"), "#!/bin/sh\n[ \"$2\" != show ] || echo active\n", 0o755);
+	const sent = m.send();
+	await sent.until("skip");
+	assert.deepEqual(sent.messages.slice(0, 3), ["ready", "full", "skip there the worktree there is still in use"]);
+	assert.doesNotMatch(m.log("heavy.log"), /npm run test/);
+	sent.hangUp();
+	await sent.ended;
 });
 
 test("code the other machine does not take is a skip", async (t) => {

@@ -235,6 +235,36 @@ test("a result whose path leads out of the checkout through a symlink, or that g
 	assert.ok(!existsSync(join(m.checkout, "coverage/web/lcov.info")));
 });
 
+test("a result there that is a symlink, or lies behind one, is not sent", async (t) => {
+	const m = jobbi(t);
+	write(join(m.there, "private", "lcov.info"), "private");
+	m.job(`fs.mkdirSync("coverage/a", { recursive: true });
+fs.symlinkSync(base + "/there/private/lcov.info", "coverage/a/lcov.info");
+fs.symlinkSync(base + "/there/private", "coverage/b");`);
+	const sent = await m.run(m.command);
+	succeeded(sent);
+	assert.equal(sent.stderr, "", "not even offered");
+	assert.ok(!existsSync(join(m.checkout, "coverage")));
+});
+
+test("with a cache folder behind a symlink an earlier job's results do not stop the next", { timeout: 60_000 }, async (t) => {
+	const m = jobbi(t);
+	mkdirSync(join(m.there, "disk"));
+	symlinkSync(join(m.there, "disk"), join(m.there, "cache"));
+	m.job(`fs.mkdirSync("coverage/web", { recursive: true }); fs.writeFileSync("coverage/web/lcov.info", "x");`);
+	succeeded(await m.run(m.command));
+	succeeded(await m.run(m.command));
+	assert.equal(m.read(join(m.checkout, "coverage/web/lcov.info")), "x");
+});
+
+test("the copying time leaves out the install there", async (t) => {
+	const m = machines(t, { files: { "package-lock.json": "one" } });
+	write(join(m.there, "bin", "npm"), '#!/bin/sh\n[ "$1" = run ] || exec sleep 4\n', 0o755);
+	const sent = await m.run();
+	succeeded(sent);
+	assert.ok(JSON.parse(m.read(join(m.here, "state", "heavy", "runs.jsonl"))).copy_s < 4);
+});
+
 test("after the job has started, a result or a record that cannot be written is said on stderr, and `done` once", { timeout: 60_000 }, async (t) => {
 	const m = jobbi(t);
 	mkdirSync(join(m.checkout, "coverage/web/lcov.info"), { recursive: true }); // a directory where the file goes
