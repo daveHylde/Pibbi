@@ -12,6 +12,7 @@ One quick pass over the change and the code it touches (callers, callees, tests)
 
 - Standards: is the logic right, is anything unsafe or unhandled, do callers still fit, does it follow the repo's documented coding standards and testing rules.
 - Untested guards: every guard the change adds (a `catch`, `when` filter, `if` or early return) has a test that reaches it; name each one without. Passing tests can't catch a missing test.
+- Tests of wording: a test that only checks what a Markdown file, prompt or rule says is a finding; delete it. Never ask for one.
 - Spec: does it do what the user asked, including through old behaviour it routes data through (dedup, collapsing, filtering), and nothing unasked. Quote the spec line behind each spec finding.
 - Dead code: name for deletion any code that has no callers after the change; confirm with grep.
 - Skip what tooling enforces: type-check, lint, format, tests.

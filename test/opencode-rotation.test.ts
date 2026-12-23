@@ -44,21 +44,6 @@ test("a stall rotates to the next key without benching the stalled one", async (
 	assert.deepEqual(saved.cooldowns, {});
 });
 
-test("the re-sync recipe three-way merges the patches and checks new upstream features against them", () => {
-	const patches = readFileSync(new URL("../vendor/pi-opencode-go-rotation/PATCHES.md", import.meta.url), "utf8");
-	const recipe = patches.slice(patches.indexOf("## Re-syncing with upstream"));
-	// git merge-file <current> <base> <other>: the vendored (patched) file, the old release, the new release,
-	// on one command (backslash continuations allowed).
-	const sameCommand = String.raw`(?:[^\n]|\\\n)*`;
-	const mergeFile = ["git merge-file\\b", String.raw`vendor\/pi-opencode-go-rotation\/\$f`, String.raw`\/old\/package\/\$f`, String.raw`\/new\/package\/\$f`];
-	assert.match(recipe, new RegExp(mergeFile.join(sameCommand)));
-	assert.match(recipe, /npm pack "@lnilluv\/pi-opencode-go-rotation@\$old"/);
-	assert.match(recipe, /conflict/i);
-	assert.match(recipe, /new upstream feature/i);
-	assert.match(recipe, /each patch/i);
-	assert.doesNotMatch(recipe, /re-apply the patches/i);
-});
-
 test("a stall on a free home key stays on it and continues", async () => {
 	const { notice, saved } = await stall({ activeKeyIndex: 0, homeKeyIndex: 0 });
 	assert.match(notice, /using k1; continuing\./);
