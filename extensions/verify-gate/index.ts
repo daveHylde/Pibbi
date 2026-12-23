@@ -143,15 +143,17 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // A round whose check failed does not mark its state checked, so the next call runs the check again, unchanged or not (a
 // flaky test or a loaded machine fails from outside the branch), as it does in another repo's round. A prove-it-works
 // FAIL stays checked, since only verify_gate runs that stage: an unchanged verify_gate runs check and prove-it-works
-// again, while an unchanged task_done or /verify ends NOT VERIFIED (below). Such a re-run is a round like any other: a
-// failure counts toward CHECK_ROUNDS, a pass goes on as any pass does.
+// again, while an unchanged task_done or /verify ends NOT VERIFIED (below), also after a re-run that never proved. Such a
+// re-run is a round like any other: a failure counts toward CHECK_ROUNDS, a pass goes on as any pass does. A check
+// without a result (timed out, cancelled, never started, full temp directory) keeps the failure and its count.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check. A repo whose last
 // reviewing round lacked a verdict (`silentRounds`) keeps its base whichever way the task ends (its check is read again
 // then, as for a new base), and a passed check does not mark its state checked, until a round's reviewers all give a
 // verdict or a /verify or verify_gate round on it passes.
 // Reviewer findings can be dismissed by an unchanged call (unless a reviewer gave no verdict, above); a check or prove-it-works failure cannot — a call
 // that gets no new result for one (its changes reverted, the gate switched off, a prove-it-works agent that timed out, an
-// unchanged task_done or /verify after a prove-it-works FAIL) ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
+// unchanged task_done or /verify after a prove-it-works FAIL) ends the task with a warning to the user, not a silent close
+// (a check without a result keeps the task open instead). After CHECK_ROUNDS rounds with a
 // failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
 // shortcut: work never verified (no gate run passed) keeps its snapshots, so the next gate run or /verify reviews it too; add a reset command if that bites.
 // What `heavy` runs: the signal on fd 3 that the slot is ours, then the check ("$@": its `bash -c` arguments), which
@@ -197,6 +199,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	const bases = new Map<string, Base>(); // repo root -> working-tree snapshot (and HEAD) when first seen or last passed
 	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on and is done with (not after a failed check or an unverified round)
 	const failing = new Set<string>(); // repo roots whose last check or prove-it-works run did not pass
+	const proveFailed = new Map<string, string>(); // repo root -> snapshot prove-it-works last failed on, until it passes there or the task ends
 	const silentRounds = new Set<string>(); // repo roots still owed a reviewer's verdict: they keep their base however the task ends
 	const targetedPassed = new Map<string, string>(); // repo root -> the snapshot its targeted check last passed on
 	const sentBack = new Set<string>(); // repo roots whose ship already sent findings beside a missing verdict back to be fixed
@@ -649,7 +652,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 				if (base && silentRounds.has(root)) bases.set(root, { ...base, check: await readCheck(root) });
 				else bases.delete(root);
 			}
-			for (const s of [checked, failing, reviewed, shipping, sentBack, rounds, failedRounds]) only ? s.delete(only) : s.clear();
+			for (const s of [checked, failing, proveFailed, reviewed, shipping, sentBack, rounds, failedRounds]) only ? s.delete(only) : s.clear();
 		};
 		const failingHere = () => (only ? [...failing].filter((r) => r === only) : [...failing]);
 		// A failure no later run passed and this call got no new result for. No turn is triggered, so the agent cannot talk
@@ -660,8 +663,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			conclude(
 				"problems found",
 				only
-					? `verify-gate: NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result there, so that is the last run's. Do not push or merge; stop and report this to the user as a blocker.`
-					: `verify-gate: task closed NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result there, so that is the last run's. The agent closed it without fixing that; check it yourself.`,
+					? `verify-gate: NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result for that failure, so that is the last run's. Do not push or merge; stop and report this to the user as a blocker.`
+					: `verify-gate: task closed NOT VERIFIED — the checks failed in ${repos} (the repo's check command or the prove-it-works skill) and have not passed since; this call got no new result for that failure, so that is the last run's. The agent closed it without fixing that; check it yourself.`,
 			);
 		};
 		try {
@@ -803,7 +806,10 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// prove-it-works FAIL stays: only verify_gate can run that stage again, and it drops `checked` itself.
 					// Nor is one still waiting for its full check: the next call, a dismissal too, goes on to it.
 					if (j.verdict === "not verified" || silent || (silentRounds.has(c.root) && j.checksOk !== false) || (ran && !ran.ok) || (only && held)) checked.delete(c.root);
-					if (j.checksOk === true) failing.delete(c.root);
+					if (j.prove === "PASS") proveFailed.delete(c.root);
+					else if (j.prove && j.prove !== "not verified") proveFailed.set(c.root, c.state);
+					// A passed check alone does not clear a prove-it-works FAIL of the same state.
+					if (j.checksOk === true && proveFailed.get(c.root) !== c.state) failing.delete(c.root);
 					else if (j.checksOk === false) {
 						failing.add(c.root);
 						failedRounds.set(c.root, (failedRounds.get(c.root) ?? 0) + 1);
@@ -823,6 +829,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 						tmpFull: ran?.tmpFull,
 						unstarted: !!ran?.unstarted,
 						cancelled: !!ran?.cancelled,
+						timedOut: !!ran?.killed,
 						stalled: (!!ran?.killed && !ran.tmpFull) || reviewers.some((r) => retryable(reports[r] ?? "", "FINDINGS")),
 						noVerdict: reviewers.some((r) => !hasVerdict(reports[r] ?? "") && !staleAgent(reports[r] ?? "") && !retryable(reports[r] ?? "", "FINDINGS")),
 						proveMissing: j.prove === "not verified" && !staleAgent(proveReport ?? ""),
@@ -843,12 +850,12 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			// The cap goes by the repo of this round that has failed most often; each repo keeps its own count.
 			const failed = Math.max(...todo.map((c) => failedRounds.get(c.root) ?? 0));
 			const step = nextStep(verdict, failed, checkFailed);
-			// A full temp directory, a check `heavy` never started or a cancelled one says nothing about the code: the failures
+			// A full temp directory, a check `heavy` never started, a cancelled or a timed-out one gave no result: the failures
 			// and fix rounds counted so far stay as they are.
 			const tmpFull = reports.find((r) => r.tmpFull)?.tmpFull;
 			const unstarted = reports.some((r) => r.unstarted);
 			const cancelled = reports.some((r) => r.cancelled);
-			const spared = !!tmpFull || unstarted || cancelled;
+			const spared = !!tmpFull || unstarted || cancelled || reports.some((r) => r.timedOut);
 			if ((step === "done" || (step === "not verified" && !spared)) && failingHere().length > 0) {
 				await stillFailing(); // an earlier check or prove-it-works failure is unresolved
 				return result;

@@ -209,7 +209,7 @@ test("a failing check finds problems that cannot be dismissed, with or without r
 test("a passing check leaves the verdict to the reviewers; a killed one, or none configured, is not verified", () => {
 	expect(judge({ CombinedReviewer: ok }, check(true))).toMatchObject({ verdict: "passed", checksOk: true });
 	expect(judge({ CombinedReviewer: "FINDINGS: 1" }, check(true)).verdict).toBe("problems found");
-	expect(judge({}, check(false, true))).toMatchObject({ verdict: "not verified", checksOk: true });
+	expect(judge({}, check(false, true))).toMatchObject({ verdict: "not verified", checksOk: undefined });
 	expect(judge({ CombinedReviewer: "(CombinedReviewer timed out after 5 minutes)" }, check(true)).verdict).toBe("not verified");
 	expect(judge({ CombinedReviewer: ok }, "unconfigured").verdict).toBe("not verified");
 	expect(judge({ CombinedReviewer: "FINDINGS: 2" }, "unconfigured").verdict).toBe("problems found");
@@ -2209,7 +2209,7 @@ test("after a failed check whose changes were reverted nothing runs, and the gat
 	await h.write("a.ts", "1\n");
 	await h.taskDone();
 	expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED");
-	expect(h.messages.at(-1)).toContain("have not passed since; this call got no new result there, so that is the last run's");
+	expect(h.messages.at(-1)).toContain("have not passed since; this call got no new result for that failure, so that is the last run's");
 	await h.write("a.ts", "2\n");
 	await h.verifyGate();
 	await h.write("a.ts", "1\n");
@@ -2876,6 +2876,59 @@ for (const [call, run] of [
 		expect(h.spawned.length).toBe(spawned);
 	});
 }
+
+test("after a prove-it-works FAIL, a re-run that never proves does not let an unchanged task_done or /verify pass; a prover that passes does", async () => {
+	const flag = join(await tempDir("vg-unproved-"), "flag");
+	const heavy = await fakeHeavy(0, `[ -e '${flag}.heavy' ] && exit 1`);
+	const breaks = {
+		cancelled: async () => AbortSignal.abort(),
+		"never started": async () => void writeFileSync(`${flag}.heavy`, ""),
+		"check failed once": async () => void writeFileSync(flag, ""),
+	};
+	for (const [how, breakIt] of Object.entries(breaks)) {
+		for (const call of ["task_done", "/verify", "verify_gate"] as const) {
+			const h = await gateHost({ ...proving, check: `test ! -e '${flag}'` }, {}, heavy.path);
+			h.reply = proved("VERDICT: FAIL");
+			await h.write("a.ts", "2\n");
+			h.commit("change");
+			await h.verifyGate();
+			await h.verifyGate((await breakIt()) || undefined);
+			await rm(flag, { force: true });
+			await rm(`${flag}.heavy`, { force: true });
+			if (call === "verify_gate") {
+				h.reply = proved("VERDICT: PASS");
+				expect({ how, passed: (await h.verifyGate()).includes(": passed") }).toEqual({ how, passed: true });
+				continue;
+			}
+			await (call === "task_done" ? h.taskDone() : h.verify(""));
+			expect({ how, call, closed: h.messages.at(-1)!.includes("task closed NOT VERIFIED") }).toEqual({ how, call, closed: true });
+			expect(h.messages.at(-1)).not.toMatch(/round \d+: passed/);
+		}
+	}
+});
+
+test("a timed-out re-run of a failed check keeps the failure and its count", async () => {
+	const flag = join(await tempDir("vg-slow-"), "flag");
+	const settings = { check: `if [ -e '${flag}' ]; then sleep 30; fi; exit 1`, checkTimeoutMinutes: 0.01 };
+	const heavy = await fakeHeavy();
+	const h = await gateHost(settings, {}, heavy.path);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("problems found");
+	writeFileSync(flag, "");
+	expect(await h.verifyGate()).toContain("Checks not verified (timed out)");
+	await rm(flag);
+	expect(await h.verifyGate()).not.toContain("stopping after");
+	expect(await h.verifyGate()).toContain("stopping after 3 rounds");
+	const reverted = await gateHost(settings, {}, heavy.path);
+	await reverted.write("a.ts", "2\n");
+	await reverted.taskDone();
+	writeFileSync(flag, "");
+	await reverted.taskDone();
+	await reverted.write("a.ts", "1\n");
+	await reverted.verify("");
+	expect(reverted.messages.at(-1)).toContain("task closed NOT VERIFIED");
+});
 
 test("prove-it-works FAIL loops back like a check until it passes; the passing round re-proves", async () => {
 	const h = await gateHost(proving);

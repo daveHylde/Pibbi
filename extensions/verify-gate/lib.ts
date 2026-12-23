@@ -359,8 +359,11 @@ export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckR
 	if (typeof check === "object" && (check.tmpFull || check.unstarted || check.cancelled)) {
 		missing = true;
 		checksOk = undefined;
-	} else if (check === "unconfigured" || check?.killed) missing = true;
-	else if (check && !check.ok) checksOk = false;
+	} else if (check === "unconfigured") missing = true;
+	else if (check?.killed) {
+		missing = true;
+		checksOk = undefined;
+	} else if (check && !check.ok) checksOk = false;
 	problems ||= checksOk === false;
 	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", checksOk, status, ...(prove && { prove }) };
 }
