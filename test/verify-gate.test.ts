@@ -2451,11 +2451,11 @@ test("checkTimeoutMinutes sets the check's cap and the report says so; an invali
 });
 
 // A stand-in for `heavy` in a temp directory: notes the call, waits `wait` seconds in line, then runs the command.
-async function fakeHeavy(wait = 0) {
+async function fakeHeavy(wait = 0, refuses = "") {
 	const dir = await tempDir("vg-heavy-");
 	const path = join(dir, "heavy");
 	const calls = join(dir, "calls");
-	writeFileSync(path, `#!/usr/bin/env bash\necho called >> '${calls}'\nsleep ${wait}\n"$@"\n`);
+	writeFileSync(path, `#!/usr/bin/env bash\necho called >> '${calls}'\nsleep ${wait}\n${refuses}\n"$@"\n`);
 	await chmod(path, 0o755);
 	return { dir, path, calls: () => (existsSync(calls) ? readFileSync(calls, "utf8") : "") };
 }
@@ -2487,6 +2487,25 @@ test("with heavy, the check's cap starts after the wait in line", async () => {
 	await slow.taskDone();
 	expect(slow.messages.at(-1)).toContain("Checks not verified (timed out)");
 	expect(slow.messages.at(-1)).toContain("killed after 0.01 minutes");
+});
+
+test("a heavy that exits without running the check leaves the round not verified: no reviewer, no failed round", async () => {
+	const refusal = "heavy: cannot read /run/heavy/queue";
+	const broken = await fakeHeavy(0, `echo '${refusal}' >&2; exit 1`);
+	const h = await gateHost(passing, {}, broken.path);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	for (let i = 0; i < 4; i++) {
+		const text = await h.verifyGate();
+		expect(text.split("\n")[0]).toBe("verify-gate round 1: not verified — NOT VERIFIED: heavy did not start the check: its output says why, it says nothing about your code, and this round counts as no fix round, so this work is not verified. Do not push or merge; stop and report this to the user.");
+		expect(text).toContain("NOT VERIFIED: heavy did not start the check (exit 1)");
+		expect(text).toContain("#### heavy (exit 1), checks `true` not run");
+		expect(text).toContain(refusal);
+	}
+	expect(h.spawned).toEqual([]);
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("heavy did not start the check");
+	expect(h.spawned).toEqual([]);
 });
 
 test("without heavy, the check is run by bash itself", async () => {
