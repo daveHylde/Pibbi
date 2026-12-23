@@ -66,16 +66,27 @@ function machines(t: { after(fn: () => void): void }, agents: Record<string, str
 	};
 }
 
-test("mail for an agent that lives on another machine gets there, past a stale mailbox here", (t) => {
-	const m = machines(t, { here: ["me"], desktop: ["kid"] });
-	m.claim("here", "kid");
-	m.claim("desktop", "kid");
+test("mail for an agent that lives on another machine gets there, past a leftover herr-nilsson mailbox here", (t) => {
+	const m = machines(t, { here: ["me"], desktop: ["herr-nilsson-kid"] });
+	m.claim("here", "herr-nilsson-kid");
+	m.claim("desktop", "herr-nilsson-kid");
 	const text = `from me: it's "quoted" $HOME \`x\`\n\nsecond`;
-	const r = m.send("kid", text);
+	const r = m.send("herr-nilsson-kid", text);
 	assert.equal(r.status, 0, r.stderr);
-	assert.deepEqual(m.mail("desktop", "kid"), [text]);
-	assert.deepEqual(m.mail("here", "kid"), []);
+	assert.deepEqual(m.mail("desktop", "herr-nilsson-kid"), [text]);
+	assert.deepEqual(m.mail("here", "herr-nilsson-kid"), []);
 	assert.match(m.read("ssh.log"), /BatchMode=yes .*ConnectTimeout=10 -- desktop\.internal /);
+});
+
+test("a session's name with a mailbox here stays here, live or not, though another machine has a namesake", (t) => {
+	const m = machines(t, { here: ["spec1-owner"], desktop: ["spec1-owner", "spec12-owner"] });
+	m.claim("here", "spec1-owner");
+	m.claim("here", "spec12-owner"); // restarting: live nowhere here
+	assert.equal(m.send("spec12-owner", "one").status, 0);
+	assert.equal(m.send("spec1-owner", "two").status, 0);
+	assert.deepEqual(m.mail("here", "spec12-owner"), ["one"]);
+	assert.deepEqual(m.mail("here", "spec1-owner"), ["two"]);
+	assert.equal(m.read("ssh.log"), "");
 });
 
 test("without a mailbox there, the other machine prompts its agent and forwards nowhere", (t) => {
@@ -116,10 +127,9 @@ test("an unreachable machine is skipped", (t) => {
 
 test("a send the other machine does not take fails and says so, leaving nothing here", (t) => {
 	const m = machines(t, { here: [], desktop: ["kid"] });
-	m.claim("here", "kid");
 	fs.writeFileSync(path.join(m.T, "ssh-fails"), "");
 	const r = m.send("kid", "one");
 	assert.equal(r.status, 255);
 	assert.match(r.stderr, /kid on desktop: not sent/);
-	assert.deepEqual(m.mail("here", "kid"), []);
+	assert.ok(!fs.existsSync(path.join(m.T, "here/state")), "nothing left here");
 });
