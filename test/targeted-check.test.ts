@@ -3,7 +3,7 @@
 // file is tied to it.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
@@ -136,6 +136,16 @@ for (const [name, env, expected] of [
 ] as const) {
 	test(`the test processes: ${name}`, () => assert.deepEqual(run([], env).limits, expected));
 }
+
+test("without Go installed, the Go tests are skipped as in the full check", () => {
+	const bin = join(root, "no-go");
+	mkdirSync(bin);
+	for (const name of ["sh", "git"]) symlinkSync(execFileSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).trim(), join(bin, name));
+	writeFileSync(join(bin, "node"), STUB);
+	chmodSync(join(bin, "node"), 0o755);
+	const { status, tests, go } = run([], { PATH: bin });
+	assert.deepEqual({ status, tests, go }, { ...WHOLE, go: [] });
+});
 
 test("given a failing test run, the command fails", () => {
 	assert.notEqual(run(["extensions/alpha.ts"], { STUB_EXIT: "3" }).status, 0);

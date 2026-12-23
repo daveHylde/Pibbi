@@ -1,0 +1,3 @@
+### Changed
+
+- **Pibbi's CI is split, so a PR is checked sooner (#685).** The node tests run in 4 parallel jobs, the Go tests in their own, and diff coverage is judged once on all of their coverage. A PR and a push run the tests on pi 1.7.0 only, with the load smoke on 1.7.0 and `latest`; the daily and hand-started runs run the tests on both. A new push to a PR cancels that PR's older runs. The required checks keep their names, `pi 1.7.0` (now the final job) and `pi latest`. Every test's time is recorded in a junit report. Verified by `test/ci-workflow.test.ts`, `test/diff-coverage.test.ts` and `test/targeted-check.test.ts`.

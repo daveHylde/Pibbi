@@ -196,7 +196,8 @@ After `pi update --extensions`, the next fresh launch shows Pi's "Extension
 Updates" block with the [changelog](CHANGELOG.md) entries newer than the version
 you ran before. Only the package's own files change: the update reconciles the
 checkout and leaves your settings, roles, profiles and rule toggles as they are.
-Releases bump the version and add the changelog entry in the same commit — the
+Each change writes its entry as a file in [`changelog.d/`](changelog.d/README.md); a
+release bumps the version and joins them into the changelog in one commit — the
 maintainer checklist is [`docs/RELEASE.md`](docs/RELEASE.md).
 
 ### Session state
@@ -1320,9 +1321,9 @@ on a [strict branch](#strict-group):
 
 The targeted check gets as `"$@"` the code files that still exist and changed
 since the branch's last recorded full pass, or since its fork point when there
-is none; what the default branch brought in is left out. There can be none (only
-deletions or docs since that pass). The gate does not run it again on a state it
-has already passed on in the same session.
+is none; what the default branch brought in is left out. After only deletions it
+gets none, and after only docs it does not run. The gate does not run it again on
+a state it has already passed on in the same session.
 
 A full pass is recorded per branch (the working-tree snapshot it passed on) in a
 `pibbi-full-pass` file in the worktree's git dir, so it outlives the session; a
@@ -1330,7 +1331,8 @@ missing or unreadable record counts as no pass, and the default branch and a
 detached HEAD get none. Where a targeted check is named, `task_done` and
 `verify_gate` run no check on exactly that state again. A full check that fails
 on a state that had passed (not a timeout or a full temp directory) drops the
-record.
+record. When the working tree changes while the full check waits or runs, no pass
+is recorded and the round is not verified.
 
 The report names each check that ran (`Targeted check pass · Full check pass`),
 why the full one ran or was not run again, and why it was held back (`Full check
@@ -1821,7 +1823,7 @@ Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
 npm run test:go # tingfinn's Go tests and vet, with coverage
-npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs
+npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and changelog entry crumbs
                     # (unsplit; CI runs the same parts as test:shard, test:go and a final job)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and

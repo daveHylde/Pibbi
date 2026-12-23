@@ -3684,11 +3684,62 @@ test("a new session knows the branch's full pass: the same state gets no check a
 	expect(commands(h)).toEqual(["targeted", "full", "targeted", "full"]);
 });
 
-test("a full pass is not recorded when the tree changed while the check waited or ran", async () => {
-	const h = await targetedHost({ ...both, check: "echo late >> a.ts # full" });
+for (const [when, config] of [
+	["last", {}],
+	["before the review of a strict branch", { strictPaths: ["a.ts"] }],
+] as const) {
+	test(`a tree that changed during the full check gets no full pass and no go ahead: ${when}`, async () => {
+		const h = await targetedHost({ ...both, ...config, check: "echo late >> a.ts # full" });
+		const text = await h.verifyGate();
+		expect(commands(h).some((c) => c.endsWith("# full"))).toBe(true);
+		expect(existsSync(fullPassFile(h))).toBe(false);
+		expect(text).toContain("the working tree changed during the full check");
+		expect(text).not.toContain("go ahead");
+	});
+}
+
+test("a full check that heavy never started keeps the recorded full pass and sets no debt", async () => {
+	const flag = join(await tempDir("vg-refuse-"), "refuse");
+	const heavy = await fakeHeavy(0, `case "$*" in *"# full"*) if [ -e '${flag}' ]; then exit 1; fi;; esac`);
+	const h = await gateHost(both, {}, heavy.path);
+	h.sh("git", ["checkout", "-qb", "1-x"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
 	await h.verifyGate();
-	expect(commands(h).some((c) => c.endsWith("# full"))).toBe(true);
-	expect(existsSync(fullPassFile(h))).toBe(false);
+	const pass = readFileSync(fullPassFile(h), "utf8");
+	writeFileSync(flag, "");
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	expect(await h.verifyGate()).toContain("heavy did not start the check");
+	expect(readFileSync(fullPassFile(h), "utf8")).toBe(pass);
+	expect(readFileSync(join(h.dir, ".git", "pibbi-full-owed"), "utf8").trim()).toBe("");
+});
+
+test("the full check runs when git cannot tell what changed since the last full pass", async () => {
+	const h = await fixAfterPass();
+	h.gitFails = (args) => args.includes("--diff-filter=d") && args.includes("--name-only");
+	const text = await h.verifyGate();
+	expect(commands(h)).toEqual(["full"]);
+	expect(text).toContain("git could not read what changed since the last full pass");
+});
+
+test("a docs-only fix after a full pass runs no targeted check; a deletion does, without files", async () => {
+	const h = await targetedHost();
+	await h.write("b.ts", "1\n");
+	h.commit("b");
+	await h.verifyGate();
+	h.gh = openPr;
+	h.execs.length = 0;
+	await h.write("notes.md", "docs\n");
+	h.commit("docs");
+	const text = await h.verifyGate();
+	expect(commands(h)).toEqual([]);
+	expect(text).toContain("only docs changed since the last full pass");
+	expect(text).toContain("left to CI");
+	await h.remove("b.ts");
+	h.commit("drop b");
+	await h.verifyGate();
+	expect(targetedArgs(h)).toEqual([[]]);
 });
 
 test("the targeted check gets the code files changed since the last full pass, without what the default branch brought in", async () => {
@@ -4143,6 +4194,22 @@ test("a prove-it-works FAIL is not left to CI: its fix gets the full check and i
 	h.order.length = 0;
 	expect(await h.verifyGate()).toContain("Passed: go ahead and push.");
 	expect(h.order).toEqual(["check", "CombinedReviewer", "check", "general-purpose"]);
+});
+
+test("a passed /verify does not pay for a failed proof: the next ship proves it again", async () => {
+	const h = await fixAfterPass({ ...both, proveItWorks: "prove-app" });
+	h.reply = (type) => (type === "general-purpose" ? "VERDICT: FAIL" : "STRICT: no\nFINDINGS: NONE");
+	await h.verifyGate();
+	h.gh = openPr;
+	h.reply = (type) => (type === "general-purpose" ? "VERDICT: PASS" : "STRICT: no\nFINDINGS: NONE");
+	await h.write("a.ts", "4\n");
+	h.commit("fix the proof");
+	await h.verify("");
+	await h.write("a.ts", "5\n");
+	h.commit("another edit");
+	h.order.length = 0;
+	expect(await h.verifyGate()).not.toContain("left to CI");
+	expect(h.order).toContain("general-purpose");
 });
 
 // Where the strict group (#616) and the open-PR shortcut (#617) meet.
