@@ -1,7 +1,7 @@
 # Spec #588: Pibbi's tools work in a repo on Gitea
 
 Spec: https://github.com/daveHylde/Pibbi/issues/588
-Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-core-tools
+Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branch; the first is PR #612)
 
 ## State
 
@@ -9,7 +9,7 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-core-tools
 - Done: #591
 - Done: #592
 - Done: #593
-- In progress: #594 (on the second branch spec/588-forge-gitea-merge-train)
+- In progress: #594 (worktree Pibbi.594-forge-merge-train)
 - Blocked: #595 (#643; no code yet, findings in spec-588-notes/595.md)
 - Blocked: #596 (#594, #595)
 
