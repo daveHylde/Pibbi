@@ -11,7 +11,7 @@
 
 - Done: #641 (live in the dotfiles)
 - Done: #642 (merged; its `heavy` part is live)
-- In progress: #643 (stopped half done, see below)
+- In progress: #643 (resumed 23 December by i731314, agent `room-643`, see below)
 - Left off: #644 (builds over twice as slow; #673 measures the parts; stays open)
 - In progress: #645 (built and read, waits for the merge of #643)
 - Not started: #646 (#549 is merged; waits for #643 only)
@@ -23,7 +23,11 @@
 - The USB stick SANDISK64GB is handled with David in tab `ask usb`: touch nothing on it, prepare no recovery.
 
 
-## Stopped (i731292, 23 December)
+## Resumed (i731314, 23 December, about 14:50)
+
+Finish #643 first: #684 builds on its branch. The stop below no longer holds for this spec. #634 and #631 have the heavy slots and CI first: merge after them, and keep [skip ci] on pushes until then. The fit interface is described in my comment on #684; say there if it changes.
+
+## Stopped (i731292, 23 December), lifted
 
 David wants everything else stopped until #523 and #614 are merged. No ready gate, merge or CI until herr-nilsson mails. The last commit has [skip ci]: the next real push starts CI again.
 
