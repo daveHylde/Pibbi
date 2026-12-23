@@ -8,6 +8,8 @@
 - Open: #563 needs one real sign-in tried; if it takes David's account, ask on a card
 - No local full check outside `verify_gate`; tickets run only their targeted test files, through `heavy`
 - Before the final review: merge `origin/main`. Run `verify_gate` without holding a heavy slot (standing order)
+- 23 Dec 13:42: login sockets gone, reboot likely; no `gh` or `git push` until herr-nilsson mails. Push this branch then
+- After a reboot: resume #563 with a fresh `Implementer` from the commits in its worktree
 - Open decisions: none
 
 ## State
