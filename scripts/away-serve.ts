@@ -256,6 +256,11 @@ async function heavy(argv: string[], { tree, size, cwd, env, signal, started, ou
 	signal.removeEventListener("abort", abort);
 	clearInterval(poll);
 	begin();
+	// 75: no room. Else `heavy` could not start it, for instance with a full disk, and waiting for room would not help.
+	if (!running && code !== 75 && !signal.aborted) {
+		const said = Buffer.concat(early.map(([, chunk]) => chunk)).toString().trim().split("\n").at(-1);
+		throw new Skip(`heavy could not start it there (${code}): ${said}`);
+	}
 	child.stdout!.destroy();
 	child.stderr!.destroy();
 	let record: object | undefined;

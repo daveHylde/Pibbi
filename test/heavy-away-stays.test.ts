@@ -187,6 +187,18 @@ test("an unreachable machine is a skip, remembered for every job, and tried agai
 	await second.until("done");
 });
 
+test("a heavy that cannot start the job there is a `skip` with its reason, not a wait for room", async (t) => {
+	const m = machines(t);
+	const sent = m.send("npm run test", { run: false });
+	await sent.until("ready");
+	write(join(m.there, "broken"), "");
+	sent.answer("run 0");
+	await sent.until("skip");
+	assert.deepEqual(sent.messages, ["ready", "full", "skip there heavy could not start it there (1): heavy: No space left on device"]);
+	sent.child.kill("SIGTERM");
+	await sent.ended;
+});
+
 test("without room there it waits and runs once there is; a room gone at the start is `full`", async (t) => {
 	const m = machines(t);
 	write(join(m.there, "machine.json"), JSON.stringify({ spec: 9, agent: 9, heavy: 0, unfinishedSpecs: 9 }));

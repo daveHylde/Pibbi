@@ -31,6 +31,7 @@ file=$2; shift 2
 size=
 [[ \${1:-} == --size ]] && { size=$2; shift 2; }
 echo "size=$size cmd=$*" >> "$HOME/heavy.log"
+[[ -e $HOME/broken ]] && { echo "heavy: No space left on device" >&2; exit 1; }
 [[ -e $HOME/full ]] && { echo "heavy: no room" >&2; exit 75; }
 export HEAVY_SLOT=1
 unit=
