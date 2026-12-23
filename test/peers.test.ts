@@ -23,6 +23,7 @@ esac
 `;
 // ssh runs the command in the target's own agent dir; a target without one cannot be reached.
 const SSH = `#!/usr/bin/env bash
+echo "$*" >>"$FAKE/ssh.log"
 while [ "$1" != -- ]; do shift; done
 [ -d "$FAKE/dir-$2" ] || { echo "ssh: connect to host $2: no route" >&2; exit 255; }
 PI_CODING_AGENT_DIR="$FAKE/dir-$2" bash -c "$3"
@@ -33,6 +34,12 @@ const MAIL = `#!/usr/bin/env bash
 printf '%s %s: %s\\n' "$1" "$2" "$3" >>"$FAKE/mail.log"
 `;
 
+// Logs each bound a command is given, then applies it.
+const TIMEOUT = `#!/bin/bash
+echo "$1 $2" >>"$FAKE/timeout.log"
+exec /usr/bin/timeout "$@"
+`;
+
 type Agent = [pane: string, name?: string];
 
 function world(t: TestContext) {
@@ -41,6 +48,7 @@ function world(t: TestContext) {
 	fs.mkdirSync(path.join(fake, "bin"));
 	fs.writeFileSync(path.join(fake, "bin", "herdr"), HERDR, { mode: 0o755 });
 	fs.writeFileSync(path.join(fake, "bin", "ssh"), SSH, { mode: 0o755 });
+	fs.writeFileSync(path.join(fake, "bin", "timeout"), TIMEOUT, { mode: 0o755 });
 	// peers.sh finds mail.sh beside itself.
 	fs.mkdirSync(path.join(fake, "skill"));
 	fs.symlinkSync(PEERS, path.join(fake, "skill", "peers.sh"));
@@ -66,6 +74,14 @@ function world(t: TestContext) {
 			fs.mkdirSync(path.dirname(file(label, name)), { recursive: true });
 			fs.writeFileSync(file(label, name), lines.map((l) => `${l}\n`).join(""));
 		},
+		/** The bounds given to commands since the last call. */
+		timeouts() {
+			const log = path.join(fake, "timeout.log");
+			const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+			fs.rmSync(log, { force: true });
+			return lines;
+		},
+		sshArgs: () => fs.readFileSync(path.join(fake, "ssh.log"), "utf8"),
 		own: (name: string) => (fs.existsSync(file("here", name)) ? fs.readFileSync(file("here", name), "utf8") : ""),
 		file,
 		/** A published session state of this test process, which lives. */
@@ -196,6 +212,16 @@ test("a caller that is no herr-nilsson, a bad repo and an unknown command are re
 	assert.match(who.err, /--as herr-nilsson-<repo>/);
 	assert.equal(w.run(["take", "Pibbi", "--as", ME]).code, 2);
 	assert.equal(w.run(["frobnicate"]).code, 2);
+});
+
+// herr-nilsson's bash commands are stopped after 30 seconds.
+test("a hanging machine is given 5 seconds a lookup and 10 to read a file", (t) => {
+	const w = world(t);
+	w.agents("here", [["w1:p1", ME]]);
+	w.machine("laptop", [["w2:p1", "herr-nilsson-jobbi"]]);
+	assert.equal(w.run(["list"]).code, 0);
+	assert.deepEqual(w.timeouts(), ["5 herdr", "5 herdr", "5 herdr", "10 ssh"]);
+	assert.match(w.sshArgs(), /ConnectTimeout=5 /);
 });
 
 const hello = (to: string, repos: string) =>

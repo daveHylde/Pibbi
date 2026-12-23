@@ -31,6 +31,12 @@ while [ "$1" != -- ]; do shift; done
 HOME="$FAKE/$2" XDG_STATE_HOME="$FAKE/$2/state" bash -c "$3"
 `;
 
+// Logs each bound a command is given, then applies it.
+const TIMEOUT = `#!/bin/bash
+echo "$1 $2" >>"$FAKE/timeout.log"
+exec /usr/bin/timeout "$@"
+`;
+
 function machines(t: { after(fn: () => void): void }, agents: Record<string, string[] | null>) {
 	const T = fs.mkdtempSync(path.join(os.tmpdir(), "mail-machines-"));
 	t.after(() => fs.rmSync(T, { recursive: true, force: true }));
@@ -38,6 +44,7 @@ function machines(t: { after(fn: () => void): void }, agents: Record<string, str
 	fs.mkdirSync(bin);
 	fs.writeFileSync(path.join(bin, "herdr"), FAKE_HERDR, { mode: 0o755 });
 	fs.writeFileSync(path.join(bin, "ssh"), FAKE_SSH, { mode: 0o755 });
+	fs.writeFileSync(path.join(bin, "timeout"), TIMEOUT, { mode: 0o755 });
 	const labels = Object.keys(agents).filter((l) => l !== "here");
 	fs.writeFileSync(path.join(T, "machines"), labels.map((l) => `${l}\n`).join(""));
 	const home = (label: string) => path.join(T, label === "here" ? "here" : `${label}.internal`);
@@ -75,7 +82,7 @@ test("mail for an agent that lives on another machine gets there, past a leftove
 	assert.equal(r.status, 0, r.stderr);
 	assert.deepEqual(m.mail("desktop", "herr-nilsson-kid"), [text]);
 	assert.deepEqual(m.mail("here", "herr-nilsson-kid"), []);
-	assert.match(m.read("ssh.log"), /BatchMode=yes .*ConnectTimeout=10 -- desktop\.internal /);
+	assert.match(m.read("ssh.log"), /BatchMode=yes .*-- desktop\.internal /);
 });
 
 test("a session's name with a mailbox here stays here, live or not, though another machine has a namesake", (t) => {
@@ -132,4 +139,12 @@ test("a send the other machine does not take fails and says so, leaving nothing 
 	assert.equal(r.status, 255);
 	assert.match(r.stderr, /kid on desktop: not sent/);
 	assert.ok(!fs.existsSync(path.join(m.T, "here/state")), "nothing left here");
+});
+
+// herr-nilsson's bash commands are stopped after 30 seconds.
+test("a hanging machine is given 5 seconds a lookup and 10 to take the mail", (t) => {
+	const m = machines(t, { here: [], desktop: ["kid"] });
+	assert.equal(m.send("kid", "one").status, 0);
+	assert.deepEqual(m.read("timeout.log").trim().split("\n"), ["5 herdr", "5 herdr", "5 herdr", "10 ssh"]);
+	assert.match(m.read("ssh.log"), /ConnectTimeout=5 /);
 });
