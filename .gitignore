@@ -4,3 +4,5 @@ node_modules/
 !.pi/settings.json
 coverage.lcov
 go.cover
+junit.xml
+coverage/
