@@ -128,7 +128,7 @@ if [ "$auto" = false ] && [ $conflict = 0 ] && [ "$draft" != true ]; then
   case $merge_state in
     CLEAN | HAS_HOOKS | UNSTABLE) ;;
     BEHIND) missing+=("it is behind $base and auto-merge is off in this repo, so the merge train cannot bring it level: merge $base in, wait for green CI") ;;
-    BLOCKED) missing+=("a branch rule blocks it (e.g. a missing review), and with auto-merge off it cannot wait in the train") ;;
+    BLOCKED) [ ${#missing[@]} -gt 0 ] || missing+=("a branch rule blocks it (e.g. a missing review), and with auto-merge off it cannot wait in the train") ;;
     *) missing+=("GitHub has not said it can merge ($merge_state) and auto-merge is off in this repo: run the gate again") ;;
   esac
 fi
