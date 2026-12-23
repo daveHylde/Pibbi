@@ -122,7 +122,7 @@ test("a second job reuses the worktree and installs again only when the lockfile
 	succeeded(await m.run());
 	assert.equal(m.read(join(m.base, "where")), `${m.cache}/1 true true\n${m.cache}/1 true false\n`);
 	assert.equal(m.log("npm.log"), "ci\n");
-	assert.match(m.log("heavy.log"), /^size= cmd=npm ci$/m);
+	assert.match(m.log("heavy.log"), /^size=S cmd=npm ci$/m);
 	write(join(m.checkout, "package-lock.json"), "two");
 	succeeded(await m.run());
 	assert.equal(m.log("npm.log"), "ci\nci\n");
