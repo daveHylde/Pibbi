@@ -151,3 +151,11 @@ test("the release commit that ran the join passes the changelog check", () => {
 	git("commit", "-q", "-m", "release");
 	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
 });
+
+test("changelogJoin refuses when there is nothing to release", () => {
+	const empty = "## [Unreleased]\n\n### Fixes\n\n## [1.0.0] - 2026-01-01\n";
+	write("CHANGELOG.md", empty);
+	rmSync(join(root, "changelog.d"), { recursive: true });
+	expect(changelogJoin(root, "1.1.0", "2026-02-03")).toEqual({ code: 1, messages: ["nothing to release: [Unreleased] is empty and changelog.d/ has no fragment"] });
+	expect(read("CHANGELOG.md")).toBe(empty);
+});
