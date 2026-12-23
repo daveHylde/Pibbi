@@ -2398,7 +2398,12 @@ async function gone(pid: number) {
 
 test("execGroup with startSignal: a wait longer than the timeout before the signal on fd 3 is not killed", async () => {
 	const r = await execGroup("bash", ["-c", "sleep 1; echo >&3; echo hi; exit 3"], { timeout: 300, startSignal: true });
-	expect(r).toEqual({ code: 3, stdout: "hi\n", stderr: "", killed: false });
+	expect(r).toEqual({ code: 3, stdout: "hi\n", stderr: "", killed: false, started: true });
+});
+
+test("execGroup with startSignal: a command that ends without the signal is reported as not started", async () => {
+	const r = await execGroup("bash", ["-c", "echo no >&2; exit 1"], { timeout: 30_000, startSignal: true });
+	expect(r).toEqual({ code: 1, stdout: "", stderr: "no\n", killed: false, started: false });
 });
 
 test("execGroup with startSignal: running past the timeout after the signal kills the whole group", async () => {
