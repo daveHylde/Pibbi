@@ -28,7 +28,8 @@ import (
 const CommandUsage = `tingfinn waiting add|done|move, upcoming add|drop,
          adopted add|drop, yours add|drop,
          parked add|drop, set, reply, applied add, close
-         (all with --decisions <file>)`
+         (all with --decisions <file>)
+       tingfinn tmp-clean [-n|--dry-run]`
 
 // Commands runs the board commands.
 type Commands struct {
@@ -39,11 +40,19 @@ type Commands struct {
 	// --repo nor the decisions file names one.
 	Repo func(context.Context) (string, error)
 	Now  func() time.Time
+	// TmpRoot is the temp directory tmp-clean cleans, CacheDir the user's cache
+	// directory with the session folders and shared caches. Neither has a
+	// default here.
+	TmpRoot, CacheDir string
+	// replaced by tmp-clean's tests
+	statTmp func(string) (fsUse, error)
+	unlink  func(dirfd int, name string, flags int) error
+	proc    string
 }
 
 // IsCommand reports whether name is the first word of a board command.
 func IsCommand(name string) bool {
-	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "parked", "set", "reply", "applied", "close"}, name)
+	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "parked", "set", "reply", "applied", "close", "tmp-clean"}, name)
 }
 
 // list is a repeatable flag.
@@ -149,6 +158,9 @@ func (c Commands) Run(cx context.Context, args []string) (string, error) {
 	}
 	if name == "applied" {
 		return c.applied(rest)
+	}
+	if name == "tmp-clean" {
+		return c.tmpClean(rest)
 	}
 	if name == "close" {
 		return c.close(cx, rest)
