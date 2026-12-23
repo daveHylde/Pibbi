@@ -160,7 +160,14 @@ function fleet(opts: { args?: (session: string) => string[]; name?: string | nul
 	const herdr = () => read("herdr.log").trim().split("\n").slice(1);
 	const touch = (f: string) => fs.writeFileSync(path.join(T, f), "");
 	const argv = () => fs.readFileSync(`/proc/${world().pid}/cmdline`, "utf8").split("\0").slice(2, -1);
-	const alive = (pid: number) => fs.existsSync(`/proc/${pid}`) && !fs.readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ");
+	// one read, no check first: the process can end in between
+	const alive = (pid: number) => {
+		try {
+			return !fs.readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ");
+		} catch {
+			return false;
+		}
+	};
 	const files = (d: string) => (fs.existsSync(path.join(state, "pibbi", d)) ? fs.readdirSync(path.join(state, "pibbi", d)) : []);
 	const mail = (...args: string[]) => execFileSync("bash", [MAIL, ...args], { env: { ...env, HERDR_PANE_ID: PANE }, encoding: "utf8" });
 	/** The command in the background, for a drain that waits while the test drives the session. */

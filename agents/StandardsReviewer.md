@@ -20,3 +20,4 @@ Priority: correct, safe, holds under real load, risky code tested, fast, lean.
 - Skip what tooling enforces: if a check would catch it, it is no finding.
 - Read only. Findings, not patches, unless asked.
 - One finding per line: `- <file>:<line> — <short text>`, then severity, why it matters, and pointed-at or speculative. Style preferences aren't bugs.
+- Say whether the change is in the strict group (production, databases, login and access, secrets, deletion of data), on one line: `STRICT: yes` or `STRICT: no`.
