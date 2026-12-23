@@ -5,8 +5,8 @@
 //   - the Go tests of a changed file's package under tingfinn/ (every package for go.mod or go.sum)
 //   - a test that lists the repo (`ls-files`), and one that reads a directory the file is in (`readdir`); neither ties
 //     the file, as they name no file
-// The whole suite runs when a file is tied to no test, and without arguments: the gate passes none when the changes
-// are all deletions. A file is tied by text, so a test that builds its path at run time is found only through the
+// The whole suite runs when a file is tied to no test, and without arguments: the gate passes none after only deletions
+// or a merge of the default branch. A file is tied by text, so a test that builds its path at run time is found only through the
 // directory it reads.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

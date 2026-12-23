@@ -508,7 +508,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		// a dismissal, or a failed full check run again: the targeted check has nothing new to read
 		if (targetedPassed.get(c.root) === c.state) return { kind: "targeted", why: "passed on this state in an earlier round", files: [], recorded: true, thenFull };
 		const since = await changedSince(c, passed ?? { tree: "", fork: "" });
-		if (since && !since.files.length && !since.deleted) return { kind: "targeted", why: "only docs changed since the last full pass", files: [], recorded: true, thenFull };
+		// not after a merge or rebase: the default branch's own changes are left out of `since`, and no check ran on the two together
+		const merged = (await forkPoint(c.root)) !== passed?.fork;
+		if (since && !merged && !since.files.length && !since.deleted) return { kind: "targeted", why: "only docs changed since the last full pass", files: [], recorded: true, thenFull };
 		return since ? { kind: "targeted", files: since.files, thenFull } : full("git could not read what changed since the last full pass");
 	}
 

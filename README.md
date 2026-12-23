@@ -1321,9 +1321,10 @@ on a [strict branch](#strict-group):
 
 The targeted check gets as `"$@"` the code files that still exist and changed
 since the branch's last recorded full pass, or since its fork point when there
-is none; what the default branch brought in is left out. After only deletions it
-gets none, and after only docs it does not run. The gate does not run it again on
-a state it has already passed on in the same session.
+is none; what the default branch brought in is left out. After only deletions, or
+only a merge of the default branch, it gets none; after only docs it does not
+run. The gate does not run it again on a state it has already passed on in the
+same session.
 
 A full pass is recorded per branch (the working-tree snapshot it passed on) in a
 `pibbi-full-pass` file in the worktree's git dir, so it outlives the session; a
