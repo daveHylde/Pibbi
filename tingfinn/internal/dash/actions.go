@@ -116,11 +116,11 @@ var actions = []action{
 	{key: "i", hint: "full text", label: "Show the waiting item or board line in full: nothing is cut there",
 		when: func(r ovRow) bool { return r.wait != nil || r.full != nil },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			if r.wait == nil {
-				m.modal = &waitModal{title: "Priority board", lines: r.full}
-			} else {
-				m.modal = &waitModal{title: "Waiting on you", lines: m.waitDetail(r)}
+			lines := r.full
+			if r.wait != nil {
+				lines = m.waitDetail(r)
 			}
+			m.modal = &waitModal{title: "Priority board", lines: lines}
 			return nil
 		}},
 	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row, in a box for more lines", noRow: true,
@@ -287,10 +287,13 @@ func (helpModal) update(m *Model, msg tea.Msg) tea.Cmd {
 
 func (helpModal) view(*Model) string {
 	lines := []string{titleSt.Render("Keys"), "",
-		"j/k ↑↓  move · g/G  top/bottom · ctrl+d/u  page",
+		"j/k ↑↓  move · g/G  top/bottom · ctrl+d/u  page · tab  to ▶1, then the next number",
 		"enter/l  focus the row's tab in herdr; nothing on a row with no tab",
 		"r  reload now · q  quit (stops the merge train this dashboard runs) · ctrl+c  quit without asking",
-		"w  write to herr-nilsson in the field: enter sends (about the selected row), tab drops the row, esc leaves", ""}
+		"w  write to herr-nilsson in the field: enter sends (about the selected row), tab drops the row, esc leaves", "",
+		errSt.Render("▶1") + " " + warnSt.Render("▶2") + " " + greySt.Render("▶3") + " ▶4  waits on you, in the order to do them: red holds up the release or",
+		"  running work, yellow something, grey nothing, no colour urgency not set",
+		dim.Render("▶") + "  listed for you, but nothing is open for you to act on yet", ""}
 	for _, a := range actions {
 		lines = append(lines, fmt.Sprintf("%s  %s", bold.Render(a.key), a.label))
 	}

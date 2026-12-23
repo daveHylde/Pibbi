@@ -94,10 +94,9 @@ func targetRow(rows []ovRow, t nilsson.Target) int {
 			return r.wait != nil && r.wait.Tab == t.Tab && r.wait.Machine == t.Machine && r.wait.Text() == t.Wait
 		})
 	}
-	other := func(is func(r ovRow) bool) int {
-		return row(func(r ovRow) bool { return r.wait == nil && is(r) })
-	}
-	for _, is := range []func(r ovRow) bool{
+	// A line without an item first; else the issue's line, which may have one.
+	// A spec's line is also about what its tickets have.
+	preds := []func(r ovRow) bool{
 		func(r ovRow) bool { return rowRef(r) == t.Ref },
 		func(r ovRow) bool { return t.PR != 0 && r.pr == t.PR },
 		func(r ovRow) bool { return t.Issue != 0 && r.issue == t.Issue },
@@ -105,8 +104,14 @@ func targetRow(rows []ovRow, t nilsson.Target) int {
 		func(r ovRow) bool {
 			return t.PR == 0 && t.Issue == 0 && t.Tab != "" && r.tab != nil && r.tab.Label == t.Tab && r.machine == t.Machine
 		},
-	} {
-		if i := other(is); i >= 0 {
+	}
+	for _, is := range preds {
+		if i := row(func(r ovRow) bool { return r.wait == nil && (is(r) || slices.ContainsFunc(r.under, is)) }); i >= 0 {
+			return i
+		}
+	}
+	for _, is := range preds {
+		if i := row(func(r ovRow) bool { return r.alt != "" && (is(r) || slices.ContainsFunc(r.under, is)) }); i >= 0 {
 			return i
 		}
 	}

@@ -63,6 +63,10 @@ _Avoid_: Order (that is the calculated sequence of all waiting work), directive
 To take back a question before it is answered, with a reason. A withdrawn question has no answer: neither a yes nor a no.
 _Avoid_: Decline, cancel
 
+**Waiting item**:
+A thing that waits on David: a question, a wizard or a check that herr-nilsson lists for him, or that tingfinn finds itself. The board marks it `▶` on a line, numbered while something is open for him to act on.
+_Avoid_: Waiting row, todo, blocker
+
 **Footprint**:
 The estimate of what a spec will touch: features, GUI areas, configuration, infrastructure and likely files. It is an estimate, not a promise.
 _Avoid_: Expected areas, scope

@@ -267,10 +267,19 @@ func TestPingItemShowsItsWait(t *testing.T) {
 	b.after(0)
 	b.restart()
 	b.m.ovRebuild()
-	s := screenText(b.m)
-	for _, want := range []string{"[2] kid-a #5 3h", "[2] kid-a #5 2d"} {
-		if !strings.Contains(strings.Join(strings.Fields(s), " "), want) {
-			t.Errorf("table misses %q:\n%s", want, s)
+	for _, want := range []string{"waited 3h", "waited 2d"} {
+		found := false
+		for i, r := range b.m.rows {
+			if r.wait == nil {
+				continue
+			}
+			b.m.cur = i
+			key(t, b.m, "i")
+			found = found || strings.Contains(strings.Join(strings.Fields(screenText(b.m)), " "), want)
+			key(t, b.m, "i")
+		}
+		if !found {
+			t.Errorf("no item's full text says %q:\n%s", want, screenText(b.m))
 		}
 	}
 	sm := New(b.m.c, "o/r", b.m.ov.decisions, b.m.ov.sessions)

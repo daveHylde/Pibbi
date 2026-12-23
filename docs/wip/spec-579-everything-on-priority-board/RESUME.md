@@ -11,7 +11,7 @@
 
 ## State
 
-- In progress: #580 (second implementer, on from the wip commits)
-- Not started: #581
+- Done: #580
+- In progress: #581
 - Not started: #582
 - Not started: #583

@@ -141,19 +141,18 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 		reason string // in i, not on the line
 	}{
 		{"Next · 1", 0, ""},
-		{"1   #4200 Unsorted", 4200, "next · opened 1 day ago"},
+		{"1  #4200 Unsorted", 4200, "next · opened 1 day ago"},
 		{"Urgent · 1", 0, ""},
-		{"2   #3117 Keycloak", 3117, "Urgent · opened 3 days ago"},
+		{"2  #3117 Keycloak", 3117, "Urgent · opened 3 days ago"},
 		{"High · 1", 0, ""},
-		{"3   #2481 Secrets spec", 2481, "High · started · unblocks 2 · opened 9 days ago"},
-		{"#3174", 0, ""},
-		{"4   └─ #3999 Untouched sub", 3999, "High (from #2481) · opened 2 days ago"},
+		{"3  #2481 Secrets spec", 2481, "High · started · unblocks 2 · opened 9 days ago"},
+		{"└─ #3097 rw keys", 0, ""},
 		{"Medium · 1", 0, ""},
-		{"–   #3068 Sops key", 3068, "lock db held by o/r#2481"},
+		{"–  #3068 Sops key", 3068, "lock db held by o/r#2481"},
 		{"Low · 2", 0, ""},
-		{"5   #7777 Not on the project", 7777, "Low · opened 1 day ago"},
-		{"–   #4000 Stray fix", 4000, "blocked by #3117; labelled on-hold"},
-		{"–   #4100 Odd level", 4100, "no Priority"},
+		{"5  #7777 Not on the project", 7777, "Low · opened 1 day ago"},
+		{"–  #4000 Stray fix", 4000, "blocked by #3117; labelled on-hold"},
+		{"–  #4100 Odd level", 4100, "no Priority"},
 	} {
 		i := slices.IndexFunc(got[at:], func(l string) bool { return strings.Contains(l, line.start) })
 		if i < 0 {
@@ -170,7 +169,7 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 			t.Errorf("i on #%d lacks %q: %s", line.n, line.reason, full)
 		}
 	}
-	for _, ref := range []string{"#4200 ", "#3117 ", "#7777 ", "#3999 "} {
+	for _, ref := range []string{"#4200 ", "#3117 ", "#7777 "} {
 		if n := strings.Count(text, ref); n != 1 {
 			t.Errorf("%slisted %d times:\n%s", ref, n, text)
 		}
@@ -184,7 +183,7 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 		}
 	}
 	m.Update(tea.WindowSizeMsg{Width: 90, Height: 80})
-	selectRow(t, m, "#3068")
+	selectRow(t, m, "#3068 Sops")
 	key(t, m, "i")
 	if s := screenText(m); !strings.Contains(s, "order") || !strings.Contains(s, "lock db held by o/r#2481") {
 		t.Errorf("i lacks the order's reason:\n%s", s)
@@ -230,7 +229,7 @@ func TestNextKey(t *testing.T) {
 	if len(f.calls) != 0 {
 		t.Errorf("n on a started item ran %v", f.calls)
 	}
-	selectRow(t, m, "#3174")
+	selectRow(t, m, "#3097 rw keys")
 	f.calls = nil
 	key(t, m, "n")
 	if len(f.calls) != 0 {

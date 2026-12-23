@@ -101,12 +101,15 @@ type ovRow struct {
 	pr      int              // PR row
 	queued  bool             // the PR is queued: auto-merge on or in the train's queue
 	issue   int              // issue row
-	wait    *nilsson.Waiting // waiting-on-you row
+	wait    *nilsson.Waiting // what waits on the user on this row
 	head    bool             // a section header
 	from    int              // the row starts at this column; left of it is another card's line
+	alt     string           // the key of the issue's line when an item gave this row its own
+	under   []ovRow          // what a spec's line has of its tickets, to find it by
+	rank    int              // a board line's number among what waits on the user; 0 = none
 	placed  bool             // a board line the order has, not started
 	next    bool             // and marked next
-	mark    glyph            // a waiting row's urgency, first on its line; the selection keeps its colour
+	mark    glyph            // ▶ and its number, first on its line; the selection keeps its colour
 	full    [][2]string      // a board line's full text, for i
 }
 
@@ -651,8 +654,11 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	}
 
 	// 2. Waiting on you: the decisions file's items, top first, then what herdr shows
-	// live that it has not listed yet (blocked agents, open wizard tabs).
-	m.waitingRows(b, d, ps, snap)
+	// live that it has not listed yet (blocked agents, open wizard tabs). The
+	// screen has them on the priority board.
+	if snap {
+		m.waitingRows(b, d, ps)
+	}
 
 	// Incidents: problems herr-nilsson has not solved.
 	m.incidentRows(b)
@@ -661,8 +667,8 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	m.rolloutRows(b)
 
 	// 3. The priority board: each open issue with its session and PR (what it
-	// waits on is in i and the snapshot); on the screen, Off board ends it with
-	// the sessions and PRs tied to no board issue. The snapshot adds Current
+	// waits on is in i and the snapshot); on the screen, with what waits on the
+	// user marked and No issue first. The snapshot adds Off board and Current
 	// activity and Upcoming (the PRs no tab has) for herr-nilsson.
 	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
 	if snap {

@@ -2,9 +2,9 @@ package dash
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -35,8 +35,9 @@ func levelSt(level string) lipgloss.Style {
 // under its parent.
 type boardLine struct {
 	r      ovRow
-	mark   glyph  // ▶ when it waits on you
-	prefix string // tree branches, dimmed
+	mark   glyph    // ▶ when it waits on you
+	cell   *actLine // the session column; nil = the first of sess
+	prefix string   // tree branches, dimmed
 	n      int
 	title  string // as the line shows it: bd.title
 	whole  string // the forge's title, for i and M
@@ -47,6 +48,10 @@ type boardLine struct {
 	pr     int
 	hint   string // what it waits on: in i and the snapshot
 	at     *place // where the order has it
+	// On a spec's line, for i: the ticket of each session that is one's, and
+	// what its tickets have.
+	ticket  map[*actLine]int
+	tickets [][2]string
 }
 
 // progress is sub-issue progress as "done/total"; "" without sub-issues.
@@ -91,11 +96,39 @@ type boardData struct {
 	by     map[int]*forge.Issue
 	sess   map[int][]*actLine
 	off    []actLine
+	items  map[int][]*waitItem // what waits on the user about an issue
 	waits  map[int]string
 	active map[int]bool
 	places map[int]place
-	closed map[int]bool // closed issues of the whole board, filtered or not
+	closed map[int]bool           // closed issues of the whole board, filtered or not
+	screen bool                   // tickets have no line: see carrier
+	under  map[int][]*forge.Issue // by the line that has them, the tickets with anything about them
 }
+
+// carrier is the issue whose line on the screen has what is about issue n: n
+// itself, else for a spec's ticket the nearest issue above it with a line; 0
+// when neither has one. A sub-issue with sub-issues of its own, one with no
+// line above it and an issue without a parent have their own.
+func (bd *boardData) carrier(n int, seen map[int]bool) int {
+	i := bd.by[n]
+	if i == nil || seen[n] {
+		return 0
+	}
+	seen[n] = true
+	if a := bd.carrier(i.Parent, seen); a != 0 {
+		if (len(i.Subs) > 0 || i.Total > 0) && slices.Contains(bd.by[i.Parent].Subs, n) {
+			return n
+		}
+		return a
+	}
+	if i.Open {
+		return n
+	}
+	return 0
+}
+
+// lineOf is carrier from the start.
+func (bd *boardData) lineOf(n int) int { return bd.carrier(n, map[int]bool{}) }
 
 // lineIssue is the board issue a session line works on: its kid's issue, the
 // ticket its label leads with, else an issue its PR closes, a ticket its label
@@ -135,10 +168,14 @@ func (bd *boardData) lineIssue(l actLine) int {
 	return 0
 }
 
-// drawn reports whether issue n gets a line when it is active: an open
-// top-level issue of the board, or a sub-issue its board parent lists, under
-// a parent that is drawn.
+// drawn reports whether what is about issue n gets on a line: on the screen
+// one of its own or its spec's (carrier); in the snapshot its own when active,
+// as an open top-level issue of the board, or a sub-issue its board parent
+// lists, under a parent that is drawn.
 func (bd *boardData) drawn(n int, seen map[int]bool) bool {
+	if bd.screen {
+		return bd.lineOf(n) != 0
+	}
 	i := bd.by[n]
 	if i == nil || seen[n] {
 		return false
@@ -232,7 +269,7 @@ func (bd *boardData) isActive(n int, seen map[int]bool) bool {
 	}
 	seen[n] = true
 	_, v := bd.places[n]
-	v = v || len(bd.sess[n]) > 0 || bd.waits[n] != "" || issuePR(bd.d, bd.ps, n) != 0
+	v = v || len(bd.sess[n]) > 0 || bd.waits[n] != "" || len(bd.items[n]) > 0 || issuePR(bd.d, bd.ps, n) != 0
 	for _, s := range bd.by[n].Subs {
 		if _, ok := bd.by[s]; ok {
 			v = bd.isActive(s, seen) || v
@@ -284,16 +321,19 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 		l.at, l.r.placed, l.r.next = &p, !p.started, p.next
 	}
 	if ss := bd.sess[i.Number]; len(ss) > 0 {
-		l.sess = ss
-		r := ss[0].r
-		l.r.tab, l.r.agent, l.r.machine = r.tab, r.agent, r.machine
 		l.pr = ss[0].pr
 		l.hint = joinNote(ss[0].stale, l.hint)
+		l.sess = ss
 	}
 	if _, ok := bd.ps.open(l.pr); !ok {
 		if n := issuePR(bd.d, bd.ps, i.Number); n != 0 {
 			l.pr = n
 		}
+	}
+	bd.fold(&l, i.Number)
+	if len(l.sess) > 0 {
+		r := l.sess[0].r
+		l.r.tab, l.r.agent, l.r.machine = r.tab, r.agent, r.machine
 	}
 	if p, ok := bd.ps.open(l.pr); ok {
 		l.r.pr, l.r.queued = p.Number, bd.ps.queued[p.Number]
@@ -307,30 +347,89 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 	return l
 }
 
+// fold puts on l, issue n's line, what its tickets have: their sessions after
+// its own, a PR when it has none, for i what each ticket is and waits on, and
+// for messages what to find the line by.
+func (bd *boardData) fold(l *boardLine, n int) {
+	for _, t := range bd.under[n] {
+		title := fmt.Sprintf("#%d %s", t.Number, clean1(t.Title))
+		var notes []string
+		var prs []int
+		for _, a := range bd.sess[t.Number] {
+			if l.ticket == nil {
+				l.ticket = map[*actLine]int{}
+			}
+			l.ticket[a] = t.Number
+			l.sess = append(slices.Clip(l.sess), a)
+			notes, prs = append(notes, a.stale), append(prs, a.pr)
+			r := a.r
+			r.issue = t.Number
+			l.r.under = append(l.r.under, r)
+		}
+		prs = append(prs, issuePR(bd.d, bd.ps, t.Number))
+		l.r.under = append(l.r.under, ovRow{issue: t.Number})
+		for _, pr := range prs {
+			if p, ok := bd.ps.open(pr); ok {
+				cell, _ := bd.ps.cell(p.Number)
+				title += " · " + cell
+				l.r.under = append(l.r.under, ovRow{pr: p.Number, issue: t.Number})
+				if _, ok := bd.ps.open(l.pr); !ok {
+					l.pr = p.Number
+				}
+				break
+			}
+		}
+		notes = append(notes, bd.waits[t.Number], bd.hint(t.Number))
+		if p, ok := bd.places[t.Number]; ok {
+			notes = append(notes, p.reason)
+		}
+		l.tickets = append(l.tickets, [2]string{"ticket", joinNote(append([]string{title}, notes...)...)})
+	}
+}
+
 // boardRows adds the priority board: per Priority level, top first, then
 // unset, each open top-level issue of the forge's board on one line, its
 // sub-issues with a session, PR, waiting row or place in the order nested
 // under it. The order's issues carry their place (their reason is in i and the
-// snapshot); those marked next stand first, under Next. Off board
-// follows: the sessions and open PRs tied to no board issue.
+// snapshot); those marked next stand first, under Next. In the snapshot Off
+// board follows: the sessions and open PRs tied to no board issue.
+//
+// The screen has specs, not their tickets: what is about a ticket is on its
+// spec's line (carrier). It marks what waits on the user with ▶ and its number:
+// on that line, further items nested under it. Above the levels stands No issue: the
+// items whose issue has no line, or that have none, and the sessions tied to no
+// board issue.
 //
 // With the designer role the screen (not the snapshot, herr-nilsson's view)
-// keeps only the issues labelled design and leaves Off board out.
+// keeps only the issues labelled design or with a ▶, and of No issue the ▶.
 func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine, snap bool) {
 	board, design := m.ov.board, !snap && m.ov.role == "designer"
-	if design && board != nil {
-		board = []forge.Issue{}
-		for _, i := range m.ov.board {
-			if slices.ContainsFunc(i.Labels, func(l string) bool { return strings.EqualFold(l, "design") }) {
-				board = append(board, i)
-			}
+	if d == nil {
+		d = &nilsson.Doc{}
+	}
+	var items []waitItem
+	ready := 0
+	if !snap {
+		items, ready = m.waitItems(d, ps)
+		m.sessionIssues(items, d, ps, act)
+	}
+	byIssue := map[int][]*waitItem{}
+	for i := range items {
+		if n := items[i].issue; n != 0 {
+			byIssue[n] = append(byIssue[n], &items[i])
 		}
 	}
-	if design {
-		b.head("Priority board · design only")
-	} else {
-		b.head("Priority board")
+	if design && board != nil {
+		board = designBoard(board, byIssue)
 	}
+	title := "Priority board"
+	if ready > 0 {
+		title += fmt.Sprintf(" · %s %d", waitMark, ready)
+	}
+	if design {
+		title += " · design only"
+	}
+	b.head(title)
 	headRow := len(b.rows) - 1
 	if !design {
 		board = m.withOrdered(board)
@@ -338,10 +437,7 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	if m.ov.boardErr != "" {
 		b.line("board-err", "board: "+m.ov.boardErr, errSt)
 	}
-	if d == nil {
-		d = &nilsson.Doc{}
-	}
-	bd := &boardData{d: d, ps: ps, by: map[int]*forge.Issue{}, sess: map[int][]*actLine{}, waits: map[int]string{}, active: map[int]bool{}, places: m.places(), closed: map[int]bool{}}
+	bd := &boardData{d: d, ps: ps, screen: !snap, items: byIssue, by: map[int]*forge.Issue{}, sess: map[int][]*actLine{}, waits: map[int]string{}, active: map[int]bool{}, places: m.places(), closed: map[int]bool{}, under: map[int][]*forge.Issue{}}
 	for _, i := range m.ov.board {
 		bd.closed[i.Number] = !i.Open
 	}
@@ -367,6 +463,21 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		}
 	}
 
+	onLine := map[int][]*waitItem{} // byIssue by the line that has them
+	if !snap {
+		for i := range items {
+			if n := bd.lineOf(items[i].issue); n != 0 {
+				onLine[n] = append(onLine[n], &items[i])
+			}
+		}
+		for i := range board {
+			t := &board[i]
+			if n := bd.lineOf(t.Number); n != 0 && n != t.Number && (bd.isActive(t.Number, map[int]bool{}) || bd.hint(t.Number) != "") {
+				bd.under[n] = append(bd.under[n], t)
+			}
+		}
+	}
+
 	levels := append([]string{}, forge.Levels...)
 	known := map[string]bool{"": true}
 	var roots []*forge.Issue
@@ -376,8 +487,13 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 			continue
 		}
 		// Under a parent it is nested, unless the order has it and no line of
-		// its parent's would show it.
-		if _, ok := bd.by[is.Parent]; ok {
+		// its parent's would show it. On the screen: unless no line above it
+		// could have it.
+		if bd.screen {
+			if bd.lineOf(is.Parent) != 0 {
+				continue
+			}
+		} else if _, ok := bd.by[is.Parent]; ok {
 			if _, placed := bd.places[is.Number]; !placed || bd.drawn(is.Number, map[int]bool{}) {
 				continue
 			}
@@ -394,21 +510,50 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 
 	var lines []boardLine
 	var heads []boardHead
+	rank := map[*waitItem]int{}
+	for i := range items[:ready] {
+		rank[&items[i]] = i + 1
+	}
+	drawn := map[*waitItem]bool{}
+	issueLine := func(i *forge.Issue, prefix string) boardLine {
+		l := bd.line(i, prefix)
+		if !snap {
+			l.mark = glyph{}
+			if its := onLine[i.Number]; len(its) > 0 {
+				l.attach(its[0], rank[its[0]], ps)
+				drawn[its[0]] = true
+			}
+		}
+		return l
+	}
 	var walk func(i *forge.Issue, lead string, seen map[int]bool)
 	walk = func(i *forge.Issue, lead string, seen map[int]bool) {
 		var subs []*forge.Issue
 		for _, s := range i.Subs {
-			if si := bd.by[s]; si != nil && !seen[s] && bd.isActive(s, map[int]bool{}) {
+			si := bd.by[s]
+			if si != nil && !seen[s] && (!bd.screen || bd.lineOf(s) == s) && (bd.isActive(s, map[int]bool{}) || len(bd.under[s]) > 0) {
 				subs = append(subs, si)
 			}
 		}
-		for k, s := range subs {
+		var more []*waitItem // its further items, above its sub-issues
+		if its := onLine[i.Number]; len(its) > 1 {
+			more = its[1:]
+		}
+		for k := range len(more) + len(subs) {
 			branch, next := "├─ ", "│  "
-			if k == len(subs)-1 {
+			if k == len(more)+len(subs)-1 {
 				branch, next = "└─ ", "   "
 			}
+			if k < len(more) {
+				l := itemLine(more[k], rank[more[k]], ps)
+				l.n, l.prefix = 0, lead+branch
+				drawn[more[k]] = true
+				lines = append(lines, l)
+				continue
+			}
+			s := subs[k-len(more)]
 			seen[s.Number] = true
-			lines = append(lines, bd.line(s, lead+branch))
+			lines = append(lines, issueLine(s, lead+branch))
 			walk(s, lead+next, seen)
 		}
 	}
@@ -420,13 +565,13 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 			}
 		}
 		// In the order's sequence; what it does not have keeps the board's, after.
-		rank := func(i *forge.Issue) int {
+		order := func(i *forge.Issue) int {
 			if p, ok := bd.places[i.Number]; ok {
 				return p.rank
 			}
 			return len(bd.places)
 		}
-		slices.SortStableFunc(in, func(a, b *forge.Issue) int { return rank(a) - rank(b) })
+		slices.SortStableFunc(in, func(a, b *forge.Issue) int { return order(a) - order(b) })
 		if len(in) == 0 {
 			continue
 		}
@@ -439,14 +584,12 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		}
 		heads = append(heads, boardHead{at: len(lines), text: fmt.Sprintf("%s · %d", name, len(in)), st: levelSt(lv)})
 		for _, r := range in {
-			lines = append(lines, bd.line(r, ""))
+			lines = append(lines, issueLine(r, ""))
 			walk(r, "", map[int]bool{r.Number: true})
 		}
 	}
 	switch {
 	case len(lines) > 0:
-		_, repo, _ := strings.Cut(m.docRepo(), "/")
-		layoutBoard(b, ps, clean1(repo), headRow, lines, heads, snap)
 	case board == nil && m.ov.boardErr == "":
 		b.line("board-wait", "loading…", dim)
 	case design && board != nil:
@@ -454,9 +597,152 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	case board != nil:
 		b.line("board-none", "no open issues on the board", dim)
 	}
-	if !design {
-		m.offBoardRows(b, ps, bd.off, snap)
+	if !snap {
+		lines, heads = m.noIssue(b.w, ps, items, rank, drawn, bd.off, design, lines, heads)
 	}
+	if len(lines) > 0 || len(heads) > 0 {
+		_, repo, _ := strings.Cut(m.docRepo(), "/")
+		layoutBoard(b, ps, clean1(repo), headRow, lines, heads, snap)
+	}
+	if snap {
+		m.offBoardRows(b, ps, bd.off)
+	}
+}
+
+// sessionIssues gives what tingfinn found itself, in a tab naming no issue,
+// the issue its tab's session works on.
+func (m *Model) sessionIssues(items []waitItem, d *nilsson.Doc, ps *prSet, act []actLine) {
+	bd := &boardData{d: d, ps: ps, screen: true, by: map[int]*forge.Issue{}}
+	for i := range m.ov.board {
+		bd.by[m.ov.board[i].Number] = &m.ov.board[i]
+	}
+	for i := range items {
+		it := &items[i]
+		if !it.live || it.issue != 0 {
+			continue
+		}
+		for _, a := range act {
+			if a.r.tab != nil && a.r.tab.ID == it.r.tab.ID && a.r.machine == it.r.machine {
+				it.issue = bd.lineIssue(a)
+			}
+		}
+	}
+}
+
+// designBoard is board's issues labelled design, and those something waits on
+// the user about, with their parents, and the tickets of all these.
+func designBoard(board []forge.Issue, waits map[int][]*waitItem) []forge.Issue {
+	by := map[int]forge.Issue{}
+	for _, i := range board {
+		by[i.Number] = i
+	}
+	keep := map[int]bool{}
+	for n := range waits {
+		for i, ok := by[n]; ok && !keep[i.Number]; i, ok = by[i.Parent] {
+			keep[i.Number] = true
+		}
+	}
+	for _, i := range board {
+		if slices.ContainsFunc(i.Labels, func(l string) bool { return strings.EqualFold(l, "design") }) {
+			keep[i.Number] = true
+		}
+	}
+	out := []forge.Issue{}
+	for _, i := range board {
+		if keep[i.Number] || keep[i.Parent] && len(i.Subs) == 0 && i.Total == 0 {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// noIssue puts No issue above the board's levels: the items with no line of
+// their issue's, then the sessions Off board has, done ones last and dimmed,
+// under what herdr could not tell. The designer's keeps only the items.
+func (m *Model) noIssue(w int, ps *prSet, items []waitItem, rank map[*waitItem]int, drawn map[*waitItem]bool,
+	off []actLine, design bool, lines []boardLine, heads []boardHead) ([]boardLine, []boardHead) {
+	var top []boardLine
+	for i := range items {
+		if !drawn[&items[i]] {
+			top = append(top, itemLine(&items[i], rank[&items[i]], ps))
+		}
+	}
+	var errs []ovRow
+	if !design {
+		for _, a := range off {
+			top = append(top, sessionLine(a, ps))
+		}
+		eb := &ovBuilder{w: w}
+		for _, k := range slices.Sorted(maps.Keys(m.ov.herdrErr)) {
+			e := m.ov.herdrErr[k]
+			if k != "" {
+				e = k + ": " + e
+			}
+			eb.line("herdr-err:"+k, e, errSt)
+		}
+		errs = eb.rows
+	}
+	if len(top) == 0 && len(errs) == 0 {
+		return lines, heads
+	}
+	for i := range heads {
+		heads[i].at += len(top)
+	}
+	head := boardHead{text: fmt.Sprintf("No issue · %d", len(top)), st: bold, under: errs}
+	return append(top, lines...), append([]boardHead{head}, heads...)
+}
+
+// attach makes it, numbered rank (0 = not ready), what l's line is about: the
+// keys act on the item, and the session column shows its tab.
+func (l *boardLine) attach(it *waitItem, rank int, ps *prSet) {
+	_, mark, _ := urgency(*it.r.wait)
+	switch {
+	case rank == 0:
+		mark = glyph{waitMark, dim}
+	default:
+		mark.mark = waitMark + strconv.Itoa(rank)
+	}
+	l.mark = mark
+	own := l.r
+	l.r.key, l.r.alt, l.r.wait, l.r.mark, l.r.rank = it.r.key, own.key, it.r.wait, mark, rank
+	t := it.r.tab
+	if t == nil || own.tab == nil || own.tab.ID != t.ID || own.machine != it.r.machine {
+		l.r.agent = ""
+	}
+	l.r.tab, l.r.machine = t, it.r.machine
+	switch {
+	case t != nil:
+		l.cell = &actLine{r: ovRow{tab: t}, g: agentGlyph(t.Status)}
+	case len(l.sess) == 0:
+		l.cell = &actLine{}
+	}
+	if p, ok := ps.open(it.r.wait.PR); ok && l.pr == 0 {
+		l.pr, l.r.pr, l.r.queued = p.Number, p.Number, ps.queued[p.Number]
+	}
+}
+
+// itemLine is an item's own line: its action as the title, its own tab.
+func itemLine(it *waitItem, rank int, ps *prSet) boardLine {
+	l := boardLine{r: ovRow{key: it.r.key}, n: it.issue, title: it.action, open: true}
+	l.attach(it, rank, ps)
+	l.r.alt = ""
+	return l
+}
+
+// sessionLine is the No issue line of a session tied to no board issue.
+func sessionLine(a actLine, ps *prSet) boardLine {
+	title := strings.TrimSpace(a.refs + " " + a.title)
+	full := [][2]string{{"task", title}, {"session", strings.TrimSpace(sessLabel(&a) + " " + a.place)}}
+	if a.detail != "" {
+		full = append(full, [2]string{"detail", a.detail})
+	}
+	if a.pr != 0 {
+		pr, _ := ps.cell(a.pr)
+		full = append(full, [2]string{"PR", pr})
+	}
+	r := a.r
+	r.full = full
+	return boardLine{r: r, title: title, open: !a.done, pr: a.pr, cell: &a}
 }
 
 // maxBoardTitle caps the snapshot's issue column, so its last column keeps
@@ -465,9 +751,10 @@ const maxBoardTitle = 46
 
 // boardHead is a Priority level's heading, drawn before line at.
 type boardHead struct {
-	at   int
-	text string
-	st   lipgloss.Style
+	at    int
+	text  string
+	st    lipgloss.Style
+	under []ovRow // drawn under the heading, before its lines
 }
 
 // layoutBoard adds the board's lines in aligned columns (issue and title;
@@ -476,7 +763,8 @@ type boardHead struct {
 // column gets all the other columns leave. The snapshot, read by herr-nilsson,
 // caps it, names the workspace (repo: this machine's) or machine in the
 // session column, and after the columns writes out the session names, the PR,
-// what the line waits on and the order's reason.
+// what the line waits on and the order's reason. The screen starts each line
+// with its ▶, the snapshot has it after the place in the order.
 func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boardLine, heads []boardHead, snap bool) {
 	avail := max(4, b.w-2)
 	pad := func(s string, w int) string { return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s))) }
@@ -503,14 +791,46 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 		}
 		return n + strings.Repeat(" ", placeW+1-ansi.StringWidth(n)), st
 	}
+	markW := 0 // the screen's ▶ column
+	for _, l := range lines {
+		if !snap {
+			markW = max(markW, ansi.StringWidth(l.mark.mark))
+		}
+	}
+	markCell := func(l boardLine) (before, after string) {
+		switch {
+		case snap:
+			return "", orSpace(l.mark.mark) + " "
+		}
+		if placeW > 0 {
+			after = " " // two cells between a place and what follows
+		}
+		if markW > 0 {
+			before = pad(l.mark.mark, markW) + "  "
+		}
+		return before, after
+	}
+	ref := func(l boardLine) string {
+		if l.n == 0 {
+			return ""
+		}
+		return "#" + strconv.Itoa(l.n) + " "
+	}
 	left := func(l boardLine) string {
 		cell, _ := posCell(l)
-		return cell + orSpace(l.mark.mark) + " " + l.prefix + "#" + strconv.Itoa(l.n) + " " + l.title
+		before, after := markCell(l)
+		return before + cell + after + l.prefix + ref(l) + l.title
+	}
+	cellOf := func(l boardLine) *actLine {
+		if l.cell == nil && l.sess != nil {
+			return l.sess[0]
+		}
+		return l.cell
 	}
 	posW := 0
 	for _, l := range lines {
-		if l.sess != nil && l.sess[0].r.tab != nil {
-			posW = max(posW, len(strconv.Itoa(l.sess[0].r.tab.Pos)))
+		if c := cellOf(l); c != nil && c.r.tab != nil {
+			posW = max(posW, len(strconv.Itoa(c.r.tab.Pos)))
 		}
 	}
 	// sessText is the session cell without its state mark, which stands after
@@ -518,7 +838,7 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 	// the index and the workspace (a remote tab: its machine, as the board reads
 	// only the repo's workspace on each) cut to 5 characters.
 	sessText := func(l boardLine) string {
-		t := l.sess[0].r.tab
+		t := cellOf(l).r.tab
 		if t == nil {
 			return "no tab"
 		}
@@ -541,7 +861,7 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 		if c := progress(l.done, l.total); c != "" {
 			progW = max(progW, len(c), len("done"))
 		}
-		if l.sess != nil {
+		if cellOf(l) != nil {
 			sessW = max(sessW, 2+ansi.StringWidth(sessText(l)), len("session"))
 		}
 	}
@@ -568,24 +888,42 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 	}
 	*h = ansi.Truncate(strings.TrimRight(hs, " "), avail+1, "…")
 	hi := 0
-	for i, l := range lines {
-		for ; hi < len(heads) && heads[hi].at == i; hi++ {
+	headsTo := func(i int) {
+		for ; hi < len(heads) && heads[hi].at <= i; hi++ {
 			b.rows = append(b.rows, ovRow{key: "board-level:" + heads[hi].text, lines: []string{heads[hi].st.Render(heads[hi].text)}})
+			b.rows = append(b.rows, heads[hi].under...)
 		}
+	}
+	defer func() { headsTo(len(lines)) }()
+	for i, l := range lines {
+		headsTo(i)
 		refSt, titleStyle := titleSt, bold
 		if !l.open {
 			refSt, titleStyle = dim, dim
 		}
-		ref := "#" + strconv.Itoa(l.n)
 		title := l.title
 		if w := ansi.StringWidth(left(l)); w > col {
 			title = ansi.Truncate(title, max(1, ansi.StringWidth(title)-(w-col)), "…")
 		}
 		cell, cellSt := posCell(l)
-		lead := cell + orSpace(l.mark.mark) + " " + l.prefix + ref + " " + title
-		s := cellSt.Render(cell) + l.mark.st.Render(orSpace(l.mark.mark)) + " " + dim.Render(l.prefix) + refSt.Render(ref) + " " + titleStyle.Render(title)
+		before, after := markCell(l)
+		lead := before + cell + after + l.prefix + ref(l) + title
+		s := cellSt.Render(cell)
+		switch {
+		case snap:
+			s += l.mark.st.Render(orSpace(l.mark.mark)) + " "
+		case before != "":
+			s = l.mark.st.Render(l.mark.mark) + strings.TrimPrefix(before, l.mark.mark) + s + after
+		default:
+			s += after
+		}
+		s += dim.Render(l.prefix)
+		if l.n != 0 {
+			s += refSt.Render(strings.TrimSpace(ref(l))) + " "
+		}
+		s += titleStyle.Render(title)
 		s += strings.Repeat(" ", max(0, col-ansi.StringWidth(lead)))
-		full := [][2]string{{"task", ref + " " + l.whole}}
+		full := [][2]string{{"task", ref(l) + l.whole}}
 		if progW > 0 {
 			c := progress(l.done, l.total)
 			if c != "" {
@@ -598,12 +936,12 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 		}
 		if sessW > 0 {
 			cell := ""
-			if l.sess != nil {
-				g := l.sess[0].g
+			if a := cellOf(l); a != nil {
+				g := a.g
 				if g.mark == "✔" { // terminals draw it wider than its cell
 					g.mark = "✓"
 				}
-				if l.sess[0].done {
+				if a.done {
 					g.st = dim
 				}
 				mark := g.st.Render(orSpace(g.mark))
@@ -621,6 +959,9 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 		var names []string // what the narrow cells leave out
 		for _, a := range l.sess {
 			names = append(names, clean1(sessLabel(a)+" "+a.place))
+			if n := l.ticket[a]; n != 0 {
+				names[len(names)-1] += " · #" + strconv.Itoa(n)
+			}
 			full = append(full, [2]string{"session", names[len(names)-1]})
 		}
 		if l.pr != 0 {
@@ -640,12 +981,16 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 				hint = joinNote(l.at.reason, hint)
 			}
 		}
+		full = append(full, l.tickets...)
 		if snap {
 			if last := joinNote(append(names, hint)...); last != "" {
 				s += "  " + dim.Render(last)
 			}
 		}
-		l.r.sel, l.r.full = true, full
+		l.r.sel = true
+		if l.whole != "" { // an issue's line; the others bring their own
+			l.r.full = full
+		}
 		l.r.lines = []string{ansi.Truncate(strings.TrimRight(s, " "), avail+1, "…")}
 		b.rows = append(b.rows, l.r)
 	}
@@ -658,12 +1003,12 @@ func orSpace(s string) string {
 	return s
 }
 
-// offBoardRows adds Off board: the sessions tied to no board issue, then in
-// the snapshot the open PRs nothing above shows, with their author and owner
+// offBoardRows adds the snapshot's Off board: the sessions tied to no board
+// issue, then the open PRs nothing above shows, with their author and owner
 // (a red ! when nobody owns one), in Current activity's columns under a dim heading.
-func (m *Model) offBoardRows(b *ovBuilder, ps *prSet, lines []actLine, snap bool) {
+func (m *Model) offBoardRows(b *ovBuilder, ps *prSet, lines []actLine) {
 	for _, p := range ps.prs {
-		if !snap || ps.shown[p.Number] { // the screen has every PR under Pull requests
+		if ps.shown[p.Number] {
 			continue
 		}
 		l := actLine{r: ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: ps.queued[p.Number]},
@@ -685,24 +1030,10 @@ func (m *Model) offBoardRows(b *ovBuilder, ps *prSet, lines []actLine, snap bool
 		l.prText, l.prSt = ps.cell(p.Number)
 		lines = append(lines, l)
 	}
-	errKeys := make([]string, 0, len(m.ov.herdrErr))
-	for k := range m.ov.herdrErr {
-		if !snap { // the snapshot's Current activity names them
-			errKeys = append(errKeys, k)
-		}
-	}
-	if len(lines) == 0 && len(errKeys) == 0 {
+	if len(lines) == 0 {
 		return
 	}
-	sort.Strings(errKeys)
 	b.headSt(fmt.Sprintf("Off board · %d", len(lines)), dim)
 	headRow := len(b.rows) - 1
-	for _, k := range errKeys {
-		e := m.ov.herdrErr[k]
-		if k != "" {
-			e = k + ": " + e
-		}
-		b.line("herdr-err:"+k, e, errSt)
-	}
 	layoutActivity(b, headRow, lines)
 }

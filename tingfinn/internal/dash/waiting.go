@@ -14,16 +14,15 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
-// Waiting on you as a table: one line per item, never wrapped, in
-// herr-nilsson's order (an urgency dot, the action, the tab to do it in, how
-// long it has waited), then
-// what tingfinn finds itself, then dimmed the items that are not ready: those
-// with no live tab, or with nothing open for the user in it.
+// What waits on the user: herr-nilsson's items in his order, then what
+// tingfinn finds itself, then those not ready: with no live tab, or with
+// nothing open for the user in it. The screen marks each on the Priority board,
+// the snapshot lists them under Waiting on you.
 
-// urgencyMark is the coloured dot a waiting row starts with; notReadyMark
-// stands in for it on one that is not ready.
+// waitMark marks a thing that waits on the user; notReadyMark stands in for it
+// under the snapshot's Upcoming on one that is not ready.
 const (
-	urgencyMark  = "●"
+	waitMark     = "▶"
 	notReadyMark = "○"
 )
 
@@ -37,11 +36,11 @@ var greySt = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 func urgency(w nilsson.Waiting) (name string, mark glyph, means string) {
 	switch strings.ToLower(strings.TrimSpace(w.Urgency)) {
 	case "red":
-		return "red", glyph{urgencyMark, errSt}, "holds up the release or other running work now"
+		return "red", glyph{waitMark, errSt}, "holds up the release or other running work now"
 	case "yellow":
-		return "yellow", glyph{urgencyMark, warnSt}, "holds up something, not urgent"
+		return "yellow", glyph{waitMark, warnSt}, "holds up something, not urgent"
 	case "grey", "gray":
-		return "grey", glyph{urgencyMark, greySt}, "holds up nothing"
+		return "grey", glyph{waitMark, greySt}, "holds up nothing"
 	}
 	return "", glyph{}, ""
 }
@@ -172,8 +171,8 @@ func waitPlace(w nilsson.Waiting, t *nilsson.Tab, gone bool, issue int) string {
 	return clean1(place)
 }
 
-// waitLine is one table row before layout.
-type waitLine struct {
+// waitItem is one thing that waits on the user.
+type waitItem struct {
 	r             ovRow
 	action, place string
 	tab           string // place without the issue's number, for the snapshot
@@ -182,68 +181,61 @@ type waitLine struct {
 	why           string // why it is not ready; "" = ready
 }
 
-// waitingRows adds Waiting on you: the decisions file's items in its order,
-// then what liveWaiting finds, then the items that are not ready. The snapshot
-// has each item in full on its own line instead of the table.
-func (m *Model) waitingRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, snap bool) {
+// waitItems is the decisions file's ready items in its order, then what
+// liveWaiting finds, then the items that are not ready; ready counts all but
+// the last.
+func (m *Model) waitItems(d *nilsson.Doc, ps *prSet) (items []waitItem, ready int) {
 	var waiting []nilsson.Waiting
 	if d != nil {
 		waiting = d.Waiting
 	}
-	live := m.liveWaiting(waiting)
-	if d == nil && len(live) == 0 {
-		return
-	}
-	line := func(key string, w nilsson.Waiting, t *nilsson.Tab, gone bool) waitLine {
-		_, mark, _ := urgency(w)
+	item := func(key string, w nilsson.Waiting, t *nilsson.Tab, gone bool) waitItem {
 		n := waitIssue(d, ps, w)
 		if strings.HasPrefix(key, "live-wait:") {
 			w.Since = m.waitSince(w, liveKey(w.Machine, t))
 		} else {
 			w.Since = m.waitSince(w, pingKey(w))
 		}
-		return waitLine{r: ovRow{key: key, sel: true, tab: t, machine: w.Machine, wait: &w, mark: mark},
+		return waitItem{r: ovRow{key: key, sel: true, tab: t, machine: w.Machine, wait: &w},
 			action: waitAction(w), place: waitPlace(w, t, gone, n), tab: waitPlace(w, t, gone, 0), issue: n}
 	}
-	var lines, unready []waitLine
+	var unready []waitItem
 	for _, w := range waiting {
 		t, gone := m.waitTab(w)
-		l := line(fmt.Sprintf("wait:%s:%s:%s", w.Machine, w.Tab, w.Text()), w, t, gone)
-		if l.why = m.notReady(w); l.why != "" {
-			l.r.mark = glyph{notReadyMark, dim}
-			unready = append(unready, l)
+		it := item(fmt.Sprintf("wait:%s:%s:%s", w.Machine, w.Tab, w.Text()), w, t, gone)
+		if it.why = m.notReady(w); it.why != "" {
+			unready = append(unready, it)
 			continue
 		}
-		lines = append(lines, l)
+		items = append(items, it)
 	}
-	for _, lw := range live {
-		l := line("live-wait:"+lw.wait.Machine+":"+lw.tab.ID, lw.wait, lw.tab, false)
-		l.live = true
-		lines = append(lines, l)
+	for _, lw := range m.liveWaiting(waiting) {
+		it := item("live-wait:"+lw.wait.Machine+":"+lw.tab.ID, lw.wait, lw.tab, false)
+		it.live = true
+		items = append(items, it)
 	}
-	ready := len(lines)
-	if ready > 0 && !snap {
-		b.headSt(fmt.Sprintf("▶ Waiting on you · %d", ready), waitSt)
-	} else {
-		b.head("Waiting on you")
+	return append(items, unready...), len(items)
+}
+
+// waitingRows adds the snapshot's Waiting on you: each item in full on its line.
+func (m *Model) waitingRows(b *ovBuilder, d *nilsson.Doc, ps *prSet) {
+	items, ready := m.waitItems(d, ps)
+	if d == nil && len(items) == 0 {
+		return
 	}
+	b.head("Waiting on you")
 	if ready == 0 {
 		b.line("wait-none", "nothing waits on you", okSt)
 	}
-	lines = append(lines, unready...)
-	if snap {
-		for i, l := range lines {
-			l.r.lines = []string{waitSnapshot(l, i+1)}
-			b.rows = append(b.rows, l.r)
-		}
-		return
+	for i, it := range items {
+		it.r.lines = []string{waitSnapshot(it, i+1)}
+		b.rows = append(b.rows, it.r)
 	}
-	layoutWaiting(b, lines)
 }
 
 // waitSnapshot is a waiting row in full on one line, for herr-nilsson; rank is
 // its place among the ready ones.
-func waitSnapshot(l waitLine, rank int) string {
+func waitSnapshot(l waitItem, rank int) string {
 	w := l.r.wait
 	u, _, _ := urgency(*w)
 	if u == "" {
@@ -277,64 +269,6 @@ func waitSnapshot(l waitLine, rank int) string {
 	return s + " · " + strings.Join(parts, " · ")
 }
 
-// waitWidths shares r columns (the gap between the two included) between
-// action and tab of these natural widths; the tab is cut first, never under
-// two fifths.
-func waitWidths(r, action, tab int) (a, t int) {
-	if action+2+tab <= r {
-		return action, tab
-	}
-	t = min(tab, max(r*2/5, r-2-action))
-	return max(1, min(action, r-2-t)), t
-}
-
-// layoutWaiting adds the table, each line cut to its columns; a line heads those
-// tingfinn found itself, another those not ready, which are dimmed.
-func layoutWaiting(b *ovBuilder, lines []waitLine) {
-	cut := func(s string, w int) string {
-		s = ansi.Truncate(s, w, "…")
-		return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s)))
-	}
-	actW, tabW, ageW := 0, 0, 0
-	for _, l := range lines {
-		actW, tabW = max(actW, ansi.StringWidth(l.action)), max(tabW, ansi.StringWidth(l.place))
-		ageW = max(ageW, len(relTime(l.r.wait.Since)))
-	}
-	avail := max(4, b.w-1)
-	room := avail - 2
-	if ageW > 0 {
-		room -= ageW + 2
-	}
-	actW, tabW = waitWidths(room, actW, tabW)
-	told, toldLive := false, false
-	for _, l := range lines {
-		if l.live && !toldLive {
-			toldLive = true
-			b.rows = append(b.rows, ovRow{key: "wait-unranked", lines: []string{
-				ansi.Truncate(dim.Render("  unranked: found by tingfinn"), avail, "…")}})
-		}
-		act, tab := bold, plain
-		if l.why != "" {
-			act, tab = dim, dim
-			if !told {
-				told = true
-				b.rows = append(b.rows, ovRow{key: "wait-unready", lines: []string{
-					ansi.Truncate(dim.Render("  not ready: no live tab, or nothing open in it to answer"), avail, "…")}})
-			}
-		}
-		s := " "
-		if l.r.mark.mark != "" {
-			s = l.r.mark.st.Render(l.r.mark.mark)
-		}
-		s += " " + act.Render(cut(l.action, actW)) + "  " + tab.Render(cut(l.place, tabW))
-		if age := relTime(l.r.wait.Since); age != "" {
-			s += "  " + dim.Render(age)
-		}
-		l.r.lines = []string{ansi.Truncate(s, avail, "…")}
-		b.rows = append(b.rows, l.r)
-	}
-}
-
 // waitDetail is a waiting row's every field, uncut, for the full-text box.
 func (m *Model) waitDetail(r ovRow) [][2]string {
 	w := *r.wait
@@ -342,6 +276,8 @@ func (m *Model) waitDetail(r ovRow) [][2]string {
 	if t == nil {
 		t, gone = m.waitTab(w)
 	}
+	// A board line's own full text follows, its task first.
+	onIssue := r.full != nil
 	out := [][2]string{{"action", waitAction(w)}}
 	add := func(k, v string) {
 		if v = strings.TrimSpace(clean1(v)); v != "" {
@@ -360,14 +296,19 @@ func (m *Model) waitDetail(r ovRow) [][2]string {
 		place += " (workspace " + t.Workspace + ")"
 	}
 	add("tab", place)
-	if n := waitIssue(m.ov.doc, m.prSet(), w); n != 0 {
+	// The line's text starts with its task: a spec's line names its ticket here.
+	if n := waitIssue(m.ov.doc, m.prSet(), w); n != 0 && (!onIssue || n != r.issue) {
 		task := "#" + strconv.Itoa(n)
 		for _, i := range m.ov.board {
 			if i.Number == n {
 				task += " " + i.Title
 			}
 		}
-		add("task", task)
+		label := "task"
+		if onIssue {
+			label = "ticket"
+		}
+		add(label, task)
 	}
 	if w.PR != 0 {
 		add("PR", "#"+strconv.Itoa(w.PR))
@@ -375,7 +316,7 @@ func (m *Model) waitDetail(r ovRow) [][2]string {
 	add("unblocks", w.Unblocks)
 	add("waited", relTime(w.Since))
 	add("from mail", w.Mail)
-	return out
+	return append(out, r.full...)
 }
 
 // waitModal shows one waiting item or board line in full; up and down scroll
