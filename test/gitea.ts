@@ -6,7 +6,8 @@
  *
  * with `{ skip: noDocker }` on its tests. It runs on a port Docker picks, under `heavy` where there is one, with two
  * accounts (`tester`, an admin, and `reviewer`) logged in with a pinned tea in a temporary config, never the user's.
- * The container, its volume and the config are removed by a process of its own as soon as this one is gone, so a failed,
+ * `await gitea.runner()` adds an Actions runner for `runs-on: ubuntu-latest`, in a container of its own.
+ * The containers, their volumes and the config are removed by a process of its own as soon as this one is gone, so a failed,
  * stopped or killed run leaves nothing behind either.
  */
 import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process";
@@ -18,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { tmpDir } from "./sandbox.ts";
 
 export const IMAGE = "gitea/gitea:28.5.0";
+const RUNNER_IMAGE = "gitea/runner:6.2.1";
 /** What the Gitea says its SSH address is: another host and port than its web address. */
 export const SSH_HOST = "git.ssh.test";
 export const SSH_PORT = 2222;
@@ -85,6 +87,8 @@ export interface Gitea {
 	api<T = any>(method: string, apiPath: string, body?: unknown, user?: User): Promise<T>;
 	/** A new repository of tester's, and a local git directory whose origin is `remote` (its HTTP URL without one). */
 	repo(name: string, remote?: (url: string) => string): Promise<string>;
+	/** Registers a runner; its jobs run inside its own container, which shares the Gitea's network. */
+	runner(): Promise<void>;
 	stop(): Promise<void>;
 }
 
@@ -115,8 +119,8 @@ async function tea(): Promise<string> {
  */
 const REAPER = `read -r pid; read -r done
 [ "$done" = done ] || kill "$pid" 2>/dev/null
-docker rm -f -v "$1" >/dev/null 2>&1
-[ "$done" = done ] || { sleep 5; docker rm -f -v "$1" >/dev/null 2>&1; }
+docker rm -f -v "$1-runner" "$1" >/dev/null 2>&1
+[ "$done" = done ] || { sleep 5; docker rm -f -v "$1-runner" "$1" >/dev/null 2>&1; }
 rm -rf "$2"`;
 
 const docker = (...args: string[]) => bounded(`docker ${args.slice(0, 2).join(" ")}`, MINUTE, "docker", args, { env: hostEnv() });
@@ -235,5 +239,22 @@ export async function startGitea(): Promise<Gitea> {
 		return dir;
 	};
 
-	return { url, container, volume, config, env, tokens, api, repo, stop };
+	const runner = async () => {
+		pull(RUNNER_IMAGE);
+		// The token goes in the environment, not the arguments. No Docker socket: the jobs run in the runner's container.
+		const started = bounded(
+			"docker run of the Gitea runner",
+			MINUTE,
+			"docker",
+			["run", "-d", "--name", `${container}-runner`, "--network", `container:${container}`, "-e", "GITEA_INSTANCE_URL=http://localhost:3000", "-e", "GITEA_RUNNER_REGISTRATION_TOKEN", "-e", "GITEA_RUNNER_LABELS=ubuntu-latest:host", RUNNER_IMAGE],
+			{ env: { ...hostEnv(), GITEA_RUNNER_REGISTRATION_TOKEN: exec("actions", "generate-runner-token") } },
+		);
+		if (started.status !== 0) throw new Error(`the Gitea runner did not start: ${started.stderr}`);
+		for (const limit = Date.now() + 2 * MINUTE; !/declare successfully|runner: .* declared/i.test(docker("logs", `${container}-runner`).stderr); ) {
+			if (Date.now() > limit) throw new Error(`the Gitea runner did not register within 120 s:\n${docker("logs", "--tail", "20", `${container}-runner`).stderr}`);
+			await new Promise((r) => setTimeout(r, 300));
+		}
+	};
+
+	return { url, container, volume, config, env, tokens, api, repo, runner, stop };
 }
