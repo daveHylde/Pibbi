@@ -5,7 +5,7 @@
  * keep their tools. After an edit or write of the ledger or the standing orders, what `pages.sh check` finds wrong with
  * them (over a limit, a rule past its end date) is added to the result. A bash command that writes files elsewhere cannot be told apart reliably, so none is tried.
  *
- * One refusal reaches further: in a pane that claimed any mailbox (herr-nilsson and the sessions), subagents too, a bash
+ * One refusal reaches further: in any session inside a herdr pane (with a mailbox or not), subagents too, a bash
  * command that moves the user's focus is refused. Its words are read as far as they tell: text that only mentions it passes.
  */
 import fs from "node:fs";
@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { ledgerDir, mailboxesFor, mailRoot, pageProblems, readsNilssonMail } from "./nilsson-inbox.ts";
+import { ledgerDir, pageProblems, readsNilssonMail } from "./nilsson-inbox.ts";
 
 /** Seconds a herr-nilsson bash command may run. */
 const BASH_LIMIT = 30;
@@ -108,12 +108,10 @@ export default function herrNilssonGuard(pi: ExtensionAPI, opts: { env?: NodeJS.
 	// Read on every call: the claim can come after the session started, and be given up.
 	const isHerrNilsson = () => readsNilssonMail(env);
 
-	const hasMailbox = () => !!env.HERDR_PANE_ID && mailboxesFor(mailRoot(env), env.HERDR_PANE_ID).length > 0;
-
 	pi.on("tool_call", async (event, ctx) => {
 		const input = event.input as Record<string, unknown>;
 		const refuse = (reason: string) => ({ block: true, reason });
-		if (event.toolName === "bash" && hasMailbox() && movesFocus(String(input.command ?? ""))) return refuse(NO_FOCUS);
+		if (event.toolName === "bash" && env.HERDR_PANE_ID && movesFocus(String(input.command ?? ""))) return refuse(NO_FOCUS);
 		if (!ctx.hasUI || !isHerrNilsson()) return;
 		switch (event.toolName) {
 			case "ask_user_question":

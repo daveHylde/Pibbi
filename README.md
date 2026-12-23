@@ -1027,7 +1027,7 @@ session. After an `edit` or `write` of his ledger or standing orders, the result
 says what `pages.sh check` finds wrong with them. Other panes and his subagents
 are untouched; files a bash command writes are not checked.
 
-In any pane that claimed a mailbox, sessions and their subagents too, the same
+In any session inside a herdr pane, mailbox or not, its subagents too, the same
 extension refuses a bash command that moves the user's focus (`herdr … focus`,
 `--focus`); text that only mentions it passes, as far as the command tells.
 

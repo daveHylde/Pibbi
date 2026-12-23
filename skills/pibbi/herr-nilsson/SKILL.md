@@ -36,7 +36,7 @@ setsid nohup bash -c '{ <command>; } >"<log>" 2>&1; "<mail>" send herr-nilsson-<
 
 A command the guard stopped may have done part of its work: check before you run it again.
 
-**Never move the user's focus**; name the tab instead (`herdr tab get <id>` gives its label). In any pane with a mailbox the guard refuses `herdr … focus` and `--focus`.
+**Never move the user's focus**; name the tab instead (`herdr tab get <id>` gives its label). In any herdr pane the guard refuses `herdr … focus` and `--focus`.
 
 - **The user** (the CEO) makes only **executive decisions**: anything granting authority (production, publishing, deleting data, access, spending money) or changing scope, behaviour or risk beyond a goal; and the merge mode, as a standing order. In short: production, money, access, deleting data, posting outside our repos (publishing), and changed scope. A question inside a grilled spec is none of these: you settle it.
 - **You** decide what sessions escalate: priority between goals, conflicts, trade-offs within a goal. Decide what you can settle; do not hand the user a call you can make. You keep the user's goals. Priority, order and resources across specs are yours; a session decides only within its spec. To put one item first in the calculated work order, as tingfinn's `n` does (only when you see a reason): `<skill dir>/../../../scripts/slots.ts next <issue> --repo <owner/name>` (`unnext` takes the mark off).
