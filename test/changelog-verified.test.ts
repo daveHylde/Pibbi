@@ -227,3 +227,42 @@ test("changelogVerified allows correcting an entry already under Unreleased", ()
 	write("CHANGELOG.md", changelog(["- **Fix.** Corrected text."], ["- **Old.** Verified by `test/old.test.ts`."]));
 	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
 });
+
+const unchanged = (at: string, test: string) => `${at}: says Verified by \`${test}\`, but this branch does not change that test`;
+
+test("changelogVerified checks a Verified by sentence that wraps onto continuation lines", () => {
+	write("test/x.test.ts", "x\ny\n");
+	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/x.test.ts` and", "  `test/old.test.ts`."], ["- **Old.** Verified by `test/old.test.ts`."]));
+	fragment("1-a.md", "- **Frag.** Verified", "  by `test/x.test.ts`,", "  `test/old.test.ts`.");
+	expect(changelogVerified(root).messages).toEqual([unchanged("CHANGELOG.md:8", "test/old.test.ts"), unchanged("changelog.d/1-a.md:5", "test/old.test.ts")]);
+});
+
+test("changelogVerified ends a Verified by sentence at its full stop, the next bullet or a blank line", () => {
+	fragment(
+		"1-a.md",
+		"- **C.** Verified by a repro",
+		"- **D.** `test/x.test.ts` was slow. Verified by",
+		"  hand. `test/x.test.ts` stays.",
+		"  - Verified by a repro",
+		"",
+		"  `test/x.test.ts`",
+	);
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
+test("changelogVerified judges only the names on lines the branch added to a wrapped sentence", () => {
+	commitFragment("1-a.md", "- **Frag.** Verified by `test/old.test.ts` and", "  a repro.");
+	fragment("1-a.md", "- **Frag.** Verified by `test/old.test.ts` and", "  `test/x.test.ts`.");
+	expect(changelogVerified(root).messages).toEqual([unchanged("changelog.d/1-a.md:4", "test/x.test.ts")]);
+});
+
+test("changelogVerified passes a kept name the base version had on a continuation line", () => {
+	commitFragment("1-a.md", "- **Frag.** Wrong. Verified by", "  `test/x.test.ts`.");
+	fragment("1-a.md", "- **Frag.** Right. Verified by `test/x.test.ts`.");
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
+test("changelogVerified checks every Verified by on one line", () => {
+	fragment("1-a.md", "- **Frag.** Verified by a repro. Verified by `test/x.test.ts`.");
+	expect(changelogVerified(root).messages).toEqual([unchanged("changelog.d/1-a.md:3", "test/x.test.ts")]);
+});
