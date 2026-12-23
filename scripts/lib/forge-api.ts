@@ -2,7 +2,7 @@
  * `forge api …` and `forge auth status` on Gitea. `api` answers the paths listed here and no other, in GitHub's shape;
  * `{owner}/{repo}` stands for the repository, as in `gh`.
  */
-import { type Api, type Call, type Command, printJson } from "./forge-gitea.ts";
+import { type Api, type Call, type Command, HttpError, printJson } from "./forge-gitea.ts";
 import { tip } from "./forge-prs.ts";
 import { paged } from "./forge-runs.ts";
 
@@ -33,9 +33,21 @@ function statuses({ api, repo, options }: Call, sha: string, query: URLSearchPar
 	return options.slurp ? [all] : all;
 }
 
+/** The branches under a prefix, as the work order asks for them. GitHub answers none as [], Gitea as 404. */
+function branches({ api, repo }: Call, prefix: string): unknown {
+	try {
+		const refs: any[] = api.request("GET", `/repos/${repo}/git/refs/heads/${prefix.split("/").map(encodeURIComponent).join("/")}`);
+		return refs.map((r) => ({ ref: r.ref, object: { sha: r.object.sha } }));
+	} catch (error) {
+		if (error instanceof HttpError && error.status === 404) return [];
+		throw error;
+	}
+}
+
 const ROUTES: Route[] = [
 	// A branch's tip, as ci-watch.sh asks for it.
 	{ path: /^git\/ref\/heads\/(.+)$/, answer: ({ api, repo }, name) => ({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }) },
+	{ path: /^git\/matching-refs\/heads\/(.+)$/, answer: branches },
 	{ path: /^actions\/runs\/(\d+)$/, answer: ({ api, repo }, id) => run(api, repo, id) },
 	{ path: /^actions\/runs\/(\d+(?:\/attempts\/\d+)?)\/jobs$/, answer: jobs },
 	{ path: /^commits\/([^?]+)\/statuses$/, query: ["per_page"], options: ["paginate", "slurp"], answer: statuses },
@@ -43,7 +55,8 @@ const ROUTES: Route[] = [
 
 function api(call: Call): void {
 	const [path, search = ""] = (call.args[0] ?? "").split(/\?(.*)/s);
-	const given = Object.keys(call.options);
+	// `--repo` has already picked the repository, for `api` as for every command.
+	const given = Object.keys(call.options).filter((name) => name !== "repo");
 	const only = (allowed: string[]) => {
 		const extra = given.find((name) => !allowed.includes(name));
 		if (extra) throw new Error(`--${extra} is not covered on Gitea (forge api ${path})`);

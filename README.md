@@ -1672,13 +1672,6 @@ For pull requests it covers `pr create`, `view`, `list`, `edit`, `ready`,
 `repo view`, `auth status` for this repository's host, and `--version`. Anything
 else, a command, an option or a `--json` field, fails and names itself.
 
-<<<<<<< HEAD
-CI on Gitea is its Actions: `run list` (`--commit`, `--branch`), `run view`
-(`--log-failed`), `run rerun` (`--failed`), `run cancel`, `pr checks --watch`
-(`--fail-fast`, `--interval`) and the two `api` paths for a branch's tip and the
-branches under a prefix, `repos/{owner}/{repo}/git/ref/heads/<branch>` and
-`…/git/matching-refs/heads/<prefix>`. `ci-watch.sh` and the merge
-=======
 CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
 `--event`, `--status`), `run view` (`--log`, `--log-failed`, `--attempt`),
 `run download` (`--name`, `--dir`; it needs `unzip`), `run rerun` (`--failed`),
@@ -1689,13 +1682,14 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
 
 - `zen`, the reachability call.
 - `repos/{owner}/{repo}/git/ref/heads/<branch>`, a branch's tip.
+- `repos/{owner}/{repo}/git/matching-refs/heads/<prefix>`, the branches under a
+  prefix.
 - `repos/{owner}/{repo}/actions/runs/<id>`, and its `/jobs` or
   `/attempts/<n>/jobs`.
 - `repos/{owner}/{repo}/commits/<sha>/statuses` (`--paginate`, `--slurp`,
   `per_page`).
 
 `ci-watch.sh` and the merge
->>>>>>> 695-forge-jobbi-calls
 train's `ci-green.sh` call `forge`, so both work there.
 
 Three commands are `forge`'s own, on both forges, since GitHub offers them only

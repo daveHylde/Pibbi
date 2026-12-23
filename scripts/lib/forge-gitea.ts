@@ -4,13 +4,9 @@
  * forge-runs.ts and forge-api.ts.
  */
 import { spawnSync } from "node:child_process";
-<<<<<<< HEAD
-import type { Address } from "./forge-address.ts";
-=======
 import { readFileSync } from "node:fs";
-import type { Address } from "../forge.ts";
+import type { Address } from "./forge-address.ts";
 import { apiCommands } from "./forge-api.ts";
->>>>>>> 695-forge-jobbi-calls
 import { issueCommands } from "./forge-issues.ts";
 import { prCommands } from "./forge-prs.ts";
 import { runCommands } from "./forge-runs.ts";
@@ -239,21 +235,11 @@ export function printJson(value: unknown, jq: string | undefined): void {
 /** The command `args` name, where Gitea's side has it, and the arguments after the name. */
 export function commandOf(args: string[]): { name: string; command: Command | undefined; rest: string[] } {
 	// Built here: the command files import this one.
-<<<<<<< HEAD
-	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands };
-	let name = args.slice(0, 2).join(" ");
-	let rest = args.slice(2);
-	// A branch's ref, or those under a prefix, is one `api` path: the branch or prefix is the command's argument.
-	const ref = /^(api repos\/\{owner\}\/\{repo\}\/git\/(?:matching-refs|ref)\/heads\/)(.+)$/.exec(name);
-	if (ref) [name, rest] = [ref[1], [ref[2], ...rest]];
-	return { name, command: commands[name], rest };
-=======
 	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands, ...apiCommands };
 	// `api`'s path may follow its options.
 	if (args[0] === "api") return { name: "api", command: commands.api, rest: args.slice(1) };
 	const name = args.slice(0, 2).join(" ");
 	return { name, command: commands[name], rest: args.slice(2) };
->>>>>>> 695-forge-jobbi-calls
 }
 
 /** Runs `args` against the Gitea at `address`; throws what there is to say when it cannot. */
