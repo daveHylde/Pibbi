@@ -2,11 +2,15 @@
 # Ready gate: decides what happens to a PR its author reports ready, without a model.
 #   ready-gate.sh [--yes | --approved <change>] <pr>
 # Run from the repo's checkout. --yes is the user's override of the merge mode, of a hold and of a merge order (tingfinn's `e`);
-# it never passes needs-human or a PR that is not ready. --approved is the user's approval in a verify round, <change> the id that round's
+# it never passes needs-human or a PR that is not ready (a conflict, a draft included). --approved is the user's approval in a verify round, <change> the id that round's
 # `verify` line gave: it answers the merge mode's question, never a hold or a merge order, and is kept in the train's state dir. A PR that is
 # another change by then, or later, gets needs-human back. One stdout line, its first word the outcome, and an exit code:
-#   0 queued #N      CI green, no unresolved thread, the mode allows it: `gh pr merge <N> --squash --auto` ran
-#   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh) and the unresolved thread count
+#   0 queued #N      ready, the mode allows it: `gh pr merge <N> --squash --auto` ran; in a repo with auto-merge off
+#                    that merged it at once, and the line says so
+#   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh), the unresolved thread count, a
+#                    conflict with the base branch, that it is a draft, and, with auto-merge off in the repo, any
+#                    other merge state that keeps it from merging at once
+#                    (a branch rule's block is named only when nothing else is missing)
 #   3 decide #N      mailed herr-nilsson-<repo> `decide q<n>: merge #N? …`: mode none, or safe-only and a risky path
 #   4 verify #N      the PR, an issue it closes or its spec issue (branch spec/<n>-…) has needs-human, or just got it back:
 #                    run the verify round; nothing is queued, whatever the mode. A closed issue is read in its own repo;
@@ -74,8 +78,11 @@ seen() { [ $yes = 1 ] || rm -f "$state/waiting-$pr"; }
 # gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is shown only when it fails.
 errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
-view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferences,changedFiles 2>"$errors") ||
-  { cat "$errors" >&2; echo "cannot read #$pr" >&2; exit 2; }
+read_view() {
+  view=$(gh pr view "$pr" --json title,url,headRefName,baseRefName,isDraft,mergeable,mergeStateStatus,labels,closingIssuesReferences,changedFiles 2>"$errors") ||
+    { cat "$errors" >&2; echo "cannot read #$pr" >&2; exit 2; }
+}
+read_view
 
 # An approval outlives this run, a hold, a red check and a pull from the train. The PR no longer being the approved change
 # puts needs-human back, before anything can queue it.
@@ -92,7 +99,17 @@ if [ -n "$approved" ] || [ -e "$approval" ]; then
   fi
 fi
 
-# Ready: CI green (ci-green.sh's rule) and no unresolved review thread.
+# Ready: CI green (ci-green.sh's rule), no unresolved review thread, no conflict, not a draft, and, with auto-merge off,
+# mergeable now.
+# GitHub works out mergeability only once asked: UNKNOWN is read again.
+for _ in 1 2 3; do
+  [ "$(jq -r .mergeable <<<"$view")" = UNKNOWN ] || break
+  sleep 2
+  read_view
+done
+# null, as for a token that may not see the setting, counts as on
+auto=$(gh api "repos/$repo" --jq .allow_auto_merge 2>"$errors") ||
+  { cat "$errors" >&2; echo "cannot read whether $repo has auto-merge on" >&2; exit 2; }
 missing=()
 ci=$("$here/ci-green.sh" "$pr" 2>&1)
 case $? in
@@ -102,6 +119,20 @@ case $? in
 esac
 open=$(open_threads "$pr") || exit 2
 [ "$open" = 0 ] || missing+=("$open unresolved review threads")
+read -r draft mergeable merge_state base < <(jq -r '"\(.isDraft) \(.mergeable) \(.mergeStateStatus) \(.baseRefName)"' <<<"$view")
+conflict=0
+[ "$mergeable" != CONFLICTING ] && [ "$merge_state" != DIRTY ] || conflict=1
+[ $conflict = 0 ] || missing+=("it conflicts with $base: merge $base in, resolve, wait for green CI")
+[ "$draft" != true ] || missing+=("it is a draft: run gh pr ready $pr")
+# `gh pr merge --auto` merges at once only in these states, and otherwise turns auto-merge on, which the repo refuses.
+if [ "$auto" = false ] && [ $conflict = 0 ] && [ "$draft" != true ]; then
+  case $merge_state in
+    CLEAN | HAS_HOOKS | UNSTABLE) ;;
+    BEHIND) missing+=("it is behind $base and auto-merge is off in this repo, so the merge train cannot bring it level: merge $base in, wait for green CI") ;;
+    BLOCKED) [ ${#missing[@]} -gt 0 ] || missing+=("a branch rule blocks it (e.g. a missing review), and with auto-merge off it cannot wait in the train") ;;
+    *) missing+=("GitHub has not said it can merge ($merge_state) and auto-merge is off in this repo: run the gate again") ;;
+  esac
+fi
 if [ ${#missing[@]} -gt 0 ]; then
   msg=$(printf '%s; ' "${missing[@]}")
   seen
@@ -179,4 +210,8 @@ gh pr merge "$pr" --squash --auto >/dev/null || { echo "gh pr merge $pr --squash
 # A green PR can merge before the train's next poll: this marker makes the train track it, and so report the merge.
 { mkdir -p "$state" && : >"$state/queued-$pr"; } || echo "cannot tell the merge train about #$pr: its merge may go unreported" >&2
 rm -f "$state/waiting-$pr"
-echo "queued #$pr: auto-merge on; the merge train lands it"
+if [ "$auto" = false ]; then
+  echo "queued #$pr: merged at once, as auto-merge is off in this repo; the merge train reports it"
+else
+  echo "queued #$pr: auto-merge on; the merge train lands it"
+fi
