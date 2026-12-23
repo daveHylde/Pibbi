@@ -2379,6 +2379,41 @@ test("execGroup kills the whole process group on timeout: no orphaned child surv
 	expect(ok).toEqual({ code: 3, stdout: "hi\n", stderr: "", killed: false });
 });
 
+// Whether `pid` is gone, given 2 seconds to go.
+async function gone(pid: number) {
+	for (let i = 0; i < 40; i++) {
+		try {
+			process.kill(pid, 0);
+		} catch {
+			return true;
+		}
+		await sleep(50);
+	}
+	return false;
+}
+
+test("execGroup with startSignal: a wait longer than the timeout before the signal on fd 3 is not killed", async () => {
+	const r = await execGroup("bash", ["-c", "sleep 1; echo >&3; echo hi; exit 3"], { timeout: 300, startSignal: true });
+	expect(r).toEqual({ code: 3, stdout: "hi\n", stderr: "", killed: false });
+});
+
+test("execGroup with startSignal: running past the timeout after the signal kills the whole group", async () => {
+	const r = await execGroup("bash", ["-c", "echo >&3; exec 3>&-; sleep 30 & echo $!; wait"], { timeout: 300, startSignal: true });
+	expect(r.killed).toBe(true);
+	const pid = Number(r.stdout.trim());
+	expect(pid > 0).toBe(true);
+	expect(await gone(pid)).toBe(true);
+});
+
+test("execGroup with startSignal: a background child still holding fd 3 does not delay the result", async () => {
+	const started = Date.now();
+	const r = await execGroup("bash", ["-c", "echo >&3; sleep 10 >/dev/null 2>&1 & echo $!"], { timeout: 30_000, startSignal: true });
+	const took = Date.now() - started;
+	process.kill(Number(r.stdout.trim()), "SIGKILL");
+	expect(r.killed).toBe(false);
+	expect(took < 5_000).toBe(true);
+});
+
 test("a check that runs past its cap leaves the round not verified and launches no reviewer", async () => {
 	const h = await gateHost({ check: "sleep 999" });
 	await h.write("a.ts", "2\n");
