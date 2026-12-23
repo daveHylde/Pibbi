@@ -15,7 +15,7 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 - Done: #596
 
 i731505: no more verify_gate for this PR (round 1: one vendor-baseline failure, fixed; round 2 never started); CI is the full check. main with #701 is merged in.
-Reviewed by one CombinedReviewer at 14e6820 (CI green there, run 51438807948): 7 findings, all being fixed in ../Pibbi.588-review-fixes
+Reviewed by one CombinedReviewer at 14e6820: 7 findings. 1, 2, 3, 5 and 7 are fixed, read and merged here, with main at f7d1f39. 4 and 6 are being fixed in ../Pibbi.588-review-fixes
 (588-review-fixes). Next: read and merge those fixes, main in, remove docs/wip, text of PR #699, CI, mark ready, ready gate.
 
 PR #612 (#590-#593) merged 23 Dec as 0fbcaa8. The rest goes on this branch in PR #699 (Closes #588, #594-#596, #695).
