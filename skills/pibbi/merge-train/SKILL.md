@@ -33,14 +33,22 @@ first word is the outcome, and exits with that outcome's code:
 
 | Exit | Stdout | When | Then |
 |---|---|---|---|
-| 0 | `queued #N: …` | CI green, no unresolved thread, and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes` or an approval) | it ran `gh pr merge <N> --squash --auto` and told the train, which reports the merge even when it lands before the next poll |
-| 1 | `not-ready #N: CI: …; <k> unresolved review threads` | `ci-green.sh` exits 1 (it names each failing, running or missing run) or a review thread is open | fix what it names, run the gate again |
+| 0 | `queued #N: …` | the PR is ready (below) and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes` or an approval) | it ran `gh pr merge <N> --squash --auto` and told the train, which reports the merge even when it lands before the next poll; with auto-merge off in the repo that merged the PR at once, and the line says so |
+| 1 | `not-ready #N: CI: …; <k> unresolved review threads; …` | the PR is not ready (below): every reason is listed, `--yes` or an approval included | fix what it names, run the gate again |
 | 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide q<n>: merge #N? …`; wait for the yes |
 | 4 | `verify #N: … on change <change>…` | `needs-human` on the PR, on an issue it closes (read in its own repo; one elsewhere is named `issue owner/repo#n`) or on its spec issue (branch `spec/<n>-…`, looked up in the PR's repo when no closed issue has that number), or the PR is no longer the change the user approved, whatever the mode, `--yes` included | run your verify round, keeping `<change>` for `--approved`; nothing is queued |
 | 5 | `held #N: hold: <path globs> <reason>…` | the PR touches a path that a `- hold:` line in herr-nilsson's standing orders (`<owner_repo>.orders.md` beside the decisions file) names, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: it waits until the hold is lifted, then run the gate again |
 | 6 | `waiting #N: after #A (shares <files>)…`, or `(live: <system>)` | `order.sh` (beside this file) says a merge order puts it after a PR that can still land, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: end your turn; the train mails `your turn #N`, then run the gate again |
 | 7 | `unread #N: …`, the mail below it | it had to ask `decide:` while a mailbox of its pane held unread mail (herr-nilsson's `mail.sh`, Unread mail) | nothing is queued or asked, and the mail counts as delivered: read it, then run the gate again |
 | 2 | (stderr) | bad arguments, or `gh` (in `ci-green.sh` too), the queue or the mail failed, or the standing orders cannot be read | |
+
+A PR is ready when `ci-green.sh` exits 0 (else each failing, running or missing run is named), no review thread is
+open, it does not conflict with its base branch (merge the base in, resolve, wait for green CI) and it is not a draft
+(`gh pr ready <N>`; the gate does not mark it ready itself). With auto-merge off in the repo (`allow_auto_merge` false;
+unseen by the token counts as on) it must also be able to merge at once, `mergeStateStatus` `CLEAN`, `HAS_HOOKS` or
+`UNSTABLE`: a PR behind its base or blocked by a branch rule cannot wait in the train there, so merge the base in or
+get what the rule wants; for any other state run the gate again. With auto-merge on, those PRs queue for the train. A
+mergeability GitHub has not worked out yet (`UNKNOWN`) is read up to 3 more times, 2 s apart.
 
 Readiness is checked first, so `verify`, `held`, `waiting` and `decide` come only for a ready PR, in that order; `unread` comes in place of `decide`. `safe-only`'s risky paths are built in,
 with no per-repo override: migrations (`*migrat*`), CI config (`.github/`, `.gitlab-ci.yml`, `.circleci/`,
