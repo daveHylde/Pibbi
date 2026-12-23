@@ -110,6 +110,10 @@ test("changelogJoin refuses a malformed version or date", () => {
 	refuses("1.1.0", "3 Feb", ['"3 Feb" is not a date like 2026-01-31']);
 });
 
+test("changelogJoin refuses a date the calendar lacks", () => {
+	for (const date of ["2026-99-99", "2026-02-30", "2026-02-29"]) refuses("1.1.0", date, [`"${date}" is not a date like 2026-01-31`]);
+});
+
 test("changelogJoin refuses a version the changelog already has", () => {
 	refuses("1.0.0", "2026-02-03", ["CHANGELOG.md already has [1.0.0]"]);
 });
