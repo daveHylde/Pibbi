@@ -17,7 +17,6 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 PR #612 (#590-#593) merged 23 Dec as 0fbcaa8. The rest goes on this branch in PR #699 (Closes #588, #594-#596, #695).
 Go given 23 Dec (i731403). PR #698 (#688) is merged and taken in here. PR #700 (i731421, signal race in forge) is merged and taken in here. The CI hang it was meant for is #702, cause unknown.
 i731429, i731440 (the 405 retry when auto-merge is turned on) are done with #594.
-i731435: until about 21:05 on 23 Dec GitHub may refuse REST calls: no retry loops, no stuck mail, build and test locally.
 Low review leftovers: 593.md and the comment on #596.
 Every implementer reads brief.md in ~/.pi/agent/herr-nilsson/spec-588-notes. No local full check: only in verify_gate at the end.
 
