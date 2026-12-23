@@ -405,7 +405,7 @@ test("the board's Waiting list follows the decisions: herr-nilsson counts from t
 	assert.match(HN(), /\*\*Check the tab first\*\*: before naming the tab of an item, `herdr tab list` \(on its machine\) must show it/);
 });
 
-test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket, narrowed proposal and one review", () => {
+test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket, narrowed proposal, checks and one review", () => {
 	const body = prompts().get("implement")!.body;
 	const rules = [...body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
 	assert.deepEqual(rules, [
@@ -418,6 +418,7 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 		"Seams.",
 		"Brief vs. ticket.",
 		"Narrowed proposal.",
+		"Checks.",
 		"One review.",
 	]);
 	assert.match(body, /acceptance criteria and test-plan scenarios \(the ticket's, else its parent spec's that it covers\) are the pre-agreed seams the `tdd` skill asks for/);
@@ -427,6 +428,8 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	// A narrowing only announced to herr-nilsson cost a gate round and a blocking question (Pibbi #231).
 	assert.match(body, /settle it with whoever dispatched you before writing the first test: telling them is not settling it/);
 	assert.match(body, /Skip the skill's `code-review` step when the branch ships through `verify_gate`/);
+	assert.match(body, /Where `\.pi\/settings\.json` names `pibbi\.verifyGate\.targetedCheck`[^\n]*the tests of your piece[^\n]*in place of the skill's full suite/);
+	assert.match(body, /The full check is the integration branch's/);
 	assert.match(body, /Branch `<n>-<slug>`/);
 	assert.match(body, /`forge issue view <n> --json url`/);
 	// Sessions die mid-run (usage limits); state that lives only in context is lost.
@@ -471,6 +474,10 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	// verify_gate replaces Matt's code-review step, named not numbered, and its report replaces code-review's on the PR.
 	assert.match(prompt.body, /In place of the skill's `code-review` step, call `verify_gate` on the integration worktree once every ticket is merged/);
 	assert.match(prompt.body, /one fresh `Implementer`, then call `verify_gate` again/);
+	assert.match(prompt.body, /Each ticket runs its piece's tests and the targeted check[^\n]*the full check runs once, here/);
+	assert.match(prompt.body, /mark the draft PR ready only for the state it said go ahead on/);
+	assert.match(prompt.body, /merge again only on a conflict or when `main` touched the branch's own files/);
+	assert.doesNotMatch(prompt.body, /reruns the checks/);
 	assert.match(prompt.body, /[Ww]here the skill posts the code review's reports on the PR, post the gate's report instead/);
 });
 
@@ -712,6 +719,10 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	const specBranch = flat(fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8"));
 	assert.match(specBranch, /`setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <spec-pr> >\/dev\/null 2>&1 &`; in a herdr pane running Pibbi's nilsson-inbox extension, end your turn then: its `ci #<spec-pr>: …` mail wakes you\. Without that wake \(a subagent, outside herdr, another harness\), start it with `HERDR_PANE_ID` unset and check in with `ci-watch\.sh --wait <spec-pr>` in calls of at most 5 minutes, as `shippediduda` 8\.1 says/);
 	assert.doesNotMatch(specBranch, /foreground/);
+	// A ticket runs its tests and the targeted check; the full check runs once, on the spec branch, before the PR is ready.
+	assert.match(specBranch, /Ticket tests plus the repo's targeted check \(`pibbi\.verifyGate\.targetedCheck`[^)]*; none named → affected lint, build and test\)\. The full check waits for § 4/);
+	assert.match(specBranch, /merge `origin\/main` in, then call `verify_gate` until it says go ahead[^.]*\.[^.]*full check runs once, here[^.]*\. Push and `gh pr ready <spec-pr>` only the state it passed/);
+	assert.match(specBranch, /merge again only on a conflict or when it touched the spec's files/);
 	assert.doesNotMatch(specBranch, /--watch/);
 	assert.match(specBranch, /`TLS handshake timeout` is GitHub unreachable, not a CI result/);
 	// Loop bounds: 3rd failed round on one cause or 6th overall is a named blocker.
@@ -720,7 +731,16 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /named blocker/);
 	// One review round each: the local gate runs its reviewers once, the bot is never re-dispatched by hand.
 	assert.match(skill, /\*\*Review is never a loop\*\*/);
-	assert.match(skill, /Its reviewers read the whole branch once[\s\S]{0,120}later calls rerun the checks and review only what changed since/);
+	assert.match(skill, /Its reviewers read the whole branch once[\s\S]{0,120}later calls review only what changed since/);
+	// The full check comes last: the gate is called on the state to be pushed, and picks the check.
+	assert.match(flat(skill), /call the gate last: first make every edit[^.]*and, for a new PR or a draft green or auto will mark ready, merge `<default>` in/);
+	assert.match(flat(skill), /Open or ready the PR only for the state it passed/);
+	assert.match(flat(skill), /On an open PR every fix, and every merge that touched its files, passes the gate before its push; the gate picks the check/);
+	assert.match(flat(skill), /run no checks of your own first/);
+	assert.match(flat(skill), /after each fix, that check and a review of the fix[^.]*full check once on exactly what will be pushed/);
+	assert.match(flat(skill), /strict group[^.]*full check in every round/);
+	assert.match(flat(skill), /any check CI ran that the local one did not/);
+	assert.match(flat(shipFile("FAILURES.md")), /fix locally, commit, pass step 4's gate, push/);
 	assert.doesNotMatch(skill, /once per task/);
 	assert.match(skill, /no manual workflow dispatch, which forces a re-review/);
 });
@@ -774,8 +794,8 @@ const scratch = (prefix: string) => {
 	};
 };
 
-test("shippediduda's step 7 push cannot run when <default> moved, and only the user overrides it (Pibbi #226)", () => {
-	const push = shipSnippet("merge-base --is-ancestor origin/<default> HEAD");
+test("shippediduda's step 7 push cannot run when <default> touched the branch's files, and only the user overrides it (Pibbi #226)", () => {
+	const push = shipSnippet("merge-tree --write-tree HEAD origin/<default>");
 	assert.match(push, /&& git push\b/);
 	assert.match(flat(shipFile("SKILL.md")), /never push the branch another way/);
 	assert.match(flat(shipFile("SKILL.md")), /Only the user overrides it/);
@@ -786,27 +806,46 @@ test("shippediduda's step 7 push cannot run when <default> moved, and only the u
 		gitIn(root, "clone -q origin.git other");
 		const work = path.join(root, "work");
 		const other = path.join(root, "other");
-		gitIn(work, "commit -q --allow-empty -m base");
+		const commit = (dir: string, file: string, text: string) => {
+			fs.writeFileSync(path.join(dir, file), text);
+			gitIn(dir, `add ${file}`);
+			gitIn(dir, `commit -q -m ${file}`);
+		};
+		commit(work, "a.txt", "one\ntwo\nthree\nfour\nfive\n");
 		gitIn(work, "push -q origin HEAD:main");
 		gitIn(work, "checkout -q -b feature");
-		gitIn(work, "commit -q --allow-empty -m feature");
-		gitIn(other, "pull -q origin main");
-		gitIn(other, "commit -q --allow-empty -m moved");
-		gitIn(other, "push -q origin HEAD:main");
+		commit(work, "a.txt", "ONE\ntwo\nthree\nfour\nfive\n");
+		const moveMain = (file: string, text: string) => {
+			gitIn(other, "pull -q origin main");
+			commit(other, file, text);
+			gitIn(other, "push -q origin HEAD:main");
+		};
 		const run = () => sh(work, push.replaceAll("<default>", "main"));
 		const pushed = () => sh(work, "git ls-remote --heads origin feature").stdout.trim() !== "";
-		assert.notEqual(run().status, 0, "the gated push fails while main moved");
-		assert.equal(pushed(), false, "nothing is pushed while main moved");
+		moveMain("b.txt", "elsewhere\n");
+		assert.equal(run().status, 0, "main moved outside the branch's files: no merge needed");
+		assert.equal(pushed(), true);
+		gitIn(work, "push -q origin --delete feature");
+		moveMain("a.txt", "one\ntwo\nthree\nfour\nFIVE\n");
+		assert.notEqual(run().status, 0, "main touched the branch's own file");
+		assert.equal(pushed(), false, "nothing is pushed");
 		gitIn(work, "merge -q --no-edit origin/main");
 		assert.equal(run().status, 0, "the gated push succeeds once main is merged");
 		assert.equal(pushed(), true);
+		gitIn(work, "push -q origin --delete feature");
+		// A conflict with no file name in common: a file where the branch made a directory.
+		fs.mkdirSync(path.join(work, "d"));
+		commit(work, "d/x", "x\n");
+		moveMain("d", "a file\n");
+		assert.notEqual(run().status, 0, "a conflict blocks the push");
+		assert.equal(pushed(), false);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
 
 test("shippediduda's push gate retries a fetch that fails with 'cannot lock ref' and gives up on any other error (Pibbi #324)", () => {
-	const push = shipSnippet("merge-base --is-ancestor origin/<default> HEAD").replaceAll("<default>", "main");
+	const push = shipSnippet("merge-tree --write-tree HEAD origin/<default>").replaceAll("<default>", "main");
 	assert.match(flat(shipFile("SKILL.md")), /fetch fails with `cannot lock ref` \(parallel sessions racing on one repo.s refs\), the gate retries it/);
 	const s = scratch("ship-lock-");
 	try {
@@ -843,7 +882,7 @@ test("shippediduda's push gate retries a fetch that fails with 'cannot lock ref'
 test("shippediduda's step 7 reruns the check only when merging <default> touched the PR's own files (Pibbi #229)", () => {
 	const merge = shipSnippet("git fetch origin <default> && git merge origin/<default>").replaceAll("<default>", "main");
 	const overlaps = shipSnippet("git diff --name-only HEAD^1 HEAD").replaceAll("<default>", "main");
-	assert.match(flat(shipFile("SKILL.md")), /exits 0, the merge touched this PR's own files: rerun the repo's check/);
+	assert.match(flat(shipFile("SKILL.md")), /exits 0, the merge touched this PR's own files: pass step 4's gate again/);
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-remerge-"));
 	try {
 		gitIn(root, "init -q --bare -b main origin.git");
@@ -948,7 +987,7 @@ test("shippediduda blocks a new PR only on hunks that overlap an open or freshly
 	const skill = flat(shipFile("SKILL.md"));
 	const check = skill.slice(skill.indexOf("**Overlap check**"), skill.indexOf("`forge pr create`"));
 	assert.ok(skill.indexOf("**Overlap check**") > 0 && check.length > 0, "the overlap check comes before forge pr create");
-	assert.match(check, /git diff --name-only <default>\.\.\.HEAD/);
+	assert.match(check, /git diff --name-only origin\/<default>\.\.\.HEAD/);
 	assert.match(check, /forge pr list --state open [^`]*--json number,title,headRefName,files/);
 	assert.match(check, /forge pr list --state merged [^`]*--search "merged:>=[^`]*--json number,title,files,mergeCommit`/);
 	// A PR merged before the branch forked is work it builds on; the fork point ignores later merges of <default>.
@@ -957,7 +996,7 @@ test("shippediduda blocks a new PR only on hunks that overlap an open or freshly
 	assert.match(check, /`CHANGELOG\.md` and lockfiles/);
 	// A shared file alone is not a blocker (#205): compare its hunks; same file, other section is a note.
 	assert.doesNotMatch(check, /Any file in common is a blocker/);
-	assert.match(check, /git diff -U0 <default>\.\.\.HEAD -- <file>/);
+	assert.match(check, /git diff -U0 origin\/<default>\.\.\.HEAD -- <file>/);
 	assert.match(check, /forge pr diff <n>/);
 	assert.match(check, /overlap or lie within 3 lines/);
 	// Sharing a Markdown section alone is not a blocker: long sections and heading-less files would block again.
