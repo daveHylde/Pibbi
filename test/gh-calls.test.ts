@@ -19,13 +19,12 @@ interface Exception {
 }
 
 const EXCEPTIONS: Exception[] = [
-	{ file: "scripts/forge.ts", why: "forge itself: on GitHub it runs gh" },
 	{ file: "scripts/lib/forge-rest.ts", why: "forge itself: its GitHub reads" },
-	{ file: "scripts/lib/forge-threads.ts", why: "forge itself: its GitHub thread commands" },
 	{ file: "scripts/lib/forge-train.ts", why: "forge itself: its GitHub work-issues query" },
 	{ file: "extensions/wizard/index.ts", only: "gh auth login", why: "an example of a login command for GitHub" },
 	{ file: "skills/engineering/wizard/SKILL.md", only: "gh auth login", why: "an example of a login command for GitHub" },
 	{ file: "extensions/wizard/index.ts", only: "gh secret set", why: "an example of a command that takes a secret; forge sets none" },
+	{ file: "scripts/lib/forge-spawn.ts", why: "forge: it runs gh for a GitHub repository" },
 	{ file: "skills/engineering/wizard/SKILL.md", only: "gh secret set", why: "an example of a command that takes a secret; forge sets none" },
 	{ file: "skills/engineering/setup-matt-pocock-skills/issue-tracker-gitea.md", only: "`gh`'s commands", why: "says what forge's commands look like" },
 	{ file: "skills/engineering/setup-matt-pocock-skills/issue-tracker-gitlab.md", only: "glab", why: "compares glab's commands with gh's" },
