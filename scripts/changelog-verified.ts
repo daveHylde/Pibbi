@@ -21,7 +21,7 @@ import { addedLines, changedFiles, fileAt, filesAt, forkPoint } from "./lib/adde
 import { blankLinesBetweenBullets, entryTitle, FRAGMENT_DIR, fragmentProblems, fragmentsIn, isFragment, repeatedTitles, sortFragments, titleOfEachLine, unreleased } from "./lib/changelog.ts";
 
 // A sentence ends at its full stop, or at the next bullet, heading or blank line.
-const VERIFIED = /Verified\s+by\b([\s\S]*?)(?=\.\s|\.$|\n[ \t]*(?:[-*+] |#|\n|$)|$)/g;
+const VERIFIED = /Verified\s+by\b([\s\S]*?)(?=\.\s|\.$|\n[ \t]*(?:[-*+] |#{1,6} |\n|$)|$)/g;
 const TEST_PATH = /`([^`\s]+\.test\.[cm]?[jt]s)`/g;
 
 /** Each test a "Verified by" sentence in `lines` names, with the 1-based line that names it. */
