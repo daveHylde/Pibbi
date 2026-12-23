@@ -349,14 +349,16 @@ async function push(job: Job, copy: Snapshot, to: string, options: string[], id:
 }
 
 async function send(size: Size, repo: string, argv: string[]) {
+	// First: from here every way out is `process.exit` or the end of this function, and both remove the snapshot.
+	const caller = new Caller();
 	let job: Job;
 	try {
 		job = await movable(size, repo, argv);
 	} catch (error) {
 		say(`no ${error instanceof Stays ? error.message : `it could not be looked at: ${(error as Error).message}`}`);
+		caller.done();
 		return;
 	}
-	const caller = new Caller();
 	const told = new Set<string>();
 	for (;;) {
 		try {

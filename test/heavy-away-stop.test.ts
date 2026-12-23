@@ -7,11 +7,11 @@
  * The tests "without a scope" run everywhere and have a setsid child still in the tree.
  */
 import assert from "node:assert/strict";
-import { existsSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { alive, machines, SCOPES, type Sent, succeeded, write } from "./away-fake.ts";
+import { alive, git, machines, SCOPES, type Sent, succeeded, write } from "./away-fake.ts";
 
 /** A job that ignores TERM, with a child in a session of its own; `orphan`: one whose parent has ended too. */
 const job = (orphan: boolean) => `process.on("SIGTERM", () => {});
@@ -89,6 +89,8 @@ test("a silent or a broken connection while the job runs is lost, and never `don
 	}
 });
 
+const snapshots = (tmp: string) => readdirSync(tmp).filter((name) => name.startsWith("heavy-away-"));
+
 /** The next job: says where it runs, and which of the earlier job's processes it still finds. */
 const next = (pids: number[]) => `const runs = (pid) => { try { return !/\\) [ZX]/.test(fs.readFileSync("/proc/" + pid + "/stat", "utf8")); } catch { return false; } };
 console.log("in " + process.cwd() + " beside " + JSON.stringify([${pids}].filter(runs)));`;
@@ -120,3 +122,27 @@ test("a worktree whose scope still runs is passed over and not deleted", { timeo
 	assert.ok(existsSync(join(m.cache, "1", "job.js")), "not deleted");
 	assert.ok(existsSync(join(m.cache, "2", "job.js")), "the job ran in another");
 });
+
+const EARLY: Record<string, (sent: Sent) => void> = {
+	...Object.fromEntries((["SIGTERM", "SIGINT", "SIGHUP"] as const).map((signal) => [signal, (sent: Sent) => void sent.child.kill(signal)])),
+	"a closed descriptor 4": (sent) => sent.hangUp(),
+};
+
+for (const [name, stop] of Object.entries(EARLY))
+	test(`${name} during the first snapshot leaves no snapshot folder behind`, { timeout: 60_000 }, async (t) => {
+		const m = machines(t);
+		const tmp = join(m.base, "tmp");
+		mkdirSync(tmp);
+		// A slow clean filter keeps `git add` writing into the snapshot folder.
+		git(m.checkout, "config", "filter.slow.clean", `touch '${m.base}/filtering'; sleep 2; cat`);
+		write(join(m.checkout, ".git", "info", "attributes"), "* filter=slow\n");
+		write(join(m.checkout, "uncommitted.txt"), "uncommitted");
+		const sent = m.send("npm run test", { env: { TMPDIR: tmp } });
+		await sent.until(() => existsSync(join(m.base, "filtering")));
+		assert.ok(snapshots(tmp).length, "a snapshot is being made");
+		stop(sent);
+		await sent.ended;
+		assert.deepEqual(snapshots(tmp), []);
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		assert.deepEqual(snapshots(tmp), [], "git wrote it anew");
+	});

@@ -14,8 +14,22 @@ export class Stays extends Error {}
 
 const run = promisify(execFile);
 
+/** The snapshot folders that exist: they hold uncommitted files, so every exit removes them. */
+const live = new Set<string>();
+/** Aborted on such an exit: a git still running would write into them again. */
+const exiting = new AbortController();
+const discard = (tmp: string) => {
+	rmSync(tmp, { recursive: true, force: true, maxRetries: 10 });
+	live.delete(tmp);
+};
+process.on("exit", () => {
+	if (!live.size) return;
+	exiting.abort();
+	for (const tmp of live) discard(tmp);
+});
+
 export async function git(root: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
-	const { stdout } = await run("git", ["-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", "-C", root, ...args], { env, maxBuffer: 1 << 28 });
+	const { stdout } = await run("git", ["-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", "-C", root, ...args], { env, maxBuffer: 1 << 28, signal: exiting.signal, killSignal: "SIGKILL" });
 	return stdout;
 }
 
@@ -64,7 +78,8 @@ export async function snapshot(root: string): Promise<Snapshot> {
 	const [index, objects] = (await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "objects"])).trim().split("\n");
 
 	const tmp = mkdtempSync(join(tmpdir(), "heavy-away-"));
-	const dispose = () => rmSync(tmp, { recursive: true, force: true });
+	live.add(tmp);
+	const dispose = () => discard(tmp);
 	try {
 		const copy = join(tmp, "index");
 		if (existsSync(index!)) {
