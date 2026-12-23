@@ -433,7 +433,8 @@ func TestWatchRaisesAStallIncidentOncePerStall(t *testing.T) {
 	for name, s := range map[string][2]string{
 		"spec slots full":   {strings.Replace(statusJSON, `"used":3,"total":8`, `"used":8,"total":8`, 1), orderJSON},
 		"agent slots full":  {strings.Replace(statusJSON, `"used":12,"total":24`, `"used":24,"total":24`, 1), orderJSON},
-		"only started work": {statusJSON, `{"order":[{"number":1,"title":"a","started":true}],"waiting":[{"number":2,"title":"b"}]}`},
+		"only started work": {statusJSON, `{"order":[{"number":1,"title":"a","started":true,"approved":true}],"waiting":[{"number":2,"title":"b"}]}`},
+		"only unapproved work": {statusJSON, `{"order":[{"number":1,"title":"a"},{"number":2,"title":"b","approved":false}]}`},
 	} {
 		f.status, f.order = s[0], s[1]
 		withSlots(t, m, f)
