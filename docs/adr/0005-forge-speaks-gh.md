@@ -11,4 +11,5 @@ Pibbi's tools called `gh`, so they only worked on GitHub. They now call one comm
 
 - `gh`'s shape is Pibbi's interface, also where Gitea's own differs (draft, Priority, sub-issues).
 - On Gitea a command, option or field that is not covered fails and names itself, never a partial answer. What a caller starts to need is added then.
+- Since #688 `forge` answers the most repeated reads on GitHub over REST, in `gh`'s words (`scripts/lib/forge-rest.ts`): `gh` asks GraphQL, whose hourly quota every session of a user shares and used up. That code can drift from `gh`, so it covers only fields REST has, and any other call still passes through untouched.
 - What GitHub only offers through GraphQL gets a named command with the same answer on both.

@@ -1646,7 +1646,11 @@ The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
 else the git remote (`upstream`, then `github`, then `origin`):
 
 - **GitHub**, or no remote with a host: `gh` gets the same arguments and input,
-  and its output and exit code come back unchanged.
+  and its output and exit code come back unchanged. The reads Pibbi repeats most
+  (`pr view`, `pr list`, `issue view` and `repo view` with `--json`, `pr checks`)
+  and `pr update-branch` go over GitHub's REST API instead, with the same answer:
+  `gh` uses GraphQL for them, whose hourly quota all your sessions share. A call
+  that asks for something REST does not have goes to `gh`.
 - **A host with a tea login**: Gitea. HTTPS and SSH remotes both work, also when
   the SSH host or port differs from the web address.
 - **Any other host** is an error. Add the login with
@@ -1670,9 +1674,11 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`), `run view`
 `repos/{owner}/{repo}/git/ref/heads/<branch>`. `ci-watch.sh` and the merge
 train's `ci-green.sh` call `forge`, so both work there.
 
-Three commands are `forge`'s own, on both forges, since GitHub offers them only
+Four commands are `forge`'s own, on both forges. GitHub offers three only
 through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
-for every one), `pr reply <id> --body` and `pr resolve <id>`. It differs from `gh` where Gitea does:
+for every one), `pr reply <id> --body` and `pr resolve <id>`. The fourth, `pr
+squash-message <number>`, prints the message a squash merge gets: the title,
+and the commits' messages without what skips CI. It differs from `gh` where Gitea does:
 
 - A commit's `run list` also has each check that is only a commit status, with
   no run behind it, as a run with `databaseId` 0, which cannot be rerun.

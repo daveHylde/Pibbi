@@ -17,7 +17,14 @@ workflow completed with `success`, `skipped` or `neutral` (a review workflow run
 commit, leaving the head only a skipped `review_requested` run). Mergeable state is not proof: an `UNSTABLE` PR whose runs were cancelled would
 merge before its CI ran. A cancelled run is re-run by the script (and blocks, so ask again once it finishes); a failed,
 running or missing one only blocks. Run it again before declaring a PR merged-ready.
-Then `gh pr merge <N> --squash --auto` (the repo's merge method if it is not squash). The branch is now the train's;
+`ci-green.sh` prints the head it judged: queue only that one, with a squash message of its own (GitHub's default quotes the commits, and a `[skip ci]` in one skips CI on the base branch):
+
+```bash
+head=$(<this dir>/ci-green.sh <N>) && [ -n "$head" ] && message=$(forge pr squash-message <N>) && [ -n "$message" ] &&
+forge pr merge <N> --squash --auto --match-head-commit "$head" --subject "${message%%$'\n'*}" --body-file - <<<"${message#*$'\n\n'}"
+```
+
+A message that cannot be read or is empty: stop and report it, never merge with the default. (Not squash: the repo's merge method, without the message.) The branch is now the train's;
 nobody else pushes to it or runs `gh pr update-branch` on it.
 
 ### The ready gate
@@ -33,14 +40,14 @@ first word is the outcome, and exits with that outcome's code:
 
 | Exit | Stdout | When | Then |
 |---|---|---|---|
-| 0 | `queued #N: …` | the PR is ready (below) and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes` or an approval) | it ran `gh pr merge <N> --squash --auto` and told the train, which reports the merge even when it lands before the next poll; with auto-merge off in the repo that merged the PR at once, and the line says so |
+| 0 | `queued #N: …` | the PR is ready (below) and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes` or an approval) | it ran `gh pr merge <N> --squash --auto`, matching the head whose CI it read, with a message of its own, without `[skip ci]` or its other spellings, which would skip CI on the base branch, and told the train, which reports the merge even when it lands before the next poll; with auto-merge off in the repo that merged the PR at once, and the line says so |
 | 1 | `not-ready #N: CI: …; <k> unresolved review threads; …` | the PR is not ready (below): every reason is listed, but a branch rule's block only when it is the only one, `--yes` or an approval included | fix what it names, run the gate again |
 | 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide q<n>: merge #N? …`; wait for the yes |
 | 4 | `verify #N: … on change <change>…` | `needs-human` on the PR, on an issue it closes (read in its own repo; one elsewhere is named `issue owner/repo#n`) or on its spec issue (branch `spec/<n>-…`, looked up in the PR's repo when no closed issue has that number), or the PR is no longer the change the user approved, whatever the mode, `--yes` included | run your verify round, keeping `<change>` for `--approved`; nothing is queued |
 | 5 | `held #N: hold: <path globs> <reason>…` | the PR touches a path that a `- hold:` line in herr-nilsson's standing orders (`<owner_repo>.orders.md` beside the decisions file) names, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: it waits until the hold is lifted, then run the gate again |
 | 6 | `waiting #N: after #A (shares <files>)…`, or `(live: <system>)` | `order.sh` (beside this file) says a merge order puts it after a PR that can still land, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: end your turn; the train mails `your turn #N`, then run the gate again |
 | 7 | `unread #N: …`, the mail below it | it had to ask `decide:` while a mailbox of its pane held unread mail (herr-nilsson's `mail.sh`, Unread mail) | nothing is queued or asked, and the mail counts as delivered: read it, then run the gate again |
-| 2 | (stderr) | bad arguments, or `gh` (`forge` in `ci-green.sh`), the queue or the mail failed, or the standing orders cannot be read | |
+| 2 | (stderr) | bad arguments, or `forge`, the queue or the mail failed, or the standing orders cannot be read | |
 
 A PR is ready when `ci-green.sh` exits 0 (else each failing, running or missing run is named), no review thread is
 open, it does not conflict with its base branch (merge the base in, resolve, wait for green CI) and it is not a draft

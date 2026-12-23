@@ -109,7 +109,7 @@ test("an option's value is never read as the repository", () => {
 		assert.match(done.stderr, /git\.example\.test/);
 	}
 	// A URL among the arguments still names it, after options too.
-	const args = ["issue", "view", "--json", "title", "https://github.com/o/r/issues/1"];
+	const args = ["issue", "view", "--json", "comments", "https://github.com/o/r/issues/1"];
 	assertPassed(forge(elsewhere, args), args);
 });
 
