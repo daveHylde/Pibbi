@@ -2084,10 +2084,17 @@ gets a yes: it is then `ready-for-agent` work.
   no code, no PR, no other issue.
 - `/retro` (or `/retro flush`) is the retro you run by hand, over the
   current repo's open notes; `/retro all` runs it over every open note under
-  you and your orgs. It turns repeated reviewer findings and failure-memory entries
+  you and your orgs. It starts with the setup report (of the repo, or of every
+  covered repo) and a close reading of the next area, which takes the same turn
+  as the automatic retro's (`scripts/retro-check.ts review`, in the same state
+  file): neither reads the other's area again that week. What it finds becomes
+  notes, their numbers in them, filed in a public repo only after the script's
+  check for private names (`may-file`); what is on the automatic retro's card, or
+  was refused without new evidence, is left out. It then turns repeated reviewer findings and failure-memory entries
   since the last flush into notes (the cutoff is per repo and per machine, in
   `<agent dir>/retro-last-flush`, since the stats are), closes what main
-  already has, merges duplicates, ranks by `Seen`, grills you on the survivors
+  already has, merges duplicates, ranks by expected gain (hours, then tokens;
+  `Seen` where the time is not known), grills you on the survivors
   in rounds (build, reword, drop or mark big) and builds every confirmed note:
   one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
   merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
@@ -2102,7 +2109,8 @@ it asks for a run, also when nothing failed. A run starts only with a free agent
 slot and no pause. It makes the setup report and reads the texts of one area
 closely (workflow, rules and system prompts, MD files, skills, tools, settings):
 one not read for seven days, oldest first, otherwise the one with the worst
-numbers. Sonnet proposes one change from four sources, the measured friction (the
+numbers. The area counts as read from the moment it is picked, by this run or by
+`/retro`; a run that fails frees it again. Sonnet proposes one change from four sources, the measured friction (the
 same `bash` error twice; red tests, searches without matches, aborted commands and
 timeouts are none; five failed gate rounds in one session), the open retro notes,
 the report and that reading; Opus challenges its cause, numbers, size and
