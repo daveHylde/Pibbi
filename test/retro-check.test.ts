@@ -103,7 +103,7 @@ esac
 	const spawn = (program: string, args: string[]) => {
 		const r = spawnSync(program, args, {
 			cwd: repo,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, PI_CODING_AGENT_DIR: agent, HERDR_PANE_ID: "w1:p2", DISPATCH_NOW: String(Date.parse(later(minute)) / 1000) },
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, PI_CODING_AGENT_DIR: agent, XDG_STATE_HOME: path.join(home, "state"), HERDR_PANE_ID: "w1:p2", DISPATCH_NOW: String(Date.parse(later(minute)) / 1000) },
 			encoding: "utf8",
 		});
 		return { code: r.status, out: r.stdout.trim(), err: r.stderr };
@@ -1568,4 +1568,152 @@ test("the card that brings a removed part back comes before the kept candidates,
 	assert.equal(state.day.cards, day.cards + 1);
 	assert.equal(b.check(), "card");
 	assert.deepEqual(state.candidates.map((c: { title: string }) => c.title), ["Ranked"]);
+});
+
+/** An approval record to add to, as a repo the dispatcher serves has, and what the urgent fix wrote. */
+function ownBox() {
+	const b = box();
+	const state = path.join(b.T, "home", "state");
+	const approvals = path.join(state, "herr-nilsson", "dispatch", "o_x.approvals.json");
+	fs.mkdirSync(path.dirname(approvals), { recursive: true });
+	fs.writeFileSync(approvals, JSON.stringify({ version: 1, repo: "o/x", entries: [] }));
+	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", labels: [], body: "" }));
+	const json = (file: string) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
+	const mail = () => {
+		const dir = path.join(state, "herr-nilsson", "mail", "herr-nilsson", "new");
+		return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n") : "";
+	};
+	const gh = () => (fs.existsSync(path.join(b.T, "gh.log")) ? fs.readFileSync(path.join(b.T, "gh.log"), "utf8") : "");
+	return {
+		...b,
+		approved: () => json(approvals).entries.map((e: { issue: number }) => e.issue),
+		marked: () => (json(path.join(state, "pibbi", "next.json"))?.marks ?? []).map((m: { issue: number }) => m.issue),
+		mail,
+		filed: () => (gh().match(/^issue create .*$/gm) ?? []).length,
+		body: () => fs.readFileSync(path.join(b.T, "issue-body"), "utf8"),
+	};
+}
+const smallFix = (over: object = {}) => suggestion({ title: "Fix a dead link in the README", what: "A link in the README is dead.", fix: "Point it at the new page.", own: "small", files: ["README.md"], ...over });
+const urgentFix = (over: object = {}) => suggestion({ title: "Stop the poll that never ends", what: "A poll repeats without end.", fix: "Give the poll a limit of tries.", kind: "tool", own: "urgent", files: ["scripts/poll.sh"], ...over });
+const verdicts = (own: string) => ({ verdicts: [{ n: 1, agree: true, own }] });
+
+test("given a dead link both models call a small fix, when the run ends, then an issue is filed without a card and listed on the next one", () => {
+	const b = ownBox();
+	twice(b);
+	b.at(3);
+	b.reply({ candidates: [smallFix()] }, verdicts("small"));
+	const r = b.retro();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(b.filed(), 1);
+	assert.match(b.body(), /retro's own decision/);
+	assert.match(b.body(), /stop and ask/);
+	assert.match(fs.readFileSync(path.join(b.T, "gh.log"), "utf8"), /issue create .*--label ready-for-agent/);
+	assert.deepEqual(b.approved(), [430]);
+	assert.deepEqual(b.marked(), []);
+	assert.equal(b.mail(), "");
+	const state = b.read();
+	assert.equal(state.suggestion, undefined, "no card");
+	assert.equal(state.own[0].issue, 430, "listed on the next card");
+	assert.equal(state.changes[0].issue, 430, "measured like any other");
+});
+
+test("given a change both models call urgent, then it is filed at once, marked next, approved and mailed with its undo", () => {
+	const b = ownBox();
+	twice(b);
+	b.at(3);
+	b.reply({ candidates: [urgentFix()] }, verdicts("urgent"));
+	const r = b.retro();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(b.filed(), 1);
+	assert.deepEqual(b.marked(), [430]);
+	assert.deepEqual(b.approved(), [430]);
+	assert.match(b.mail(), /A poll repeats without end.*Give the poll a limit of tries.*[Uu]ndo.*issues\/430/);
+});
+
+test("given the models disagree on the kind, then it becomes a card", () => {
+	const b = ownBox();
+	twice(b);
+	b.at(3);
+	b.reply({ candidates: [urgentFix()] }, verdicts(""), { agree: true });
+	const r = b.retro();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(b.filed(), 0);
+	assert.equal(b.read().suggestion.title, "Stop the poll that never ends");
+});
+
+test("given a change the models call urgent that removes a part or loosens a check, when the run ends, then it becomes a card", () => {
+	for (const over of [
+		{ loosens: "the guard on force pushes" },
+		{ cost: "a paid service" },
+		{ fix: "Remove the poller." },
+		{ files: ["extensions/guard.ts"] },
+		{ files: ["scripts/retro-check.ts"] },
+		{ files: [] },
+		{ own: "small", files: ["scripts/poll.sh"] },
+	]) {
+		const b = ownBox();
+		twice(b);
+		b.at(3);
+		b.reply({ candidates: [urgentFix(over)] }, { agree: true });
+		const r = b.retro();
+		assert.equal(r.code, 0, r.err);
+		assert.equal(b.filed(), 0, JSON.stringify(over));
+		assert.equal(b.read().suggestion.title, "Stop the poll that never ends", JSON.stringify(over));
+	}
+});
+
+test("at most two urgent fixes a day, and one tried before is not tried again without a card", () => {
+	const b = ownBox();
+	const seed = (urgent: object[]) => {
+		b.check();
+		fs.writeFileSync(b.state, JSON.stringify({ ...b.read(), urgent }));
+	};
+	twice(b);
+	b.at(3);
+	seed([1, 2].map((n) => ({ at: Date.parse(later(1)), title: `other ${n}`, keys: [] })));
+	b.reply({ candidates: [urgentFix()] }, { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.filed(), 0, "a third one that day");
+	const c = ownBox();
+	twice(c);
+	c.at(3);
+	c.check();
+	fs.writeFileSync(c.state, JSON.stringify({ ...c.read(), urgent: [{ at: 1, title: "Stop the poll that never ends", keys: [] }] }));
+	c.reply({ candidates: [urgentFix()] }, { agree: true });
+	assert.equal(c.retro().code, 0);
+	assert.equal(c.filed(), 0, "tried before");
+});
+
+/** A session in a covered repo that made the same call with the same result `times`, a minute apart at most. */
+function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1") {
+	const dir = path.join(b.T, "agent", "sessions", "--x--");
+	fs.mkdirSync(dir, { recursive: true });
+	const line = (seconds: number, message: object) => JSON.stringify({ type: "message", timestamp: new Date(Date.parse(START) + seconds * 1000).toISOString(), message });
+	const lines = [JSON.stringify({ type: "session", id, cwd: path.join(b.T, "home", "repos", "x.1-gone") })];
+	for (let i = 0; i < times; i++) {
+		lines.push(line(i * 30, { role: "assistant", content: [{ type: "toolCall", id: `c${i}`, name: "bash", arguments: { command: "curl -s localhost/ready", reasoning: `try ${i}` } }] }));
+		lines.push(line(i * 30 + 1, { role: "toolResult", toolCallId: `c${i}`, content: [{ type: "text", text: "not ready" }] }));
+	}
+	const file = path.join(dir, `2026-12-22_${id}.jsonl`);
+	fs.writeFileSync(file, `${lines.join("\n")}\n`);
+	fs.utimesSync(file, new Date(later(4)), new Date(later(4)));
+}
+
+test("given a loop past the limit, when check runs, then an urgent run starts without waiting for the daily one", () => {
+	const b = ownBox();
+	b.record({ kind: "tool" });
+	b.at(2);
+	b.reply({ none: true, why: "ordinary" });
+	b.retro();
+	b.at(5);
+	looping(b, 7);
+	assert.equal(b.check(), "none", "seven are no loop");
+	looping(b, 8);
+	assert.equal(b.check(), "run", "the day is over, a loop does not wait");
+	b.reply({ candidates: [urgentFix()] }, verdicts("urgent"));
+	const r = b.run("run", "--state", b.state, "--checkout", b.repo);
+	assert.equal(r.code, 0, r.err);
+	assert.match(b.calls()[1].at(-1)!, /curl -s localhost\/ready/);
+	assert.equal(b.filed(), 1);
+	assert.equal(b.check(), "none", "the same loop starts no second run");
 });
