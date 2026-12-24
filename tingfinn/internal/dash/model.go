@@ -401,6 +401,8 @@ func (m *Model) key(k string) tea.Cmd {
 		m.cur = m.selectable(len(m.rows)-1, -1)
 	case "tab":
 		m.nextWait()
+	case "n":
+		m.nextReady()
 	case "enter", "l":
 		return m.ovEnter()
 	case "r":
@@ -515,6 +517,10 @@ func (m *Model) lines(w, h int) []string {
 				}
 				p := ansi.Truncate(ansi.Strip(l), w, "…")
 				p += strings.Repeat(" ", max(0, w-ansi.StringWidth(p)))
+				if r.rank > 0 {
+					lines = append(lines, readyLine(r, p, w, true))
+					continue
+				}
 				if rest, ok := strings.CutPrefix(p, r.mark.mark+r.bad); ok && r.mark.mark+r.bad != "" {
 					lines = append(lines, firstMark(r.mark, r.bad)+selFocus.Render(rest))
 					continue
@@ -524,7 +530,13 @@ func (m *Model) lines(w, h int) []string {
 			lines = append(lines, r.notes...)
 			continue
 		}
-		lines = append(append(lines, r.lines...), r.notes...)
+		for _, l := range r.lines {
+			if r.rank > 0 {
+				l = readyLine(r, l, w, false)
+			}
+			lines = append(lines, l)
+		}
+		lines = append(lines, r.notes...)
 	}
 	top := clamp(m.ov.top, 0, max(0, len(lines)-h))
 	if cs < top {
@@ -556,6 +568,9 @@ func (m *Model) statusLine() string {
 	var hints []string
 	for _, a := range m.actions() {
 		hints = append(hints, a.key+" "+a.hint)
+	}
+	if slices.ContainsFunc(m.rows, func(r ovRow) bool { return r.rank > 0 }) {
+		hints = append(hints, "n waiting")
 	}
 	hints = append(hints, "? help", "q quit")
 	if m.field.on {
