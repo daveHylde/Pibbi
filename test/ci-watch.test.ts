@@ -133,7 +133,12 @@ function fakes(prefix: string) {
 		path.join(T, "bash_env"),
 		`sleep() { echo "$1" >>"${T}/slept"; echo $(( $(<"${T}/clock") + $1 )) >"${T}/clock"; }
 date() { echo "$(<"${T}/clock")"; }
-timeout() { local -x LIMIT=$1; shift; command "$@"; }
+timeout() {
+	local -x LIMIT=$1; shift
+	# A hung look: killed at its limit with nothing on stderr.
+	case $1 in */ci-green.sh) [ ! -f "${T}/hungLook" ] || { echo $(( $(<"${T}/clock") + LIMIT )) >"${T}/clock"; return 124; } ;; esac
+	command "$@"
+}
 `,
 	);
 	tool("herdr", `echo "$*" >>"${T}/herdr-calls"`);
@@ -518,10 +523,15 @@ test("ci-watch.sh on Gitea names a cancelled check nothing replaced, also one th
 	}
 });
 
-test("ci-watch.sh is not green while the latest run of a cancelled check cannot be read", () => {
-	const r = run("ok", undefined, { snapshot: "cancel", files: { latest: "unreadable" } });
-	assert.equal(r.exit, "75");
-	assert.match(r.err, /HTTP 502\ncannot list runs for abc123\n$/);
+test("ci-watch.sh is not green while the latest run of a cancelled check cannot be read, and mails why", () => {
+	const unread: [Record<string, string>, string][] = [
+		[{ latest: "unreadable" }, "gh: HTTP 502"],
+		[{ hungLook: "" }, "ci-watch: ci-green.sh --look timed out"],
+	];
+	for (const [files, error] of unread) {
+		const r = run("ok", "w1:p3", { snapshot: "cancel", files });
+		assert.deepEqual([r.exit, r.box("ci-w1_p3")], ["75", [`ci #7: unknown (exit 75): ${error}`]], error);
+	}
 });
 
 test("ci-watch.sh names the failed and cancelled checks of a red watch", () => {
