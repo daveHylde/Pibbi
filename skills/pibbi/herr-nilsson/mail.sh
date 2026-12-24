@@ -36,7 +36,13 @@
 # question's items are cut out of the unread mail in the receiver's mailbox and in the sender's own (a question passed on
 # may lie in either). A receiver that had not seen any of it gets nothing; any other gets the withdrawal. A later mail
 # answering or passing on q<n> is refused with the reason. An item starts a line (`decided q8: …`); one sharing its line
-# with another is left where it is. Also in mail-ids/: `passed`, lines as in `issued` for each later mail about a
+# with another is left where it is.
+#
+# `withdraw all: <reason>`, from code alone (MAIL_FROM_CODE=1, or forwarded), takes back every question open with the
+# receiver at once: each it asked or was sent as `ask the user`, recorded and cut from unread mail as above. The mail
+# itself is always delivered.
+#
+# Also in mail-ids/: `passed`, lines as in `issued` for each later mail about a
 # question (each question a batch holds), and `withdrawn`, one line `<id>\t<who>\t<reason>`.
 #
 # Unread mail. A mail with a `decide:`, `stuck:` or `waiting:` item (with or without an id) is not sent while a mailbox
@@ -103,9 +109,9 @@ refuse() { echo "mail.sh: not sent: $1" >&2; exit 4; }
 
 ids="${root%/mail}/mail-ids"
 # A line that starts an item of a mail: herr-nilsson batches several into one. Matched with nocasematch.
-item='^(- )?((from [^:]+: *)?((urgent|incident): *)?)((decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi][0-9]+:|(decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)'
+item='^(- )?((from [^:]+: *)?((urgent|incident): *)?)((decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi][0-9]+:|withdraw all:|(decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)'
 # The start of an item anywhere in a text.
-inline='(decided|(decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi][0-9]+|instruction|user asks):'
+inline='(decided|(decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi][0-9]+|withdraw all|instruction|user asks):'
 
 split_items() { # split_items TEXT: set items to TEXT's items, a preamble before the first one among them
   local line
@@ -148,7 +154,10 @@ check_withdrawn() { # check_withdrawn TEXT BODY: refuse a withdrawal without id 
   split_items "$1"
   for part in "$2" "${items[@]}"; do
     [[ $part =~ $item ]] && part=${part#"${BASH_REMATCH[1]}${BASH_REMATCH[2]}"}
-    if [[ $part =~ ^withdraw([[:space:]]+[qi][0-9]+|[[:space:]]*(:|$)) ]]; then
+    if [[ $part =~ ^withdraw[[:space:]]+all[[:space:]]*(:|$) ]]; then
+      [ -n "${MAIL_FROM_CODE:-}${PIBBI_MAIL_FORWARDED:-}" ] || refuse "only code withdraws all: name the question, withdraw q<n>: <reason>"
+      [[ $part =~ ^withdraw\ all:.*[[:alnum:]] ]] || refuse "a withdrawal of all says why: withdraw all: <reason>"
+    elif [[ $part =~ ^withdraw([[:space:]]+[qi][0-9]+|[[:space:]]*(:|$)) ]]; then
       [[ $part =~ ^withdraw\ (q[0-9]+):.*[[:alnum:]] ]] || refuse "a withdrawal names its question and says why: withdraw q<n>: <reason>"
       may_withdraw "${BASH_REMATCH[1],,}"
     elif [[ $part =~ ^(decide|stuck|waiting|ask\ the\ user|decided)\ (q[0-9]+): ]]; then
@@ -218,6 +227,22 @@ unrecord() {
   done
 }
 
+open_with() { # open_with NAME: the questions NAME asked, or was sent as `ask the user`, that are not withdrawn
+  local id
+  for id in $(cat "$ids/issued" "$ids/passed" 2>/dev/null |
+    NAME=$1 awk -F'\t' '$1 ~ /^q/ && ($2 == ENVIRON["NAME"] || ($3 == ENVIRON["NAME"] && $4 == "ask the user")) && !seen[$1]++ { print $1 }'); do
+    grep -q "^$id"$'\t' "$ids/withdrawn" 2>/dev/null || echo "$id"
+  done
+}
+
+take_back() { # take_back ID WHO REASON TO MINE: record it and cut it from the unread mail of everyone it may lie with
+  local box
+  record withdrawn "$1"$'\t'"$2"$'\t'"$3"
+  for box in $({ printf '%s\n' "$4" $5; cat "$ids/issued" "$ids/passed" 2>/dev/null | ID=$1 awk -F'\t' '$1 == ENVIRON["ID"] { print $2; print $3 }'; } | sort -u); do
+    [[ $box == ci-* ]] || cut_unread "$box" "$1" >/dev/null
+  done
+}
+
 withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and cut their questions from unread mail; exit 0 when TO never saw them
   local part id reason box cut sent quiet=""
   split_items "$4"
@@ -225,6 +250,11 @@ withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and cut thei
   for part in "${parts[@]}"; do
     [[ $part =~ $item ]] || continue
     part=${part#"${BASH_REMATCH[1]}${BASH_REMATCH[2]}"}
+    if [[ $part =~ ^withdraw\ all:[[:space:]]*(.*) ]]; then
+      reason=${BASH_REMATCH[1]//[$'\t\n']/ }
+      for id in $(open_with "$2"); do take_back "$id" "$1" "$reason" "$2" "$3"; done
+      continue
+    fi
     [[ $part =~ ^withdraw\ (q[0-9]+):[[:space:]]*(.*) ]] || continue
     id=${BASH_REMATCH[1],,} reason=${BASH_REMATCH[2]//[$'\t\n']/ }
     record withdrawn "$id"$'\t'"$1"$'\t'"$reason"
