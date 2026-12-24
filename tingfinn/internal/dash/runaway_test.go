@@ -507,6 +507,28 @@ func TestWhatTheUserWritesCountsOnce(t *testing.T) {
 	}
 }
 
+// 3.6 GB a minute, read as often as the running board reads.
+func TestAFastWriterIsStoppedBeforeTheTempDirectoryIsFull(t *testing.T) {
+	o := newRunOrg(t)
+	o.pct = 80
+	o.level()
+	more := uint64((3600 << 20) * ovTick / time.Minute)
+	for i := 0; len(o.signals) == 0; i++ {
+		if i > int(2*time.Minute/ovTick) {
+			t.Fatal("never stopped")
+		}
+		o.grown += more
+		s := o.sizes[leak]
+		o.sizes[leak] = [2]uint64{s[0] + more, s[1]}
+		o.level()
+		o.run(ovTick)
+	}
+	if full := o.use.blocks - o.use.bfree; full >= o.use.blocks {
+		t.Errorf("stopped at %d of %d blocks", full, o.use.blocks)
+	}
+	o.stopped("TERM 200", "TERM 201")
+}
+
 // A session without a mailbox of its own is told through its pane's, as ci-watch.sh tells it.
 func TestASessionWithoutAMailboxIsToldInItsPanes(t *testing.T) {
 	o := newRunOrg(t)
