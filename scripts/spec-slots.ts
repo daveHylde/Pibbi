@@ -22,6 +22,7 @@ import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { locked } from "./lock.ts";
+import { REPO_NAME } from "./lib/forge-address.ts";
 import { itemsOf, readJson, readLine, SILENT, type Waiter, type Who, lastWork, workOf } from "./slot-line.ts";
 import { machine, startTime, storeDir, taken } from "./slots.ts";
 import { inOrder, limitText, marksFile, orderWork, originRepo, type Rank, readMarks, specs } from "./work-order.ts";
@@ -205,7 +206,7 @@ export function specCommand(command: "claim" | "release", flags: string[]): numb
 	const number = Number(/^#?([1-9]\d*)$/.exec(given.get("--spec") ?? "")?.[1]);
 	const named = given.get("--repo");
 	const extra = [...given.keys()].some((flag) => flag !== "--spec" && flag !== "--repo");
-	if (extra || !(number > 0) || (named !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(named))) {
+	if (extra || !(number > 0) || (named !== undefined && !REPO_NAME.test(named))) {
 		console.error(USAGE);
 		return 2;
 	}

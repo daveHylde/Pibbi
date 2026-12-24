@@ -24,7 +24,7 @@ import { originRepo, readIfThere } from "./work-order.ts";
 export type Approval = { issue: number; approved: string; how: string; started?: string; ended?: string; end?: "withdrawn" | "finished" };
 
 export const approvalsFile = (repo: string, env = process.env) =>
-	join(env.XDG_STATE_HOME || join(homedir(), ".local/state"), "herr-nilsson", "dispatch", `${repo.toLowerCase().replace("/", "_")}.approvals.json`);
+	join(env.XDG_STATE_HOME || join(homedir(), ".local/state"), "herr-nilsson", "dispatch", `${repo.toLowerCase().replaceAll("/", "_")}.approvals.json`);
 
 const date = (value: unknown) => typeof value === "string" && /^\d{4}-\d\d-\d\dT/.test(value) && !Number.isNaN(Date.parse(value));
 const entryOk = (e: Approval) =>

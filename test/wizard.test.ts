@@ -77,9 +77,10 @@ function load(opts: Opts = {}) {
 		sendUserMessage: (m: string) => sent.push(m),
 		exec: async (cmd: string, args: string[], o?: { cwd?: string }) => {
 			calls.push([cmd, ...args]);
-			if (cmd === "gh") {
+			if (cmd === "forge") {
+				assert.deepEqual(args, ["repo", "view", "--json", "url", "-q", ".url"]);
 				repoAsked.push(o?.cwd);
-				return opts.repo === "" ? { code: 1, stdout: "", stderr: "not a git repository" } : { code: 0, stdout: `${opts.repo ?? "o/r"}\n`, stderr: "" };
+				return opts.repo === "" ? { code: 1, stdout: "", stderr: "not a git repository" } : { code: 0, stdout: `${opts.repo ?? "https://github.com/o/r"}\n`, stderr: "" };
 			}
 			const key = args.slice(0, 2).join(" ");
 			if (opts.failOn === key) return { code: 1, stdout: "", stderr: `${key} failed` };
@@ -229,6 +230,15 @@ test("a step that applies an issue records it when its verify has passed, with t
 		[{ issue: 7, stage: "prod", source: "goal" }, { issue: 8, stage: "staging", source: "goal" }],
 	);
 	assert.deepEqual(s.repoAsked, [cwd], "the repository is the one the wizard works in");
+});
+
+test("in a Gitea repo the record is under the repository's name with its host, as the other stores name it", async () => {
+	const s = await running({ repo: "http://git.example.test:3000/o/r" }, applying);
+	writeFileSync(join(s.agentDir, "herr-nilsson", "git.example.test:3000_o_r.decisions.json"), "{}\n");
+	await s.set("1", "running");
+	await s.call("wizard_run", { id: "1", command: "true", verify: true });
+	await s.set("1", "done");
+	assert.equal(readFileSync(join(s.agentDir, "herr-nilsson", "git.example.test:3000_o_r.applied.jsonl"), "utf8").trimEnd().split("\n").length, 2);
 });
 
 test("a failed, skipped or unverified step records nothing", async () => {

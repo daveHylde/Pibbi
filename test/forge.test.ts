@@ -211,6 +211,8 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 		assert.match(fails(["issue", "view", "1", "2"]), /argument.*2/);
 		assert.match(fails(["issue", "view", "1", "-q", ".title"]), /--jq.*--json/);
 		assert.match(fails(["issue", "view", "1", "--json", "title", "-q", ".["]), /jq/);
+		assert.match(fails(["issue", "list", "--limit", "0"]), /--limit 0: not a positive number/);
+		assert.match(fails(["label", "create"]), /label create needs a name/);
 	});
 
 	test("a host without a login fails, names the host and says how to add the login", () => {
@@ -221,6 +223,12 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 		assert.match(said, /no tea login for git\.nowhere\.test/);
 		assert.match(said, /tea login add --url https:\/\/git\.nowhere\.test/);
 		assert.match(fails(["issue", "list", "-R", "git.nowhere.test/o/r"]), /tea login add/);
+	});
+
+	test("a failing tea login list is said, with what tea said", () => {
+		const dir = tmpDir("tea-fails-");
+		fs.writeFileSync(path.join(dir, "tea"), "#!/bin/sh\necho broken config >&2\nexit 1\n", { mode: 0o755 });
+		assert.match(fails(["issue", "list"], { env: { ...gitea.env, PATH: `${dir}:${gitea.env.PATH}` } }), /tea login list: broken config/);
 	});
 
 	test("no token shows in arguments or output", () => {
