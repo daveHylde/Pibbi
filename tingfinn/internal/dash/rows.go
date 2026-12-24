@@ -76,6 +76,7 @@ type ovState struct {
 	prs        []gh.OpenPR
 	prsErr     string
 	prsRead    bool        // the open PRs were read once
+	prsStale   bool        // the last read of them brought no list: prs is an earlier one's
 	merged     []time.Time // when the last merged PRs merged
 	runs       []gh.Run    // the newest workflow runs; nil until read
 	runsErr    string
@@ -111,7 +112,7 @@ type ovRow struct {
 	rank    int              // a board line's number among what waits on the user; 0 = none
 	placed  bool             // a board line the order has, not started
 	next    bool             // and marked next
-	mark    glyph            // ▶ and its number, first on its line; the selection keeps its colour
+	mark    glyph            // ▶ and its number, first on its line; numbered, readyLine colours it; dimmed, it keeps its colour when selected
 	full    [][2]string      // a board line's full text, for i
 	bad     string           // the red ! after mark, in the first column
 	marks   [][2]string      // what its ! and ↻ stand for, for i
@@ -295,7 +296,7 @@ func (m *Model) ovLoadEach(local, remote, slow bool) tea.Cmd {
 				} else if fb != nil {
 					m.ov.board = board
 				}
-				m.ov.prsErr = ""
+				m.ov.prsErr, m.ov.prsStale = "", prs == nil
 				if err != nil {
 					m.ov.prsErr = oneLine(err.Error())
 				}
@@ -325,9 +326,25 @@ func (m *Model) ovSetTabs(machine string, tabs []nilsson.Tab, err error) {
 	}
 	m.ovSetErr(machine, err)
 	if err == nil {
+		keepAsks(tabs, m.ov.tabs[machine])
 		m.ov.tabs[machine] = tabs
 	}
 	m.ovRebuild()
+}
+
+// keepAsks carries an earlier Asks over to each tab whose panes could not be
+// read now: one herdr error must not drop an open prompt's row.
+func keepAsks(tabs, was []nilsson.Tab) {
+	for i := range tabs {
+		if tabs[i].Asks != nilsson.PromptUnknown {
+			continue
+		}
+		for _, w := range was {
+			if w.ID == tabs[i].ID {
+				tabs[i].Asks = w.Asks
+			}
+		}
+	}
 }
 
 // otherTabs is machine's tabs outside the repo's workspace, read only when a
@@ -346,7 +363,8 @@ func otherTabs(cx context.Context, h nilsson.Herdr, machine string, tabs []nilss
 }
 
 // readPrompts reads whether something is open for the user in machine's tabs
-// that waiting names, and in the repo's wizard tabs.
+// that waiting names and in the repo's wizard tabs, and whether a prompt is
+// open beside the session of each other tab of the repo's.
 func readPrompts(cx context.Context, h nilsson.Herdr, machine string, tabs, others []nilsson.Tab, waiting []nilsson.Waiting) {
 	want := map[string]bool{}
 	for _, t := range tabs {
@@ -362,8 +380,7 @@ func readPrompts(cx context.Context, h nilsson.Herdr, machine string, tabs, othe
 			want[t.ID] = true
 		}
 	}
-	h.ReadPrompts(cx, machine, tabs, want)
-	h.ReadPrompts(cx, machine, others, want)
+	h.ReadPrompts(cx, machine, tabs, others, want)
 }
 
 // ovSetOthers stores machine's tabs outside the repo's workspace, read by a load
@@ -752,9 +769,14 @@ type liveWait struct {
 	wait nilsson.Waiting
 }
 
+// paneAsks is what the board and its mail say of a prompt beside a session:
+// never the screen's own text, which may be secret.
+const paneAsks = "a password, PIN or Enter prompt is open in a pane beside the session"
+
 // liveWaiting is what herdr shows waiting on the user that listed does not
-// name by tab: tabs whose agent is blocked, and wizard tabs, but for one read
-// to have nothing open.
+// name by tab: tabs whose agent is blocked, wizard tabs, but for one read to
+// have nothing open, and tabs with a prompt beside their session, but the
+// user's own.
 func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	named := m.waitingTabs(listed)
 	machines := make([]string, 0, len(m.ov.tabs))
@@ -777,6 +799,8 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 				if len(t.Agents) > 0 {
 					what = t.Agents[0] + " is " + what
 				}
+			case t.Asks == nilsson.PromptOpen && !(m.ov.doc != nil && m.ov.doc.IsYours(t)):
+				what = paneAsks
 			default:
 				continue
 			}

@@ -48,13 +48,14 @@ function org() {
 		path.join(bin, "herdr"),
 		`#!/usr/bin/env bash
 case "$1 $2" in
-  "agent list") cat "${T}/agents.json" ;;
+  "agent list") [ ! -f "${T}/list-fail" ] || exit 1; cat "${T}/agents.json" ;;
   "workspace list") echo '{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] X"},{"workspace_id":"w2","label":"other"}]}}' ;;
   "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"[1] herr-nilsson-x"},{"tab_id":"w1:t3","label":"[3] kid tab"},{"tab_id":"w1:t4","label":"grill search"},{"tab_id":"w1:t5","label":"[5] spec12-owner"}]}}' ;;
   "tab create") printf '%s\\n' "$*" >>"${calls}"; n=9; until (set -C; : >"${T}/taken-$n") 2>/dev/null; do n=$((n + 1)); done; mkdir "${T}/pane-$n" # w1:t9 first
     # Not mkdir as the lock: uutils mkdir can report success to two starts for one directory.
     echo "{\\"result\\":{\\"tab\\":{\\"tab_id\\":\\"w1:t$n\\"},\\"root_pane\\":{\\"pane_id\\":\\"w1:p$n\\"}}}" ;;
   "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }
+    for _ in $(seq 600); do [ -f "${T}/hold-starts" ] || break; sleep 0.05; done
     # "slow-<name>" holds the start until the start of the name in it has begun, then fails it: serial starts never get there.
     if [ -f "${T}/slow-$3" ]; then for _ in $(seq 100); do grep -q "^agent start $(cat "${T}/slow-$3") " "${calls}" && { echo "timed out waiting for a turn" >&2; exit 1; }; sleep 0.05; done; echo "the other starts did not begin" >&2; exit 1; fi
     if [ -f "${T}/stop-now" ]; then # tingfinn asks the dispatcher, the topmost dispatch.sh above this, to stop; not a runner with its path as an argument
@@ -76,7 +77,10 @@ printf '%s\\n' "$*" >>"${T}/gh.log"
 case "$1 $2" in
   "pr list") [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2
     case "$*" in *"-R o/tools"*) cat "${T}/prs-tools.json" 2>/dev/null || echo "[]" ;; *) cat "${T}/prs.json" ;; esac ;;
-  "api repos/"*"/issues/"*) [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2 # REST: GraphQL's quota runs out
+  "api repos/"*"/issues?state=closed"*) [ ! -f "${T}/closed-fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+    cat "${T}/closed.json" 2>/dev/null || echo '[]' ;;
+  "api repos/"*"/issues/"*) [ ! -f "${T}/issue-fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+    [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2 # REST: GraphQL's quota runs out
     cat "${T}/issue-\${2##*/}.json" 2>/dev/null || echo '{"state":"open","labels":[],"issue_dependencies_summary":{"blocked_by":0}}' ;;
   "api graphql") # the order's two queries first, then the board add and the sweep
     # GitHub refuses a query whose braces do not pair up, so the fake does too.
@@ -622,6 +626,42 @@ test("dispatch.sh leaves a session's other spec PR to the adopted session listin
 	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
 });
 
+test("dispatch.sh takes a PR number an adopted session of another repo lists as no claim on this repo's PR (#532)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [
+			{ number: 481, headRefName: "spec/484-a", state: "OPEN" },
+			{ number: 480, headRefName: "spec/484-b", state: "OPEN" },
+		],
+		adopted: [{ name: "kid-b", repo: "o/tools", pr: 481, state: "working" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.read().kids[0].pr, 481);
+});
+
+test("dispatch.sh takes a session's own spec PR over a newer one an adopted session lists (#532)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		// Newest first, as gh lists them.
+		prs: [
+			{ number: 481, headRefName: "spec/484-follow-up", state: "OPEN" },
+			{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
+		],
+		adopted: [{ name: "kid-b", pr: 481, state: "working" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.read().kids[0].pr, 480);
+	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
+});
+
 test("dispatch.sh looks up no PR's issues when no session of this repo could match (#494)", () => {
 	const o = org();
 	o.set({
@@ -1115,6 +1155,123 @@ test("dispatch.sh counts a session with a live restart mark as alive: not droppe
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), ["spec12-owner"], "restarted as before");
 	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"], "the merged and the gone are dropped");
+});
+
+// A state file as a session publishes it (extensions/session-state.ts), by default of this test's own, live process.
+const publish = (o: ReturnType<typeof org>, file: string, state: { name: string | null; pid?: number; started?: string }) => {
+	const dir = path.join(o.state, "pibbi", "sessions");
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(path.join(dir, file), `${JSON.stringify({ pid: process.pid, started: startTime(process.pid), ...state })}\n`);
+};
+// What a session of an earlier boot, or one that died, leaves: its pid runs nothing, or another process.
+const publishStale = (o: ReturnType<typeof org>, name: string) => {
+	publish(o, "1111.json", { name, pid: spawnSync("true").pid });
+	publish(o, "2222.json", { name, started: "1" });
+	publish(o, "5555.json", { name, pid: spawnSync("true").pid, started: "" });
+};
+const listed = (n: number): Kid => ({ name: `spec${n}-owner`, role: "implementation", issue: n, tab: "kid tab", state: "working" });
+
+test("published.sh reads all the state files with one jq and prints only those of live processes (#682)", () => {
+	const T = tmpDir("published-");
+	const root = path.join(T, "pibbi");
+	const dir = path.join(root, "sessions");
+	const jq = spawnSync("bash", ["-c", "command -v jq"], { encoding: "utf8" }).stdout.trim();
+	fs.writeFileSync(path.join(T, "jq"), `#!/usr/bin/env bash\necho >>"${T}/jq.log"\nexec ${jq} "$@"\n`, { mode: 0o755 });
+	const run = () => {
+		fs.rmSync(path.join(T, "jq.log"), { force: true });
+		const r = spawnSync("bash", ["-c", 'source "$1"; live_states "$2"', "_", path.join(path.dirname(SCRIPT), "published.sh"), root], {
+			env: { ...process.env, PATH: `${T}:${process.env.PATH}` },
+			encoding: "utf8",
+		});
+		assert.equal(r.status, 0, r.stderr);
+		assert.equal(r.stderr, "");
+		assert.equal(fs.readFileSync(path.join(T, "jq.log"), "utf8"), "\n", "one jq");
+		return r.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line).name);
+	};
+	assert.deepEqual(run(), [], "no directory");
+	fs.mkdirSync(dir, { recursive: true });
+	assert.deepEqual(run(), [], "no files");
+	const live = { pid: process.pid, started: startTime(process.pid) };
+	const files = {
+		"00": '{"pid":', // no newline: must not take the next file with it
+		"01": `${JSON.stringify({ ...live, name: "a b\\n" })}\n`,
+		"02": "",
+		"03": "[1]\n",
+		"04": "3\n",
+		"05": "{broken\n",
+		"06": `${JSON.stringify({ ...live, pid: spawnSync("true").pid, name: "dead" })}\n`,
+		"07": `${JSON.stringify({ ...live, started: "1", name: "reused" })}\n`,
+		"08": `${JSON.stringify({ ...live, started: "", name: "empty" })}\n`,
+		"09": `${JSON.stringify({ pid: process.pid, name: "missing" })}\n`,
+		"10": `${JSON.stringify({ ...live, name: "last" })}\n`,
+	};
+	for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, `${file}.json`), text);
+	assert.deepEqual(run(), ["a b\\n", "last"]);
+});
+
+test("dispatch.sh starts, closes and drops nothing for sessions both named in herdr and published (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)], agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner", tab_id: "w1:t3" }] });
+	publish(o, "3333.json", { name: "spec12-owner" });
+	publish(o, "4444.json", { name: NILSSON });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"]);
+});
+
+test("dispatch.sh counts a session whose published process lives as alive, though herdr has no agent of its name (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)] });
+	publish(o, "3333.json", { name: "spec12-owner" });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"], "not dropped");
+});
+
+test("dispatch.sh starts no second session after a reboot: herdr's agent has no name, the new process has published one, beside the earlier boot's files (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)], agents: [{ name: NILSSON, tab_id: "w1:t1" }, { tab_id: "w1:t3" }] });
+	publishStale(o, "spec12-owner");
+	publish(o, "3333.json", { name: "spec12-owner" });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+});
+
+test("dispatch.sh neither starts nor lists as about to start approved work whose session is live only in a published file (#682)", () => {
+	const o = org();
+	o.work([{ n: 12, title: "Snapshot" }, { n: 13, title: "Search" }]);
+	publish(o, "3333.json", { name: "spec12-owner" });
+	const list = o.run(["--list"]);
+	assert.equal(list.code, 0, list.err);
+	assert.match(list.out, /1\. #13 Search/);
+	assert.doesNotMatch(list.out, /#12/);
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(13));
+});
+
+test("dispatch.sh restarts a session of which only stale published files are left (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)] });
+	publishStale(o, "spec12-owner");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(12));
+});
+
+test("dispatch.sh goes on with its round over a broken, an empty and a nameless published file (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)] });
+	publish(o, "3333.json", { name: null });
+	fs.writeFileSync(path.join(o.state, "pibbi", "sessions", "1.json"), '{"pid":');
+	fs.writeFileSync(path.join(o.state, "pibbi", "sessions", "2.json"), "");
+	fs.writeFileSync(path.join(o.state, "pibbi", "sessions", "4.json"), "[1]\n");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(12));
 });
 
 test("dispatch.sh leaves a parked session alone: not restarted, dropped or started anew, until it is dropped from parked (#457)", () => {
@@ -1753,4 +1910,218 @@ test("taking the gate into use never records a proposal session as approved (#68
 	fs.writeFileSync(o.sessions, JSON.stringify({ version: 1, repo: "o/x", kids: [{ name: "spec12-owner", role: "implementation", issue: 12, state: "working", proposal: true }], owners: {} }));
 	round(o, "spec12-owner", "spec14-owner");
 	assert.deepEqual(o.entries(), []);
+});
+
+type Closed = { number: number; closed_at: string; state_reason?: string; parent?: number };
+
+/** spec565-owner, alive here with a mailbox, and the closed issues GitHub answers with; the clock is 08:00 UTC. */
+function building() {
+	const o = org();
+	o.set({ kids: [{ name: "spec565-owner", role: "implementation", issue: 565, state: "working" }], agents: live("spec565-owner"), prs: [] });
+	const box = path.join(o.state, "herr-nilsson", "mail", "spec565-owner");
+	const claim = () => {
+		for (const d of ["new", "tmp", "cur"]) fs.mkdirSync(path.join(box, d), { recursive: true });
+		fs.writeFileSync(path.join(box, "pane"), "w1:p3\n");
+	};
+	const closed = (...items: Closed[]) =>
+		fs.writeFileSync(path.join(o.T, "closed.json"), JSON.stringify(items.map(({ parent, ...i }) => ({ state_reason: "not_planned", ...i, ...(parent ? { parent_issue_url: `https://api.github.com/repos/o/x/issues/${parent}` } : {}) }))));
+	const got = () => (fs.existsSync(path.join(box, "new")) ? fs.readdirSync(path.join(box, "new")).sort().map((f) => fs.readFileSync(path.join(box, "new", f), "utf8")) : []);
+	const once = () => {
+		const r = o.run();
+		assert.equal(r.code, 0, r.err);
+		return r;
+	};
+	const issueIs = (n: number, issue: object) => fs.writeFileSync(path.join(o.T, `issue-${n}.json`), JSON.stringify(issue));
+	return { ...o, claim, closed, got, once, issueIs };
+}
+
+const until = async (done: () => boolean) => {
+	for (let i = 0; i < 1200 && !done(); i++) await new Promise((r) => setTimeout(r, 50));
+	return done();
+};
+
+for (const [now, issue] of [
+	["reopened", { state: "open", state_reason: "reopened", closed_at: null }],
+	["closed as completed", { state: "closed", state_reason: "completed", closed_at: "2026-12-22T07:30:00Z" }],
+	["closed again since", { state: "closed", state_reason: "not_planned", closed_at: "2026-12-22T07:45:00Z" }],
+] as const)
+	test(`dispatch.sh drops a failed stop mail whose issue is ${now} (#565)`, () => {
+		const o = building();
+		fs.writeFileSync(path.join(o.T, "prompt-fail"), "");
+		const asClosed = { state: "closed", state_reason: "not_planned", closed_at: "2026-12-22T07:30:00Z" };
+		o.closed({ number: 565, closed_at: asClosed.closed_at });
+		o.issueIs(565, asClosed);
+		o.once();
+		o.claim();
+		o.closed();
+		o.issueIs(565, issue);
+		o.once();
+		// gone for good: not sent either when the issue reads as before
+		o.issueIs(565, asClosed);
+		o.once();
+		assert.deepEqual(o.got(), []);
+	});
+
+test("dispatch.sh keeps a failed stop mail, unsent, while its issue cannot be read (#565)", () => {
+	const o = building();
+	fs.writeFileSync(path.join(o.T, "prompt-fail"), "");
+	o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+	o.issueIs(565, { state: "closed", state_reason: "not_planned", closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	o.claim();
+	o.closed();
+	fs.writeFileSync(path.join(o.T, "issue-fail"), "");
+	o.run();
+	assert.deepEqual(o.got(), []);
+	fs.rmSync(path.join(o.T, "issue-fail"));
+	o.once();
+	assert.equal(o.got().length, 1);
+});
+
+test("dispatch.sh still tells of work dropped while the closed issues could not be read (#565)", () => {
+	const o = building();
+	o.claim();
+	o.once();
+	o.at("2026-12-22T08:30:00");
+	fs.writeFileSync(path.join(o.T, "closed-fail"), "");
+	assert.match(o.once().out, /could not read the closed issues of o\/x/);
+	fs.rmSync(path.join(o.T, "closed-fail"));
+	o.at("2026-12-22T11:00:00");
+	o.closed({ number: 565, closed_at: "2026-12-22T08:20:00Z" });
+	o.once();
+	assert.equal(o.got().length, 1);
+});
+
+test("dispatch.sh tells nobody and loses nothing while herdr cannot list the agents (#565)", () => {
+	const o = building();
+	o.claim();
+	o.once();
+	o.closed({ number: 565, closed_at: "2026-12-22T08:20:00Z" });
+	o.at("2026-12-22T08:30:00");
+	fs.writeFileSync(path.join(o.T, "list-fail"), "");
+	o.run();
+	assert.deepEqual(o.got(), []);
+	fs.rmSync(path.join(o.T, "list-fail"));
+	o.at("2026-12-22T11:00:00");
+	o.once();
+	assert.equal(o.got().length, 1);
+});
+
+test("dispatch.sh tells an adopted session, and one on another machine (#565)", () => {
+	const o = building();
+	o.set({ agents: live("davids"), adopted: [{ name: "davids", issue: 14, state: "working" }, { name: "laptops", machine: "laptop", issue: 16, state: "working" }] });
+	const mail = path.join(o.state, "herr-nilsson", "mail");
+	for (const name of ["davids", "laptops"]) {
+		for (const d of ["new", "tmp", "cur"]) fs.mkdirSync(path.join(mail, name, d), { recursive: true });
+		fs.writeFileSync(path.join(mail, name, "pane"), "w1:p3\n");
+	}
+	o.closed({ number: 14, closed_at: "2026-12-22T07:30:00Z" }, { number: 16, closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	for (const name of ["davids", "laptops"]) assert.equal(fs.readdirSync(path.join(mail, name, "new")).length, 1, name);
+});
+
+test("dispatch.sh stops a session live only by its published process, when its issue is dropped (#565)", () => {
+	const o = building();
+	o.claim();
+	o.set({ agents: [] });
+	publish(o, "3333.json", { name: "spec565-owner" });
+	o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	assert.equal(o.got().length, 1);
+});
+
+test("dispatch.sh does not look for dropped work in a Gitea repo, which keeps no close reason (#565)", () => {
+	const o = building();
+	const listed = o.read();
+	listed.kids[0].repo = "git.example.com/o/x";
+	fs.writeFileSync(o.sessions, JSON.stringify(listed));
+	const r = o.run();
+	assert.doesNotMatch(r.out + r.err, /could not read the closed issues/);
+	assert.doesNotMatch(o.ghLog(), /git\.example\.com\/o\/x\/issues\?state=closed/);
+});
+
+test("dispatch.sh withdraws all of a session's questions and stops it, once, when its issue is closed as not planned (#565)", () => {
+	const o = building();
+	o.claim();
+	o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	o.once();
+	assert.equal(o.got().length, 1);
+	assert.match(o.got()[0], /^from dispatcher: urgent: withdraw all: #565 was closed as not planned\ninstruction( i\d+)?: stop all work on #565, .*mail herr-nilsson-x done: #565 dropped: <what had already run on a live system, else nothing>$/);
+	assert.match(o.ghLog(), /^api repos\/o\/x\/issues\?state=closed&since=2026-12-22T07:00:00Z&per_page=100 --paginate$/m, "over REST");
+	// reopened and dropped again is told again
+	o.closed({ number: 565, closed_at: "2026-12-22T07:50:00Z" });
+	o.once();
+	assert.equal(o.got().length, 2);
+});
+
+test("dispatch.sh tells a session of a sub-issue dropped within the hour to go on with the rest, and nothing of an old or a completed one (#565)", () => {
+	const o = building();
+	o.claim();
+	o.closed({ number: 570, parent: 565, closed_at: "2026-12-22T05:00:00Z" }, { number: 565, closed_at: "2026-12-22T07:30:00Z", state_reason: "completed" }, { number: 571, parent: 999, closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	assert.deepEqual(o.got(), []);
+	o.closed({ number: 570, parent: 565, closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	assert.equal(o.got().length, 1);
+	assert.match(o.got()[0], /withdraw all: #570 [\s\S]*go on with the rest of #565/i);
+});
+
+test("dispatch.sh sends a failed stop mail again, also once its issue is out of the window (#565)", () => {
+	const o = building();
+	fs.writeFileSync(path.join(o.T, "prompt-fail"), ""); // no mailbox: mail.sh prompts the agent, which fails
+	o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+	o.issueIs(565, { state: "closed", state_reason: "not_planned", closed_at: "2026-12-22T07:30:00Z" });
+	assert.match(o.once().out, /could not mail spec565-owner/);
+	o.claim();
+	o.at("2026-12-22T11:00:00");
+	o.closed();
+	o.once();
+	assert.equal(o.got().length, 1);
+});
+
+test("dispatch.sh looks for dropped work between rounds, before the interval ends (#565)", async () => {
+	const o = building();
+	o.claim();
+	const child = spawn("bash", [SCRIPT, "--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, "--interval", "600"], { cwd: o.repo, env: { ...o.env(), DISPATCH_DROPPED_S: "1" } });
+	try {
+		assert.ok(await until(() => o.ghLog().includes("states:OPEN")), "the first round ran");
+		o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+		assert.ok(await until(() => o.got().length === 1), "told before the next round");
+	} finally {
+		child.kill();
+	}
+});
+
+for (const [when, every, before] of [
+	["before its round", "600", true],
+	["while its round waits for a start", "1", false],
+] as const)
+	test(`dispatch.sh looks for dropped work ${when} (#565)`, async () => {
+		const o = building();
+		o.claim();
+		o.work([{ n: 12, title: "Snapshot view" }]);
+		const drop = () => o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+		const hold = path.join(o.T, "hold-starts");
+		fs.writeFileSync(hold, "");
+		if (before) drop();
+		const child = spawn("bash", [SCRIPT, ...args(o)], { cwd: o.repo, env: { ...o.env(), DISPATCH_DROPPED_S: every } });
+		const exited = new Promise((r) => child.on("exit", r));
+		try {
+			assert.ok(await until(() => o.herdr().some((c) => c.startsWith("agent start spec12-owner "))), "the round is starting a session");
+			if (!before) drop();
+			assert.ok(await until(() => o.got().length === 1), "told while the start is still running");
+		} finally {
+			fs.rmSync(hold);
+			await exited;
+		}
+	});
+
+test("dispatch.sh does not restart a dead session with an open PR once its issue is closed (#565)", () => {
+	const o = org();
+	o.set({ kids: [{ name: "spec31-owner", role: "implementation", issue: 31, state: "working" }], prs: [{ number: 44, headRefName: "spec/31-x", state: "OPEN" }] });
+	o.issue(31, { state: "closed" });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), []);
 });

@@ -369,3 +369,337 @@ func TestPingNotAboutAProposal(t *testing.T) {
 		t.Error("an ordinary session's wait is not pinged")
 	}
 }
+
+// quiet makes value, as JSON, the settings file's pibbi.quietHours; the file is
+// the test's own (newPingBoard's PI_CODING_AGENT_DIR).
+func (b *pingBoard) quiet(value string) {
+	b.t.Helper()
+	b.settings(`{"pibbi":{"quietHours":` + value + `}}`)
+}
+
+func (b *pingBoard) settings(content string) {
+	b.t.Helper()
+	if err := os.WriteFile(filepath.Join(agentDir(), "settings.json"), []byte(content), 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// at moves the clock to the machine's wall time clock (15:04:05) on day of
+// January 2026, and lets the board ping what is due.
+func (b *pingBoard) at(day int, clock string) {
+	b.t.Helper()
+	c, err := time.Parse(time.TimeOnly, clock)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.now = time.Date(2026, time.January, day, c.Hour(), c.Minute(), c.Second(), 0, time.Local)
+	b.after(0)
+}
+
+// Spec #585: nothing from the start of quiet hours to their end, across
+// midnight; then one ping with all that waits, the evening's too, and reminders
+// count from it.
+func TestQuietHoursHoldUntilTheyEnd(t *testing.T) {
+	b := newPingBoard(t, schema)
+	b.quiet(`"23:00-08:00"`)
+	b.at(10, "22:00:00")
+	b.at(10, "22:02:00")
+	b.want(schemaPing)
+	b.list(schema, login)
+	b.at(10, "22:58:00")
+	b.at(10, "23:00:00") // login is due, and the start is included
+	b.at(11, "00:30:00") // schema's reminder is due
+	b.at(11, "07:59:59")
+	b.want()
+	b.at(11, "08:00:00")
+	b.want(bothPing)
+	b.at(11, "09:59:59")
+	b.want()
+	b.at(11, "10:00:00")
+	b.want("herr-nilsson-r: still waiting on you --body Approve the schema · tab [2] kid-a")
+}
+
+func TestQuietHoursWithinOneDay(t *testing.T) {
+	b := newPingBoard(t, schema)
+	b.quiet(`"12:00-13:00"`)
+	b.at(10, "11:57:59")
+	b.at(10, "11:59:59") // a second before the start
+	b.want(schemaPing)
+	b.list(schema, login)
+	b.at(10, "12:00:00")
+	b.at(10, "12:59:59")
+	b.want()
+	b.at(10, "13:00:00")
+	b.want(bothPing)
+}
+
+// Before the start of a daytime window the last end was yesterday's: a ping of
+// this morning is not due again.
+func TestQuietHoursEndedYesterday(t *testing.T) {
+	b := newPingBoard(t, schema)
+	b.quiet(`"12:00-13:00"`)
+	b.at(10, "08:58:00")
+	b.at(10, "09:00:00")
+	b.want(schemaPing)
+	b.at(10, "09:05:00")
+	b.at(10, "10:59:00")
+	b.want()
+}
+
+func TestQuietHoursMorningPingLeavesOutTheAnswered(t *testing.T) {
+	b := newPingBoard(t, schema, login)
+	b.quiet(`"23:00-08:00"`)
+	b.at(11, "01:00:00")
+	b.list(login)
+	b.at(11, "02:00:00")
+	b.at(11, "08:00:00")
+	b.want("herr-nilsson-r: waiting on you --body Run the login wizard · tab [2] kid-a")
+	b.at(11, "23:30:00")
+	b.list()
+	b.at(12, "08:00:00")
+	b.want()
+}
+
+// A shared notification names three, in the list's order, and counts the rest.
+func TestPingSharedNamesThree(t *testing.T) {
+	var waiting []nilsson.Waiting
+	for _, a := range []string{"One", "Two", "Three", "Four", "Five"} {
+		waiting = append(waiting, nilsson.Waiting{Action: a, Tab: "kid-a"})
+	}
+	b := newPingBoard(t, waiting...)
+	b.after(0)
+	b.after(2 * time.Minute)
+	b.want("herr-nilsson-r: 5 things wait on you --body One · tab [2] kid-a; Two · tab [2] kid-a; Three · tab [2] kid-a; and 2 more")
+	b.after(5 * time.Minute)
+	b.want() // the two not named are pinged too
+}
+
+func TestQuietHoursAcrossRestarts(t *testing.T) {
+	b := newPingBoard(t, schema)
+	b.quiet(`"23:00-08:00"`)
+	b.at(10, "22:00:00")
+	b.at(10, "22:02:00")
+	b.want(schemaPing)
+	b.restart()
+	b.at(11, "03:00:00")
+	b.want()
+	b.restart() // not running at the end
+	b.at(11, "09:00:00")
+	b.want(schemaPing)
+	b.restart()
+	b.at(11, "09:05:00")
+	b.want()
+}
+
+func TestQuietHoursChangeWithoutRestart(t *testing.T) {
+	b := newPingBoard(t, schema)
+	b.quiet(`"23:00-08:00"`)
+	b.at(10, "23:30:00")
+	b.at(10, "23:40:00")
+	b.want()
+	b.quiet(`"01:00-02:00"`)
+	b.at(10, "23:41:00")
+	b.want(schemaPing)
+	b.quiet(`"23:00-08:00"`)
+	b.list(schema, login)
+	b.at(10, "23:45:00")
+	b.at(10, "23:50:00")
+	b.want()
+	b.settings(`{}`)
+	b.at(10, "23:51:00")
+	b.want("herr-nilsson-r: waiting on you --body Run the login wizard · tab [2] kid-a")
+}
+
+// A setting that cannot be read is told on the status line, and nothing is held.
+func TestQuietHoursUnreadableSettingHoldsNothing(t *testing.T) {
+	for _, settings := range []string{
+		`{"pibbi":{"quietHours":"23-8"}}`,
+		`{"pibbi":{"quietHours":"23:00-24:30"}}`,
+		`{"pibbi":{"quietHours":"08:00-08:00"}}`,
+		`{"pibbi":{"quietHours":""}}`,
+		`{"pibbi":{"quietHours":2300}}`,
+		`{"pibbi":`,
+	} {
+		b := newPingBoard(t, schema)
+		b.settings(settings)
+		b.at(11, "02:00:00")
+		if !b.m.statusErr || !strings.Contains(b.m.status, "pibbi.quietHours") {
+			t.Errorf("%s: status = %q, want an error naming the setting", settings, b.m.status)
+		}
+		b.at(11, "02:02:00")
+		b.want(schemaPing)
+		b.at(11, "02:02:01")
+		if !strings.Contains(b.m.status, "pibbi.quietHours") {
+			t.Errorf("%s: status = %q, want the error after the ping too", settings, b.m.status)
+		}
+		b.quiet(`"23:00-08:00"`)
+		b.at(11, "02:02:02")
+		if strings.Contains(b.m.status, "pibbi.quietHours") {
+			t.Errorf("%s: status = %q after the setting was fixed", settings, b.m.status)
+		}
+	}
+}
+
+// The setting's error takes the status line from neither another error nor a
+// running action.
+func TestQuietHoursUnreadableSettingKeepsTheStatus(t *testing.T) {
+	b := newPingBoard(t, schema)
+	b.quiet(`"23-8"`)
+	b.h.fail = "notification show"
+	b.at(11, "02:00:00")
+	b.at(11, "02:02:00") // the notification fails
+	b.at(11, "02:02:01")
+	if !b.m.statusErr || !strings.Contains(b.m.status, "herdr failed") {
+		t.Errorf("status = %q, want the other error kept", b.m.status)
+	}
+
+	b = newPingBoard(t, schema)
+	b.quiet(`"23-8"`)
+	b.m.act(confirmAct{busy: "queueing #43"}) // not run: still running
+	b.at(11, "02:00:00")
+	if b.m.status != "queueing #43…" {
+		t.Errorf("status = %q, want the running action's", b.m.status)
+	}
+}
+
+var (
+	// A red item that is no production incident, and two that are.
+	release = nilsson.Waiting{Action: "Approve the release", Tab: "kid-a", Urgency: "red"}
+	restore = nilsson.Waiting{Action: "Restore the database", Tab: "kid-a", Urgency: "grey", ProductionIncident: true}
+	rotate  = nilsson.Waiting{Action: "Rotate the leaked key", Tab: "kid-a", ProductionIncident: true}
+)
+
+const (
+	restorePing  = "herr-nilsson-r: waiting on you --body Restore the database · tab [2] kid-a"
+	restoreAgain = "herr-nilsson-r: still waiting on you --body Restore the database · tab [2] kid-a"
+)
+
+// nightBoard is a board in quiet hours 23:00-08:00 at 23:30, with waiting.
+func nightBoard(t *testing.T, waiting ...nilsson.Waiting) *pingBoard {
+	b := newPingBoard(t, waiting...)
+	b.quiet(`"23:00-08:00"`)
+	b.at(10, "23:30:00")
+	return b
+}
+
+// Spec #585: in quiet hours only a production incident pings, alone, and again
+// every 15 minutes wherever it stands; the morning ping has it too.
+func TestQuietHoursProductionIncidentPings(t *testing.T) {
+	b := nightBoard(t, release, restore)
+	b.at(10, "23:31:59")
+	b.want()
+	b.at(10, "23:32:00")
+	b.want(restorePing)
+	b.at(10, "23:46:59")
+	b.want()
+	b.at(10, "23:47:00")
+	b.want(restoreAgain)
+	b.at(11, "00:02:00")
+	b.want(restoreAgain)
+	b.at(11, "07:59:00")
+	b.want(restoreAgain)
+	b.at(11, "08:00:00")
+	b.want("herr-nilsson-r: 2 things wait on you --body Approve the release · tab [2] kid-a; Restore the database · tab [2] kid-a")
+}
+
+func TestQuietHoursProductionIncidentsShareOne(t *testing.T) {
+	b := nightBoard(t, schema, restore)
+	b.at(10, "23:31:00")
+	b.list(schema, restore, rotate)
+	b.at(10, "23:31:30")
+	b.at(10, "23:32:00")
+	b.want("herr-nilsson-r: 2 things wait on you --body Restore the database · tab [2] kid-a; Rotate the leaked key · tab [2] kid-a")
+	b.at(10, "23:47:00")
+	b.want(restoreAgain)
+}
+
+// An item pinged in the evening and marked at night is pinged again; once the
+// mark is off it is quiet, and a second mark pings it anew.
+func TestQuietHoursItemMarkedAtNight(t *testing.T) {
+	plain := restore
+	plain.ProductionIncident = false
+	b := newPingBoard(t, plain)
+	b.quiet(`"23:00-08:00"`)
+	b.at(10, "22:00:00")
+	b.at(10, "22:02:00")
+	b.want(restorePing)
+	b.at(10, "23:30:00")
+	b.want()
+	b.list(restore)
+	b.at(10, "23:40:00")
+	b.at(10, "23:41:59")
+	b.want()
+	b.at(10, "23:42:00")
+	b.want(restorePing)
+	b.restart()
+	b.at(10, "23:43:00")
+	b.want()
+	b.list(plain)
+	b.at(11, "01:00:00")
+	b.want()
+	b.list(restore)
+	b.at(11, "01:01:00")
+	b.at(11, "01:03:00")
+	b.want(restorePing)
+}
+
+func TestQuietHoursRemindLimitsProductionIncidents(t *testing.T) {
+	for remind, again := range map[time.Duration]bool{5 * time.Minute: true, 0: false} {
+		b := nightBoard(t, restore)
+		b.m.Remind = remind
+		b.at(10, "23:32:00")
+		b.want(restorePing)
+		b.at(10, "23:37:00")
+		if again {
+			b.want(restoreAgain)
+		} else {
+			b.at(11, "05:00:00")
+			b.want()
+		}
+	}
+}
+
+func TestQuietHoursProductionIncidentNotReady(t *testing.T) {
+	gone := restore
+	gone.Tab = "" // names no tab: not ready
+	b := nightBoard(t, gone)
+	b.at(10, "23:45:00")
+	b.want()
+}
+
+// One marked before its tab asks anything still waits, once it is ready, the 2
+// minutes in which new ones share a ping.
+func TestQuietHoursProductionIncidentReadyLater(t *testing.T) {
+	b := newPingBoard(t, restore)
+	b.quiet(`"23:00-08:00"`)
+	b.m.ov.tabs[""][1].Prompt = nilsson.PromptNone
+	b.at(10, "23:30:00")
+	b.m.ov.tabs[""][1].Prompt = nilsson.PromptOpen
+	b.at(10, "23:40:00")
+	b.at(10, "23:41:59")
+	b.want()
+	b.at(10, "23:42:00")
+	b.want(restorePing)
+}
+
+// Outside quiet hours, or with none set, the mark changes nothing: a grey item
+// is reminded every 2 hours, one pinged is not pinged again for being marked.
+func TestPingProductionIncidentOutsideQuietHours(t *testing.T) {
+	for _, hours := range []string{`"23:00-08:00"`, ""} {
+		plain := restore
+		plain.ProductionIncident = false
+		b := newPingBoard(t, plain)
+		if hours != "" {
+			b.quiet(hours)
+		}
+		b.at(10, "12:00:00")
+		b.at(10, "12:02:00")
+		b.want(restorePing)
+		b.list(restore)
+		b.at(10, "12:10:00")
+		b.at(10, "14:01:59")
+		b.want()
+		b.at(10, "14:02:00")
+		b.want(restoreAgain)
+	}
+}

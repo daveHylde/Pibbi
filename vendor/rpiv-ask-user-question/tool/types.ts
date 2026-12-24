@@ -87,7 +87,7 @@ export const QuestionParamsSchema = Type.Object({
 		Type.String({
 			pattern: "^q[0-9]+$",
 			description:
-				"The question's mail id (q17), when the card asks an `ask the user q<n>` or a question announced with `waiting q<n>`: a withdrawal closes only the card carrying its id.",
+				"The question's mail id (q17), when the card asks an `ask the user q<n>` or a question announced with `waiting q<n>`: `withdraw q<n>:` closes only the card carrying its id, `withdraw all:` every card.",
 		}),
 	),
 	questions: QuestionsSchema,

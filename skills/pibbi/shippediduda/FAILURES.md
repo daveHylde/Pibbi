@@ -10,8 +10,9 @@ Keep both sides' intent. No refactors, formatting sweeps or renames. Regenerate 
 
 - **Network error** (`TLS handshake timeout`, `connection reset`, `could not resolve host`), from the watch or any later `forge pr checks <n>`: it is no CI result. Rerun the reachability loop, then the same command.
 - **"no checks reported"** after the watch's minute of retries: `forge run list --commit <head>` shows a run → rerun the watch once; none → blocker.
-- **Timeout**: check the run before waiting again.
-- **Failure**: `forge pr checks <n>` names the run; read `forge run view <run> --log-failed`, fix locally, commit, pass step 4's gate, push, wait again.
+- **Any other failed call** (`unknown (exit 75)`, such as a rate limit): no CI result. Clear or wait out what the error names, then start the watch again; a third failed call in a row is a blocker.
+- **Timeout** (`unknown (exit 124)`): check the run before waiting again.
+- **Failure** (`red`): `forge pr checks <n>` names the run; read `forge run view <run> --log-failed`, fix locally, commit, pass step 4's gate, push, wait again.
 
 ## Merge gate
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ type org struct {
 	t         *testing.T
 	m         *Model
 	h         *fakeHerdr
+	f         *fakeRunner
 	now       time.Time
 	decisions string
 	round     sessions.Round
@@ -39,7 +41,7 @@ func newOrg(t *testing.T, ss ...sessions.Session) *org {
 
 func (o *org) start() {
 	var clock *time.Time
-	o.m, _, o.h, clock = watchModel(o.t)
+	o.m, o.f, o.h, clock = watchModel(o.t)
 	*clock = o.now
 	o.m.now = func() time.Time { return o.now }
 	o.m.ov.decisions = o.decisions
@@ -634,6 +636,128 @@ func TestTheNoOpenPRMailNamesUnreportedWork(t *testing.T) {
 	inTab(o, "idle", true)
 	o.quiet(0, "just idle")
 	o.tells(10*time.Minute, "no open PR, not in Waiting on you; no report from wf_0a1b2c (started 130 min ago)")
+}
+
+func TestADraftUnmovedForADayIsRaisedOnceForEachFullDay(t *testing.T) {
+	const day = 24 * time.Hour
+	o := newOrg(t)
+	at := o.now
+	prs := []gh.OpenPR{
+		{Number: 42, HeadRefName: "feat/7-x", IsDraft: true, Moved: at},
+		{Number: 43, HeadRefName: "feat/999-nobody", IsDraft: true, Moved: at},
+		{Number: 44, HeadRefName: "feat/998-ready", Moved: at},
+	}
+	o.m.ov.prs = prs
+	o.quiet(0, "just moved")
+	o.quiet(day-time.Minute, "not a day yet")
+	got := o.tells(time.Minute,
+		"draft PR #42 (spec7-owner) has not moved for 1 day(s): land it or close it",
+		"draft PR #43 (needs an owner) has not moved for 1 day(s): land it or close it")
+	if strings.Contains(got, "#44") {
+		t.Errorf("a PR that is no draft is raised: %q", got)
+	}
+	o.quiet(time.Hour, "told for this day")
+	o.m.ov.prs = nil
+	o.quiet(time.Minute, "the PRs cannot be read")
+	o.start() // and are not read yet after a restart
+	o.m.ov.prs = nil
+	o.quiet(time.Minute, "the PRs load")
+	o.m.ov.prs = prs
+	o.quiet(time.Minute, "not told twice across an unread list")
+	o.tells(day-63*time.Minute, "#42 (spec7-owner) has not moved for 2 day(s)", "#43")
+	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", IsDraft: true, Moved: o.now}}
+	o.quiet(time.Hour, "it moved")
+	if len(o.m.watch.problems) != 0 {
+		t.Errorf("a solved problem is kept: %v", o.m.watch.problems)
+	}
+}
+
+// draftRead is the answer to the read of the open PRs: the draft #42, opened at
+// at, closing #7 of repo.
+func draftRead(at time.Time, repo string) string {
+	return fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"o/r","pullRequests":{"nodes":[{"number":42,"isDraft":true,"createdAt":%q,`+
+		`"closingIssuesReferences":{"nodes":[{"number":7,"id":"I_7","repository":{"nameWithOwner":%q}}]}}]}}}}`,
+		at.Format(time.RFC3339), repo)
+}
+
+// reload moves the clock and reads GitHub again, returning the mails sent about drafts.
+func (o *org) reload(d time.Duration) (drafts []string) {
+	o.t.Helper()
+	n := len(sent(o.h))
+	o.now = o.now.Add(d)
+	key(o.t, o.m, "r")
+	o.after(0)
+	for _, mail := range sent(o.h)[n:] {
+		if strings.Contains(mail, "draft PR #") {
+			drafts = append(drafts, mail)
+		}
+	}
+	return drafts
+}
+
+func TestADraftIsNotJudgedOnAListTheLastReadDidNotBring(t *testing.T) {
+	o := newOrg(t)
+	o.f.canned[openPRsPrefix] = draftRead(o.now.Add(-25*time.Hour), "o/r")
+	told := func(got []string, days int) {
+		t.Helper()
+		if want := fmt.Sprintf("has not moved for %d day(s)", days); len(got) != 1 || !strings.Contains(got[0], want) {
+			t.Fatalf("mails = %q, want %q", got, want)
+		}
+	}
+	told(o.reload(0), 1)
+	o.f.fail = openPRsPrefix
+	if got := o.reload(time.Hour); len(got) != 0 {
+		t.Fatalf("a failed read told %q", got)
+	}
+	o.f.fail = ""
+	if got := o.reload(time.Hour); len(got) != 0 {
+		t.Fatalf("a failed read forgot what was told: %q", got)
+	}
+	o.f.fail = openPRsPrefix
+	if got := o.reload(24 * time.Hour); len(got) != 0 {
+		t.Fatalf("judged on the list of an earlier read: %q", got)
+	}
+	o.f.fail = ""
+	told(o.reload(0), 2)
+}
+
+func TestADraftIsJudgedOnAListThatCameWithALabelError(t *testing.T) {
+	o := newOrg(t)
+	o.f.canned[openPRsPrefix] = draftRead(o.now.Add(-25*time.Hour), "o/x")
+	o.f.fail = "api graphql -f query=query($ids"
+	got := o.reload(0)
+	if o.m.ov.prsErr == "" {
+		t.Fatal("the labels were read")
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "has not moved for 1 day(s)") {
+		t.Errorf("mails = %q", got)
+	}
+}
+
+func TestAParkedSessionsStaleDraftIsRaised(t *testing.T) {
+	stray := sessions.Session{Name: "stray-fix", Pane: "x:p2", Tab: "stray", Status: "idle", Branch: "feat/7-x"}
+	for name, c := range map[string]struct {
+		parked   string
+		kids     []nilsson.Kid
+		sessions []sessions.Session
+	}{
+		"in the sessions file":           {parked: "stray-fix", kids: []nilsson.Kid{{Name: "stray-fix", Issue: 7, State: "working"}}},
+		"live, in no file":               {parked: "stray-fix", sessions: []sessions.Session{stray}},
+		"a spec session, gone, no entry": {parked: "spec7-owner"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newOrg(t)
+			o.m.ov.doc.Kids = c.kids
+			o.m.ov.doc.Parked = []nilsson.Parked{{Name: c.parked, Reason: "waits for the user"}}
+			o.round.Sessions = c.sessions
+			o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", IsDraft: true, Moved: o.now.Add(-24 * time.Hour)}}
+			got := o.after(0)
+			want := "draft PR #42 (" + c.parked + ", parked) has not moved for 1 day(s)"
+			if !slices.ContainsFunc(got, func(mail string) bool { return strings.Contains(mail, want) }) {
+				t.Errorf("mails = %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 // screenIncidents is the incident texts of the screen's Priority board, one per

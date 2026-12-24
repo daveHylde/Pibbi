@@ -24,7 +24,7 @@ export function buildQuestionnaireResponse(result: QuestionnaireResult | null | 
 		const { by, reason, mail } = result.withdrawn;
 		const also = mail ? `\n\nThe mail that withdrew it, to read like any other:\n${mail}` : "";
 		return buildToolResult(
-			`The card's question ${params.id} was withdrawn by ${by}: ${reason}\nThe user did not answer it: this is neither a yes nor a no. Record no decision, and do nothing that needed the answer; ask again only what is still relevant.${also}`,
+			`The card's question ${params.id ? `${params.id} ` : ""}was withdrawn by ${by}: ${reason}\nThe user did not answer it: this is neither a yes nor a no. Record no decision, and do nothing that needed the answer; ask again only what is still relevant.${also}`,
 			{ answers: [], cancelled: true, withdrawn: result.withdrawn },
 		);
 	}

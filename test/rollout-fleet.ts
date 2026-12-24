@@ -234,7 +234,7 @@ export async function fleet(t: TestContext, seats: Seat[], tingfinn?: "new" | "o
 	const install = `${T}/agent/git/github.com/daveHylde/Pibbi`;
 	execFileSync("git", ["clone", "--quiet", `${T}/origin.git`, install], { env });
 	fs.mkdirSync(`${install}/${SCRIPTS}`, { recursive: true });
-	for (const script of ["rollout.sh", "restart.sh", "agent-checks.sh", "mail.sh", "restart-board.sh", "peers.sh"]) fs.symlinkSync(`${REPO}/${SCRIPTS}/${script}`, `${install}/${SCRIPTS}/${script}`);
+	for (const script of ["rollout.sh", "restart.sh", "agent-checks.sh", "published.sh", "mail.sh", "restart-board.sh", "peers.sh"]) fs.symlinkSync(`${REPO}/${SCRIPTS}/${script}`, `${install}/${SCRIPTS}/${script}`);
 	// The build: the binary is bash under tingfinn's name; $FAKE/broken fails it.
 	const binary = `${T}/tingfinn`;
 	fs.mkdirSync(`${install}/tingfinn`);

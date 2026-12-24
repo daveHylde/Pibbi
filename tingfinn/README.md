@@ -51,7 +51,8 @@ it by hand.
   held, whether it is released is looked up on GitHub every time. Without the flag, the
   `scripts/slots.ts` of the Pibbi the binary was built from; `""` shows no card and no order.
 - `--remind <duration>` (default `2h`; `0` turns reminders off): how often the board reminds you about the top
-  waiting item; a red one every 15 minutes, or every `--remind` if that is shorter. See Pings.
+  waiting item; a red one, and in quiet hours a production incident, every 15 minutes, or every `--remind` if that is
+  shorter. See Pings.
 
 ## On Gitea
 
@@ -73,7 +74,8 @@ request`), so herdr's settings decide how it reaches you; tingfinn never changes
   action and tab. The board holds it 2 minutes, so items arriving within them share one notification; on a first start, what
   already waits shares one too.
 - While something waits, it reminds you about the **top** ready item only (`▶1`), every 2 hours since
-  the last notification that named it, a red one every 15 minutes (`--remind`).
+  the last notification that named it, a red one every 15 minutes (`--remind`). Quiet hours change this (below).
+- A notification about several items names the first three in the list's order and ends with `and <n> more`.
 - Never more than one notification a minute. One herdr refused is not counted as sent and is tried again.
 - An item is the same while its machine, tab and text are; one herr-nilsson lists for a tab tingfinn already showed
   takes over its times. One that leaves the list and returns is new.
@@ -81,7 +83,24 @@ request`), so herdr's settings decide how it reaches you; tingfinn never changes
 A rollout that stopped on a session or on tingfinn (`pibbi/rollout.json`) is pinged once per version, naming what
 failed; all boards of a machine share that one ping (`pibbi/rollout.pinged-<version>`).
 
-The board keeps when it first saw each item and last named it in `<owner_repo>.pings.json` beside the decisions
+**Quiet hours.** `"pibbi": { "quietHours": "23:00-08:00" }` in pi's `settings.json`
+(`~/.pi/agent`, or `$PI_CODING_AGENT_DIR`) holds every notification above but a production incident's (below), popup
+and sound, from the start (included)
+to the end (not included), in the machine's local time, every day; the window may cross midnight. Cards, the list and
+the rest of the board go on as ever, and nothing held counts as pinged. When the window ends, every ready item not
+pinged since shares one notification, those pinged before it ended too, and reminders count from it; a rollout still
+stopped gets its own. A board restarted, or not running at the end, does the same. It reads the setting as it runs, so
+a change applies at once. Unset, nothing is held. A value that cannot be read, or whose start equals its end, holds
+nothing either, and the status line says so.
+
+**Production incident.** An item herr-nilsson has marked as one (`waiting add --production-incident`, `waiting move
+--production-incident`; `=false` takes the mark off) pings also during quiet hours, once it is ready. Marked items
+arriving within 2 minutes share a ping, which names and counts only them; one pinged before it got the mark is pinged
+again. The first marked item in the list is then reminded about every 15 minutes, whatever stands above it and whatever
+its urgency; a shorter `--remind` applies, and `0` turns reminders off. Outside quiet hours the mark changes nothing.
+It is not the board's own incident ([Watch](#watch)), a problem told three times.
+
+The board keeps when it first saw each item and last named it, and when it got the mark, in `<owner_repo>.pings.json` beside the decisions
 file, so a restart neither repeats nor silences a reminder; without `--decisions` it forgets on quit.
 
 ## Snapshot
@@ -118,7 +137,7 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   runner's read `CI`), 6 at most, `+n more` and their sizes past that. Without a room in the machine file, or from an older slot
   command, the card shows used and total heavy slots instead, and no jobs. The `slots:` line of `--snapshot` gives
   the same, the jobs as their sizes. A command that fails or is missing is one `✘ error` line in the card; the slots it could still read and the
-  last order stay. From 80% full, a `/tmp` line shows how full the temp directory's file system, or your quota on
+  last order stay. A `/tmp` line always shows how full the temp directory's file system, or your quota on
   it, is ([A full /tmp](#a-full-tmp)).
 - **Actions**: the repo's GitHub Actions runs worth a look, counted in its title (`✘` failing, `▲` slow, `◌` queued,
   `●` running; `✔ quiet` when none), then up to 6 of them, `+n more` past that: failures first (newest first: a
@@ -157,11 +176,18 @@ through; `ready-for-agent` ones with a Priority are started by the dispatcher in
 has approved it.
 
 - **What waits on you** (the decisions file's `waiting`, and what tingfinn finds itself: an open `you:` tab, a blocked
-  agent no item names): each is a `▶` on the line of the issue it is about, which stays under its Priority, in its place.
+  agent no item names, a typed prompt beside a session): each is a `▶` on the line of the issue it is about, which stays under its Priority, in its place.
   A ready item is `▶<n>`: the numbers follow herr-nilsson's order, most important first, then what tingfinn found. The
-  mark has its urgency's colour, on the selected line too: red = you hold up the release or other running work now,
+  mark has its urgency's colour: red = you hold up the release or other running work now,
   yellow = holds up something, not urgent, grey = holds up nothing; not set or unknown = no colour. The heading counts
-  them (`▶ 3`). `tab` goes to `▶1`, then the next number, and round (in the input field `tab` keeps its meaning).
+  them (`▶ 3`). `n` goes to the next line with a `▶<n>` down the screen, and round; `tab` goes to `▶1`, then the next
+  number, and round (in the input field both keep their meaning).
+
+  The whole line of a ready item is light yellow, from edge to edge of the pane, and a stronger amber with bold text
+  when selected. Its text is near-black and its parts lose their colours, but for `▶` (dark red, dark brown, dark grey,
+  near-black when no urgency is set) and the `!` (dark red). These are fixed colours, not the terminal theme's, but in
+  a 16-colour terminal: black on bright yellow, selected on yellow, the `▶` red, magenta, blue or black. A line with a
+  dimmed `▶`, or that waits on anything else, has no background, and `snapshot` has none.
 
   On a line with `▶` the session cell shows the item's tab, and `enter` goes to it, in any workspace of this machine
   (an item with no live tab leaves the cell with the issue's own session, and `enter` goes there if that session is on
@@ -171,14 +197,26 @@ has approved it.
   as the title and its own tab and number. An item with no issue, or whose issue has no line (closed, in another repo,
   not on the project, the project not read yet or not readable), is a line under **No issue**.
 
-  Each numbered item has something open for you in its tab: a question, a dialog or a program that reads what you type.
+  Each numbered item has something open for you in its tab: a question, a dialog, a typed prompt or a program that
+  reads what you type.
   An item that has not is **not ready**: a dimmed `▶` without a number, not counted, not pinged, and herr-nilsson is
   mailed to fix it (Watch). That is an item that names no tab, whose tab no workspace of its machine has
   (`no live tab: <label>` in `i`), or whose tab was read and has nothing open: no pane herdr calls `blocked`, no pi
-  dialog on an agent's screen, no foreground program waiting in a terminal read (Linux, this machine). An item naming
+  dialog on an agent's screen, no typed prompt at the end of another pane's screen, no foreground program waiting in a
+  terminal read (Linux, this machine). An item naming
   herr-nilsson's own tab is never ready: a question for you opens in the tab of the session that owns the work. What
   cannot be read or told apart (`sudo` asking, a script on another machine, a tab not read yet) counts as ready.
   `snapshot` lists each item under **Waiting on you**, in full on one line, one that is not ready with why.
+
+  A **typed prompt** is read from the last 40 lines of a pane without an agent, on every machine, whoever asks (also
+  `sudo`, a helper outside the foreground or the pane's own shell): the last line asks for a password, passphrase,
+  passcode, PIN, OTP, one-time or verification code (also `passord`, `PIN-kode`) and ends in `:`, with at most a mask
+  after it; or it says `press` or `hit` `Enter`, `Return` or `any key`; or the screen ends in pinentry's PIN box.
+  Beside a session of the repo's workspace, at work or not, tingfinn finds it by itself, a parked session's too, but not
+  in a tab of yours (`yours`): the row, under `unranked`, and the mail say that such a prompt is open, never what the
+  screen says. When herdr cannot list the panes or read one, such a row stays as it was. Not found by itself: other
+  wordings and languages, a security key's touch request, a prompt in a tab without an agent, and one with a
+  half-typed answer that is not masked. A log whose last line looks exactly like such a prompt is taken for one.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
   through the `forge.Board` interface (`internal/forge`); on a Gitea see [On Gitea](#on-gitea). Its open issues with
@@ -323,7 +361,7 @@ the note to `i`:
 | Note | Grace | Mail |
 |---|---|---|
 | red `!`, `unaccounted: no owner` (no session, no Waiting row, not yours) | 7 min | `unaccounted tab "<label>"[ on <machine>]: agent <name>` (or `no agent`) |
-| `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, unless nothing is open in it, or a blocked agent, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`) |
+| `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, unless nothing is open in it, a blocked agent, or a typed prompt beside a session, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`), for a prompt beside a session with `: a password, PIN or Enter prompt is open in a pane beside the session` |
 | `idle, not in Waiting on you` (a session idle, none of its PRs open, its issue on neither `waiting` nor `upcoming`; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
 | a dimmed `▶` on the board (an item that names no tab, whose tab does not exist, or with no question or prompt open in it) | 2 min | `not ready in Waiting on you: "<action>" (tab "<label>"[ on <machine>]): <why>` |
 | `agent gone` (a session's tab without its agent) | 10 min | `agent gone from tab "<label>": its session is not in Waiting on you` |
@@ -366,25 +404,87 @@ A question is open when the session's log shows a command that sent a `decide:` 
 `herdr agent prompt`), or the ready gate asking about a merge. It is known by the id the mail command printed. The word
 in notes, a heredoc, quoted text or another mail asks nothing, and neither does a mail that was refused or held back.
 
-`decided q<n>:`, `ask the user q<n>:` or `withdraw q<n>:` (received, or a withdrawal the session sends) closes that
+`decided q<n>:`, `ask the user q<n>:` or `withdraw q<n>:` (received, or a withdrawal the session sends; a received `withdraw all:` closes every one) closes that
 question alone; typing in the session's tab closes them all. A session on the old rules has questions without an id,
 closed by any `decided:`; a `decided:` without an id also closes the only open question.
 
 ### A full /tmp
 
-Once a minute tingfinn reads how much of the inodes and of the space of the temp directory's file system (`$TMPDIR`,
-else `/tmp`) is used, as `df` counts it. On Linux it also reads your own user quota on that file system, where one is
-set (a tmpfs may hold each user to 80% of it, so writes fail while the file system has room), as the share of its hard
-limits. The highest of these counts. From 80% the slots card has a `/tmp` line with
-that number, yellow, red from 95% (a `/tmp: <n>% full` line in the snapshot), and the watch mails herr-nilsson:
-`<dir> is <n>% full (inodes <i>%, space <s>%); largest groups of names: <name>* ×<count> (oldest <age>), …; have the
-sessions that own the files clean up`. When the quota is what counts, the parenthesis is `: your user quota on it
-(inodes <i>%, space <s>%; the whole file system: inodes <i>%, space <s>%)`. A group is the directory's entries whose names differ only in their random part;
-the five with the most entries are named. The entries are listed only when a mail is due. Like every problem it is
-mailed again until the number is below 80 again. tingfinn deletes nothing and holds no work back. Each repo's board tells
-its own herr-nilsson. Where the quota cannot be read (no quota, no `quotactl_fd`, no permission), the file system alone
-counts. On a system where the file system cannot be read (neither Linux nor macOS), nothing shows and
-nothing is mailed.
+Every 5 seconds tingfinn reads how much of the inodes and of the space of the temp directory's file system (`$TMPDIR`,
+else `/tmp`; a Pibbi session's [own folder](../docs/session-temp-folders.md) counts as `/tmp`) is used, as `df`
+counts it. On Linux it also reads your own user quota on that file system, where one is set (a tmpfs may hold each user
+to 80% of it, so writes fail while the file system has room), as the share of its hard limits. The highest of these
+counts. The slots card and the snapshot (with `--slots`) always have a `/tmp` line with that number: yellow from 80%, red from 95%
+(`not readable` when it cannot be read).
+
+Several boards may be open; of those that watch (herr-nilsson's), one acts for the machine, holding
+`~/.local/state/herr-nilsson/tmp-watch/lock`, and mails its own herr-nilsson. With none open, nothing is mailed or
+stopped.
+
+From 80% that board mails: `<dir> is <n>% full (inodes <i>%, space <s>%); largest by size: <name>* ×<count> (<size>,
+<files>, oldest <age>, session <name>), …; most files: …; have the sessions that own the files clean up`. When the
+quota is what counts, the parenthesis is `: your user quota on it (inodes <i>%, space <s>%; the whole file system:
+inodes <i>%, space <s>%)`. A group is the directory's entries whose names differ only in their random part; the five
+largest and the five with the most files are named, each with the sessions whose processes hold a file open or work in
+it. The entries are walked only when a mail is due or a command is looked for. Like every problem it is mailed again
+until the number is below 80 again.
+
+With less than 50 GB free on the disk that holds the session folders, herr-nilsson is mailed the five largest of them,
+each with its session.
+
+#### A runaway command
+
+A command runs away when it fills the temp directory (from 80% and still growing: 10 MB or 200 files in 30 seconds)
+or one session's folder (50 GB or more and still growing). A folder's size is read every 5 minutes, and one that large
+every 5 seconds.
+
+A session folder of 50 GB or more is warned about whether or not it grows: its session is mailed the folder, its size
+and that nothing is being stopped, and herr-nilsson is mailed (`warned: …`); when no running session owns it,
+herr-nilsson alone. This comes once, at the folder's second read at that size, and again only after the folder has been
+under 50 GB. A folder seen growing by a clear command then gets the command's warning below in its place; one seen
+growing only later gets both, the command's with its full two minutes. A folder that is not growing has nothing
+stopped.
+
+The command is the one whose processes hold the files that grew open, or work in them. It must also account for the
+growth: at least half of the bytes, and of the files, the place grew by in the last 30 seconds are in what it holds,
+or in new entries named as that is (a copy done before anyone saw it held). A command is a child of the session's
+process with its own process group, with everything it started (a process that left it counts when it was seen in
+it). A command run through `heavy` is one too, in its systemd scope.
+
+- **Warned at once** (for a folder, once its size has been read). Its session is mailed the command, the size and when it will be stopped (in its own mailbox, else
+  in its pane's `ci-` box; a session waiting for that command reads it only when the command ends), and herr-nilsson is
+  mailed (`warned: …`).
+- **Stopped two minutes later** when the space is still growing: SIGTERM, then SIGKILL 5 seconds later for what is left.
+  When it is not growing, nothing is stopped. From 95% of the temp directory it is stopped at once; this does not apply
+  to session folders. The session is told what was stopped and why, and herr-nilsson is mailed (`stopped …`). Right
+  before each signal the processes and sessions are read again: the session must be the one that was warned, and a
+  process is signalled only while its start time is the one that was seen. Until the stop's result is in (the 5 seconds
+  after SIGTERM too), the board does not judge that place again; a board that quits meanwhile takes this with it.
+- **Never stopped:** a session, a wizard's step, a herr-nilsson's commands, herdr or a board.
+- **Nothing is stopped** when it is not clear which command it is (several commands, the session itself, a process of no
+  session, none seen holding what grows, or one that does not account for the growth): after 30 seconds of growth
+  herr-nilsson is mailed once with what is known, also over a restart of the board. When it turns unclear after a
+  warning, he is mailed at the time the command would have been stopped.
+- **A stop that leaves a process running** (a signal is refused, or the session ends before the SIGKILL) is not
+  reported as a stop: herr-nilsson is mailed once that it could not be stopped, and it is tried again while the space
+  still grows.
+
+From 80% each open board, watching or not, also starts [`tmp-clean`](#cleaning-tmp) while its deleting is switched on
+(off by default), at once and then at most every 10 minutes, as a process of its own that it does not wait for; a
+snapshot starts none. The watch itself deletes no
+files and holds no work back. Where the quota cannot be read (no quota,
+no `quotactl_fd`, no permission), the file system alone counts. On a system where the file system cannot be read
+(neither Linux nor macOS), the line says `not readable` and nothing is mailed.
+
+### Stale drafts
+
+A draft PR that has not moved for a day (opened, last commit, draft or ready, or labelled `needs-human` while it still has
+the label) goes to herr-nilsson to be landed or closed:
+`draft PR #<n> (<owner>) has not moved for <k> day(s): land it or close it`, the owner as the Open PRs section names it, or
+`needs an owner`. One whose session is parked reads `<name>, parked`, also when the session is in no sessions file: it is
+found by the PR its live session works on, or by the issue in its `spec<n>-owner` name. It is told once for each full day
+it has stood still, whatever its session does: parked, paused, idle, gone or on hold excuses none. When the last read of
+the open PRs brought no list, no draft is judged and what was told stays told. It is never an incident.
 
 ### The judge
 
@@ -501,7 +601,8 @@ it waits, and why the rollout stopped. With neither, that section is not there.
 | Key | Does |
 |---|---|
 | `j` `k` / arrows, `ctrl+d` `ctrl+u`, `g` `G` | Move |
-| `n` | On a line the order has whose item has not started: mark it next, so it stands first (`slots.ts next <issue> --repo <repo>`, the command herr-nilsson runs); on a marked one, take the mark off (`unnext`). A mark ends when the item starts |
+| `n` | Go to the next line that waits on you (`▶<n>`) down the screen, and round, each item once; with none, the status line says `nothing waits on you` |
+| `f` | On a line the order has whose item has not started: mark it next, so it stands first (`slots.ts next <issue> --repo <repo>`, the command herr-nilsson runs); on a marked one, take the mark off (`unnext`). A mark ends when the item starts |
 | `tab` | Go to `▶1`, then the next number, and round |
 | `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode, a `- hold:` and a merge order, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
@@ -608,11 +709,12 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
 - `goal`: the run's end goal, shown as `snapshot`'s `goal:` line.
 - `priority_at` (optional): `HH:MM` local, from when the dispatcher starts the day's Priority card; unset, 10:00.
 - `waiting`: in priority order, top first: herr-nilsson ranks them, the board shows them, and the reminder
-  names only it. Only `what` or `action` is required; an item with only `what` still shows, its leading `#n` as its ticket.
+  names only it (in quiet hours, the first production incident). Only `what` or `action` is required; an item with only `what` still shows, its leading `#n` as its ticket.
   - `action`: what you do, in a few words. `what`: the item in full, shown in the action column when there is no
     `action`. `unblocks`: what waits for it.
   - `urgency`: `red` (you hold up the release or other running work now), `yellow` (holds up something, not urgent) or
     `grey` (holds up nothing). Anything else shows no dot.
+  - `production_incident` (optional): `true` pings you also in quiet hours ([Pings](#pings)).
   - `issue`: the ticket or spec it is tied to; without it, the `#n` that `what` leads with, else its tab's session's
     issue, else the one its PR closes. `pr`: the PR the item holds, if any (it then owns that PR).
   - `tab`: the place to act, where the question or prompt is open (without one the item is not ready), in any workspace: its herdr id (`tab_id`; the board then shows the label), its label (a `[N] ` prefix is ignored), or the name of an agent running in
@@ -653,7 +755,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
-  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording in `owners`, unless the PR has an entry, that one, and, when no `adopted` session lists them, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone
+  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (one an `adopted` session lists only when there is no other; recording in `owners`, unless the PR has an entry, that one, and, when no `adopted` session lists them, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone (no herdr agent of its name, no running process that published the name in `pibbi/sessions/<pid>.json`, no restart mark)
   and the PR merged or closed, or with no spec PR its issue is closed, or its approval withdrawn or finished. Else it
   closes the old `tab` and restarts it, relabelled, but keeps it waiting while it was never approved or has a
   `hold-spec` line, and with no spec PR while its issue is `on-hold` or has an open blocker. `proposal: true` marks a
@@ -667,6 +769,64 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   branch's number (`<n>-…`), that issue's parent, a closed issue or that one's parent is the kid's `issue` (a PR for one
   ticket of its spec; an issue of another repo never counts, whatever its number). Optional.
 
+## Cleaning /tmp
+
+`tingfinn tmp-clean` removes, without a board, what nothing needs any more, once deleting is switched on. `tingfinn
+tmp-clean -n` (or `--dry-run`) removes and writes nothing and lists each entry with its size, age and reason. It works
+on `/tmp` (always, whatever `TMPDIR` says) and on `<cache>/pibbi/`
+([session temp folders](../docs/session-temp-folders.md)).
+
+**Deleting is off** until Pi's `settings.json` (in `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) has
+`"pibbi": {"tmpClean": true}`, the JSON boolean; a missing or unreadable file, invalid JSON or any other value is off.
+While off, a run without `-n` removes and writes nothing (no `.ended` note, log or lock), prints one line (that deleting
+is off, the setting, how many entries and how much would go; a shared cache counts as one entry) and exits 0, and no
+board starts a run. `-n` is the same either way. A session's 24 hours therefore count from the first run after switching
+on, however long ago it crashed.
+
+When on:
+
+| What | Goes when |
+| --- | --- |
+| A session's folder | 24 hours after its session ended. The end counts from when a run first saw the session's process gone |
+| A session folder without an owner record | nothing in it has changed for 24 hours |
+| Any other entry of yours in `/tmp`, whatever its name | nothing in it has changed for 6 hours |
+| A file in a shared tool cache | it was not read or changed for 7 days; the directories stay |
+
+From 80% full (inodes or space of `/tmp`'s file system or of your quota on it) the 24 and the 6 hours are both 1 hour.
+Changed is the newest modification or change time of anything in the entry.
+
+A session's process is gone when `/proc` has none of its number, only a zombie, or one that started at another time. A
+session folder whose owner record is there and cannot be read (no permission, a link, not the JSON it should be), or
+whose process's `stat` cannot be read, stays. The record is read after the folder is walked, so a session resumed
+meanwhile keeps its folder.
+
+An entry stays, however old, when something in it belongs to another user, cannot be read, or is used by a running
+process: an open or mapped file, a working or root directory, a program run from it, a path on a command line or in
+`TMPDIR` (the only variable read, never printed), a bound socket, a mount, or a pid file (`pid`, `*.pid`, or a
+lock file `*lock` that starts with a process number, as an X server's) whose process runs. A file or directory
+under a file lock stays too (`/proc/locks`, matched by inode alone). A running session's folder always stays. Use is read again before a removal (a reading at most a second old). No link is followed
+and no mount crossed.
+
+A socket is told by the file it is, so one renamed since it was bound stays too (KeePassXC's, as Qt binds under a
+temporary name and renames): the kernel's socket list (`NETLINK_SOCK_DIAG`) names the file's inode, matched alone.
+That list covers the run's own network namespace; a socket of another is told by the path in `/proc/net/unix`, the
+name it was bound under. When the list cannot be read whole, every socket file stays (`cannot be checked`) and the rest
+of the run goes on.
+
+**Not seen.** A process that may not be looked into (another user's, root's, `ssh-agent`) shows only its command line,
+its file locks, and its sockets and mounts where it shares the run's namespaces. A file it merely holds open, its
+working directory and its `TMPDIR` are not seen, so such an entry goes by its age alone. There is always such a process,
+so keeping all that one might use would keep everything for ever.
+
+A removing run prints each removal and appends it to `<cache>/pibbi/tmp-clean.log` (started anew over 1 MiB, the last
+one kept as `tmp-clean.log.old`). One run removes at a time: a second says `another run is going` and exits 0. A run
+that could not remove something goes on with the rest and exits 1. Without Linux's `/proc` it removes nothing, says so
+and exits 1.
+
+While deleting is on, each open board starts a run while `/tmp` is 80% full or more. Pibbi installs no timer, so with
+no board open nothing runs it: run it every 10 minutes from a timer of your own. `build.sh` prints the binary's path:
+`"$(<Pibbi>/tingfinn/build.sh)" tmp-clean`.
+
 ## Board commands
 
 herr-nilsson's way to change the decisions file, to record an apply and to close a finished row's tab, whether or not the board runs (the board picks the change up from the
@@ -675,8 +835,8 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 
 | Command | Does |
 |---|---|
-| `tingfinn waiting add --tab <label> --action <a>` (or `--what`), with `--urgency`, `--issue`, `--unblocks`, `--pr`, `--mail`, `--machine`, `--at <rank>` | Adds an item (at the end without `--at`), `since` now |
-| `tingfinn waiting done` · `waiting move --to <rank>` and/or `--urgency <u>` | Removes or re-ranks the one item `--tab`, `--action`, `--issue` (and `--machine`) name |
+| `tingfinn waiting add --tab <label> --action <a>` (or `--what`), with `--urgency`, `--issue`, `--unblocks`, `--pr`, `--mail`, `--machine`, `--at <rank>`, `--production-incident` | Adds an item (at the end without `--at`), `since` now |
+| `tingfinn waiting done` · `waiting move --to <rank>`, `--urgency <u>` and/or `--production-incident[=false]` | Removes, re-ranks or marks the one item `--tab`, `--action`, `--issue` (and `--machine`) name |
 | `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply\|apply:staging`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
 | `tingfinn applied add --issue <n> --stage staging\|prod` | Appends an applied record (below), source `by hand`; a missing or unknown stage is refused |
 | `tingfinn adopted add --name <n>` (`--tab`, `--machine`, `--issue`, `--pr`, `--title`, `--inbox`) · `adopted drop --name <n>` | Records or forgets an adopted session |
@@ -686,7 +846,7 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 | `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--priority-at <HH:MM>`) | Sets the goal, merge mode (dated today) or daily Priority card's time |
 
 `waiting add` reads herdr and refuses an item the user cannot act on: its tab must exist and have its agent blocked or
-a question or prompt open in it, or be a `wizard:` or `you:` tab; herr-nilsson's own tab is refused. When
+a question or [typed prompt](#what-it-shows) open in it, or be a `wizard:` or `you:` tab; herr-nilsson's own tab is refused. When
 herdr cannot be read, or cannot tell whether something is open, it refuses.
 
 `close` closes the tab of an issue's or PR's row when the issue is closed or its PR merged, or the PR named is

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import handoff from "../extensions/handoff.ts";
@@ -227,4 +227,19 @@ test("on a work branch a failed commit of the new note is reported and the hando
 	const result = await callTool(cwd, { path: tempDoc("# next\n") });
 	assert.equal(result.terminate, true);
 	assert.match(result.content[0].text, /Commit of \S+RESUME\.md failed/);
+});
+
+test("a session folder that is gone by the time it is read hides none of the other docs", () => {
+	const systemTmp = tmpDir("system-tmp-");
+	const cache = tmpDir("cache-");
+	const root = join(cache, "pibbi", "tmp");
+	mkdirSync(join(root, "there"), { recursive: true });
+	// Listed among the session folders, and nothing is there when it is read.
+	symlinkSync(join(cache, "removed"), join(root, "gone"));
+	const docs = [join(systemTmp, "handoff-in-tmp.md"), join(root, "there", "handoff-in-a-folder.md")];
+	for (const doc of docs) writeFileSync(doc, "");
+
+	let complete: (prefix: string) => { label: string }[] | null = () => null;
+	handoff({ registerTool: () => {}, on: () => {}, registerCommand: (_name: string, c: any) => (complete = c.getArgumentCompletions) } as any, { env: { XDG_CACHE_HOME: cache }, systemTmp });
+	assert.deepEqual(complete("")!.map((i) => i.label).sort(), [...docs].sort());
 });

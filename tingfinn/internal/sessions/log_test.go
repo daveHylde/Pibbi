@@ -326,6 +326,7 @@ func TestARefusedMailGetsNoOtherMailsID(t *testing.T) {
 	const no = "mail.sh: not sent: no"
 	// What mail.sh prints when the mail for another machine fails there.
 	far := func(exit int) string { return fmt.Sprintf("mail.sh: w on my box: not sent (exit %d)", exit) }
+	const gone = "mail.sh: not sent: the pane wE:pDW of herr-nilsson-r's mailbox is gone, and no live agent called herr-nilsson-r was found"
 	two := send("decide: a", "decide: b")
 	for _, c := range []struct {
 		cmd, out string
@@ -349,6 +350,9 @@ func TestARefusedMailGetsNoOtherMailsID(t *testing.T) {
 		{two, no + "\n" + far(4) + "\nq5", false, []string{"q5 decide: b"}},
 		{two, "agent_blocked: w has a selection dialog open; not sent\nagent_blocked\n" + far(3) + "\nq5", false, []string{"q5 decide: b"}},
 		{two, "agent_blocked\nagent_blocked: w has a selection dialog open; not sent\n" + far(3) + "\nq5", false, []string{"q5 decide: b"}},
+		{two, gone + "\n" + far(6) + "\nq5", false, []string{"q5 decide: b"}},
+		// The receiver's mailbox here is dead and nobody has its name.
+		{two, "q5\n" + gone, true, []string{"q5 decide: a"}},
 		// A refusal here, then another mail's ssh failure: two outcomes.
 		{send("decide: a", "decide: b", "decide: c"), no + "\n" + far(255) + "\nq5", false, []string{"q5 decide: c"}},
 	} {
@@ -471,5 +475,17 @@ func TestTheReadyGatesOutcomeIsKeptPerPR(t *testing.T) {
 	}
 	if got := read(old, piCall(0, "a", gate, ""), piResult(1, "a", "queued #42: CI green\n", false)); got.Held(42) {
 		t.Errorf("held after it was queued: %+v", got)
+	}
+}
+
+func TestWithdrawAllClosesEveryQuestion(t *testing.T) {
+	two := read(Log{}, append(ask(0, "a", "from spec1-owner: decide: A or B?", "q1"),
+		ask(2, "b", "from spec1-owner: decide: C or D?", "q2")...)...)
+	mail := "from dispatcher: urgent: withdraw all: #1 was closed as not planned\ninstruction: stop all work on #1"
+	if got := read(two.clone(), piUser(5, mail)); got.Decide != "" || len(got.Asked) != 0 {
+		t.Errorf("after withdraw all: %q, %d open", got.Decide, len(got.Asked))
+	}
+	if got := read(two.clone(), piUser(5, "from herr-nilsson: instruction: never send withdraw all: yourself")); len(got.Asked) != 2 {
+		t.Errorf("a mention closed questions: %d open", len(got.Asked))
 	}
 }

@@ -3,13 +3,16 @@ package dash
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -117,18 +120,31 @@ func loadRollout() (r rollout) {
 }
 
 // startedAt is when pid's process started (/proc/<pid>/stat's 22nd field), as
-// a pid is used again; "" = no such process.
+// a pid is used again; "" = no such process, or one that cannot be read.
 func startedAt(pid int) string {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	started, _ := processStart("/proc", strconv.Itoa(pid))
+	return started
+}
+
+// processStart is startedAt under proc, telling a process that is gone ("" and
+// no error; a zombie is) from one that cannot be read.
+func processStart(proc, pid string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(proc, pid, "stat"))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	// `pid (comm) state …`, where comm may hold spaces and parentheses.
 	f := strings.Fields(string(b)[strings.LastIndexByte(string(b), ')')+1:])
-	if len(f) < 20 || f[0] == "Z" {
-		return ""
+	switch {
+	case len(f) > 0 && (f[0] == "Z" || f[0] == "X"):
+		return "", nil
+	case len(f) < 20:
+		return "", fmt.Errorf("the stat of process %s is cut off", pid)
 	}
-	return f[19]
+	return f[19], nil
 }
 
 // rolloutRows is the snapshot's section; nothing to show adds no row.
