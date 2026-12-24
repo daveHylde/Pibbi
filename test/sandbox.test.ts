@@ -44,6 +44,11 @@ test("tests run with an allowlisted environment: a secret-like variable is gone 
 	assert.equal(r.stdout.trim(), "false false");
 });
 
+test("a child of a sandboxed test still has RUNNER_TRACKING_ID, by which the CI runner finds leftover processes", () => {
+	const r = spawnSync(process.execPath, importer(`const { execFileSync } = await import("node:child_process"); process.stdout.write(execFileSync("printenv", ["RUNNER_TRACKING_ID"], { encoding: "utf8" }))`), { env: { ...process.env, RUNNER_TRACKING_ID: "github_fake" }, encoding: "utf8" });
+	assert.equal(r.stdout.trim(), "github_fake");
+});
+
 test("the temp directories go when the test process ends, and when it is killed by a signal", async () => {
 	const ended = spawnSync(process.execPath, importer(`console.log(s.tmpDir("x-"))`), { encoding: "utf8" }).stdout.trim();
 	assert.match(ended, /x-/);
