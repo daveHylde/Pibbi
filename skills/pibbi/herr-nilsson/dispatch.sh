@@ -74,7 +74,8 @@
 #     the script measure each accepted change whose PR merged seven days ago (`measure`).
 #   - Before and after each round, and every 60 s (DISPATCH_DROPPED_S) between rounds and while a round waits for its
 #     session starts (not while it starts a proposal or a card), work closed as not planned is looked for (REST, the
-#     closed issues of each session's repo since an hour ago or the last successful look): each live implementation or
+#     closed issues of each session's GitHub repo since an hour ago or the last successful look; Gitea keeps no close
+#     reason): each live implementation or
 #     adopted session whose issue, or the parent of the closed one, it is gets `withdraw all:` and an `instruction:` to
 #     stop, once per closing, kept in <notify>.dropped in the dispatcher's state folder. A failed send is retried, after
 #     reading that one issue (REST): no longer closed as that closing left it, the mail is dropped; unreadable, it waits.
@@ -901,6 +902,7 @@ dropped() {
   local ses dec out live own list book at repo since mail_of key to earlier still
   ses=$(jq -c . "$sessions" 2>/dev/null); dec=$(jq -c . "$decisions" 2>/dev/null)
   out=$(herdr agent list 2>/dev/null) && live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$out" 2>/dev/null) || return 0
+  live=$(jq -c --argjson published "$(live_names)" '. + $published' <<<"$live") || return 0
   own=$(jq -rn --argjson s "${ses:-null}" --argjson d "${dec:-null}" '$s.repo // $d.repo // empty')
   [ -n "$own" ] || own=$(repo_now) || return 0
   list=$(jq -cn --argjson s "${ses:-null}" --argjson d "${dec:-null}" --argjson live "$live" --arg own "$own" '
@@ -911,8 +913,9 @@ dropped() {
   earlier=$(jq -c '[(.pending // [])[].key]' <<<"$book")
   at=${DISPATCH_NOW:-$(date +%s)}
   for repo in $(jq -r '[.[].repo] | unique[]' <<<"$list"); do
+    [[ $repo != */*/* ]] || continue # a Gitea repo keeps no close reason
     since=$(date -u -d "@$(jq -r --arg r "$repo" --argjson at "$at" '[.looked[$r] // $at, $at - 3600] | min' <<<"$book")" +%FT%TZ)
-    out=$(gh api "repos/$repo/issues?state=closed&since=$since&per_page=100" --paginate 2>"$state/$notify.dropped-err") ||
+    out=$(cd / && "$forge" api "repos/$repo/issues?state=closed&since=$since&per_page=100" --paginate 2>"$state/$notify.dropped-err") ||
       { say "could not read the closed issues of $repo: $(cat "$state/$notify.dropped-err")"; continue; }
     book=$(jq -c --arg r "$repo" --argjson at "$at" --arg since "$since" --arg own "$own" --arg notify "$notify" --argjson list "$list" \
       --slurpfile pages <(printf '%s' "$out") '
@@ -932,7 +935,7 @@ dropped() {
     key=$(jq -r '.key' <<<"$mail_of") to=$(jq -r '.to' <<<"$mail_of")
     # A mail from an earlier look: its issue may have been reopened since.
     if jq -e --arg k "$key" 'index($k)' <<<"$earlier" >/dev/null; then
-      out=$(gh api "repos/$(jq -r '.repo' <<<"$mail_of")/issues/$(jq -r '.issue' <<<"$mail_of")" 2>"$state/$notify.dropped-err") &&
+      out=$(read_issue "$(jq -r '.repo' <<<"$mail_of")" "$(jq -r '.issue' <<<"$mail_of")" 2>"$state/$notify.dropped-err") &&
         still=$(jq -er --arg at "$(jq -r '.closed_at' <<<"$mail_of")" \
           'if .state then .state == "closed" and .state_reason == "not_planned" and .closed_at == $at else empty end' <<<"$out" 2>>"$state/$notify.dropped-err")
       # jq -e exits 1 on false, which is an answer: only no answer at all leaves it pending.

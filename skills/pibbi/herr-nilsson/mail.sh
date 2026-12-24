@@ -274,7 +274,8 @@ withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and note wha
     [[ $part =~ $item ]] || continue
     part=${part#"${BASH_REMATCH[1]}${BASH_REMATCH[2]}"}
     if [[ $part =~ ^withdraw\ all:[[:space:]]*(.*) ]]; then
-      reason=${BASH_REMATCH[1]//[$'\t\n']/ }
+      reason=${BASH_REMATCH[1]%$'\n(mail.sh: this went to '*}
+      reason=${reason//[$'\t\n']/ }
       for id in $(open_with "$2"); do
         record withdrawn "$id"$'\t'"$1"$'\t'"$reason"
         for box in $(parties "$id" "$2" "$3"); do
