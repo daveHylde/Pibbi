@@ -14,7 +14,7 @@ The rest of the skill is in the files beside this one, and binds you as it does.
 | --- | --- | --- |
 | [start.md](./start.md) | start or take over a run, or repair your tab's layout | Start, Layout |
 | [mail.md](./mail.md) | act on mail from a session, the dispatcher, the train or tingfinn, a board message included | Sessions' mail, Roll call, From tingfinn |
-| [work.md](./work.md) | take up an issue, a Priority, a spec or a research question, set or change a sequence, start or hold work, pass on a wait or say what can start, or put a question of your own to the user | Research lane, Spec sessions, Issues, What starts, Questions no session owns |
+| [work.md](./work.md) | take up an issue, a Priority, a spec or a research question, set or change a sequence, start or hold work, or put a question of your own to the user | Research lane, Spec sessions, Issues, What starts, Questions no session owns |
 | [board.md](./board.md) | change the decisions file, or name to the user an item that waits on them | One at a time, Board commands |
 | [orders.md](./orders.md) | change the standing orders (a merge order among them), or shorten them or the ledger | Standing orders, Short pages |
 
