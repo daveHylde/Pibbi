@@ -8,11 +8,12 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { alive, fakeServe, git, machines, SCOPES, type Sent, succeeded, write } from "./away-fake.ts";
+import { snapshot } from "../scripts/away-code.ts";
 
 /** A job that ignores TERM, with a child in a session of its own; `orphan`: one whose parent has ended too. */
 const job = (orphan: boolean) => `process.on("SIGTERM", () => {});
@@ -192,6 +193,24 @@ for (let i = 0; Date.now() < end; i++) try {
 	sent.child.kill("SIGINT");
 	assert.equal(await sent.ended, 130);
 	assert.deepEqual(snapshots(tmp), []);
+});
+
+test("a snapshot folder that cannot be removed is named once, after 5 seconds", { timeout: 60_000 }, async (t) => {
+	const m = machines(t);
+	const said = t.mock.method(console, "error", () => {});
+	const copy = await snapshot(m.checkout);
+	const folder = dirname(copy.env.GIT_OBJECT_DIRECTORY!);
+	chmodSync(folder, 0o500);
+	t.after(() => {
+		chmodSync(folder, 0o700);
+		rmSync(folder, { recursive: true });
+	});
+	const start = Date.now();
+	copy.dispose();
+	const took = Date.now() - start;
+	assert.ok(took >= 5000 && took < 15_000, `${took} ms`);
+	copy.dispose();
+	assert.deepEqual(said.mock.calls.map((c) => String(c.arguments[0]).includes(folder)), [true]);
 });
 
 test("stopping a moved job exits as soon as it is confirmed gone, not after the 10 s it would wait", { timeout: 60_000 }, async (t) => {
