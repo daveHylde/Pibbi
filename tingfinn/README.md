@@ -305,7 +305,7 @@ A question is open when the session's log shows a command that sent a `decide:` 
 `herdr agent prompt`), or the ready gate asking about a merge. It is known by the id the mail command printed. The word
 in notes, a heredoc, quoted text or another mail asks nothing, and neither does a mail that was refused or held back.
 
-`decided q<n>:`, `ask the user q<n>:` or `withdraw q<n>:` (received, or a withdrawal the session sends) closes that
+`decided q<n>:`, `ask the user q<n>:` or `withdraw q<n>:` (received, or a withdrawal the session sends; a received `withdraw all:` closes every one) closes that
 question alone; typing in the session's tab closes them all. A session on the old rules has questions without an id,
 closed by any `decided:`; a `decided:` without an id also closes the only open question.
 
