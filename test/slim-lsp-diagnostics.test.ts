@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
 import { tmpDir } from "./sandbox.ts";
+import { fired } from "./fired.ts";
 
 const home = tmpDir("slim-lsp-diag-");
 process.env.HOME = home;
@@ -29,6 +30,7 @@ test("an edit gets the language server's diagnostics while the lsp tools stay hi
 	const handlers: Record<string, Function[]> = {};
 	const tools: { name: string }[] = [];
 	let active: string[] = [];
+	const guards = fired();
 	const pi = {
 		on: (event: string, fn: Function) => (handlers[event] ??= []).push(fn),
 		registerTool: (tool: { name: string }) => (tools.push(tool), active.push(tool.name)),
@@ -37,6 +39,7 @@ test("an edit gets the language server's diagnostics while the lsp tools stay hi
 		getActiveTools: () => active,
 		setActiveTools: (next: string[]) => (active = next),
 		appendEntry: () => {},
+		events: { emit: guards.emit },
 	};
 	active = ["read", "edit"];
 	lsp(pi as any);
@@ -52,4 +55,5 @@ test("an edit gets the language server's diagnostics while the lsp tools stay hi
 	for (const fn of handlers.tool_result) event = { ...event, ...((await fn(event, ctx)) ?? {}) };
 	for (const fn of handlers.session_shutdown ?? []) await fn({}, ctx);
 	expect(event.content.map((c) => c.text).join("")).toMatch(/<pi-lsp 1 error\(s\), 0 warning\(s\)>\nerror \S*a\.fake:1:1 fake broke/);
+	expect(guards.take()).toEqual(["lsp-diagnostics"]);
 });

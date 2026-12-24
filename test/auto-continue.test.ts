@@ -2,6 +2,7 @@ import { test } from "node:test";
 import { expect } from "./expect.ts";
 import autoContinue from "../extensions/auto-continue/index.ts";
 import { ACCOUNT_SWITCHED, isLimitError, resetAt } from "../extensions/auto-continue/lib.ts";
+import { fired } from "./fired.ts";
 
 const now = Date.parse("2026-08-12T12:00:00Z");
 
@@ -24,9 +25,10 @@ test("a switched account resumes a session waiting for the reset at once, and on
 	const handlers: Record<string, (event: unknown, ctx: unknown) => void> = {};
 	const bus: Record<string, () => void> = {};
 	const sent: string[] = [];
+	const guards = fired();
 	autoContinue({
 		on: (name: string, handler: never) => (handlers[name] = handler),
-		events: { on: (name: string, handler: never) => (bus[name] = handler) },
+		events: { on: (name: string, handler: never) => (bus[name] = handler), emit: guards.emit },
 		sendUserMessage: (text: string) => sent.push(text),
 	} as never);
 	const ctx = { isIdle: () => true, ui: { setStatus: () => {}, notify: () => {} } };
@@ -37,4 +39,5 @@ test("a switched account resumes a session waiting for the reset at once, and on
 	bus[ACCOUNT_SWITCHED]();
 	bus[ACCOUNT_SWITCHED]();
 	expect(sent.join()).toBe("continue");
+	expect(guards.take()).toEqual(["auto-continue"]);
 });

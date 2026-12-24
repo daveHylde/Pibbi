@@ -8,6 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "./expect.ts";
 import { tmpDir } from "./sandbox.ts";
+import { fired } from "./fired.ts";
 
 const dir = tmpDir("slim-lean-");
 process.env.PI_CODING_AGENT_DIR = dir;
@@ -41,6 +42,7 @@ type Entry = { type: string; customType?: string; data?: unknown };
 function load(branch: Entry[] = [], start: string[] = ALL) {
 	const handlers: Record<string, Function[]> = {};
 	const tools: any[] = [];
+	const guards = fired();
 	const entries: Entry[] = [];
 	let active = [...start];
 	const pi = {
@@ -52,6 +54,7 @@ function load(branch: Entry[] = [], start: string[] = ALL) {
 		setActiveTools: (next: string[]) => (active = next),
 		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
 		sendUserMessage: (text: string) => sent.push(text),
+		events: { emit: guards.emit },
 	};
 	const sent: string[] = [];
 	slim(pi as any);
@@ -67,7 +70,7 @@ function load(branch: Entry[] = [], start: string[] = ALL) {
 	/** An `enable_tools` call, from a session with a UI unless said otherwise. */
 	const enable = (group: string, hasUI = true) => tools.find((t) => t.name === "enable_tools").execute("id", { group }, undefined, undefined, { hasUI });
 	const settle = (aborted = false) => fire("agent_settled", { aborted });
-	return { fire, tools, entries, loadout, sent, enable, settle };
+	return { guards, fire, tools, entries, loadout, sent, enable, settle };
 }
 
 const skillRead = (path: string, text: string) => ({ toolName: "read", input: { path }, content: [{ type: "text", text }] });
@@ -206,7 +209,7 @@ test("enable_tools says, in its description and its result, what to do when the 
 
 // Not `terminate`: a bridged provider's query then waits for the result, and the prompt joins it with the same tool list.
 test("a second enable_tools for an unused group asks the agent to end its turn, and one prompt follows", async () => {
-	const { enable, settle, sent } = load();
+	const { enable, settle, sent, guards } = load();
 	await enable("todo");
 	await enable("web");
 	for (const result of [await enable("todo"), await enable("web")]) {
@@ -218,6 +221,7 @@ test("a second enable_tools for an unused group asks the agent to end its turn, 
 	expect(sent).toEqual(["The tools you enabled are ready: todo, web_fetch, web_search, get_search_content. Continue."]);
 	settle();
 	expect(sent.length).toBe(1);
+	expect(guards.take()).toEqual(["tools-ready"]);
 });
 
 test("a group enabled once, or one whose tool was called since, sends nothing", async () => {
@@ -266,4 +270,15 @@ test("a group with no tool to wait for is never waited for", async () => {
 	} finally {
 		host({});
 	}
+});
+
+test("filling a read's limit and cutting a bash result each record the guard; an untouched call records nothing", () => {
+	const { fire, guards } = load();
+	fire("tool_call", { toolName: "read", input: { path: "a", limit: 5 } });
+	fire("tool_result", { toolName: "bash", toolCallId: "g1", input: {}, content: [{ type: "text", text: "hi" }] });
+	expect(guards.take()).toEqual([]);
+	fire("tool_call", { toolName: "read", input: { path: "a" } });
+	expect(guards.take()).toEqual(["read-limit"]);
+	fire("tool_result", { toolName: "bash", toolCallId: "g2", input: {}, content: [{ type: "text", text: "\x1b[1mhi\x1b[0m" }] });
+	expect(guards.take()).toEqual(["bash-output-cut"]);
 });

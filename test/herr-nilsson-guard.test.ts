@@ -13,6 +13,7 @@ import path from "node:path";
 import herrNilssonGuard from "../extensions/herr-nilsson-guard.ts";
 import { mailRoot } from "../extensions/nilsson-inbox.ts";
 import { tmpDir } from "./sandbox.ts";
+import { fired } from "./fired.ts";
 
 const PANE = "w1:p1";
 
@@ -31,7 +32,8 @@ function world({ claim = "herr-nilsson-x" as string | null, hasUI = true, pane =
 	};
 	if (claim) claimAs(claim);
 	const handlers: Record<string, any> = {};
-	herrNilssonGuard({ on: (name: string, h: any) => (handlers[name] = h) } as any, { env });
+	const guards = fired();
+	herrNilssonGuard({ on: (name: string, h: any) => (handlers[name] = h), events: { emit: guards.emit } } as any, { env });
 	const ctx = { cwd: repo, hasUI };
 	let calls = 0;
 	const call = async (toolName: string, input: Record<string, unknown> = {}) => {
@@ -42,7 +44,7 @@ function world({ claim = "herr-nilsson-x" as string | null, hasUI = true, pane =
 	const refused = async (toolName: string, input?: Record<string, unknown>) => (await call(toolName, input)).verdict?.reason as string | undefined;
 	const result = async (toolCallId: string, text: string, isError = true) =>
 		handlers.tool_result({ toolName: "bash", toolCallId, isError, content: [{ type: "text", text }] }, ctx);
-	return { root, agent, own, repo, box, claimAs, call, refused, result };
+	return { guards, root, agent, own, repo, box, claimAs, call, refused, result };
 }
 
 /** A refusal is one or two short sentences. */
@@ -245,4 +247,34 @@ test("a command that only mentions moving the focus passes, and a session outsid
 	for (const command of MENTIONS) assert.equal(await w.refused("bash", { command }), undefined, command);
 	const outside = world({ claim: null, pane: "" });
 	assert.equal(await outside.refused("bash", { command: "herdr tab focus w1:t2" }), undefined);
+});
+
+test("each thing the guard does records its own name once, and a call it only looks at records nothing", async () => {
+	const w = world();
+	const does = async (names: string[], act: () => Promise<unknown>) => {
+		await act();
+		assert.deepEqual(w.guards.take(), names);
+	};
+	// the focus refusal also stands for a command that is then not capped
+	await does(["no-focus-move"], () => w.call("bash", { command: "herdr tab focus w1:t2" }));
+	await does(["herr-nilsson-no-card"], () => w.call("ask_user_question"));
+	await does(["herr-nilsson-no-wait"], () => w.call("Agent", { run_in_background: false }));
+	await does(["herr-nilsson-no-wait"], () => w.call("get_subagent_result", { wait: true }));
+	await does(["herr-nilsson-own-folder"], () => w.call("write", { path: "code.ts" }));
+	await does([], () => w.call("Agent", { prompt: "p" }));
+	await does([], () => w.call("bash", { command: "ls", timeout: 5 }));
+	await does(["herr-nilsson-bash-limit"], async () => {
+		const { toolCallId } = await w.call("bash", { command: "sleep 9" });
+		assert.deepEqual(w.guards.take(), ["herr-nilsson-bash-limit"]);
+		await w.result(toolCallId, "Command exited with code 1");
+		assert.deepEqual(w.guards.take(), []);
+		await w.call("bash", { command: "sleep 9" });
+	});
+	const capped = await w.call("bash", { command: "sleep 100" });
+	w.guards.take();
+	await does(["herr-nilsson-bash-stopped"], () => w.result(capped.toolCallId, "Command timed out after 30 seconds"));
+	fs.writeFileSync(path.join(w.own, "o_x.md"), "x".repeat(8193));
+	const edited = await w.call("edit", { path: path.join(w.own, "o_x.md") });
+	assert.deepEqual(w.guards.take(), []);
+	await does(["herr-nilsson-page-limits"], () => w.result(edited.toolCallId, "ok", false));
 });
