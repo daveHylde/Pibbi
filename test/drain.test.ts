@@ -10,6 +10,7 @@ import { after, test } from "node:test";
 
 import drain, { CARRY_ON, REFUSAL } from "../extensions/drain.ts";
 import { tmpDir } from "./sandbox.ts";
+import { fired } from "./fired.ts";
 
 const REGISTRY = Symbol.for("pi-subagents:manager");
 const hosts: Array<() => void> = [];
@@ -30,10 +31,11 @@ function host({ hasUI = true, root = tmpDir("drain-") } = {}) {
 	const sent: Array<[string, unknown]> = [];
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => any>();
 	const bus = new Map<string, (d: unknown) => void>();
+	const guards = fired();
 	drain(
 		{
 			on: (name: string, h: any) => handlers.set(name, h),
-			events: { on: (name: string, h: any) => (bus.set(name, h), () => bus.delete(name)) },
+			events: { on: (name: string, h: any) => (bus.set(name, h), () => bus.delete(name)), emit: guards.emit },
 			sendUserMessage: (text: string, options: unknown) => sent.push([text, options]),
 		} as any,
 		{ env: { XDG_STATE_HOME: root }, intervalMs: 10 },
@@ -45,6 +47,7 @@ function host({ hasUI = true, root = tmpDir("drain-") } = {}) {
 	const mark = (change: object = {}) =>
 		writeFileSync(file, JSON.stringify({ name: "owner", pid: process.pid, sessionFile: SESSION, since: Date.now(), expires: Date.now() + 60_000, carryOn: false, ...change }));
 	return {
+		guards,
 		root,
 		facts,
 		sent,
@@ -64,6 +67,7 @@ test("a drained session is refused a new subagent or workflow and told to end it
 	s.mark();
 	for (const tool of ["Agent", "SubagentWorkflow"]) assert.deepEqual(s.call(tool), { block: true, reason: REFUSAL });
 	assert.match(REFUSAL, /end your turn.*carry on by yourself/s);
+	assert.deepEqual(s.guards.take(), ["drain", "drain"], "one event per refusal, none for a call let through");
 	for (const tool of ["bash", "get_subagent_result", "steer_subagent"]) assert.equal(s.call(tool), undefined);
 	assert.equal(s.carryOn(), true, "it was refused one");
 });
@@ -138,6 +142,7 @@ test("the resumed conversation takes the mark once: removed, then one message, a
 	s.fire("session_start");
 	await tick();
 	assert.deepEqual(s.sent, [[CARRY_ON, undefined]]);
+	assert.deepEqual(s.guards.take(), ["drain-carry-on"]);
 	assert.equal(existsSync(s.file), false);
 	const again = host({ root: s.root });
 	again.fire("session_start");

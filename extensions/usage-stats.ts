@@ -16,7 +16,10 @@
  * commands via the Enter key, which Pi runs without an input event),
  * `compaction`, `handoff`, `subagent_writes` (edit/write calls a finished
  * subagent made, counted from its session file), and `verdict` / `task_done` /
- * `findings`, which other extensions report on the `pibbi:usage` event bus channel.
+ * `findings` / `guard`, which other extensions report on the `pibbi:usage` event bus channel.
+ * A `guard` line is one firing of a guard or nudge: an extension blocked or rewrote a tool call or
+ * its result, or added a message or text for the model (`recordGuard`, `blockCall`). Its name is
+ * the guard's, fixed in the code.
  *
  * Recording is best effort: a failed write is dropped, and no handler returns a
  * result, so it never blocks or fails a tool call. `/pibbi stats [days]` reads
@@ -30,6 +33,23 @@ import { agentDirPath } from "./settings-file.ts";
 
 /** The channel other extensions emit `{ kind, name }` usage events on. */
 export const USAGE_EVENT = "pibbi:usage";
+/**
+ * Records that the guard or nudge `name` fired, on `pi`'s usage channel: the name and nothing else.
+ * Never throws, so it cannot change what the guard does.
+ */
+export function recordGuard(pi: object, name: string): void {
+	try {
+		(pi as { events: { emit(channel: string, data: unknown): void } }).events.emit(USAGE_EVENT, { kind: "guard", name });
+	} catch {
+		// best effort, like all stats
+	}
+}
+
+/** A `tool_call` refusal by the guard `name`, recorded. The only way an extension blocks a call (`test/guard-record-check.test.ts`). */
+export function blockCall(pi: object, name: string, reason: string): { block: true; reason: string } {
+	recordGuard(pi, name);
+	return { block: true, reason };
+}
 const DAY = 24 * 60 * 60 * 1000;
 const WRITE_TOOLS = new Set(["edit", "write"]);
 /** More general-purpose writes than this in one session breaks "main writes, subagents read". */
@@ -256,7 +276,7 @@ export function runStats(options: {
 	now?: number;
 }): string {
 	const arg = options.args.trim();
-	if (arg && !/^\d+$/.test(arg)) return `Usage: /pibbi stats [days] — usage over the last days (default ${DEFAULT_DAYS}): zero-use skills, tools and commands, top tool errors, gate verdicts, general-purpose writers`;
+	if (arg && !/^\d+$/.test(arg)) return `Usage: /pibbi stats [days] — usage over the last days (default ${DEFAULT_DAYS}): zero-use skills, tools and commands, top tool errors, gate verdicts, guards and nudges fired, general-purpose writers`;
 	const days = arg ? Number(arg) : DEFAULT_DAYS;
 	if (!existsSync(options.file)) return `No usage recorded yet (${options.file}).`;
 	const since = (options.now ?? Date.now()) - days * DAY;
@@ -310,6 +330,7 @@ export function runStats(options: {
 		`Top tool errors: ${tally("tool_error").split(", ").slice(0, 10).join(", ")}`,
 		`Gate verdicts: ${tally("verdict")}`,
 		`task_done outcomes: ${tally("task_done")}`,
+		`Guards and nudges fired: ${tally("guard")}`,
 		`Outcomes per session:${perSession.length ? "" : " none"}`,
 		...perSession,
 		`Sessions where general-purpose subagents made more than ${WRITE_LIMIT} writes: ${writers}`,

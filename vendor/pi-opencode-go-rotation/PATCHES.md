@@ -36,6 +36,7 @@ Upstream's silent-stall watchdog treats every watchdog timeout as a key-health s
 | 7 | `onTimeout` + `agent_settled` | A stall now rotates immediately and the turn is re-armed by the extension: `ctx.abort()` marks the run **aborted**, and pi skips its auto-retry for an aborted run, so "retrying" never happened. `onTimeout` sets `watchdogContinuePending`; the new `agent_settled` handler calls `pi.sendMessage({customType: "opencode-go-stall-retry", content: ["Continue."], display: false}, {triggerTurn: true})`. Inside `agent_settled` pi defers that call until the run has fully settled, then starts a fresh turn on the rotated key. At most `MAX_WATCHDOG_CONTINUES` (3) consecutive re-arms without streamed output; the next stall only notifies. |
 | 8 | `registerCommand("opencode")` | `getArgumentCompletions`: subcommand hints with descriptions, then key numbers (with names) for `use`/`rm`/`home` (plus `off` for `home`) and values for `watchdog`. |
 | 9 | `rotateForWatchdog()` | A stall on the home key (upstream 1.6.0's `/opencode home <n>`) while it is free does not rotate: with no cooldown left by patch 1, `applyActiveKey` would pick the home key again anyway, and the notice claimed "rotated to" it. The turn re-arms on the home key ("using <key>; continuing.") under patch 7's cap. |
+| 10 | `agent_settled` | The re-arm records Pibbi's `opencode-stall-retry` guard event (`recordGuard` from `extensions/usage-stats.ts`, #606). |
 
 Observed failure this fixes:
 `OpenCode Go timeout: waiting for response stalled after 1m 30s (1m 30s idle); retrying same key.`

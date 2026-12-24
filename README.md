@@ -1331,7 +1331,9 @@ dir: timestamp, session id, event kind and name, never sent anywhere, and no
 content except verify-gate findings and tool-error details (below). Kinds: tool calls and tool errors by tool name, skill loads (a
 `SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs that proceeded,
 verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`), and the
-edit/write calls each finished subagent made (`subagent_writes`, with a count).
+edit/write calls each finished subagent made (`subagent_writes`, with a count),
+and each firing of a guard or nudge (`guard`, with its name): an extension blocked
+or rewrote a tool call or its result, or added a message or text for the model.
 A failed write is dropped; recording never blocks a tool call.
 
 Two exceptions to "no content". A `tool_error` line carries `detail`, the
@@ -1366,7 +1368,8 @@ prose rule. `/skill:retro` alone skips that step.
 by default: zero-use skills, tools and commands (against what this session
 has loaded), every skill, tool and command's last-used date (over the whole
 file, never-used and oldest first), the top tool errors, gate verdict and
-`task_done` outcome counts in total and per session (the outcome proxy), and
+`task_done` outcome counts in total and per session (the outcome proxy), how
+often each guard and nudge fired, and
 the sessions where general-purpose subagents made more than 3 writes ("main
 writes, subagents read" breached). It only reports: it never deletes, hides
 or rewrites anything.

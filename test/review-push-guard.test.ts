@@ -12,6 +12,7 @@ import { expect } from "./expect.ts";
 import reviewPushGuard, { reviewDir, reviewWriteAt, unpushedReason } from "../extensions/review-push-guard.ts";
 import { cdDirs } from "../extensions/shell-cd.ts";
 import { tmpDir } from "./sandbox.ts";
+import { fired } from "./fired.ts";
 
 const RESOLVE = `gh api graphql -f query='mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ isResolved } } }' -F id=T1`;
 const REPLY = "gh api repos/o/r/pulls/12/comments/345/replies -f body=done";
@@ -39,9 +40,10 @@ function commit(dir: string) {
 	sh(dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "fix");
 }
 
+const guards = fired();
 function load() {
 	let handler: (event: any, ctx: any) => Promise<any>;
-	reviewPushGuard({ on: (_: string, h: any) => (handler = h) } as any);
+	reviewPushGuard({ on: (_: string, h: any) => (handler = h), events: { emit: guards.emit } } as any);
 	return (command: string, cwd: string, toolName = "bash") => handler({ toolName, input: { command } }, { cwd });
 }
 
@@ -88,12 +90,16 @@ test("an unpushed commit blocks a resolve and a reply, naming the branch and the
 	const clone = pushedClone();
 	commit(clone);
 	const guard = load();
+	guards.take();
 
 	const blocked = await guard(RESOLVE, clone);
 	expect(blocked.block).toBe(true);
 	expect(blocked.reason).toContain("work");
 	expect(blocked.reason).toContain("1 commit(s) ahead of origin/work");
 	expect((await guard(`cd ${clone} && ${REPLY}`, tmpdir()))?.block).toBe(true);
+	expect(guards.take()).toEqual(["review-push-guard", "review-push-guard"]);
+	await guard("ls", clone);
+	expect(guards.take()).toEqual([]);
 });
 
 test("a branch never pushed blocks, even when it tracks the default branch", async () => {

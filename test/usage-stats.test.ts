@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
-import usageStats, { errorDetail, errorReason, maskSecrets, runStats } from "../extensions/usage-stats.ts";
+import usageStats, { blockCall, errorDetail, errorReason, maskSecrets, recordGuard, runStats } from "../extensions/usage-stats.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 
 const roots: string[] = [];
@@ -570,4 +570,33 @@ test("masking a long run of letters takes no noticeable time: it runs on pi's ma
 	const started = performance.now();
 	assert.equal(maskSecrets("a".repeat(100_000)).length, 100_000);
 	assert.ok(performance.now() - started < 2_000);
+});
+
+test("a guard that blocks a call records one event with its name and no content, and /pibbi stats counts it", async () => {
+	const agentDir = tempDir();
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const { pi, fire } = host();
+	usageStats(pi as any);
+	await fire("session_start", { reason: "startup" });
+
+	assert.deepEqual(blockCall(pi as any, "drain", "secret reason"), { block: true, reason: "secret reason" });
+	recordGuard(pi as any, "auto-continue");
+
+	const file = join(agentDir, "pibbi-stats.jsonl");
+	const lines = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	assert.deepEqual(lines.map(({ ts, ...rest }) => rest), [
+		{ session: "s1", kind: "guard", name: "drain" },
+		{ session: "s1", kind: "guard", name: "auto-continue" },
+	]);
+	assert.match(runStats({ args: "", file, inventory: { skills: [], tools: [], commands: [] } }), /^Guards and nudges fired: auto-continue 1, drain 1$/m);
+});
+
+test("a failed write or emit of a guard event never changes the call", async () => {
+	process.env.PI_CODING_AGENT_DIR = join(tempDir(), "missing", "dir");
+	const { pi } = host();
+	usageStats(pi as any);
+	assert.deepEqual(blockCall(pi as any, "drain", "no"), { block: true, reason: "no" });
+	const broken = { events: { emit: () => { throw new Error("bus gone"); } } };
+	assert.deepEqual(blockCall(broken, "drain", "no"), { block: true, reason: "no" });
+	assert.deepEqual(blockCall({} as any, "drain", "no"), { block: true, reason: "no" });
 });

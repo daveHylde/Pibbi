@@ -1,3 +1,4 @@
+import { recordGuard } from "../../../extensions/usage-stats.ts";
 import { ConfigLoadError, DEFAULT_COOLDOWN_MINUTES, DEFAULT_WATCHDOG_IDLE_MS, createEmptyConfig, loadConfig, updateConfig, } from "./config-store.js";
 const PROVIDER = "opencode-go";
 const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
@@ -1691,6 +1692,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
             // run -- so the "retrying" promise in the watchdog notice only holds if we re-arm
             // the turn here. This runs inside agent_settled, so pi defers it until the run has
             // fully settled and then starts a fresh turn on the rotated key.
+            recordGuard(pi, "opencode-stall-retry");
             pi.sendMessage({ customType: "opencode-go-stall-retry", content: [{ type: "text", text: "Continue." }], display: false }, { triggerTurn: true });
         });
         pi.on("input", () => {

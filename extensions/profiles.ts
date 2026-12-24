@@ -48,6 +48,7 @@ import {
 	type ThinkingLevel,
 } from "./profile-config.ts";
 import { settingsFilePath } from "./settings-file.ts";
+import { blockCall, recordGuard } from "./usage-stats.ts";
 
 interface HostModel {
 	provider?: string;
@@ -292,8 +293,9 @@ export default function profilesExtension(pi: ProfilePi): void {
 			if (!tier) return;
 			call.model = `${tier.model.provider}/${tier.model.id}`;
 			if (tier.thinkingLevel !== undefined) call.thinking ||= tier.thinkingLevel;
+			recordGuard(pi, "implementer-tier");
 		} catch (error) {
-			return { block: true, reason: (error as Error).message };
+			return blockCall(pi, "implementer-tier", (error as Error).message);
 		}
 	});
 

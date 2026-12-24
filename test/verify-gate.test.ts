@@ -3003,6 +3003,19 @@ test("a reviewer whose retry also fails leaves the round not verified; a refused
 	expect(stale.messages.at(-1)).toContain("restart pi");
 });
 
+test("a report that is not a pass records the guard, content-free; a passed one does not", async () => {
+	const h = await gateHost(passing);
+	const guards = () => h.usage.filter((u) => u.kind === "guard");
+	h.reply = () => "FINDINGS: NONE";
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(guards()).toEqual([]);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("a.ts", "3\n");
+	await h.verify("");
+	expect(guards()).toEqual([{ kind: "guard", name: "verify-gate" }]);
+});
+
 const findingsLogged = (h: Awaited<ReturnType<typeof gateHost>>) => h.usage.filter((u) => u.kind === "findings");
 
 test("each reviewer finding goes to usage stats with the repo, the reviewer and its short text", async () => {

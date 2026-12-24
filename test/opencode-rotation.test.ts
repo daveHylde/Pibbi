@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createOpencodeGoRotationExtension } from "../vendor/pi-opencode-go-rotation/dist/index.js";
 import { tmpDir } from "./sandbox.ts";
+import { fired } from "./fired.ts";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
@@ -20,7 +21,14 @@ async function stall(config: { activeKeyIndex: number; homeKeyIndex?: number }) 
 	process.env.PI_OPENCODE_ROTATION_CONFIG = path;
 
 	const handlers = new Map<string, Handler>();
-	const pi = { on: (name: string, h: Handler) => handlers.set(name, h), registerCommand() {} };
+	const guards = fired();
+	const sent: unknown[] = [];
+	const pi = {
+		on: (name: string, h: Handler) => handlers.set(name, h),
+		registerCommand() {},
+		events: { emit: guards.emit },
+		sendMessage: (message: unknown) => sent.push(message),
+	};
 	const pending: (() => void)[] = [];
 	const timers = { setTimeout: (cb: () => void) => pending.push(cb), clearTimeout() {} };
 	const notices: string[] = [];
@@ -34,7 +42,10 @@ async function stall(config: { activeKeyIndex: number; homeKeyIndex?: number }) 
 	await handlers.get("session_start")!({ reason: "startup" }, ctx);
 	handlers.get("before_provider_request")!({ payload: {} }, ctx);
 	pending.at(-1)!();
-	return { notice: notices.at(-1) ?? "", saved: JSON.parse(readFileSync(path, "utf8")) };
+	// the stalled turn ends and settles: now the retry is sent
+	await handlers.get("agent_end")?.({ messages: [] }, ctx);
+	await handlers.get("agent_settled")?.({}, ctx);
+	return { sent, guards, notice: notices.at(-1) ?? "", saved: JSON.parse(readFileSync(path, "utf8")) };
 }
 
 test("a stall rotates to the next key without benching the stalled one", async () => {
@@ -49,4 +60,10 @@ test("a stall on a free home key stays on it and continues", async () => {
 	assert.match(notice, /using k1; continuing\./);
 	assert.equal(saved.activeKeyIndex, 0);
 	assert.deepEqual(saved.cooldowns, {});
+});
+
+test("the retry after a stall records the guard", async () => {
+	const { sent, guards } = await stall({ activeKeyIndex: 0 });
+	assert.equal(sent.length, 1);
+	assert.deepEqual(guards.take(), ["opencode-stall-retry"]);
 });

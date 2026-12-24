@@ -47,6 +47,7 @@ import { Type } from "typebox";
 import { ASK_USER_ANSWER_EVENT } from "../../vendor/rpiv-ask-user-question/events.ts";
 import { ledgerDir, mailRoot } from "../nilsson-inbox.ts";
 import { idleSender } from "../send-when-idle.ts";
+import { recordGuard } from "../usage-stats.ts";
 import { record } from "./applied.ts";
 import { browserEnv, checkSignin, hasBrowserCli, removeBrowser, signIn, UNPROVEN, withoutBrowserSettings, type Signin } from "./browser.ts";
 import { ask, askDone, askGo, askRun, cardText, isGo, visible, words, type Answer, type Ask } from "./ask.ts";
@@ -495,6 +496,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			const told = `${start(ctx, resume ? { resume: resume.trim(), question } : { goal: goal!, brief, question })}${await sync(ctx)}`;
 			if (had) return text(told);
 			// a provider may fix the model's tools when a turn starts (David's bridge does), so the ones added just now need a turn of their own
+			recordGuard(pi, "wizard-go-on");
 			send(ctx, `Wizard ${basename(current())} is open: go on with it.`);
 			return text(`${told}\n\nIts tools reach you with the next message, which is sent by itself: end your turn now, in one short line, and ask the user nothing.`);
 		},

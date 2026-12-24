@@ -80,3 +80,12 @@ test("the fallback ctx keeps non-enumerable members, and a thrown error carries 
 	expect(seen.executeTool()).toBe("PIBBI_TOOL");
 	rmSync(root, { recursive: true, force: true });
 });
+
+test("a rerouted call is told to the recorder once; a live cwd is not", async () => {
+	let rerouted = 0;
+	const execute = withCwdFallback(async () => ({ content: [{ type: "text", text: "ok" }] }), () => rerouted++);
+	await execute("id", {}, undefined, undefined, ctx(tmpdir()));
+	expect(rerouted).toBe(0);
+	await execute("id", {}, undefined, undefined, ctx("/nowhere/at/all"));
+	expect(rerouted).toBe(1);
+});
