@@ -935,7 +935,11 @@ func itemLine(it *waitItem, rank int, ps *prSet) boardLine {
 
 // sessionLine is the No issue line of a session tied to no board issue.
 func sessionLine(a actLine, ps *prSet) boardLine {
-	title := strings.TrimSpace(a.refs + " " + a.title)
+	name := a.title
+	if a.long != "" {
+		name = strings.TrimPrefix(a.long, a.refs+" ")
+	}
+	title := strings.TrimSpace(a.refs + " " + name)
 	full := [][2]string{{"task", title}, {"session", strings.TrimSpace(sessLabel(&a) + " " + a.place)}}
 	if a.detail != "" {
 		full = append(full, [2]string{"detail", a.detail})

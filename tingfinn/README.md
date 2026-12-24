@@ -258,7 +258,7 @@ has approved it.
   icons.
 - **No issue** (above **Next** and the levels, headed `No issue · <n>`, absent when empty), in the board's columns: the
   `!` lines, the
-  `▶` items with no line of an issue's, then the sessions tied to no board issue (adopted sessions, spec grills), each
+  `▶` items with no line of an issue's, then the sessions tied to no board issue (adopted sessions, spec grills; titled with the session's full title, else its tab's), each
   with its ticket and title, session cell and PR icon; then, on the screen only, a `◷` line with its short title for each
   `upcoming` item with no issue or whose issue has no line, its wait in `i`, until the item is dropped or moved to
   `waiting`; then the messages that do not fit beside the field; finished sessions are dimmed last. A tab or session herdr could not
