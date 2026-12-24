@@ -315,3 +315,27 @@ func TestANumberMarkedNextStaysYellow(t *testing.T) {
 		t.Errorf("the marked number: %q\n%s", line, screenText(m))
 	}
 }
+
+// An upcoming item's short that leads with the line's own number does not
+// repeat it on the screen; the snapshot keeps the short as it is.
+func TestALineNamesItsNumberOnce(t *testing.T) {
+	m := boardModel(t)
+	m.ov.doc.Upcoming = append(m.ov.doc.Upcoming,
+		nilsson.Upcoming{Issue: 4200, Short: "#4200 CI runner setup"},
+		nilsson.Upcoming{Issue: 9200, Short: "#9200 go-live"},
+		nilsson.Upcoming{Issue: 4100, Short: "#41 follow-up"})
+	got := priorityText(m)
+	for _, want := range []string{"#4200 CI runner setup", "#9200 go-live", "#4100 #41 follow-up"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the board lacks %q:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"#4200 #4200", "#9200 #9200"} {
+		if strings.Contains(got, not) {
+			t.Errorf("the number is repeated:\n%s", got)
+		}
+	}
+	if snap := strings.Join(section(m.ovRows(200, true), "Priority board"), "\n"); !strings.Contains(snap, "#4200 #4200 CI runner setup") {
+		t.Errorf("the snapshot changed:\n%s", snap)
+	}
+}
