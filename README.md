@@ -183,7 +183,7 @@ slim shortens. When a Pi or package update changes that text, slim writes
 a worktree on `slim-sync/<pi version>` off the default branch (made without
 `wt`'s hooks, so the install never moves), a headless fix
 agent on the session's own model (`PI_PROVIDER`/`PI_MODEL`), the typecheck and
-tests (through `heavy` when it is on `PATH`), the accepted baseline, then a push and a PR. It never commits to the
+tests (through `heavy` when it is on `PATH`, at most 30 minutes), the accepted baseline, then a push and a PR. It never commits to the
 default branch, opens nothing while a `slim-sync/*` PR is open, and retries the
 same drift set only after a 6-hour cooldown, whatever other sets it tried since
 (state in `slim-sync-attempt.json`). A subagent starts none and leaves

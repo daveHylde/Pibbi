@@ -135,7 +135,7 @@ test("drift in a dev checkout becomes a PR on a slim-sync/* branch; main is neve
 	const runs = calls.split("\n").filter((l) => l.startsWith("pi -p"));
 	expect(runs.length).toBeGreaterThanOrEqual(3);
 	for (const line of runs) expect(line).toMatch(/--provider prov --model mod/);
-	// None of them may start a nested slim-sync from slim's session-start auto-sync.
+	// None of them may start a nested slim-sync from slim's auto-sync at a main session's first prompt.
 	expect(calls).not.toMatch(/SLIM_SYNC_RUN=(?!1)/);
 	expect(calls.match(/SLIM_SYNC_RUN=1/g)?.length).toBeGreaterThanOrEqual(runs.length);
 	expect(fx.log()).toMatch(/OK: opened https:\/\/github\.com\/acme\/pibbi\/pull\/7/);

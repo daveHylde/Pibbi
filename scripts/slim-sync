@@ -11,7 +11,7 @@
 # It never commits to the default branch. From a plain package install (no git checkout) it only
 # reports the drift. An open slim-sync PR means the fix is already on its way: nothing is started.
 # One run at a time: while another holds the lock, a copy says so and exits 2 without checking anything.
-# The typecheck and tests run through `heavy` when it is on PATH. The
+# The typecheck and tests run through `heavy` when it is on PATH, for at most 30 minutes. The
 # worktree is made without the worktree tool's hooks, which could move the checkout this runs from.
 #
 #   slim-sync               check, and fix through a PR
@@ -153,7 +153,11 @@ echo "$out"
 # One job slot for all of them, as the verify gate takes for its check.
 slot=()
 command -v heavy >/dev/null && slot=(heavy)
-(cd "$WT" && "${slot[@]}" bash -c 'npm run typecheck && npm test && { ! command -v go >/dev/null || npm run test:go; }') || fail "typecheck or tests fail after the fix (worktree kept: $WT)"
+# The limit goes inside heavy: the wait for a slot does not count.
+(cd "$WT" && "${slot[@]}" timeout 1800 bash -c 'npm run typecheck && npm test && { ! command -v go >/dev/null || npm run test:go; }')
+status=$?
+[[ $status -ne 124 ]] || fail "typecheck or tests timed out after 30 minutes (worktree kept: $WT)"
+[[ $status -eq 0 ]] || fail "typecheck or tests fail after the fix (worktree kept: $WT)"
 
 # The installed slim hashes the upstream text it sees; the branch's baseline takes those hashes.
 check 1 "$WT/config/slim-baseline.json"

@@ -3,7 +3,7 @@
  * that it was started (and exits as told): a subagent starts none and leaves the drift report alone, every
  * drift set keeps its own cooldown, and a copy that met the held lock (exit 2) does not count.
  */
-import { mock, test } from "node:test";
+import { test } from "node:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,12 +63,17 @@ async function untilStarts(count: number) {
 	for (let i = 0; i < 200 && starts() < count; i++) await new Promise((r) => setTimeout(r, 25));
 	expect(starts()).toBe(count);
 }
+/** A start that should not happen gets this long to show. */
+async function noStarts() {
+	await new Promise((r) => setTimeout(r, 300));
+	expect(starts()).toBe(0);
+}
 const reset = () => {
 	for (const file of [drift, attempts, started, then]) rmSync(file, { force: true });
 	writeFileSync(join(dir, "slim-baseline.json"), "{}\n");
 };
 
-test("a subagent starts no slim-sync and leaves the drift report and the attempt file as they were", () => {
+test("a subagent starts no slim-sync and leaves the drift report and the attempt file as they were", async () => {
 	reset();
 	writeFileSync(drift, "main's report");
 	writeFileSync(attempts, "main's attempts");
@@ -77,9 +82,10 @@ test("a subagent starts no slim-sync and leaves the drift report and the attempt
 	child.request("<memory-policy>\nrewritten upstream");
 	expect(readFileSync(drift, "utf8")).toBe("main's report");
 	expect(readFileSync(attempts, "utf8")).toBe("main's attempts");
+	await noStarts();
 });
 
-test("a subagent with no drift of its own does not delete the report, nor does one accepting a baseline", () => {
+test("a subagent with no drift of its own does not delete the report, nor does one accepting a baseline", async () => {
 	reset();
 	writeFileSync(drift, "main's report");
 	session("own_tool", SUBAGENT_PROMPT);
@@ -92,6 +98,7 @@ test("a subagent with no drift of its own does not delete the report, nor does o
 	}
 	expect(readFileSync(drift, "utf8")).toBe("main's report");
 	expect(existsSync(attempts)).toBe(false);
+	await noStarts();
 });
 
 test("after attempts for drift sets A then B, A waits out its 6 hours, then starts again", async (t) => {
