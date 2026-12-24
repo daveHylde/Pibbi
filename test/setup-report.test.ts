@@ -1,7 +1,7 @@
 /** The setup report's command line, run with a temporary home: written session logs, statistics and heavy log, and a fake `gh`. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -40,6 +40,21 @@ const ran = (name: string, args: Entry, from: number, to: number, isError = fals
 	return [model(from, from, call(id, name, args)), result(id, name, from, to, isError)];
 };
 const bash = (command: string, from: number, to: number, isError = false) => ran("bash", { command }, from, to, isError);
+
+/** The system message that loads prompt sections and tools. */
+const loads = (at: number, sections: Record<string, string>, ...tools: string[]): Entry => ({
+	type: "message",
+	id: `e${++ids}`,
+	timestamp: iso(at),
+	message: { role: "system", content: "", sections, toolsAdded: tools.map((name) => ({ name, description: "d".repeat(400), parameters: {} })), timestamp: at },
+});
+/** A model request with the usage its provider reported. */
+const used = (entry: Entry, usage: Record<string, number>): Entry => {
+	Object.assign(entry.message as Entry, { usage });
+	return entry;
+};
+/** The part with `id` in a report. */
+const part = (report: any, id: string) => report.parts.find((one: any) => one.id === id);
 
 function fixture() {
 	const home = mkdtempSync(join(tmpdir(), "setup-report-"));
@@ -364,4 +379,46 @@ test("given a wait through forge or ci-watch.sh, when the report runs, then it c
 	f.session("a", cwd, [...bash("forge pr checks 7 --watch", ago(1, 3), ago(1, 2)), ...bash("bash ~/skills/herr-nilsson/ci-watch.sh --wait 7", ago(1, 2), ago(1))]);
 
 	assert.equal(f.report().time.ci.sum.current, 3);
+});
+
+test("given a session and its subagent, when the report runs, then a tool only the subagent used counts as used", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const day = ago(1);
+	f.session("main", cwd, [loads(day, {}, "jev", "todo"), used(model(day, day + 1000), { input: 100, cacheRead: 0 }), used(model(day + 2000, day + 3000), { input: 10, cacheRead: 5000 })]);
+	f.session("sub", cwd, [loads(day, {}, "jev"), ...ran("mcp__custom-tools__jev", {}, day, day + 1000)], "main.jsonl");
+	// Older than both weeks: it only says when the tool was last used.
+	f.session("old", cwd, [...ran("todo", {}, ago(30), ago(30) + 1000)]);
+
+	const report = f.report();
+
+	const jev = part(report, "tool:jev");
+	assert.equal(jev.area, "tools");
+	assert.deepEqual(jev.uses, { current: 1, previous: 0 });
+	assert.deepEqual(jev.sessions, { current: 2, previous: 0 });
+	assert.equal(jev.size > 100, true);
+	const todo = part(report, "tool:todo");
+	assert.deepEqual(todo.uses, { current: 0, previous: 0 });
+	assert.equal(todo.lastUsed.slice(0, 10), iso(ago(30)).slice(0, 10));
+	// Sent with both requests: new with the first, from the cache with the second.
+	assert.equal(todo.tokens.new.current, todo.size);
+	assert.equal(todo.tokens.cached.current, todo.size);
+});
+
+test("given a part whose use leaves no trace, when the report runs, then it says not measured", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [loads(ago(1), { pibbi_live: "Check before a live change." }), used(model(ago(1), ago(1) + 1000), { input: 100 })]);
+	f.stats([{ at: ago(1), session: "a", kind: "guard", name: "read-limit" }]);
+
+	const report = f.report();
+
+	const rule = part(report, "rule:pibbi_live");
+	assert.equal(rule.area, "rules and system prompts");
+	assert.equal(rule.measured, false);
+	assert.equal(rule.uses, null);
+	assert.deepEqual(part(report, "guard:read-limit").uses, { current: 1, previous: null });
+	// A guard with no event yet may only never have been recorded.
+	assert.equal(part(report, "guard:drain").uses, null);
+	assert.match(f.run(), /not measured/);
 });
