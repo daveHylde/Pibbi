@@ -351,11 +351,14 @@ approve() { # approve NUMBER…: David's yes, for issues the order knows
 }
 
 start_list() { # the approved and what waits for a yes, in the checkout's repo
-  local paused repo ses='null' dec='null' live='[]' prs out record entries order waiting
+  local paused repo key ses='null' dec='null' live='[]' prs out record entries order waiting
   paused=$(cd "$checkout" && "$slots" pause) || return 1
   read_order || return 1
   repo=$(jq -r '.repo' <<<"$ordered")
-  [ -n "$sessions" ] || sessions=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}.sessions.json
+  if [ -z "$sessions" ]; then
+    key=$(cd "$checkout" && "$forge" repo key "$repo") && [ -n "$key" ] || return 1
+    sessions=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$key.sessions.json
+  fi
   [ ! -e "$sessions" ] || ses=$(jq -c . "$sessions") || return 1
   [ -n "$decisions" ] || decisions=${sessions%.sessions.json}.decisions.json
   [ ! -e "$decisions" ] || dec=$(jq -c . "$decisions") || return 1

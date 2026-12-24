@@ -121,6 +121,8 @@ esac
 		assert.deepEqual(started(), [`spec${issues.free}-owner`]);
 		assert.deepEqual([read("sessions").repo, read("sessions").kids.map((k: any) => k.issue)], [name, [issues.free]]);
 		assert.doesNotMatch(first.stdout, /project board|could not/);
+		// --list finds the sessions file by itself, under the name the board gave it.
+		assert.doesNotMatch(dispatch(["--list"]).stdout, new RegExp(`#${issues.free} free ticket`));
 
 		// Its session is gone, as the fake herdr never lists it: restarted while the issue is open, dropped once closed.
 		assert.equal(round().status, 0);
