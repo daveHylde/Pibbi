@@ -90,6 +90,7 @@ type Model struct {
 	leader                               bool // this board acts for the machine
 	// The runaway watch (runaway.go): what it keeps, and how it stops a command.
 	runs  runaways
+	stops map[string]time.Time // by place: zero while it is stopped, then when that ended
 	spots map[string]*spot
 	// a look at the temp directory, or at the session folders, is under way
 	lookingTmp, lookingFolders bool

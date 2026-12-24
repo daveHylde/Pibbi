@@ -292,6 +292,10 @@ func (m *Model) judgeRunaways(l look, folders bool) tea.Cmd {
 	all := byPID(l.table)
 	var cmds []tea.Cmd
 	for _, pl := range l.places {
+		// a place being stopped is not judged, nor by a look begun before the stop's result was in
+		if end, ok := m.stops[pl.key]; ok && (end.IsZero() || !pl.now.at.After(end)) {
+			continue
+		}
 		s := m.spots[pl.key]
 		if s == nil {
 			s = &spot{}
@@ -679,10 +683,22 @@ func (m *Model) send(l look, session proc, toSession, toNilsson string) tea.Cmd 
 // session must be the one that was warned, and nothing signalled protected. A
 // pid is signalled only while it is the process that was seen. What got no
 // SIGKILL and still runs was not stopped: the warning stays, to be tried again,
-// and herr-nilsson is told.
+// and herr-nilsson is told. Until the stop's result is in, the place is not
+// judged; only this board holds that, so one that quits takes it along.
 func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 	delete(m.runs.Warned, pl.key)
 	m.runs.Stopped[pl.key] = pl.now.at
+	if m.stops == nil {
+		m.stops = map[string]time.Time{}
+	}
+	m.stops[pl.key] = time.Time{}
+	// result hands the outcome back: the place is judged again from then on
+	result := func(then func(m *Model) tea.Cmd) tea.Msg {
+		return applyMsg(func(m *Model) tea.Cmd {
+			m.stops[pl.key] = m.now()
+			return then(m)
+		})
+	}
 	what := m.filling(pl, h.names)
 	_, tell := m.nilssonTeller()
 	started, kill, sleep, procs, tree := m.started, m.kill, m.sleep, m.procs, maps.Clone(w.Tree)
@@ -717,7 +733,7 @@ func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 	return func() tea.Msg {
 		l, kept := signal(syscall.SIGTERM)
 		if kept != "" {
-			return applyMsg(func(m *Model) tea.Cmd {
+			return result(func(m *Model) tea.Cmd {
 				delete(m.runs.Stopped, pl.key)
 				cmd := m.tellKept(pl, l, w, kept)
 				m.saveRunaways()
@@ -739,7 +755,7 @@ func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 				if refused != nil {
 					why = refused.Error()
 				}
-				return applyMsg(func(m *Model) tea.Cmd {
+				return result(func(m *Model) tea.Cmd {
 					delete(m.runs.Stopped, pl.key)
 					again := *w
 					again.Tree = tree
@@ -750,8 +766,11 @@ func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 				})
 			}
 		}
-		return mailRunaway(tell, st,
-			fmt.Sprintf("urgent: stopped `%s` and the processes it started: it filled %s, and %s; your code is not the reason it was stopped, the machine was running out of space. Remove what it wrote before you run it again.", w.Cmd, what, why),
-			fmt.Sprintf("stopped `%s` (session %s): it filled %s, and %s", w.Cmd, label, what, why))
+		mail := func() tea.Msg {
+			return mailRunaway(tell, st,
+				fmt.Sprintf("urgent: stopped `%s` and the processes it started: it filled %s, and %s; your code is not the reason it was stopped, the machine was running out of space. Remove what it wrote before you run it again.", w.Cmd, what, why),
+				fmt.Sprintf("stopped `%s` (session %s): it filled %s, and %s", w.Cmd, label, what, why))
+		}
+		return result(func(*Model) tea.Cmd { return mail })
 	}
 }

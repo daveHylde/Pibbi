@@ -403,7 +403,8 @@ it). A command run through `heavy` is one too, in its systemd scope.
   When it is not growing, nothing is stopped. From 95% of the temp directory it is stopped at once; this does not apply
   to session folders. The session is told what was stopped and why, and herr-nilsson is mailed (`stopped …`). Right
   before each signal the processes and sessions are read again: the session must be the one that was warned, and a
-  process is signalled only while its start time is the one that was seen.
+  process is signalled only while its start time is the one that was seen. Until the stop's result is in (the 5 seconds
+  after SIGTERM too), the board does not judge that place again; a board that quits meanwhile takes this with it.
 - **Never stopped:** a session, a wizard's step, a herr-nilsson's commands, herdr or a board.
 - **Nothing is stopped** when it is not clear which command it is (several commands, the session itself, a process of no
   session, none seen holding what grows, or one that does not account for the growth): after 30 seconds of growth

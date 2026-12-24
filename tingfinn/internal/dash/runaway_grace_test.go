@@ -44,7 +44,12 @@ func TestALookDuringTheGraceDoesNotTakeTheCommandForANewOne(t *testing.T) {
 				looked = true
 				o.write(10*time.Second, 5*time.Second)
 			})
-			mails := o.write(5*time.Minute, 5*time.Second)
+			var mails []string
+			for i := 0; i < 60 && !looked; i++ {
+				mails = append(mails, o.write(5*time.Second, 5*time.Second)...)
+			}
+			// killed: nothing writes any more
+			mails = append(mails, o.quietly(3*time.Minute, 5*time.Second)...)
 			if !looked {
 				t.Fatal("never stopped")
 			}
