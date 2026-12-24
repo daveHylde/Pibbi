@@ -435,6 +435,78 @@ func TestTheStopChecksAgainRightBeforeTheSignal(t *testing.T) {
 	})
 }
 
+// Warned, then another command comes to hold what grows: the promised stop does
+// not come, and herr-nilsson hears why.
+func TestOwnershipTurningUnclearAfterAWarningIsMailed(t *testing.T) {
+	file := "/faked/tmp/" + leak + "/f"
+	for name, pct := range map[string]uint64{"when the stop is due": 81, "at 95%": 96} {
+		t.Run(name, func(t *testing.T) {
+			o := newRunOrg(t)
+			o.write(15*time.Second, 5*time.Second)
+			other := cmdProc(300, 100, "bash", "-c", "other")
+			o.table = append(o.table, other, child(301, other, file))
+			if pct > o.pct {
+				o.fill(pct)
+			}
+			mails := o.write(3*time.Minute, 5*time.Second)
+			o.stopped()
+			if len(mails) != 1 {
+				t.Fatalf("mails %q", mails)
+			}
+			has(t, mails, "not clear which command", "nothing is stopped", "leak-*")
+		})
+	}
+}
+
+func TestThatItIsNotClearIsNotMailedAgainAfterARestart(t *testing.T) {
+	for name, folder := range map[string]bool{"the temp directory": false, "a session folder": true} {
+		t.Run(name, func(t *testing.T) {
+			o := newRunOrg(t)
+			if folder {
+				o = folderOrg(t)
+				o.folders["aaaaaa"] = 60 << 30
+			}
+			o.table = []proc{piProc, helper(110), makeIt, child(201, makeIt)}
+			if got := o.write(time.Minute, 5*time.Second); len(got) != 1 {
+				t.Fatalf("mails %q", got)
+			}
+			o.m.releaseTmp()
+			table := o.table
+			o.start()
+			o.fake()
+			o.wire()
+			o.table = table
+			if got := o.write(2*time.Minute, 5*time.Second); len(got) != 0 {
+				t.Errorf("after the restart: %q", got)
+			}
+		})
+	}
+}
+
+// The quota is the user's share of what the file system counts as used: it is
+// not more on top of it.
+func TestWhatTheUserWritesCountsOnce(t *testing.T) {
+	o := newRunOrg(t)
+	statTmp := o.m.statTmp
+	o.m.statTmp = func(dir string) (fsUse, error) {
+		u, err := statTmp(dir)
+		if dir == "/faked/tmp" {
+			u.quota = quotaUse{inodes: u.files - u.ffree, inodeLimit: u.files, space: (u.blocks - u.bfree) * u.bsize, spaceLimit: u.blocks * u.bsize}
+		}
+		return u, err
+	}
+	// 1 MB a read is 6 MB in the 30 s that growth is judged over: too little
+	for range 12 {
+		o.grown += 1 << 20
+		s := o.sizes[leak]
+		o.sizes[leak] = [2]uint64{s[0] + 1<<20, s[1]}
+		o.level()
+		if got := o.run(5 * time.Second); len(got) != 0 {
+			t.Fatalf("mails %q", got)
+		}
+	}
+}
+
 // A session without a mailbox of its own is told through its pane's, as ci-watch.sh tells it.
 func TestASessionWithoutAMailboxIsToldInItsPanes(t *testing.T) {
 	o := newRunOrg(t)
