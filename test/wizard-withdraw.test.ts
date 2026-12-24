@@ -52,7 +52,7 @@ const theme = new Proxy({}, { get: () => (...args: string[]) => args.at(-1) }) a
 
 type Card = { render(width: number): string[]; handleInput(key: string): void };
 
-const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r", ...more });
+const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", intro: `We need step ${id}.`, ...((more as { actor?: string }).actor === "you" ? { clicks: ["Do it"] } : {}), verify: "v", ...more });
 
 /** A session in pane w1:p1 reading mailbox spec1-owner, with the wizard, the inbox and the card; busy until `idle()`. */
 function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> = async () => "o/r") {
@@ -100,7 +100,7 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 		isIdle: () => !busy,
 		hasPendingMessages: () => false,
 		sessionManager: { getSessionId: () => "s1", getBranch: () => [] },
-		ui: { custom, notify: (m: string) => notes.push(m) },
+		ui: { custom, notify: (m: string) => notes.push(m), setWidget: () => {} },
 		executeTool: async (_name: string, args: any) => {
 			todoState = applyTaskMutation(todoState, args.action, args).state;
 			return { isError: false, result: { details: todoState } };
@@ -129,7 +129,7 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 		await until(() => cards > before);
 		return { done, press: (...keys: string[]) => keys.forEach((k) => card!.handleInput(k)), shown: () => card!.render(100).join("\n") };
 	};
-	/** Calls `name` and takes the card's first option: Yes. */
+	/** Calls `name` and takes the card's first option: Go or Done. */
 	const yes = async (name: string, params: object) => {
 		const asked = await asking(name, params);
 		asked.press(DOWN, ENTER);
@@ -157,12 +157,11 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 	};
 }
 
-/** A session whose wizard "goal" has an approved plan and carries `question`. */
+/** A session whose wizard "goal" has a drafted plan and carries `question`. */
 async function running(steps: object[] = [step("1"), step("2")], question: string | undefined = "q17") {
 	const s = session();
 	await s.call("wizard_start", { goal: "Goal", question });
 	await s.call("wizard_plan", { op: "set", steps });
-	await s.yes("wizard_plan", { op: "approve" });
 	return s;
 }
 
@@ -190,7 +189,7 @@ async function allRefused(s: ReturnType<typeof session>, refused = REFUSED) {
 }
 
 test("given an open wizard question, when it is withdrawn, then no step runs until a new plan is approved", async () => {
-	const s = await running([step("1", { risky: true, target: "t", undo: "no" }), step("2")]);
+	const s = await running([step("1", { signoff: "production", target: "t", undo: "no" }), step("2")]);
 	await status(s, "1", "running");
 	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
 	s.withdraw();
@@ -205,7 +204,7 @@ test("given an open wizard question, when it is withdrawn, then no step runs unt
 	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
 	await assert.rejects(() => status(s, "1", "running"), REFUSED);
 	const approval = await s.asking("wizard_plan", { op: "approve" });
-	assert.match(approval.shown(), /Withdrawn before by herr-nilsson: the plan changed/);
+	assert.match(approval.shown(), /herr-nilsson withdrew this wizard: the plan changed/);
 	approval.press(DOWN, ENTER);
 	await approval.done;
 	assert.equal(s.plan().withdrawn, undefined);
@@ -217,7 +216,7 @@ test("given an open wizard question, when it is withdrawn, then no step runs unt
 });
 
 test("a yes given as the withdrawal arrives counts for nothing, and the mail reaches the session once", async () => {
-	const s = await running([step("1", { risky: true, target: "t", undo: "no" })]);
+	const s = await running([step("1", { signoff: "production", target: "t", undo: "no" })]);
 	await status(s, "1", "running");
 	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
 	s.withdraw();
@@ -231,16 +230,21 @@ test("a yes given as the withdrawal arrives counts for nothing, and the mail rea
 	s.stop();
 });
 
-test("an approval half given when the plan's question is withdrawn approves nothing", async () => {
-	const s = session();
-	await s.call("wizard_start", { goal: "Goal", question: "q17" });
-	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
-	const asked = await s.asking("wizard_plan", { op: "approve" });
-	asked.press(DOWN); // Yes is marked, not yet taken
+test("given a withdrawn wizard with a new draft, when a step is run, then it is refused until a yes or a new question id", async () => {
+	const s = await running();
 	s.withdraw();
-	await assert.rejects(asked.done, /did not answer/);
-	assert.equal(s.plan().approved, undefined);
-	await assert.rejects(() => s.call("wizard_plan", { op: "approve" }), REFUSED, "the draft from before is no new plan");
+	await until(() => s.plan().withdrawn);
+	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
+	await assert.rejects(() => status(s, "1", "running"), REFUSED);
+	// an id taken back earlier releases nothing
+	await s.call("wizard_plan", { op: "question", question: "q17" });
+	await assert.rejects(() => status(s, "1", "running"), REFUSED);
+	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
+	await s.call("wizard_plan", { op: "question", question: "q20" });
+	assert.equal(s.plan().withdrawn, undefined);
+	assert.ok(!s.todos().some((t: string) => t.startsWith("Withdrawn")));
+	await status(s, "1", "running");
+	assert.match(await s.call("wizard_run", { id: "1", command: "echo fine" }), /exit 0/);
 	s.stop();
 });
 
@@ -308,12 +312,13 @@ test("a withdrawal read while the wizard is closed holds it when another session
 test("the question's id can be given later; its cards carry it, and a withdrawal of another id changes nothing", async () => {
 	const s = session();
 	await s.call("wizard_start", { goal: "Goal" });
-	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+	await s.call("wizard_plan", { op: "set", steps: [step("1", { signoff: "irreversible", target: "t", undo: "no" })] });
 	await assert.rejects(() => s.call("wizard_plan", { op: "question", question: "17" }), /q17/);
 	await assert.rejects(() => s.call("wizard_plan", { op: "question" }), /q17/);
 	await s.call("wizard_plan", { op: "question", question: "q20" });
 	assert.equal(s.plan().question, "q20");
-	const asked = await s.asking("wizard_plan", { op: "approve" });
+	await status(s, "1", "running");
+	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
 	s.withdraw("q17");
 	await tick();
 	assert.equal(s.plan().withdrawn, undefined);
@@ -347,13 +352,12 @@ const records = (s: { state: string }) => {
 };
 
 /** A wizard whose first step, which applies #7 to prod, is running. */
-async function applying(gh?: () => Promise<string>, first: object = step("1", { applies: [{ issue: 7, stage: "prod" }] })) {
+async function applying(gh?: () => Promise<string>, first: object = step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] })) {
 	const s = session(undefined, gh);
 	fs.mkdirSync(ledger(s), { recursive: true });
 	writeFileSync(path.join(ledger(s), "o_r.decisions.json"), "{}\n");
 	await s.call("wizard_start", { goal: "Goal", question: "q17" });
 	await s.call("wizard_plan", { op: "set", steps: [first, step("2")] });
-	await s.yes("wizard_plan", { op: "approve" });
 	await status(s, "1", "running");
 	return s;
 }
@@ -370,7 +374,10 @@ async function withdrawDuring(s: ReturnType<typeof session>, run: Promise<string
 
 test("given an apply running, when the wizard is withdrawn, then its verify and done record it, and nothing else runs", async () => {
 	const s = await applying();
-	const result = await withdrawDuring(s, s.call("wizard_run", { id: "1", command: "sleep 0.5; echo applied" }));
+	// a step that applies to prod asks before it runs
+	const apply = await s.asking("wizard_run", { id: "1", command: "sleep 0.5; echo applied" });
+	apply.press(DOWN, ENTER);
+	const result = await withdrawDuring(s, apply.done);
 	assert.match(result, /exit 0[\s\S]*^applied$/m);
 	assert.match(result, REFUSED);
 	assert.match(result, STILL);
@@ -414,8 +421,9 @@ test("a verify that fails after one that passed, the wizard withdrawn, records n
 	const s = await applying();
 	await verify(s);
 	s.withdraw();
-	assert.match(await verify(s, "false"), /step 1 failed/);
-	await assert.rejects(() => status(s, "1", "done"), REFUSED);
+	assert.match(await verify(s, "false"), /verify failed and step 1 is still running/);
+	await assert.rejects(() => status(s, "1", "done"), /run its verify/);
+	await status(s, "1", "failed");
 	await assert.rejects(() => verify(s), REFUSED);
 	assert.deepEqual(records(s), []);
 	s.stop();
@@ -431,7 +439,7 @@ test("an apply that cannot be recorded while the wizard is withdrawn is left to 
 	s.stop();
 });
 
-const risky = step("1", { applies: [{ issue: 7, stage: "prod" }], risky: true, target: "t", undo: "no" });
+const risky = step("1", { applies: [{ issue: 7, stage: "prod" }], signoff: "production", target: "t", undo: "no" });
 
 test("a risky apply whose Start card is withdrawn never ran: no verify, no done, no record", async () => {
 	const s = await applying(undefined, risky);
@@ -457,7 +465,7 @@ test("a risky apply whose Start card is withdrawn never ran: no verify, no done,
 test("the mail that withdraws an apply the user declined to start offers no verify", async () => {
 	const s = await applying(undefined, risky);
 	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
-	asked.press(DOWN, DOWN, ENTER);
+	asked.press(..."not now", ENTER);
 	await asked.done;
 	s.withdraw();
 	await s.idle();
@@ -509,7 +517,6 @@ test("an apply that ran before a redraft does not count for the redraft's step o
 	await until(() => s.plan().withdrawn);
 	await s.call("wizard_plan", { op: "question", question: "q20" });
 	await s.call("wizard_plan", { op: "set", steps: [risky, step("2")] });
-	await s.yes("wizard_plan", { op: "approve" });
 	await status(s, "1", "running");
 	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
 	s.withdraw("q20");

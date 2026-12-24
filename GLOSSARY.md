@@ -84,6 +84,17 @@ _Avoid_: Order (that is the calculated sequence of all waiting work), directive
 To take back a question before it is answered, with a reason. A withdrawn question has no answer: neither a yes nor a no. Work closed as not planned withdraws all of its session's questions at once.
 _Avoid_: Decline, cancel
 
+**Wizard**:
+A plan a session runs by itself, asking the user only for what only they can do or should sign off.
+
+**Go**:
+The user's answer that lets the one thing on the card happen now.
+_Avoid_: Approval
+
+**Sign-off**:
+A Go to a change of production or one that cannot be undone.
+_Avoid_: Risky, plan approval
+
 **Footprint**:
 The estimate of what a spec will touch: features, GUI areas, configuration, infrastructure and likely files. It is an estimate, not a promise.
 _Avoid_: Expected areas, scope
