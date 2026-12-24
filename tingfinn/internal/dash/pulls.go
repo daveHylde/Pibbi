@@ -92,7 +92,7 @@ func (m *Model) pullHold(p gh.OpenPR) string {
 // forgeName names the host of repo's PRs: a Gitea repo's name starts with its
 // host.
 func forgeName(repo string) string {
-	if strings.Count(repo, "/") >= 2 {
+	if gh.Elsewhere(repo) {
 		return "Gitea"
 	}
 	return "GitHub"

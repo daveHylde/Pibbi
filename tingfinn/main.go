@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -146,12 +145,13 @@ func resolveRepo(cx context.Context, given string) (string, error) {
 	return name, err
 }
 
-// client reads and writes repo: through forge when its name has a host.
+// client reads and writes repo: through forge when its name has another host
+// than GitHub.
 func client(repo string) dash.GitHub {
-	if strings.Count(repo, "/") >= 2 {
+	if gh.Elsewhere(repo) {
 		return gitea.New(forgeRunner(), repo)
 	}
-	return gh.New(gh.ExecRunner{}, repo)
+	return gh.New(gh.ExecRunner{}, gh.Short(repo))
 }
 
 // runTrain starts the merge train under supervision, its notes going to p's

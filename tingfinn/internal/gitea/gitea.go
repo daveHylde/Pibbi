@@ -40,7 +40,7 @@ func (r ForgeRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 // the current directory's remote, as `host/owner/name`; "" for a GitHub repo.
 func Resolve(ctx context.Context, r gh.Runner, given string) (string, error) {
 	if given != "" {
-		if strings.Count(given, "/") < 2 {
+		if !gh.Elsewhere(given) {
 			return "", nil
 		}
 		return given, nil
