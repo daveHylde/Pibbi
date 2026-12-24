@@ -653,6 +653,7 @@ export const prCommands: Record<string, Command> = {
 				squashMergeAllowed: (r: any) => r.allow_squash_merge,
 				mergeCommitAllowed: (r: any) => r.allow_merge_commits,
 				rebaseMergeAllowed: (r: any) => r.allow_rebase,
+				isPrivate: (r: any) => r.private,
 				hasIssuesEnabled: (r: any) => r.has_issues,
 				viewerPermission: (r: any) => (r.permissions.admin ? "ADMIN" : r.permissions.push ? "WRITE" : "READ"),
 			};
