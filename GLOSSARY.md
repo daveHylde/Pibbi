@@ -114,3 +114,23 @@ _Avoid_: Quick test, partial check
 **Strict group**:
 Changes to production, databases, login and access, secrets, or deletion of data. They get the **full check** in every round.
 _Avoid_: Risky list (that is the merge gate's own)
+
+**Setup**:
+Everything that shapes how agents work: tools, skills, rules, prompts, agent types, extensions, settings, MD files and the workflow.
+_Avoid_: Configuration, harness
+
+**Part**:
+One item of the **setup**.
+_Avoid_: Component, element
+
+**Setup report**:
+The counted numbers about the **setup**. No model writes any of it.
+_Avoid_: Telemetry review, usage report
+
+**Close reading**:
+A model reading one area of the **setup** (workflow, rules and system prompts, MD files, skills, tools or settings) for what numbers cannot show.
+_Avoid_: Audit, deep review
+
+**Protected part**:
+A **part** that is never suggested for removal because it is little used.
+_Avoid_: Essential, pinned

@@ -1371,6 +1371,77 @@ the sessions where general-purpose subagents made more than 3 writes ("main
 writes, subagents read" breached). It only reports: it never deletes, hides
 or rewrites anything.
 
+## Setup report
+
+`scripts/setup-report.ts` prints where the time of agent work goes and what each
+check catches, for the last seven days beside the seven before (in brackets). It
+counts from logs already on the machine, calls no model, and changes nothing.
+
+```bash
+node --experimental-strip-types <pibbi>/scripts/setup-report.ts [--json] [--repo <name|owner/name>]...
+```
+
+`--json` prints every number as `{current, previous}`, with every check (the text
+lists the 30 with the most hours this week). Without `--repo` it covers every repo
+with session logs.
+
+**Sources.** Pi's session logs under the agent dir, subagents' included; the
+[usage statistics](#usage-stats); `heavy`'s job logs (`runs.jsonl`, and `jobs.log`
+for older jobs, in `$XDG_STATE_HOME/heavy`, default `~/.local/state/heavy`); and, through `gh api`
+(REST only), the merged pull requests and finished CI runs of each repo whose
+`origin` is on GitHub. A torn or unknown line is left out. A number whose source
+has nothing for the week is `n/a` (`null`), never 0, and a note says when a log
+begins too late to cover both weeks. When GitHub cannot be read, only the pull
+request and CI numbers are left out, and the report says so.
+
+**Repos.** A session belongs to the repo of the directory it started in, a heavy
+job to the repo `heavy` logged. A removed worktree is named by its folder name up
+to the first `.` (`<repo>.<branch>`), an estimate.
+
+**Time** is given summed over all sessions, and with overlaps counted once
+("overlaps once"):
+
+| Category | Counted as |
+| --- | --- |
+| model | each model request, from its start until its answer was logged |
+| tests and checks | a `bash` call that runs a check (below), less its wait in the `heavy` line; and a heavy job that runs a check outside any call and the gate (a background run) |
+| gate | each `verify_gate` call; and, an estimate, the gate at a turn's end, from the last thing the session logged to its verdict |
+| waiting for CI | `gh run watch`, `gh pr checks --watch`, `ci-green.sh`, or a loop or `sleep` with a `gh` command that asks for check runs |
+| merge train | a call that runs `merge-train.sh`, or waits in a loop for `gh` to report a pull request merged. The train itself runs in the background, so a session that ends its turn to wait is not counted |
+| heavy queue | the `waited` time of every heavy job |
+| other commands | every other `bash` call, waits for one's own background jobs included |
+| questions to the user | `ask_user_question` and `wizard_run` calls, from asked to answered |
+
+Time in other tools (reading, editing, waiting for a subagent) is in none; a
+subagent's own time is counted from its log.
+
+**Checks.** A check is recognised by the program a command runs, not by text it
+only mentions: `bun|npm|pnpm|yarn` scripts starting `test`, `check`, `lint`,
+`typecheck`, `type-check`, `build`, `smoke`, `format`, `e2e` or `verify`;
+`node --test` and `node` scripts named `*check*`, `*smoke*`, `*coverage*` or
+`*verified*`; `go test|vet|build`, `dotnet test|build`,
+`cargo test|build|clippy|check`, such `make` targets, `vitest`, `jest`, `pytest`,
+`eslint`, `tsc`, `svelte-check`, `biome`, `ruff`, `mypy`, `shellcheck`,
+`playwright test` and `prettier --check`. A script that queues its own jobs in
+`heavy` under another name counts as the checks those jobs run. Besides them:
+`gate`, one run per gate verdict, and `CI <workflow>`, the finished
+`pull_request` workflow runs on GitHub (cancelled and skipped ones left out).
+
+- **runs**, **hours**: a call that runs several checks shares its time between
+  them evenly (an estimate).
+- **failures**: a heavy job's exit code where the run had one, else the call's,
+  given to the last check it ran (an estimate; a pipe after a check outside
+  `heavy` hides its failure). For the gate, `problems found`.
+- **repeats after a pass**: runs of the same command in the same directory (the
+  gate: in the same session; CI: the same workflow on the same branch) after one
+  that passed, in the same week.
+- **caught by repeats**: those repeats that failed.
+- **Reviewer findings** are counted per reviewer from the statistics' `findings`
+  lines, which keep at most 20 per gate round.
+
+**Pull requests**: how many were merged in the week, and the median hours from
+opened to merged.
+
 ## Verify gate
 
 When the agent calls `task_done` and the task left a diff (uncommitted work or
