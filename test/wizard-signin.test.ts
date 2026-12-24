@@ -513,6 +513,17 @@ test("the next session removes the profile of every wizard whose owner is gone, 
 	);
 });
 
+test("an owner saved without a start time is gone once its pid is", async () => {
+	const root = tmpDir("signin-state-");
+	const gone = spawn("true");
+	await new Promise((r) => gone.on("exit", r));
+	const live = left(root, "live", { pid: process.pid, session: "other" });
+	const dead = left(root, "dead", { pid: gone.pid, started: "", session: "x" });
+	const s = load({ root });
+	await s.emit("session_start");
+	assert.deepEqual({ live: existsSync(live), dead: existsSync(dead) }, { live: true, dead: false });
+});
+
 test("removing a profile follows no symlink and ends no process but its own browser", async () => {
 	const root = tmpDir("signin-state-");
 	const elsewhere = tmpDir("signin-precious-");

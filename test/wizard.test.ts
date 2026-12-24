@@ -767,6 +767,54 @@ test("a secret with a blank name or sink is refused before the user is asked, a 
 	await assert.rejects(() => run({ to: " " }), /sink .* blank/);
 });
 
+/** Three secrets in one pane: ONE is pasted, then the user does `second` at TWO's prompt; `sink` is TWO's. */
+async function partly(second: string, sink?: string) {
+	const dir = tmpDir("wizard-sinks-");
+	const shell = { screen: () => "" };
+	const pane = (command: string) => {
+		const t = pty(command);
+		shell.screen = t.screen;
+		void t.waitFor(/ONE[^\n]*no echo\): /).then(() => t.send("FAKE-first-000\r"));
+		void t.waitFor(/TWO[^\n]*no echo\): /).then(() => t.send(second));
+		t.waitFor(/Press Enter to close this pane: /).then(() => t.send("\r"), () => {});
+	};
+	const s = await running({ pane });
+	await s.set("1", "running");
+	const to = (name: string) => `cat > ${dir}/${name}`;
+	const params = { id: "1", secret: "ONE", to: to("one"), more: [{ secret: "TWO", to: sink ?? to("two") }, { secret: "THREE", to: to("three") }], tell: "Paste all" };
+	const said = (await s.call("wizard_run", params)).content[0].text as string;
+	assert.equal(readFileSync(join(dir, "one"), "utf8"), "FAKE-first-000");
+	assert.ok(!existsSync(join(dir, "three")));
+	assert.doesNotMatch(shell.screen(), /value of THREE/);
+	assert.match(said, /^received ONE, 14 chars, sink exit 0$/m);
+	assert.doesNotMatch(said, /received THREE/);
+	return { ...s, dir, said };
+}
+
+test("of several secrets, a refused one ends the pane: the result says which was stored and the step still runs for the rest", async () => {
+	const s = await partly("\r");
+	assert.match(s.said, /secret TWO not stored: nothing was pasted\. What was received is stored; the rest is not[\s\S]*call this again for the rest/);
+	assert.doesNotMatch(s.said, /received TWO/);
+	assert.ok(!existsSync(join(s.dir, "two")));
+	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
+});
+
+test("of several secrets, a failing sink ends the pane: the result says its exit code and the step fails", async () => {
+	const s = await partly("FAKE-second-00\r", "exit 7");
+	assert.match(s.said, /^received TWO, 14 chars, sink exit 7$/m);
+	assert.match(s.said, /step 1 failed/);
+	assert.deepEqual(s.statuses(), ["1 failed", "2 pending"]);
+});
+
+test("of several secrets, an interrupt after the first fails the step, and none after it counts as stored", async () => {
+	const s = await partly("\x03");
+	assert.match(s.said, /^interrupted$/m);
+	assert.doesNotMatch(s.said, /received TWO/);
+	assert.match(s.said, /step 1 failed/);
+	assert.ok(!existsSync(join(s.dir, "two")));
+	assert.deepEqual(s.statuses(), ["1 failed", "2 pending"]);
+});
+
 test("a saved step with longer text than is allowed now still opens and its card shows it", async () => {
 	const s = await theirs({}, {});
 	const file = join(s.wdir, "plan.json");

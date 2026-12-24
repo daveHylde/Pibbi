@@ -25,6 +25,18 @@ test("no step drives the password manager or asks for its master password; sayin
 	for (const over of [{ intro: "Unlock your keepassxc-cli" }, { clicks: ["Type the master password"] }]) assert.throws(() => applyOp(newPlan("g"), { op: "set", steps: [step(over)] }), /refused: step 9's (intro|click 1)/);
 });
 
+test("what a new step's card says is checked: the intro, the clicks and the page", () => {
+	const draft = (over: object) => () => applyOp(newPlan("g"), { op: "set", steps: [step("1", { actor: "you", ...over })] });
+	const signoff = { actor: "agent", signoff: "production", target: "t", undo: "no" };
+	for (const over of [{ intro: undefined }, { intro: " " }, { ...signoff, intro: undefined }]) assert.throws(draft(over), /step 1: intro is required/);
+	assert.throws(draft({ intro: "One. Two. Three. Four." }), /step 1's intro is more than 3 sentences/);
+	assert.doesNotThrow(draft({ intro: "One, e.g. this. Two? Three!" }));
+	for (const clicks of [["a", "b", "c", "d", "e"], ["a", " "], [1], "a"]) assert.throws(draft({ clicks }), /step 1's clicks are one to 4 lines/);
+	for (const clicks of [undefined, []]) assert.throws(draft({ clicks }), /step 1: clicks are required/);
+	for (const url of ["file:///etc/passwd", "ftp://example.test/", "example.test", "https://a b", "https://"]) assert.throws(draft({ url }), /step 1's url must be an http or https address/);
+	assert.equal(draft({ url: " https://example.test/keys " })().steps[0].url, "https://example.test/keys");
+});
+
 test("set drafts every step as pending; the plan round-trips through its file", () => {
 	const plan = drafted();
 	assert.deepEqual(plan.steps.map((s) => s.status), ["pending", "pending", "pending"]);
