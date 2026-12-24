@@ -111,6 +111,17 @@ func parkedIs(r ovRow, p nilsson.Parked) bool {
 	return isNamed(r, about{Machine: p.Machine, Session: p.Name})
 }
 
+// foldParked drops the screen's "no tab" line of a parked session that is
+// also an agent in a tab with a line (the sessions file has both agents of the
+// tab): that line is marked.
+func foldParked(d *nilsson.Doc, act []actLine) []actLine {
+	return slices.DeleteFunc(act, func(a actLine) bool {
+		return a.r.tab == nil && slices.ContainsFunc(d.Parked, func(p nilsson.Parked) bool {
+			return parkedIs(a.r, p) && slices.ContainsFunc(act, func(o actLine) bool { return o.r.tab != nil && parkedIs(o.r, p) })
+		})
+	})
+}
+
 // parkedUnseen is a session line for each parked session that no tab and no
 // board file shows.
 func (m *Model) parkedUnseen(d *nilsson.Doc, act []actLine) []actLine {

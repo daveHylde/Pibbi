@@ -501,6 +501,9 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	if d == nil {
 		d = &nilsson.Doc{}
 	}
+	if !snap {
+		act = foldParked(d, act)
+	}
 	var items []waitItem
 	ready := 0
 	var triage map[int]bool
