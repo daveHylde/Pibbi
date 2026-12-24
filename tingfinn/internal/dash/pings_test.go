@@ -526,3 +526,130 @@ func TestQuietHoursUnreadableSettingHoldsNothing(t *testing.T) {
 		}
 	}
 }
+
+var (
+	// A red item that is no production incident, and two that are.
+	release = nilsson.Waiting{Action: "Approve the release", Tab: "kid-a", Urgency: "red"}
+	restore = nilsson.Waiting{Action: "Restore the database", Tab: "kid-a", Urgency: "grey", ProductionIncident: true}
+	rotate  = nilsson.Waiting{Action: "Rotate the leaked key", Tab: "kid-a", ProductionIncident: true}
+)
+
+const (
+	restorePing  = "herr-nilsson-r: waiting on you --body Restore the database · tab [2] kid-a"
+	restoreAgain = "herr-nilsson-r: still waiting on you --body Restore the database · tab [2] kid-a"
+)
+
+// nightBoard is a board in quiet hours 23:00-08:00 at 23:30, with waiting.
+func nightBoard(t *testing.T, waiting ...nilsson.Waiting) *pingBoard {
+	b := newPingBoard(t, waiting...)
+	b.quiet(`"23:00-08:00"`)
+	b.at(10, "23:30:00")
+	return b
+}
+
+// Spec #585: in quiet hours only a production incident pings, alone, and again
+// every 15 minutes wherever it stands; the morning ping has it too.
+func TestQuietHoursProductionIncidentPings(t *testing.T) {
+	b := nightBoard(t, release, restore)
+	b.at(10, "23:31:59")
+	b.want()
+	b.at(10, "23:32:00")
+	b.want(restorePing)
+	b.at(10, "23:46:59")
+	b.want()
+	b.at(10, "23:47:00")
+	b.want(restoreAgain)
+	b.at(11, "00:02:00")
+	b.want(restoreAgain)
+	b.at(11, "07:59:00")
+	b.want(restoreAgain)
+	b.at(11, "08:00:00")
+	b.want("herr-nilsson-r: 2 things wait on you --body Approve the release · tab [2] kid-a; Restore the database · tab [2] kid-a")
+}
+
+func TestQuietHoursProductionIncidentsShareOne(t *testing.T) {
+	b := nightBoard(t, schema, restore)
+	b.at(10, "23:31:00")
+	b.list(schema, restore, rotate)
+	b.at(10, "23:31:30")
+	b.at(10, "23:32:00")
+	b.want("herr-nilsson-r: 2 things wait on you --body Restore the database · tab [2] kid-a; Rotate the leaked key · tab [2] kid-a")
+	b.at(10, "23:47:00")
+	b.want(restoreAgain)
+}
+
+// An item pinged in the evening and marked at night is pinged again; once the
+// mark is off it is quiet, and a second mark pings it anew.
+func TestQuietHoursItemMarkedAtNight(t *testing.T) {
+	plain := restore
+	plain.ProductionIncident = false
+	b := newPingBoard(t, plain)
+	b.quiet(`"23:00-08:00"`)
+	b.at(10, "22:00:00")
+	b.at(10, "22:02:00")
+	b.want(restorePing)
+	b.at(10, "23:30:00")
+	b.want()
+	b.list(restore)
+	b.at(10, "23:40:00")
+	b.at(10, "23:41:59")
+	b.want()
+	b.at(10, "23:42:00")
+	b.want(restorePing)
+	b.restart()
+	b.at(10, "23:43:00")
+	b.want()
+	b.list(plain)
+	b.at(11, "01:00:00")
+	b.want()
+	b.list(restore)
+	b.at(11, "01:01:00")
+	b.at(11, "01:03:00")
+	b.want(restorePing)
+}
+
+func TestQuietHoursRemindLimitsProductionIncidents(t *testing.T) {
+	for remind, again := range map[time.Duration]bool{5 * time.Minute: true, 0: false} {
+		b := nightBoard(t, restore)
+		b.m.Remind = remind
+		b.at(10, "23:32:00")
+		b.want(restorePing)
+		b.at(10, "23:37:00")
+		if again {
+			b.want(restoreAgain)
+		} else {
+			b.at(11, "05:00:00")
+			b.want()
+		}
+	}
+}
+
+func TestQuietHoursProductionIncidentNotReady(t *testing.T) {
+	gone := restore
+	gone.Tab = "nowhere"
+	b := nightBoard(t, gone)
+	b.at(10, "23:45:00")
+	b.want()
+}
+
+// Outside quiet hours, or with none set, the mark changes nothing: a grey item
+// is reminded every 2 hours, one pinged is not pinged again for being marked.
+func TestPingProductionIncidentOutsideQuietHours(t *testing.T) {
+	for _, hours := range []string{`"23:00-08:00"`, ""} {
+		plain := restore
+		plain.ProductionIncident = false
+		b := newPingBoard(t, plain)
+		if hours != "" {
+			b.quiet(hours)
+		}
+		b.at(10, "12:00:00")
+		b.at(10, "12:02:00")
+		b.want(restorePing)
+		b.list(restore)
+		b.at(10, "12:10:00")
+		b.at(10, "14:01:59")
+		b.want()
+		b.at(10, "14:02:00")
+		b.want(restoreAgain)
+	}
+}
