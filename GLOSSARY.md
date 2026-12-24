@@ -88,6 +88,10 @@ _Avoid_: Decline, cancel
 A thing that waits on David: a question, a wizard or a check that herr-nilsson lists for him, or that tingfinn finds itself. The board marks it `▶` on a line, numbered while something is open for him to act on.
 _Avoid_: Waiting row, todo, blocker
 
+**Quiet hours**:
+The daily window, set by the user, in which the board sends no ping. Cards and the board go on as ever.
+_Avoid_: Do not disturb, night mode, mute
+
 **Wizard**:
 A plan a session runs by itself, asking the user only for what only they can do or should sign off.
 

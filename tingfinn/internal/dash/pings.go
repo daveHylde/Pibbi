@@ -26,6 +26,8 @@ const (
 	pingWindow = 2 * time.Minute
 	// pingGap is the least time between two notifications, a failed one too.
 	pingGap = time.Minute
+	// pingNamed is how many items a shared notification names.
+	pingNamed = 3
 )
 
 // pingItem is what the board remembers about one waiting item.
@@ -40,6 +42,8 @@ type pings struct {
 	items   map[string]*pingItem // nil until read
 	tried   time.Time            // the last notification tried
 	sending bool
+	// quietErr is the unreadable quiet-hours setting on the status line.
+	quietErr string
 }
 
 // sidePath is the board's own file beside the decisions file, named like it
@@ -211,19 +215,24 @@ func (m *Model) trackPings(entries []pingEntry, now time.Time) {
 // pingCmd tells the user, through herdr's notification, about what started
 // waiting on them: once for all that did within pingWindow. Else it reminds them
 // about the top item, sooner when it is red. A notification counts as sent only
-// once herdr took it.
+// once herdr took it. Quiet hours hold all of it; when they end, what was not
+// pinged since shares one notification.
 func (m *Model) pingCmd() tea.Cmd {
-	if cmd := m.rolloutPing(m.now()); cmd != nil {
-		return cmd
+	now := m.now()
+	held, ended := m.quietHours(now)
+	if !held {
+		if cmd := m.rolloutPing(now); cmd != nil {
+			return cmd
+		}
 	}
 	// Without this machine's tabs or the files, what waits is not known.
 	if _, read := m.ov.tabs[""]; !read || m.ov.docErr != "" {
 		return nil
 	}
 	m.loadPings()
-	now, entries := m.now(), m.pingEntries()
+	entries := m.pingEntries()
 	m.trackPings(entries, now)
-	if m.pings.sending || now.Sub(m.pings.tried) < pingGap {
+	if held || m.pings.sending || now.Sub(m.pings.tried) < pingGap {
 		return nil
 	}
 
@@ -239,7 +248,7 @@ func (m *Model) pingCmd() tea.Cmd {
 			top = &entries[i]
 		}
 		it := m.pings.items[e.key]
-		if !it.Pinged.IsZero() || seen[e.key] {
+		if !it.Pinged.IsZero() && !it.Pinged.Before(ended) || seen[e.key] {
 			continue
 		}
 		seen[e.key] = true
@@ -274,6 +283,9 @@ func (m *Model) pingCmd() tea.Cmd {
 		_, gone := m.waitTab(e.w)
 		parts = append(parts, clean1(waitAction(e.w))+" · tab "+waitPlace(e.w, e.tab, gone, 0))
 		keys = append(keys, e.key)
+	}
+	if more := len(parts) - pingNamed; more > 0 {
+		parts = append(parts[:pingNamed], fmt.Sprintf("and %d more", more))
 	}
 	body := strings.Join(parts, "; ")
 	m.pings.sending, m.pings.tried = true, now
