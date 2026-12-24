@@ -4290,3 +4290,233 @@ test("an invalid strictPaths never reaches the open-PR shortcut", async () => {
 	expect(text).not.toContain("left to CI");
 	expect(lookups).toEqual([]);
 });
+
+// CI's result for HEAD (#733): green check runs count as the full check passed.
+const ciChecks = ["build", "load smoke (pi 1)"];
+const ciBoth = { ...both, ciChecks };
+const ciOnly = { check: "true # full", ciChecks };
+const isRunsLookup = (args: string[]) => args[0] === "api" && args[1].includes("/check-runs?");
+const ciRun = (name: string, sha: string, over: object = {}) => ({ name, status: "completed", conclusion: "success", head_sha: sha, ...over });
+type Answer = (name: string, sha: string) => unknown;
+const greenAnswer: Answer = (name, sha) => ({ total_count: 1, check_runs: [ciRun(name, sha)] });
+// Answers each check-runs lookup by its name and commit (undefined: forge fails), and the PR lookup with `list`.
+const ci = (answer: Answer = greenAnswer, list: object[] = []): Gh => (args) => {
+	if (!isRunsLookup(args)) return pulls(...list)(args);
+	const [, sha = "", query = ""] = /\/commits\/([^/]+)\/check-runs\?(.*)$/.exec(args[1]) ?? [];
+	const out = answer(new URLSearchParams(query).get("check_name")!, sha);
+	return out === undefined ? { code: 1, stdout: "" } : { code: 0, stdout: typeof out === "string" ? out : JSON.stringify(out) };
+};
+type Host = Awaited<ReturnType<typeof gateHost>>;
+const headOf = (h: Host) => h.sh("git", ["rev-parse", "HEAD"]).stdout.trim();
+const lookupsOf = (h: Host) => h.ghCalls.filter(isRunsLookup);
+const gitDirLines = (h: Host, name: string) => {
+	const file = join(h.dir, ".git", name);
+	return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+};
+const ciSaid = (h: Host) => `CI passed it on this commit, ${headOf(h).slice(0, 7)}`;
+
+test("green CI on HEAD counts as the full check, without any PR: no check is run and the pass is recorded", async () => {
+	const h = await targetedHost(ciBoth);
+	h.gh = ci();
+	const text = await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted"]);
+	expect(text).toContain(`Full check pass (${ciSaid(h)})`);
+	expect(text).toContain("Passed: go ahead and push.");
+	expect(lookupsOf(h).map((args) => args[1])).toEqual(ciChecks.map((name) => `repos/{owner}/{repo}/commits/${headOf(h)}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`));
+	expect(gitDirLines(h, "pibbi-full-pass")).toHaveLength(1);
+	h.restart();
+	await h.newTask();
+	expect(await h.verifyGate()).toContain("already passed on this exact state");
+});
+
+test("green CI counts on a draft PR; a ready PR with a recorded full pass is left to CI before any check-run lookup", async () => {
+	const draft = await fixAfterPass(ciBoth);
+	draft.gh = ci(greenAnswer, [pull({ draft: true })]);
+	expect(await draft.verifyGate()).toContain(`Full check pass (${ciSaid(draft)})`);
+	expect(commands(draft)).toEqual(["targeted"]);
+	const ready = await fixAfterPass(ciBoth);
+	ready.gh = ci(greenAnswer, [pull()]);
+	ready.ghCalls.length = 0;
+	expect(await ready.verifyGate()).toContain("left to CI on the open PR #12");
+	expect(lookupsOf(ready)).toEqual([]);
+});
+
+test("green CI stands for the full check of a repo with no targeted check, before the reviewers", async () => {
+	const h = await branchWith("a.ts", ciOnly);
+	h.gh = ci();
+	const text = await h.verifyGate();
+	expect(h.order).toEqual(["CombinedReviewer"]);
+	expect(h.execs).toEqual([]);
+	expect(text).toContain(`Checks pass (${ciSaid(h)})`);
+});
+
+test("a strict branch takes green CI as its full check", async () => {
+	const h = await branchWith("deploy/run.sh", ciBoth);
+	h.gh = ci();
+	const text = await h.verifyGate();
+	expect(h.order).toEqual(["CombinedReviewer"]);
+	expect(h.execs).toEqual([]);
+	expect(text).toContain("Strict branch: `deploy/run.sh` is a strict path");
+	expect(text).toContain(`Full check pass (${ciSaid(h)})`);
+});
+
+test("CI that is not green on HEAD for every name runs the check locally", async () => {
+	const runs = (...list: object[]) => ({ total_count: list.length, check_runs: list });
+	const second = (answer: Answer): Answer => (name, sha) => (name === ciChecks[1] ? answer(name, sha) : greenAnswer(name, sha));
+	const cases: [string, Answer][] = [
+		["no answer", () => undefined],
+		["bad JSON", () => "not json"],
+		["no runs in the answer", () => ({ message: "Not Found" })],
+		["missing", second(() => runs())],
+		["red", second((name, sha) => runs(ciRun(name, sha, { conclusion: "failure" })))],
+		["still running", second((name, sha) => runs(ciRun(name, sha, { status: "in_progress", conclusion: null })))],
+		["skipped", second((name, sha) => runs(ciRun(name, sha, { conclusion: "skipped" })))],
+		["cancelled", second((name, sha) => runs(ciRun(name, sha, { conclusion: "cancelled" })))],
+		["one of two runs red", second((name, sha) => runs(ciRun(name, sha), ciRun(name, sha, { conclusion: "failure" })))],
+		["another commit", second((name) => runs(ciRun(name, "0".repeat(40))))],
+		["another name", second((name, sha) => runs(ciRun(`${name} 2`, sha)))],
+		["more runs than answered", second((name, sha) => ({ total_count: 101, check_runs: [ciRun(name, sha)] }))],
+	];
+	for (const [what, answer] of cases) {
+		const h = await branchWith("a.ts", ciOnly);
+		h.gh = ci(answer);
+		const text = await h.verifyGate();
+		expect({ what, ran: commands(h), ci: text.includes("CI passed") }).toEqual({ what, ran: ["full"], ci: false });
+	}
+});
+
+test("CI does not count for an uncommitted change, committed or not by path", async () => {
+	for (const file of ["a.ts", "new.ts"]) {
+		const h = await branchWith("a.ts", ciOnly);
+		await h.write(file, "uncommitted\n");
+		h.gh = ci();
+		await h.verifyGate();
+		expect(commands(h)).toEqual(["full"]);
+		expect(lookupsOf(h)).toEqual([]);
+	}
+});
+
+test("CI does not count on a branch that changes a workflow file, or whose diff cannot be read", async () => {
+	const workflow = await branchWith(".github/workflows/ci.yml", ciOnly);
+	await workflow.write("b.ts", "1\n");
+	workflow.commit("more");
+	workflow.gh = ci();
+	await workflow.verifyGate();
+	expect(commands(workflow)).toEqual(["full"]);
+	expect(lookupsOf(workflow)).toEqual([]);
+	const unread = await branchWith("a.ts", ciOnly);
+	unread.gh = ci();
+	const head = headOf(unread);
+	unread.gitFails = (args) => args.includes("--numstat") && args.includes(head);
+	await unread.verifyGate();
+	expect(commands(unread)).toEqual(["full"]);
+	expect(lookupsOf(unread)).toEqual([]);
+});
+
+test("a tree that changes during the CI lookup is not verified and records no full pass", async () => {
+	const h = await targetedHost(ciBoth);
+	h.gh = ci((name, sha) => {
+		writeFileSync(join(h.dir, "late.ts"), "during the lookup\n");
+		return greenAnswer(name, sha);
+	});
+	const text = await h.verifyGate();
+	expect(text).toContain("round 1: not verified");
+	expect(text).toContain("the working tree changed during the full check");
+	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
+});
+
+test("verify_gate cancelled during the CI lookup records no full pass and gives no go ahead", async () => {
+	const h = await targetedHost(ciBoth);
+	const cancel = new AbortController();
+	h.gh = ci((name, sha) => {
+		cancel.abort();
+		return greenAnswer(name, sha);
+	});
+	const text = await h.verifyGate(cancel.signal);
+	expect(lookupsOf(h)).not.toEqual([]);
+	expect(text).not.toContain("go ahead");
+	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
+});
+
+test("CI does not count for a tree edited after the round's snapshot, before the lookup", async () => {
+	const h = await branchWith("a.ts", ciOnly);
+	h.gh = ci();
+	// the round's first `--numstat` diff follows its snapshot; HEAD's tree still equals that snapshot
+	let edited = false;
+	h.gitFails = (args) => {
+		if (!edited && args.includes("--numstat")) {
+			edited = true;
+			writeFileSync(join(h.dir, "late.ts"), "before the lookup\n");
+		}
+		return false;
+	};
+	const text = await h.verifyGate();
+	expect(edited).toBe(true);
+	expect(commands(h)).toEqual(["full"]);
+	expect(lookupsOf(h)).toEqual([]);
+	expect(text).not.toContain("CI passed");
+});
+
+test("a full pass from CI pays what a failed full check owed", async () => {
+	const full = await breakable();
+	const h = await targetedHost({ ...full.settings, ciChecks });
+	full.break();
+	await h.verifyGate();
+	expect(gitDirLines(h, "pibbi-full-owed")).toHaveLength(1);
+	h.gh = ci();
+	expect(await h.verifyGate()).toContain("Passed: go ahead and push.");
+	expect(gitDirLines(h, "pibbi-full-owed")).toEqual([]);
+});
+
+test("prove it works runs after a full pass from CI, and a proof without a PASS stays owed", async () => {
+	for (const settings of [ciBoth, ciOnly]) {
+		const h = await branchWith("a.ts", { ...settings, proveItWorks: "prove-app" });
+		h.gh = ci();
+		h.reply = (type) => (type === "general-purpose" ? "VERDICT: FAIL" : "STRICT: no\nFINDINGS: NONE");
+		const text = await h.verifyGate();
+		expect(h.order).toContain("general-purpose");
+		expect(text).toContain("CI passed it on this commit");
+		expect(text).toContain("Prove-it-works FAIL");
+		expect(gitDirLines(h, "pibbi-full-owed")[0]).toContain("proof");
+	}
+});
+
+test("no check-run lookup for task_done, /verify, or without ciChecks", async () => {
+	const rounds: [string, object, (h: Host) => Promise<unknown>][] = [
+		["task_done", ciOnly, (h) => h.taskDone()],
+		["/verify", ciOnly, (h) => h.verify("")],
+		["unset", { check: "true # full" }, (h) => h.verifyGate()],
+	];
+	for (const [what, settings, round] of rounds) {
+		const h = await branchWith("a.ts", settings);
+		h.gh = ci();
+		await round(h);
+		expect({ what, ran: commands(h), lookups: lookupsOf(h) }).toEqual({ what, ran: ["full"], lookups: [] });
+	}
+});
+
+test("an invalid ciChecks is ignored with a warning", async () => {
+	for (const bad of ["build", [], [""], ["build", 1], {}]) {
+		const h = await branchWith("a.ts", { check: "true # full", ciChecks: bad });
+		h.gh = ci();
+		const text = await h.verifyGate();
+		expect({ bad, ran: commands(h), lookups: lookupsOf(h) }).toEqual({ bad, ran: ["full"], lookups: [] });
+		expect(text).toContain("pibbi.verifyGate.ciChecks must be a list of CI check names");
+	}
+});
+
+test("ciChecks is read at the branch's fork point: the branch cannot name or drop it", async () => {
+	const added = await branchWith("a.ts", { check: "true # full" });
+	await added.settings(ciOnly);
+	added.commit("name ciChecks");
+	added.gh = ci();
+	await added.verifyGate();
+	expect(commands(added)).toEqual(["full"]);
+	expect(lookupsOf(added)).toEqual([]);
+	const dropped = await branchWith("a.ts", ciOnly);
+	await dropped.settings({ check: "true # full" });
+	dropped.commit("drop ciChecks");
+	dropped.gh = ci();
+	expect(await dropped.verifyGate()).toContain("CI passed it on this commit");
+	expect(commands(dropped)).toEqual([]);
+});

@@ -12,7 +12,7 @@ const TRAIN = path.resolve(HERE, "../skills/pibbi/merge-train/merge-train.sh");
 const CASES = path.join(HERE, "merge-train.cases.sh");
 const names = [...fs.readFileSync(CASES, "utf8").matchAll(/^(test_\w+)\(\) \{$/gm)].map((m) => m[1]);
 
-test("merge-train cases are found", () => expect(names.length).toBe(80));
+test("merge-train cases are found", () => expect(names.length).toBe(82));
 
 for (const name of names) {
 	test(name.slice(5).replaceAll("_", " "), () => {

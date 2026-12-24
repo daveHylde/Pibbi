@@ -77,13 +77,13 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
 	});
 }
 
-test("Gitea starts under heavy where there is one", { skip: noDocker }, async () => {
+test("Gitea starts under heavy where there is one, at most as an S", { skip: noDocker }, async () => {
 	const dir = tmpDir("fake-heavy-");
-	fs.writeFileSync(path.join(dir, "heavy"), `#!/bin/sh\necho "$@" >>"${dir}/calls"\nexec "$@"\n`, { mode: 0o755 });
+	fs.writeFileSync(path.join(dir, "heavy"), `#!/bin/sh\necho "$@" >>"${dir}/calls"\nshift 2\nexec "$@"\n`, { mode: 0o755 });
 	const run = fixture("stop", { PATH: `${dir}:${process.env.PATH}` });
 	const started = await run.line();
 	assert.equal(await run.exit, 0, run.output());
-	assert.match(fs.readFileSync(path.join(dir, "calls"), "utf8"), new RegExp(`^docker run .*${started.container}.* gitea/gitea:28\\.5\\.0`));
+	assert.match(fs.readFileSync(path.join(dir, "calls"), "utf8"), new RegExp(`^--max S docker run .*${started.container}.* gitea/gitea:28\\.5\\.0`));
 	await assertRemoved(started);
 });
 

@@ -37,8 +37,8 @@ case "$1 $2" in
 esac
 [ -f "$T/gh/$f" ] && jq -rc "$q" "$T/gh/$f"
 EOF
-  # mail.sh only looks up where an agent lives: not logged, so herdr.log holds what was told.
-  printf '#!/bin/bash\ncase "$1 $2" in "agent list"|"machine list") exit 0 ;; esac\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
+  # mail.sh only looks up where an agent and a mailbox's pane are: not logged, so herdr.log holds what was told.
+  printf '#!/bin/bash\ncase "$1 $2" in "agent list"|"machine list"|"pane get") exit 0 ;; esac\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
   chmod +x "$T/bin/gh" "$T/bin/herdr"
 }
 
@@ -154,6 +154,41 @@ test_keeps_a_report_the_busy_overseer_refused_for_the_next_round() {
   echo "[$(pr 9 DIRTY)]" >"$T/gh/prs.json"
   run_train
   grep -q 'pulled #9' "$T/state/merge-train/o_r/outbox" || fail "refused report was dropped"
+}
+
+gone_inbox() { # gone_inbox NAME: NAME's claimed inbox is left from a pane that is gone, its agent live nowhere
+  setup_train
+  echo '[]' >"$T/gh/prs.json"
+  mkdir -p "$T/state/herr-nilsson/mail/$1/"{tmp,new,cur} "$T/state/merge-train/o_r"
+  echo wE:pDW >"$T/state/herr-nilsson/mail/$1/pane"
+  cat >"$T/bin/herdr" <<'EOF'
+#!/bin/bash
+case "$1 $2" in
+  "agent list") echo '{"result":{"agents":[]}}'; exit ;;
+  "machine list") exit 0 ;;
+  "pane get") echo '{"error":{"code":"pane_not_found","message":"pane wE:pDW not found"}}' >&2; exit 1 ;;
+esac
+echo "$*" >>"$T/herdr.log"
+EOF
+  printf '%s\t%s\n' "$1" 'from merge-train (o/r): merged #9' >"$T/state/merge-train/o_r/outbox"
+}
+
+test_a_report_for_a_session_that_is_gone_goes_to_herr_nilsson() {
+  gone_inbox spec7-owner
+  run_train
+  run_train
+  grep -q 'agent prompt herr-nilsson-r from merge-train (o/r): merged #9 .*spec7-owner' "$T/herdr.log" || fail "herr-nilsson not told: $OUT $(cat "$T/herdr.log" "$T/state/merge-train/o_r/outbox")"
+  [ -s "$T/state/merge-train/o_r/outbox" ] && fail "the report is still queued: $(cat "$T/state/merge-train/o_r/outbox")"
+  true
+}
+
+test_a_report_for_a_herr_nilsson_who_is_gone_stays_queued() {
+  gone_inbox herr-nilsson-r
+  local queued
+  queued=$(cat "$T/state/merge-train/o_r/outbox")
+  run_train
+  run_train
+  [ "$(cat "$T/state/merge-train/o_r/outbox")" = "$queued" ] || fail "not queued as it was: $(cat "$T/state/merge-train/o_r/outbox")"
 }
 
 test_a_report_lands_in_the_inbox_herr_nilsson_claimed_not_its_input_field() {
