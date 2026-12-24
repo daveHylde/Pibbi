@@ -313,7 +313,7 @@ Every 5 seconds tingfinn reads how much of the inodes and of the space of the te
 else `/tmp`; a Pibbi session's [own folder](../docs/session-temp-folders.md) counts as `/tmp`) is used, as `df`
 counts it. On Linux it also reads your own user quota on that file system, where one is set (a tmpfs may hold each user
 to 80% of it, so writes fail while the file system has room), as the share of its hard limits. The highest of these
-counts. The slots card and the snapshot always have a `/tmp` line with that number: yellow from 80%, red from 95%
+counts. The slots card and the snapshot (with `--slots`) always have a `/tmp` line with that number: yellow from 80%, red from 95%
 (`not readable` when it cannot be read).
 
 Several boards may be open; of those that watch (herr-nilsson's), one acts for the machine, holding
@@ -359,7 +359,7 @@ it). A command run through `heavy` is one too, in its systemd scope.
 
 From 80% each open board, watching or not, also starts [`tmp-clean`](#cleaning-tmp), at once and then at most every
 10 minutes, as a process of its own that it does not wait for; a snapshot starts none. The watch itself deletes no
-files and holds no work back. Each repo's board tells its own herr-nilsson. Where the quota cannot be read (no quota,
+files and holds no work back. Where the quota cannot be read (no quota,
 no `quotactl_fd`, no permission), the file system alone counts. On a system where the file system cannot be read
 (neither Linux nor macOS), the line says `not readable` and nothing is mailed.
 
