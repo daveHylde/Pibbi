@@ -20,5 +20,5 @@
 - Done: #607 (merged)
 - Done: #608 (merged)
 - Done: #609 (merged)
-- In progress: #610
+- In progress: #610 (built at 6c0d0a0; my review sent it back: limits on fixes without a card, loops in subagent sessions)
 - Done: #611 (merged)
