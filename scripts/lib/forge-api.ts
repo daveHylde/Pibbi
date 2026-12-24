@@ -1,12 +1,13 @@
 /**
  * `forge api …` and `forge auth status` on Gitea. `api` answers the paths listed here and no other, in GitHub's shape;
- * `{owner}/{repo}` stands for the repository, as in `gh`; the repository's own name does too.
+ * `{owner}/{repo}` stands for the repository, as in `gh`; the repository's own name does too. `user` and `user/orgs` are
+ * the login's.
  */
 import { type Api, type Call, type Command, HttpError, printJson } from "./forge-gitea.ts";
 import { label } from "./forge-issues.ts";
 import { linkFields } from "./forge-links.ts";
-import { pulls, tip } from "./forge-prs.ts";
-import { paged } from "./forge-runs.ts";
+import { pulls, timeline, tip } from "./forge-prs.ts";
+import { newestRuns, paged } from "./forge-runs.ts";
 import { files } from "./forge-train.ts";
 
 interface Route {
@@ -83,6 +84,8 @@ const ROUTES: Route[] = [
 	{ path: /^pulls\/(\d+)\/files$/, query: ["per_page"], options: ["paginate"], answer: pullFiles },
 	{ path: /^pulls$/, query: ["state", "head"], answer: branchPulls },
 	{ path: /^issues\/(\d+)$/, answer: issue },
+	{ path: /^issues\/(\d+)\/timeline$/, options: ["paginate"], answer: ({ api, repo }, number) => timeline(api, repo, number) },
+	{ path: /^actions\/runs$/, query: ["per_page"], answer: ({ api, repo }, _, query) => newestRuns(api, repo, Number(query.get("per_page") ?? 30)) },
 	// A branch's tip, as ci-watch.sh asks for it.
 	{ path: /^git\/ref\/heads\/(.+)$/, answer: ({ api, repo }, name) => ({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }) },
 	{ path: /^git\/matching-refs\/heads\/(.+)$/, answer: branches },
@@ -103,6 +106,13 @@ function api(call: Call): void {
 	if (path === "zen" && !search) {
 		only([]);
 		console.log(`Gitea ${call.api.request("GET", "/version").version} answers`);
+		return;
+	}
+	// Who the login is, and its organisations: whose repositories are the user's own.
+	if ((path === "user" || path === "user/orgs") && !search) {
+		only(["jq"]);
+		const found = path === "user" ? call.api.request("GET", "/user") : [...call.api.all("/user/orgs")].map((o) => ({ ...o, login: o.name }));
+		printJson(found, call.options.jq);
 		return;
 	}
 	const [, named, part = ""] = /^\/?repos\/(\{owner\}\/\{repo\}|[^/]+\/[^/]+)(?:\/(.*))?$/.exec(path) ?? [];

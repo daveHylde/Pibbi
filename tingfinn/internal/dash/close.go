@@ -84,14 +84,14 @@ func (c Commands) closeRow(cx context.Context, decisions, repo string, n int) (s
 	g := c.GitHub(repo)
 	done, err := g.Finished(cx, n)
 	if err != nil {
-		return "", fmt.Errorf("GitHub could not be read: %w", err)
+		return "", fmt.Errorf("%s could not be read: %w", forgeName(repo), err)
 	}
 	if !done {
 		return "", fmt.Errorf("#%d is unfinished: it is not closed, and no PR of it is merged", n)
 	}
 	prs, _, err := g.OpenPRs(cx)
 	if err != nil && prs == nil {
-		return "", fmt.Errorf("GitHub could not be read: %w", err)
+		return "", fmt.Errorf("%s could not be read: %w", forgeName(repo), err)
 	}
 	ps := &prSet{prs: prs, read: true}
 

@@ -18,7 +18,7 @@ function explicitRepo(args: string[]): { repo?: string; address?: Address } {
 	let value: string | undefined;
 	let hostname: string | undefined;
 	const positional: string[] = [];
-	const { command, rest } = commandOf(args);
+	const { name, command, rest } = commandOf(args);
 	// Read as the command reads them; of one Gitea's side lacks, only these two options are known.
 	for (const token of read({ hostname: {}, ...command?.options }, command ? rest : args)) {
 		if (token.arg === "--") break;
@@ -27,6 +27,8 @@ function explicitRepo(args: string[]): { repo?: string; address?: Address } {
 		else if (token.name === "repo") value = token.value && !/\s/.test(token.value) ? token.value : value;
 		else if (token.name === "hostname") hostname = token.value;
 	}
+	// `repo view` names its repository as an argument, in any form.
+	if (name === "repo view") value ??= positional[0];
 	// An issue's or a repository's URL in place of its number or name.
 	const url = (command ? positional : positional.slice(1, 3)).find((a) => /^https?:\/\//.test(a));
 	value ??= url?.replace(/\/(issues|pull|pulls)\/\d+.*$/, "") ?? process.env.GH_REPO;
@@ -57,6 +59,9 @@ function gh(args: string[]): void {
  */
 const wantsKey = (args: string[]) => args[0] === "repo" && args[1] === "key";
 
+/** `forge repo gitea`: the repository as the work order names it when it is on Gitea, else an empty line. */
+const wantsGitea = (args: string[]) => args[0] === "repo" && args[1] === "gitea";
+
 function printKey(repo: string | undefined): void {
 	if (!repo) throw new Error("usage: forge repo key <owner/name>");
 	console.log(repo.replaceAll("/", "_"));
@@ -65,6 +70,7 @@ function printKey(repo: string | undefined): void {
 async function github(args: string[]): Promise<void> {
 	try {
 		if (wantsKey(args)) return printKey(args[2]);
+		if (wantsGitea(args)) return console.log("");
 		if (args[0] === "pr" && args[1] === "work-issues") return githubWorkIssues(args.slice(2));
 		if (runGitHubRest(args)) return;
 		if (!isThreadCommand(args)) return gh(args);
@@ -86,6 +92,7 @@ function main(args: string[]): void {
 		const path = address.path || remoteAddress()?.path;
 		const at = { ...address, path: path ?? "" };
 		if (wantsKey(args)) return printKey(giteaRepo(at, names));
+		if (wantsGitea(args)) return console.log(giteaRepo(at, names));
 		runGitea(args, at, names, explicit.repo);
 	} catch (error) {
 		console.error(`forge: ${(error as Error).message}`);
