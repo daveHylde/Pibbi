@@ -37,8 +37,8 @@
  *   checkout of Pibbi, scripts/slim-sync then branches `slim-sync/<pi version>`, lets a headless agent on the
  *   session's model update the overrides there, accepts the new baseline into that branch, and opens a PR —
  *   never a commit to the default branch. A plain package install only reports the drift. Auto-started at a main
- *   session's first prompt, once per drift set per cooldown (a copy that met the held lock, exit 2, does not count) — silently: an automatic fix is not news, so only
- *   a case it cannot act on notifies (a plain install, a retry that stayed dirty, a start failure).
+ *   session's first prompt, once per drift set per cooldown (a copy that met the held lock, exit 2, does not
+ *   count) — silently: an automatic fix is not news, so only a case it cannot act on notifies (a plain install, a retry that stayed dirty, a start failure).
  *   /slim-sync runs it on demand.
  * Measure: `pi -p --no-session --mode json "reply ok"` → usage cacheWrite (baseline ~20k in a large checkout, 2026-11-29).
  */
