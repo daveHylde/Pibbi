@@ -3,7 +3,7 @@
  * The setup report: where the time goes and what each check catches, for the last seven days beside the seven
  * before, counted from Pi's session logs with no model. README "Setup report" says how each number is found.
  *
- *   setup-report.ts [--json] [--repo <name|owner/name>]...
+ *   setup-report.ts [--json] [--sort cost|use] [--repo <name|owner/name>]...
  */
 import { execFile, execFileSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
@@ -15,6 +15,7 @@ import { promisify } from "node:util";
 
 import { agentDirPath } from "../extensions/settings-file.ts";
 import { statsFilePath } from "../extensions/usage-stats.ts";
+import { createParts, type Entry, type Part, type Tokens, type Weeks } from "./setup-parts.ts";
 
 const HOUR = 3_600_000;
 const WEEK = 7 * 24 * HOUR;
@@ -29,17 +30,9 @@ const ASKS_FORGE = ["gh", "forge"];
 const FORGE = fileURLToPath(new URL("forge.mjs", import.meta.url));
 
 type Span = [from: number, to: number];
-type Weeks<T> = { current: T; previous: T };
 type Source = "sessions" | "stats" | "heavy" | "github";
-type Repo = { name: string; slug?: string };
+type Repo = { name: string; slug?: string; root?: string };
 type Block = { type?: string; id?: string; name?: string; arguments?: Record<string, unknown> };
-type Entry = {
-	type?: string;
-	id?: string;
-	timestamp?: string;
-	cwd?: string;
-	message?: { role?: string; content?: unknown; timestamp?: number; toolCallId?: string; durationMs?: number; isError?: boolean };
-};
 type StatsLine = { ts?: string; session?: string; kind?: string; name?: string; findings?: Array<{ reviewer?: string }> };
 type HeavyLine = { start?: string; run_s?: number; waited_s?: number; exit?: number; repo?: string | null; cwd?: string; cmd?: string[] };
 type Pull = { updated_at: string; created_at: string; merged_at?: string | null };
@@ -264,7 +257,7 @@ function repoOf(cwd: string): Repo {
 	const slug = /github\.com[:/](?:\d+\/)?([^/]+\/[^/]+)$/.exec(url)?.[1];
 	const folder = /\/repos\/([^/]+)/.exec(cwd)?.[1] ?? basename(cwd);
 	const name = url ? basename(url) : common ? basename(dirname(common)) : folder.replace(/(?!^)\..*/, "");
-	repos.set(cwd, (repo = { name, slug }));
+	repos.set(cwd, (repo = { name, slug, root: common ? dirname(common) : undefined }));
 	return repo;
 }
 
@@ -306,6 +299,11 @@ function readLog(file: string, visit: (line: string) => void): boolean {
 
 async function main(argv: string[]): void {
 	const now = Date.now();
+	const sort = argv.includes("--sort") ? argv[argv.indexOf("--sort") + 1] : "cost";
+	if (sort !== "cost" && sort !== "use") {
+		console.error("usage: setup-report.ts [--json] [--sort cost|use] [--repo <name|owner/name>]...");
+		process.exit(2);
+	}
 	const named = argv.flatMap((arg, i) => (argv[i - 1] === "--repo" ? [arg] : []));
 	const limit = new Set(named.map((repo) => basename(repo).toLowerCase()));
 	const inScope = (name: string) => !limit.size || limit.has(name.toLowerCase());
@@ -330,10 +328,16 @@ async function main(argv: string[]): void {
 		if (at < (starts[source] ?? Infinity)) starts[source] = at;
 	};
 	const weekOf = (at: number) => WEEKS.find((week) => at >= periods[week][0] && at <= periods[week][1]);
+	const parts = createParts(weekOf);
+	/** The main checkouts of the sessions counted: their MD files and own parts are listed. */
+	const roots = new Set<string>();
+	/** Sessions of repos the report is not limited to. */
+	const skipped = new Set<string>();
 	readLog(statsFilePath(process.env.PI_CODING_AGENT_DIR), (line) => {
 		const event = parsed<StatsLine>(line);
 		const at = Date.parse(event?.ts ?? "");
 		startsAt("stats", at);
+		if (event) parts.stats(event, at);
 		if (!(at >= since) || !event) return;
 		if (event.kind === "findings") {
 			const week = weekOf(at);
@@ -393,7 +397,13 @@ async function main(argv: string[]): void {
 			const file = join(root, dir, name);
 			// A session log's name starts with when it began.
 			startsAt("sessions", Date.parse(name.replace(/^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3}Z).*/, "$1:$2:$3.$4")));
-			if (!name.endsWith(".jsonl") || statSync(file).mtimeMs < since) continue;
+			if (!name.endsWith(".jsonl")) continue;
+			// Older than both weeks: only when a part was last used is read from it.
+			if (statSync(file).mtimeMs < since) {
+				eachLine(file, parts.scan);
+				continue;
+			}
+			const counter = parts.session(() => cwd);
 			let session = "";
 			let cwd = "";
 			let skip = false;
@@ -402,28 +412,34 @@ async function main(argv: string[]): void {
 			/** For each of the session's verdicts, the last thing logged before it: where a gate at a turn's end began. */
 			let turnEnds: Array<{ at: number; from: number }> = [];
 			eachLine(file, (line) => {
-				const entry = skip ? undefined : parsed<Entry>(line);
+				if (skip) return parts.scan(line);
+				const entry = parsed<Entry>(line);
 				if (!entry) return;
 				if (entry.type === "session") {
 					session = String(entry.id);
 					cwd = String(entry.cwd ?? "");
 					const repo = repoOf(cwd);
 					skip = !inScope(repo.name);
-					if (skip) return;
+					if (skip) {
+						skipped.add(session);
+						return;
+					}
 					if (repo.slug) slugs.add(repo.slug);
+					if (repo.root) roots.add(repo.root);
 					if (limit.size) runs.push(...(gateRuns.get(session) ?? []));
 					turnEnds = (verdicts.get(session) ?? []).map((at) => ({ at, from: 0 }));
 					return;
 				}
 				const message = entry.message;
 				const logged = Date.parse(entry.timestamp ?? "");
-				if (!message) return;
+				if (!message) return counter.entry(entry, true);
 				for (const turn of turnEnds) if (logged <= turn.at && logged > turn.from) turn.from = logged;
 				// A forked or handed-off session starts with a copy of entries already counted.
 				const once = message.toolCallId ?? `${entry.id} ${entry.timestamp}`;
 				if (message.role === "assistant") {
 					for (const block of Array.isArray(message.content) ? (message.content as Block[]) : []) if (block.type === "toolCall" && block.id) asked.set(block.id, block);
 				}
+				counter.entry(entry, !seen.has(once));
 				if (seen.has(once)) return;
 				seen.add(once);
 				if (message.role === "assistant") add("model", Number(message.timestamp), logged);
@@ -628,6 +644,11 @@ async function main(argv: string[]): void {
 		checks: perCheck,
 		reviewers: perReviewer,
 		pullRequests,
+		tokens: parts.tokens(sideBySide),
+		parts: parts
+			.finish({ skipped, repos: [...roots], pair: sideBySide })
+			.sort((a, b) => (sort === "use" ? (b.uses?.current ?? -1) - (a.uses?.current ?? -1) : 0) || cost(b) - cost(a) || a.id.localeCompare(b.id)),
+		sort,
 		notes,
 	};
 	console.log(argv.includes("--json") ? JSON.stringify(report, null, 2) : render(report));
@@ -641,6 +662,9 @@ type Report = {
 	checks: Record<string, Record<string, Pair>>;
 	reviewers: Record<string, Pair> | null;
 	pullRequests: { merged: Pair; hoursToMerge: Pair } | null;
+	tokens: Tokens;
+	parts: Part[];
+	sort: string;
 	notes: string[];
 };
 
@@ -658,6 +682,29 @@ const LABELS: Record<Category | "total", string> = {
 /** The checks the text names; `--json` has all. */
 const TEXT_CHECKS = 30;
 
+/** What a part cost this week: a cached token costs about a tenth of a new one. */
+const cost = ({ tokens }: Part) => (tokens.new.current ?? 0) + (tokens.cached.current ?? 0) / 10;
+/** The unused parts and the parts the text names; `--json` has all. */
+const TEXT_UNUSED = 15;
+const TEXT_PARTS = 40;
+
+const amount = (n: number | null) => (n === null ? "n/a" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${n}`);
+
+function partTable(parts: Part[]): string[] {
+	return table([
+		["Part", "size", "sessions", "new tokens", "cached tokens", "uses", "last used"],
+		...parts.map((part) => [
+			part.id,
+			amount(part.size),
+			amount(part.sessions.current),
+			amount(part.tokens.new.current),
+			amount(part.tokens.cached.current),
+			part.uses ? beside(part.uses) : "not measured",
+			part.lastUsed?.slice(0, 10) ?? "-",
+		]),
+	]);
+}
+
 /** Rows as columns, each as wide as its longest cell. */
 function table(rows: string[][]): string[] {
 	const widths = rows[0].map((_, i) => Math.max(...rows.map((row) => row[i].length)));
@@ -670,11 +717,18 @@ function beside({ current, previous }: Pair, unit = ""): string {
 	return `${shown(current)} (${shown(previous)})`;
 }
 
-function render({ periods, repos: limit, time, checks, reviewers, pullRequests, notes }: Report): string {
+function render({ periods, repos: limit, time, checks, reviewers, pullRequests, tokens, parts, sort, notes }: Report): string {
 	const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 	const rows = Object.entries(checks);
+	// An extension's tokens are its tools', which are listed themselves. Used in another repo this week is used.
+	const unused = parts
+		.filter((part) => part.kind !== "extension" && part.uses?.current === 0 && cost(part) > 0 && !(part.lastUsed && Date.parse(part.lastUsed) >= periods.current[0]))
+		.sort((a, b) => cost(b) - cost(a));
 	const lines = [
 		`Setup report, ${day(periods.current[0])} to ${day(periods.current[1])}, ${limit ? limit.join(", ") : "every repo"}. In brackets: the week before.`,
+		"",
+		"Most expensive unused parts this week (estimated tokens):",
+		...(unused.length ? partTable(unused.slice(0, TEXT_UNUSED)) : ["none"]),
 		"",
 		...table([
 			["Time", "summed", "overlaps once"],
@@ -697,6 +751,10 @@ function render({ periods, repos: limit, time, checks, reviewers, pullRequests, 
 			? `Pull requests merged: ${beside(pullRequests.merged)}; median time to merge ${beside(pullRequests.hoursToMerge, " h")}`
 			: "Pull requests: n/a",
 	);
+	const gap = tokens.gapPercent.current === null ? "n/a" : `${tokens.gapPercent.current} %`;
+	lines.push("", `Input tokens: estimated ${amount(tokens.estimated.current)} (${amount(tokens.estimated.previous)}), reported ${amount(tokens.reported.current)} (${amount(tokens.reported.previous)}), of which cached ${amount(tokens.cached.current)} and new ${amount(tokens.new.current)}; estimate off by ${gap}`);
+	lines.push("", `Parts, sorted by ${sort}:`, ...partTable(parts.slice(0, TEXT_PARTS)));
+	if (parts.length > TEXT_PARTS) lines.push(`… ${parts.length - TEXT_PARTS} more parts in --json`);
 	if (notes.length) lines.push("", ...notes);
 	return lines.join("\n");
 }

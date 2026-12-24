@@ -1,9 +1,9 @@
 /** The setup report's command line, run with a temporary home: written session logs, statistics and heavy log, and a fake `gh`. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
 const SCRIPT = join(import.meta.dirname, "..", "scripts", "setup-report.ts");
@@ -41,6 +41,21 @@ const ran = (name: string, args: Entry, from: number, to: number, isError = fals
 };
 const bash = (command: string, from: number, to: number, isError = false) => ran("bash", { command }, from, to, isError);
 
+/** The system message that loads prompt sections and tools. */
+const loads = (at: number, sections: Record<string, string>, ...tools: string[]): Entry => ({
+	type: "message",
+	id: `e${++ids}`,
+	timestamp: iso(at),
+	message: { role: "system", content: "", sections, toolsAdded: tools.map((name) => ({ name, description: "d".repeat(400), parameters: {} })), timestamp: at },
+});
+/** A model request with the usage its provider reported. */
+const used = (entry: Entry, usage: Record<string, number>): Entry => {
+	Object.assign(entry.message as Entry, { usage });
+	return entry;
+};
+/** The part with `id` in a report. */
+const part = (report: any, id: string) => report.parts.find((one: any) => one.id === id);
+
 function fixture() {
 	const home = mkdtempSync(join(tmpdir(), "setup-report-"));
 	dirs.push(home);
@@ -67,7 +82,16 @@ function fixture() {
 		const started = String(first?.timestamp ?? iso(NOW));
 		const header = { type: "session", id, timestamp: started, cwd, ...(parentSession && { parentSession }) };
 		const lines = [header, ...entries].map((entry) => (typeof entry === "string" ? entry : JSON.stringify(entry)));
-		writeFileSync(join(dir, `${started.replace(/[:.]/g, "-")}_${id}.jsonl`), lines.join("\n"));
+		const file = join(dir, `${started.replace(/[:.]/g, "-")}_${id}.jsonl`);
+		writeFileSync(file, lines.join("\n"));
+		return file;
+	};
+	/** A file under the home. */
+	const write = (path: string, text: string) => {
+		const file = join(home, path);
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, text);
+		return file;
 	};
 	const stats = (lines: Array<{ at: number; session: string; kind: string; name: string; findings?: unknown[] } | string>) =>
 		writeFileSync(
@@ -95,7 +119,7 @@ function fixture() {
 		return r.stdout;
 	};
 	const report = (...args: string[]) => JSON.parse(run("--json", ...args));
-	return { home, agent, repo, session, stats, heavy, gh, run, report };
+	return { home, agent, write, repo, session, stats, heavy, gh, run, report };
 }
 
 test("given two sessions working at the same time, when the report runs, then it gives summed and overlap-free hours", () => {
@@ -364,4 +388,163 @@ test("given a wait through forge or ci-watch.sh, when the report runs, then it c
 	f.session("a", cwd, [...bash("forge pr checks 7 --watch", ago(1, 3), ago(1, 2)), ...bash("bash ~/skills/herr-nilsson/ci-watch.sh --wait 7", ago(1, 2), ago(1))]);
 
 	assert.equal(f.report().time.ci.sum.current, 3);
+});
+
+test("given a session and its subagent, when the report runs, then a tool only the subagent used counts as used", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const day = ago(1);
+	f.session("main", cwd, [loads(day, {}, "jev", "todo"), used(model(day, day + 1000), { input: 100, cacheRead: 0 }), used(model(day + 2000, day + 3000), { input: 10, cacheRead: 5000 })]);
+	f.session("sub", cwd, [loads(day, {}, "jev"), ...ran("mcp__custom-tools__jev", {}, day, day + 1000)], "main.jsonl");
+	// Older than both weeks: it only says when the tool was last used.
+	const old = f.session("old", cwd, [...ran("todo", {}, ago(30), ago(30) + 1000)]);
+	utimesSync(old, new Date(ago(30)), new Date(ago(30)));
+
+	const report = f.report();
+
+	const jev = part(report, "tool:jev");
+	assert.equal(jev.area, "tools");
+	assert.deepEqual(jev.uses, { current: 1, previous: 0 });
+	assert.deepEqual(jev.sessions, { current: 2, previous: 0 });
+	assert.equal(jev.size > 100, true);
+	const todo = part(report, "tool:todo");
+	assert.deepEqual(todo.uses, { current: 0, previous: 0 });
+	assert.equal(todo.lastUsed.slice(0, 10), iso(ago(30)).slice(0, 10));
+	// Sent with both requests: new with the first, from the cache with the second.
+	assert.equal(todo.tokens.new.current, todo.size);
+	assert.equal(todo.tokens.cached.current, todo.size);
+});
+
+test("given a part whose use leaves no trace, when the report runs, then it says not measured", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [loads(ago(1), { pibbi_live: "Check before a live change." }), used(model(ago(1), ago(1) + 1000), { input: 100 })]);
+	f.stats([{ at: ago(1), session: "a", kind: "guard", name: "read-limit" }]);
+
+	const report = f.report();
+
+	const rule = part(report, "rule:pibbi_live");
+	assert.equal(rule.area, "rules and system prompts");
+	assert.equal(rule.measured, false);
+	assert.equal(rule.uses, null);
+	assert.deepEqual(part(report, "guard:read-limit").uses, { current: 1, previous: null });
+	// A guard with no event yet may only never have been recorded.
+	assert.equal(part(report, "guard:drain").uses, null);
+	assert.match(f.run(), /not measured/);
+});
+
+/** A user message with `text`. */
+const says = (at: number, text: string): Entry => ({ type: "message", id: `e${++ids}`, timestamp: iso(at), message: { role: "user", content: [{ type: "text", text }], timestamp: at } });
+
+test("given skills, MD files, prompts, agent types and extensions, when the report runs, then each use is counted its own way", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	for (const name of ["AGENTS.md", "docs/GUIDE.md", "docs/LOGGED.md", "docs/UNREAD.md"]) f.write(`repos/app/${name}`, "word ".repeat(200));
+	execFileSync("git", ["-C", cwd, "add", "-A"]);
+	const mine = f.write(".agents/skills/mine/SKILL.md", "---\nname: mine\n---\nDo it.");
+	f.write(".agents/skills/scripted/SKILL.md", "Run run.sh.");
+	f.write(".agents/skills/other/SKILL.md", "Never read.");
+	f.write(".pi/agent/prompts/ship.md", "---\ndescription: x\n---\nShip the branch that is checked out: $ARGUMENTS\n");
+	f.write(".pi/agent/agents/Helper.md", "---\nname: Helper\n---\nYou help.");
+	f.write(".pi/agent/agents/Idle.md", "You wait.");
+	f.write(".pi/agent/extensions/lonely.ts", 'export default (pi) => pi.registerTool({ name: "lonely_tool" });');
+	f.write(".pi/agent/extensions/hooky.ts", 'export default (pi) => pi.on("input", () => {});');
+	const day = ago(1);
+	const catalog = `<available_skills>\n  <skill>\n    <name>mine</name>\n    <description>${"d".repeat(400)}</description>\n    <location>${mine}</location>\n  </skill>\n</available_skills>`;
+	f.session("a", cwd, [
+		loads(day, { project_context: `<project_instructions path="${cwd}/AGENTS.md">\n${"r".repeat(400)}\n</project_instructions>`, skills: catalog }, "read"),
+		says(day, "Ship the branch that is checked out: now"),
+		used(model(day, day + 1000), { input: 10 }),
+		...ran("read", { path: mine }, day, day + 1000),
+		...ran("read", { path: `${cwd}.7-gone/docs/GUIDE.md` }, day, day + 1000),
+		...bash("cd docs && head -20 LOGGED.md; bash ~/.agents/skills/scripted/run.sh", day, day + 1000),
+		// Working on a skill is no use of it.
+		...bash("git diff --stat -- skills/other/SKILL.md skills/other/", day, day + 1000),
+		...ran("Agent", { subagent_type: "Helper" }, day, day + 1000),
+	]);
+	f.session("sub", cwd, [loads(day, { preamble: '<active_agent name="Explore"/>\n' }), used(model(day, day + 1000), { input: 10 })], "a.jsonl");
+	f.stats([{ at: day, session: "a", kind: "command", name: "grill-me" }]);
+
+	const report = f.report();
+
+	const uses = (id: string) => part(report, id)?.uses?.current;
+	assert.deepEqual(
+		Object.fromEntries(["skill:mine", "skill:scripted", "skill:other", "skill:grill-me", "md:app/docs/GUIDE.md", "md:app/docs/LOGGED.md", "md:app/docs/UNREAD.md", "md:app/AGENTS.md", "prompt:ship", "agent:Helper", "agent:Idle", "agent:Explore", "extension:lonely"].map((id) => [id, uses(id)])),
+		{ "skill:mine": 1, "skill:scripted": 1, "skill:other": 0, "skill:grill-me": 1, "md:app/docs/GUIDE.md": 1, "md:app/docs/LOGGED.md": 1, "md:app/docs/UNREAD.md": 0, "md:app/AGENTS.md": 1, "prompt:ship": 1, "agent:Helper": 1, "agent:Idle": 0, "agent:Explore": 1, "extension:lonely": 0 },
+	);
+	assert.equal(part(report, "extension:hooky").measured, false);
+	assert.equal(part(report, "md:app/AGENTS.md").area, "MD files");
+	assert.equal(part(report, "md:app/AGENTS.md").sessions.current, 1);
+	assert.equal(part(report, "skill:mine").tokens.new.current > 100, true);
+});
+
+test("given settings with secrets in them, when the report runs, then it lists each setting and prints no secret", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(1, 1), ago(1))]);
+	const secrets = ["sk-live-0001", "ghp_0002abcdef", "hunter2-0003", "tok-0004", "swordfish-0005", "pw-0006", "1234567"];
+	f.write(
+		".pi/agent/settings.json",
+		JSON.stringify({
+			theme: "dark",
+			compaction: { enabled: false },
+			apiKey: secrets[0],
+			defaultModel: secrets[1],
+			sessionPin: Number(secrets[6]),
+			packages: [`https://user:${secrets[5]}@host/x`],
+			env: { SOME_TOKEN: secrets[3] },
+			pibbi: { retroNotes: true, nobodyReadsThis: { deeper: { password: secrets[2] } }, [`https://x:${secrets[4]}@h`]: 1 },
+		}),
+	);
+	f.write("repos/app/.pi/settings.json", JSON.stringify({ pibbi: { verifyGate: { check: `curl -H 'X: ${secrets[3]}'`, mode: "off" } } }));
+
+	const json = f.run("--json");
+	const text = f.run();
+
+	for (const secret of secrets) assert.equal(json.includes(secret) || text.includes(secret), false, secret);
+	const report = JSON.parse(json);
+	const setting = (id: string) => {
+		const { area, value, default: preset, read, uses } = part(report, id) ?? {};
+		return { area, value, default: preset, read, uses };
+	};
+	assert.deepEqual(setting("setting:theme"), { area: "settings", value: "dark", default: "system", read: true, uses: null });
+	assert.deepEqual(setting("setting:compaction.enabled"), { area: "settings", value: false, default: true, read: true, uses: null });
+	assert.deepEqual(setting("setting:pibbi.retroNotes"), { area: "settings", value: true, default: false, read: true, uses: null });
+	assert.equal(part(report, "setting:pibbi.nobodyReadsThis").read, false);
+	assert.equal(part(report, "setting:app:pibbi.verifyGate.mode").read, true);
+});
+
+test("given the usage the provider reported, when the report runs, then it shows how far its estimate is from it", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [loads(ago(1), { preamble: "p".repeat(4000) }), used(model(ago(1), ago(1) + 1000), { input: 500, cacheRead: 1500 })]);
+
+	const { tokens } = f.report();
+
+	assert.deepEqual(
+		Object.fromEntries(Object.entries(tokens).map(([name, pair]: [string, any]) => [name, pair.current])),
+		{ estimated: 1000, reported: 2000, cached: 1500, new: 500, gapPercent: -50 },
+	);
+});
+
+test("given unused parts, when the report runs, then the text shows the most expensive first and the list sorts by cost or use", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const lib = f.repo("lib");
+	const tool = (name: string, size: number) => ({ name, description: "d".repeat(size), parameters: {} });
+	const load = loads(ago(1), {});
+	(load.message as Entry).toolsAdded = [tool("small_unused", 400), tool("big_unused", 8000), tool("busy", 40), tool("elsewhere", 80_000)];
+	f.session("a", cwd, [load, used(model(ago(1), ago(1) + 1000), { input: 100 }), ...ran("busy", {}, ago(1), ago(1) + 1000)]);
+	f.session("b", lib, [...ran("elsewhere", {}, ago(1), ago(1) + 1000)]);
+
+	const text = f.run("--repo", "app");
+
+	const unused = text.slice(text.indexOf("unused"), text.indexOf("\n\n", text.indexOf("unused")));
+	assert.ok(unused.indexOf("tool:big_unused") < unused.indexOf("tool:small_unused"), unused);
+	// Another repo's session used it this week.
+	assert.doesNotMatch(unused, /tool:elsewhere|tool:busy/);
+	assert.ok(text.indexOf("tool:big_unused") < text.indexOf("tests and checks"));
+	const ids = (...args: string[]) => f.report("--repo", "app", ...args).parts.map((one: any) => one.id).filter((id: string) => /^tool:(busy|big_unused|small_unused)$/.test(id));
+	assert.deepEqual(ids(), ["tool:big_unused", "tool:small_unused", "tool:busy"]);
+	assert.equal(ids("--sort", "use")[0], "tool:busy");
 });
