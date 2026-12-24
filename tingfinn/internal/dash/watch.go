@@ -262,9 +262,10 @@ func (m *Model) judgeUpcoming(r *round, d *nilsson.Doc) {
 
 // judgeDrafts tells herr-nilsson of each draft PR that has stood still for
 // draftStale, once for each full day, also when its session is parked, gone or
-// on hold. While the open PRs cannot be read, what was told stays told.
+// on hold. Until a read of the open PRs brings a list, none is judged and what
+// was told stays told.
 func (m *Model) judgeDrafts(r *round, ps *prSet) {
-	if !ps.read {
+	if !ps.read || m.ov.prsStale {
 		for key := range r.w.problems {
 			if strings.HasPrefix(key, "draft\x00") {
 				r.keep(key)

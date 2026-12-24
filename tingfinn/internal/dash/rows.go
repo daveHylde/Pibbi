@@ -76,6 +76,7 @@ type ovState struct {
 	prs        []gh.OpenPR
 	prsErr     string
 	prsRead    bool        // the open PRs were read once
+	prsStale   bool        // the last read of them brought no list: prs is an earlier one's
 	merged     []time.Time // when the last merged PRs merged
 	runs       []gh.Run    // the newest workflow runs; nil until read
 	runsErr    string
@@ -290,7 +291,7 @@ func (m *Model) ovLoadEach(local, remote, slow bool) tea.Cmd {
 				} else if fb != nil {
 					m.ov.board = board
 				}
-				m.ov.prsErr = ""
+				m.ov.prsErr, m.ov.prsStale = "", prs == nil
 				if err != nil {
 					m.ov.prsErr = oneLine(err.Error())
 				}
