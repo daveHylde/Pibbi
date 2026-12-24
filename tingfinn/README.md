@@ -356,6 +356,9 @@ it). A command run through `heavy` is one too, in its systemd scope.
   session, none seen holding what grows, or one that does not account for the growth): after 30 seconds of growth
   herr-nilsson is mailed once with what is known, also over a restart of the board. When it turns unclear after a
   warning, he is mailed at the time the command would have been stopped.
+- **A stop that leaves a process running** (a signal is refused, or the session ends before the SIGKILL) is not
+  reported as a stop: herr-nilsson is mailed once that it could not be stopped, and it is tried again while the space
+  still grows.
 
 From 80% each open board, watching or not, also starts [`tmp-clean`](#cleaning-tmp) while its deleting is switched on
 (off by default), at once and then at most every 10 minutes, as a process of its own that it does not wait for; a
