@@ -247,7 +247,7 @@ func TestAnUnsolvedProblemIsRaisedAgainAndBecomesAnIncident(t *testing.T) {
 	s := worker("done", o.now)
 	s.Log.Error, s.Log.ErrorAt = "boom", o.now
 	o.round.Sessions = []sessions.Session{s}
-	board := func() string { return strings.Join(section(o.m.ovRows(130, false), "Incidents"), "\n") }
+	board := func() string { return screenIncidents(o.m) }
 	o.tells(0, "stopped spec7-owner")
 	o.quiet(14*time.Minute, "before the first follow-up")
 	o.tells(time.Minute, "stopped spec7-owner", "told once before, first 15 min ago")
@@ -257,7 +257,7 @@ func TestAnUnsolvedProblemIsRaisedAgainAndBecomesAnIncident(t *testing.T) {
 		t.Errorf("an incident after two: %s", b)
 	}
 	o.tells(time.Minute, "told 2 times before, first 45 min ago")
-	if b := board(); !strings.Contains(b, "Incidents · 1") || !strings.Contains(b, "stopped spec7-owner") {
+	if b := board(); strings.Count(b, "\n") != 1 || !strings.Contains(b, "stopped spec7-owner") {
 		t.Errorf("no incident on the board after three: %q", b)
 	}
 	o.quiet(29*time.Minute, "before the third follow-up")
@@ -308,7 +308,7 @@ func TestAMachineThatCannotBeReadIsNotJudged(t *testing.T) {
 		o.round = r
 		o.quiet(20*time.Minute, "unread")
 	}
-	if b := strings.Join(section(o.m.ovRows(130, false), "Incidents"), "\n"); !strings.Contains(b, "session logs on Remote: ssh refused") {
+	if b := screenIncidents(o.m); !strings.Contains(b, "session logs on Remote: ssh refused") {
 		t.Errorf("the board does not say what the watch cannot see: %q", b)
 	}
 	o.round = sessions.Round{Sessions: []sessions.Session{s}}
@@ -322,7 +322,7 @@ func TestHerrNilssonsOwnProblemGoesToTheBoard(t *testing.T) {
 	o.round.Sessions = []sessions.Session{{Name: "herr-nilsson-r", Pane: "w:p1", Tab: "herr-nilsson-r", Status: "idle", LogRead: true,
 		Log: sessions.Log{Error: "overloaded", ErrorAt: o.now, Progress: o.now}}}
 	o.quiet(0, "his own problem")
-	if b := strings.Join(section(o.m.ovRows(130, false), "Incidents"), "\n"); !strings.Contains(b, "stopped herr-nilsson-r") {
+	if b := screenIncidents(o.m); !strings.Contains(b, "stopped herr-nilsson-r") {
 		t.Errorf("incidents = %q", b)
 	}
 }
@@ -430,10 +430,11 @@ func TestIncidentsAreListedOldestFirst(t *testing.T) {
 	for key, since := range map[string]time.Duration{"c": 0, "b": 0, "a": time.Minute} {
 		o.m.watch.problems[key] = &problem{Since: o.now.Add(since), Text: "problem " + key, Told: incidentAfter}
 	}
-	got := strings.Join(section(o.m.ovRows(130, false), "Incidents"), "\n")
-	b, c, a := strings.Index(got, "problem b"), strings.Index(got, "problem c"), strings.Index(got, "problem a")
-	if b < 0 || b > c || c > a {
-		t.Errorf("incidents = %s", got)
+	for _, got := range []string{screenIncidents(o.m), strings.Join(section(o.m.ovRows(130, true), "Incidents"), "\n")} {
+		b, c, a := strings.Index(got, "problem b"), strings.Index(got, "problem c"), strings.Index(got, "problem a")
+		if b < 0 || b > c || c > a {
+			t.Errorf("incidents = %s", got)
+		}
 	}
 }
 
@@ -633,4 +634,22 @@ func TestTheNoOpenPRMailNamesUnreportedWork(t *testing.T) {
 	inTab(o, "idle", true)
 	o.quiet(0, "just idle")
 	o.tells(10*time.Minute, "no open PR, not in Waiting on you; no report from wf_0a1b2c (started 130 min ago)")
+}
+
+// screenIncidents is the incident texts of the screen's Priority board, one per
+// line, in board order.
+func screenIncidents(m *Model) string {
+	var b strings.Builder
+	for _, r := range sectionRows(m.ovRows(300, false), "Priority board") {
+		marks := r.marks
+		if strings.HasPrefix(r.key, "incident:") || strings.HasPrefix(r.key, "no-logs:") {
+			marks = r.full
+		}
+		for _, kv := range marks {
+			if kv[0] == "incident" {
+				b.WriteString(kv[1] + "\n")
+			}
+		}
+	}
+	return b.String()
 }

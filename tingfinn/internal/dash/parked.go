@@ -87,14 +87,91 @@ func (m *Model) judgeParked(r *round, d *nilsson.Doc) {
 		if running {
 			continue
 		}
-		if gone := r.begin(key); gone.Told == 0 && r.now.Sub(gone.Since) >= idleGrace {
+		gone := r.begin(key)
+		gone.About = &about{Machine: p.Machine, Session: p.Name}
+		if gone.Told == 0 && r.now.Sub(gone.Since) >= idleGrace {
 			r.raise(key, fmt.Sprintf("parked %s%s: its agent is gone, and nothing restarts it while it is parked (%s)", p.Name, onMachine(p.Machine), clean1(p.Reason)))
 		}
 	}
 }
 
-// parkedRows lists every parked session, also one in no file and no tab, so
-// that it can be dropped.
+// parkedGlyph stands on the Priority board instead of a parked session's status
+// mark.
+var parkedGlyph = glyph{"⏸", dim}
+
+func parkedNote(p nilsson.Parked) string {
+	return clean1(p.Name + onMachine(p.Machine) + ": " + p.Reason)
+}
+
+// parkedTabKey is the tab of a session's row, on its machine.
+func parkedTabKey(r ovRow) string { return rowMachine(r) + "\x00" + r.tab.ID }
+
+// parkedIs reports whether the session of r, or another agent in its tab, is p.
+func parkedIs(r ovRow, p nilsson.Parked) bool {
+	return isNamed(r, about{Machine: p.Machine, Session: p.Name})
+}
+
+// tabMarksParked reports whether l, the "no tab" line of the parked session p,
+// is not needed: a tab's line has p as an agent and is marked. A second agent
+// that works on another issue than its tab's needs the line, on that issue.
+func (bd *boardData) tabMarksParked(l actLine, p nilsson.Parked, act []actLine) bool {
+	n := bd.lineIssue(l)
+	return slices.ContainsFunc(act, func(o actLine) bool {
+		return o.r.tab != nil && parkedIs(o.r, p) &&
+			(n == 0 || strings.EqualFold(o.r.agent, p.Name) || n == bd.lineIssue(o))
+	})
+}
+
+// foldParked drops the screen's "no tab" lines of parked sessions that a tab's
+// line marks (the sessions file has both agents of the tab).
+func (bd *boardData) foldParked(act []actLine) []actLine {
+	return slices.DeleteFunc(act, func(a actLine) bool {
+		return a.r.tab == nil && slices.ContainsFunc(bd.d.Parked, func(p nilsson.Parked) bool {
+			return parkedIs(a.r, p) && bd.tabMarksParked(a, p, act)
+		})
+	})
+}
+
+// parkedUnseen is a session line for each parked session that no line of act
+// shows.
+func (bd *boardData) parkedUnseen(act []actLine) []actLine {
+	var out []actLine
+	for _, p := range bd.d.Parked {
+		l := actLine{r: ovRow{key: "parked:" + p.Machine + "/" + p.Name, agent: p.Name, machine: p.Machine},
+			g: parkedGlyph, title: clean1(p.Name + onMachine(p.Machine)), place: "no tab", parked: parkedNote(p)}
+		own := slices.ContainsFunc(act, func(a actLine) bool { return a.r.tab == nil && parkedIs(a.r, p) })
+		if !own && !bd.tabMarksParked(l, p, act) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// markParked puts on l what is parked of its sessions: i says why, and ⏸ stands
+// at the session the column shows, else after it.
+func (bd *boardData) markParked(l *boardLine) {
+	if c := l.cell; c != nil && c.r.tab != nil {
+		if why := bd.parkedTabs[parkedTabKey(c.r)]; why != "" {
+			c.g, c.parked = parkedGlyph, why
+		}
+	}
+	shown := l.cell
+	if shown == nil && len(l.sess) > 0 {
+		shown = l.sess[0]
+	}
+	for _, a := range append([]*actLine{shown}, l.sess...) {
+		if a == nil || a.parked == "" {
+			continue
+		}
+		if mark := [2]string{"parked", a.parked}; !slices.Contains(l.marks, mark) {
+			l.marks = append(l.marks, mark)
+		}
+		l.paused = l.paused || shown.parked == ""
+	}
+}
+
+// parkedRows lists, for the snapshot, every parked session, also one in no file
+// and no tab, so that it can be dropped.
 func (b *ovBuilder) parkedRows(d *nilsson.Doc) {
 	if d == nil || len(d.Parked) == 0 {
 		return

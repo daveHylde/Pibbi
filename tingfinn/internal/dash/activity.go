@@ -178,6 +178,7 @@ type actLine struct {
 	g      glyph
 	refs   string // in the accent
 	title  string // bold
+	long   string // its session's full title, which title shortens; "" without one
 	pr     int
 	prText string // the PR column
 	prSt   lipgloss.Style
@@ -190,6 +191,7 @@ type actLine struct {
 	own    tabOwn // a tab's owner, as the watch reads it
 	kidPR  int    // the PR its session lists
 	kid    bool   // a session (sessions file or adopted) runs in its tab
+	parked string // on the screen, why it is parked: "name: reason"; "" when it is not
 }
 
 // tabOwn is who owns a tab: every tab is a session working, a Waiting on you
@@ -278,6 +280,9 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 				l.r.agent, kp = k.Name, &k
 			}
 			l.refs, l.title = labelTitle(t.Label, kp)
+			if hasKid {
+				l.long = clean1(k.Title)
+			}
 			l.pr = tabPR(ps, t.Label, kp)
 			if !hasKid && len(t.Agents) == 0 {
 				l.r.agent = m.parkedIn(mc, t)
@@ -334,6 +339,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			l.place += " on " + k.Machine
 		}
 		l.refs, l.title = labelTitle("", &k)
+		l.long = clean1(k.Title)
 		l.pr = tabPR(ps, "", &k)
 		l.done = k.State == "gone" || k.State == "done"
 		l.detail = joinNote(k.Name, kidDetail(&k, l.title))

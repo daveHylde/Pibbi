@@ -103,13 +103,18 @@ type ovRow struct {
 	pr      int              // PR row
 	queued  bool             // the PR is queued: auto-merge on or in the train's queue
 	issue   int              // issue row
-	wait    *nilsson.Waiting // waiting-on-you row
+	wait    *nilsson.Waiting // what waits on the user on this row
 	head    bool             // a section header
 	from    int              // the row starts at this column; left of it is another card's line
+	alt     string           // the key of the issue's line when an item gave this row its own
+	under   []ovRow          // what a spec's line has of its tickets, to find it by
+	rank    int              // a board line's number among what waits on the user; 0 = none
 	placed  bool             // a board line the order has, not started
 	next    bool             // and marked next
-	mark    glyph            // a waiting row's urgency, first on its line; the selection keeps its colour
+	mark    glyph            // ▶ and its number, first on its line; the selection keeps its colour
 	full    [][2]string      // a board line's full text, for i
+	bad     string           // the red ! after mark, in the first column
+	marks   [][2]string      // what its ! and ↻ stand for, for i
 }
 
 // hasBoard reports whether tingfinn was given a board file to read.
@@ -639,12 +644,12 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		m.dashRows(b, ps, act)
 	}
 
-	// 1. Merge mode
+	// 1. Merge mode; on the screen, on the dashboard
 	switch {
+	case !snap: // a board file's error is under the Priority board's heading
 	case m.ov.docErr != "":
 		b.line("doc-err", m.ov.docErr, errSt)
 	case d == nil:
-	case !snap: // on the dashboard
 	default:
 		if d.Goal != "" {
 			b.line("goal", "goal: "+d.Goal, dim)
@@ -657,18 +662,23 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	}
 
 	// 2. Waiting on you: the decisions file's items, top first, then what herdr shows
-	// live that it has not listed yet (blocked agents, open wizard tabs).
-	m.waitingRows(b, d, ps, snap)
+	// live that it has not listed yet (blocked agents, open wizard tabs). The
+	// screen has them on the priority board.
+	if snap {
+		m.waitingRows(b, d, ps)
+	}
 
-	// Incidents: problems herr-nilsson has not solved.
-	m.incidentRows(b)
-
-	// Rollout: a stopped one, and the sessions still on old code.
-	m.rolloutRows(b)
+	// Incidents (problems herr-nilsson has not solved) and the rollout (a
+	// stopped one, and the sessions still on old code): sections of the snapshot
+	// only, marks on the screen's Priority board.
+	if snap {
+		m.incidentRows(b)
+		m.rolloutRows(b)
+	}
 
 	// 3. The priority board: each open issue with its session and PR (what it
-	// waits on is in i and the snapshot); on the screen, Off board ends it with
-	// the sessions and PRs tied to no board issue. The snapshot adds Current
+	// waits on is in i and the snapshot); on the screen, with what waits on the
+	// user marked and No issue first. The snapshot adds Off board and Current
 	// activity and Upcoming (the PRs no tab has) for herr-nilsson.
 	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
 	if snap {
@@ -683,7 +693,9 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
-	b.parkedRows(d)
+	if snap {
+		b.parkedRows(d)
+	}
 
 	// The snapshot keeps every open PR with its owner.
 	if snap {
@@ -716,7 +728,10 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		m.trainRows(b)
 	}
 
-	// 7. Needs triage
+	// 7. Needs triage: the snapshot's; on the screen, ◇ on the priority board
+	if !snap {
+		return b.rows
+	}
 	var tri []gh.TriageIssue
 	for _, x := range m.ov.triage {
 		if !kidIssue[x.Number] {

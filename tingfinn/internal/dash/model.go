@@ -30,7 +30,6 @@ var (
 	okSt     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	warnSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	doneSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
-	waitSt   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("3"))
 	plain    = lipgloss.NewStyle()
 )
 
@@ -241,12 +240,19 @@ func (m *Model) tellerAt(machine, agent, inbox string) (string, func(context.Con
 // ovRebuild re-renders the rows for the current width, keeping the cursor on
 // the same row.
 func (m *Model) ovRebuild() {
-	prev := ""
+	prev, alt := "", ""
 	if r, ok := m.selected(); ok {
-		prev = r.key
+		prev, alt = r.key, r.alt
 	}
-	m.rows = m.ovRows(max(10, m.w-2), false)
-	m.placeMessages(max(10, m.w-2))
+	w := max(10, m.w-2)
+	m.field.over = nil
+	m.rows = m.ovRows(w, false)
+	// Which messages fit beside the field is known once the rows are: those
+	// that do not are lines of the board, so the rows are built again.
+	if m.field.over = m.placeMessages(w); len(m.field.over) > 0 {
+		m.rows = m.ovRows(w, false)
+		m.placeMessages(w)
+	}
 	cur := m.cur
 	if prev == "" { // start below the dashboard: at what waits on the user
 		for i, r := range m.rows {
@@ -255,11 +261,16 @@ func (m *Model) ovRebuild() {
 				break
 			}
 		}
-	}
-	for i, r := range m.rows {
-		if r.key == prev {
+		if i := slices.IndexFunc(m.rows, func(r ovRow) bool { return r.rank == 1 }); i >= 0 {
 			cur = i
 		}
+	}
+	found := slices.IndexFunc(m.rows, func(r ovRow) bool { return r.key == prev })
+	if found < 0 && prev != "" { // an item came to the line, or left it
+		found = slices.IndexFunc(m.rows, func(r ovRow) bool { return r.alt == prev || alt != "" && r.key == alt })
+	}
+	if found >= 0 {
+		cur = found
 	}
 	m.cur = m.selectable(max(0, cur), 1)
 }
@@ -388,6 +399,8 @@ func (m *Model) key(k string) tea.Cmd {
 		m.cur = m.selectable(0, 1)
 	case "G", "end":
 		m.cur = m.selectable(len(m.rows)-1, -1)
+	case "tab":
+		m.nextWait()
 	case "enter", "l":
 		return m.ovEnter()
 	case "r":
@@ -409,14 +422,43 @@ func (m *Model) key(k string) tea.Cmd {
 	return nil
 }
 
+// nextWait selects the item with the number after the selected line's, or ▶1.
+func (m *Model) nextWait() {
+	at, _ := m.selected()
+	first, next := -1, -1
+	for i, r := range m.rows {
+		switch r.rank {
+		case 1:
+			first = i
+		case 0:
+			continue
+		}
+		if at.rank != 0 && r.rank == at.rank+1 {
+			next = i
+		}
+	}
+	if next < 0 {
+		next = first
+	}
+	if next >= 0 {
+		m.cur = next
+	}
+}
+
 // ovEnter goes to the selected row's place to act: its tab (focused when on
-// this machine). A row with no session tab does nothing.
+// this machine). A row with no session tab does nothing, one of an item on
+// another machine says where.
 func (m *Model) ovEnter() tea.Cmd {
 	r, ok := m.selected()
 	if !ok {
 		return nil
 	}
 	switch {
+	// An item's line has no session tab to go to but one on the item's machine.
+	case r.wait != nil && (r.tab == nil || r.wait.Tab != "" && r.tab.Machine != r.wait.Machine):
+		if r.wait.Machine != "" {
+			m.setStatus(clean1("on "+r.wait.Machine+": tab "+r.wait.Tab), false)
+		}
 	case r.tab != nil && r.tab.Machine != "":
 		m.setStatus(clean1(fmt.Sprintf("on %s: tab [%d] %s", r.tab.Machine, r.tab.Pos, r.tab.Label)), false)
 	case r.tab != nil:
@@ -429,8 +471,6 @@ func (m *Model) ovEnter() tea.Cmd {
 			}
 			return statusMsg{text: "focused " + id}
 		}
-	case r.wait != nil && r.wait.Machine != "":
-		m.setStatus(clean1("on "+r.wait.Machine+": tab "+r.wait.Tab), false)
 	}
 	return nil
 }
@@ -475,8 +515,8 @@ func (m *Model) lines(w, h int) []string {
 				}
 				p := ansi.Truncate(ansi.Strip(l), w, "…")
 				p += strings.Repeat(" ", max(0, w-ansi.StringWidth(p)))
-				if rest, ok := strings.CutPrefix(p, r.mark.mark); ok && r.mark.mark != "" {
-					lines = append(lines, r.mark.st.Render(r.mark.mark)+selFocus.Render(rest))
+				if rest, ok := strings.CutPrefix(p, r.mark.mark+r.bad); ok && r.mark.mark+r.bad != "" {
+					lines = append(lines, firstMark(r.mark, r.bad)+selFocus.Render(rest))
 					continue
 				}
 				lines = append(lines, selFocus.Render(p))
@@ -495,7 +535,7 @@ func (m *Model) lines(w, h int) []string {
 	}
 	switch m.cur {
 	case first:
-		top = 0 // the lines above the first item come into view
+		top = max(0, ce-h+1) // the lines above the first item come into view, it stays in
 	case last:
 		top = max(0, len(lines)-h) // so do the lines below the last
 	}

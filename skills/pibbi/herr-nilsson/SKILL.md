@@ -50,7 +50,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in it
 
 **Peers** are the other live herr-nilssons, on any machine (`<skill dir>/peers.sh list --as herr-nilsson-<repo>`). Mail a peer only what changes its work: use of the shared machine, installs and restarts, open wizards, blockers. No status, no acknowledgement. Your mail to one starts `from herr-nilsson-<repo>: `. Before a Pibbi update by hand on a machine, run `<skill dir>/peers.sh wizards` there (exit 3: it names the sessions with a wizard open) and ask the peers on that machine; an open wizard holds it until closed, a peer's until the peer says so. The rollout runs that check itself.
 
-**Sessions never ping the user**; a decision that is theirs a session opens as a card in its own tab and mails `waiting:`; tingfinn pings them about Waiting on you; a spec session talks to them in its own tab.
+**Sessions never ping the user**; a decision that is theirs a session opens as a card in its own tab and mails `waiting:`; tingfinn pings them about what waits on them; a spec session talks to them in its own tab.
 
 **No question for the user sits in your tab or your chat.** A question is asked as a card or wizard in the tab of the session that owns the work; one no session owns gets a session of its own (Questions no session owns). Your text never asks for a typed answer.
 

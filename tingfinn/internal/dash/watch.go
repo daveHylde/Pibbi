@@ -174,6 +174,7 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 		}
 		key := tabKey(l.r.key, l.own)
 		p := r.begin(key)
+		p.About = &about{Machine: l.r.machine, Session: l.r.agent, Tab: t.ID, PR: l.pr}
 		grace := tabGrace
 		switch l.own {
 		case ownIdle, ownGone:
@@ -249,6 +250,7 @@ func (m *Model) judgeUpcoming(r *round, d *nilsson.Doc) {
 				text += fmt.Sprintf(`; its waits_for said "%s"`, sanitized(wf, digestWhy))
 			}
 			r.once(key, text)
+			r.about(key, about{Issue: n})
 		case slices.ContainsFunc(u.After, func(a nilsson.After) bool { _, known := m.waitDone(a); return !known }):
 			r.keep(key)
 		}
@@ -279,7 +281,12 @@ func (m *Model) judgeWaiting(r *round, d *nilsson.Doc) {
 		case why == "":
 			continue
 		}
-		if r.now.Sub(r.begin(key).Since) >= tabGrace && !slices.Contains(r.due, key) {
+		p := r.begin(key)
+		p.About = &about{Machine: it.Machine, PR: it.PR, Issue: waitIssue(d, m.prSet(), it)}
+		if t != nil {
+			p.About.Tab = t.ID
+		}
+		if r.now.Sub(p.Since) >= tabGrace && !slices.Contains(r.due, key) {
 			r.raise(key, notReadyText(it, why))
 		}
 	}
