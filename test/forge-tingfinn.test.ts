@@ -168,4 +168,17 @@ describe("tingfinn on Gitea", { skip: noDocker || noGo, timeout: 15 * 60_000 }, 
 		assert.match(line("blocked work"), new RegExp(`blocked by #${loose}\\b`), shown);
 		assert.match(shown, /## Needs triage[^\n]*\n\s*#\d+ fresh report/, shown);
 	});
+
+	test("the snapshot shows a PR's pending check, open thread and auto-merge", async () => {
+		// No run of the workflow on this commit, so the check posted below is its only one, and stays pending.
+		await gitea.api("POST", `${at}/contents/w.txt`, { content: Buffer.from("w\n").toString("base64"), message: "add w [skip ci]", branch: "main", new_branch: "waiting" });
+		const { number, head } = await gitea.api("POST", `${at}/pulls`, { title: "the waiting one", head: "waiting", base: "main" });
+		await gitea.api("POST", `${at}/statuses/${head.sha}`, { state: "pending", context: "slow" });
+		const review = await gitea.api("POST", `${at}/pulls/${number}/reviews`, { event: "COMMENT", body: "x", comments: [{ path: "w.txt", body: "c", new_position: 1 }] });
+		forge("pr", "merge", String(number), "--auto", "--squash", "-R", repo);
+
+		const ran = fs.readFileSync(path.join(env.FAKE_DIR!, "ran"), "utf8");
+		const shown = run("bash", ["-c", ran.replace(/(\S*\/tingfinn) --decisions/, "$1 snapshot --decisions")]);
+		assert.match(shown, new RegExp(`#${number} the waiting one.*· CI running, 1 open threads, queued\\b`, "m"), shown);
+	});
 });
