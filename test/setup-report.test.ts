@@ -1,7 +1,7 @@
 /** The setup report's command line, run with a temporary home: written session logs, statistics and heavy log, and a fake `gh`. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -222,4 +222,105 @@ test("given a source that is missing or starts this week, when the report runs, 
 	assert.deepEqual(reviewers, {});
 	assert.ok(notes.some((note: string) => /heavy/i.test(note)));
 	assert.ok(notes.some((note: string) => /week before/i.test(note)));
+});
+
+/** Two repos, with a session each in the main checkout or a removed worktree of it, and what each left in the logs. */
+function twoRepos() {
+	const f = fixture();
+	const app = f.repo("app");
+	const lib = f.repo("lib");
+	f.session("a", app, [...bash("go test", ago(1, 1), ago(1))]);
+	f.session("w", `${app}.12-gone`, [model(ago(2, 1), ago(2))]);
+	f.session("b", lib, [...bash("cargo test", ago(1, 4), ago(1, 1))]);
+	f.heavy([
+		{ start: ago(3), run: 3600, waited: 3600, repo: "me/app", cwd: app, cmd: ["true"] },
+		{ start: ago(3), run: 3600, waited: 7200, repo: "me/lib", cwd: lib, cmd: ["true"] },
+	]);
+	f.stats([
+		{ at: ago(1), session: "a", kind: "verdict", name: "passed" },
+		{ at: ago(1), session: "b", kind: "verdict", name: "passed" },
+		{ at: ago(1), session: "a", kind: "findings", name: "app", findings: [{ reviewer: "Bugs" }] },
+		{ at: ago(1), session: "b", kind: "findings", name: "lib", findings: [{ reviewer: "Spec" }] },
+	]);
+	return f;
+}
+
+test("given named repos, when the report runs, then only their logs are counted", () => {
+	const f = twoRepos();
+
+	const only = f.report("--repo", "app");
+	assert.equal(only.time.model.sum.current > 0, true);
+	assert.equal(only.time.heavyQueue.sum.current, 1);
+	assert.equal(only.checks["go test"].runs.current, 1);
+	assert.equal(only.checks["cargo test"], undefined);
+	assert.equal(only.checks.gate.runs.current, 1);
+	assert.deepEqual(Object.keys(only.reviewers), ["Bugs"]);
+	assert.deepEqual(only.repos, ["app"]);
+
+	const both = f.report("--repo", "me/app", "--repo", "lib");
+	assert.equal(both.checks["cargo test"].runs.current, 1);
+	assert.equal(f.report().checks["cargo test"].runs.current, 1);
+});
+
+test("given no flag, when the report runs, then it prints each number beside the week before", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(1, 3), ago(1)), model(ago(8, 2), ago(8)), ...bash("go test", ago(1), ago(1) + HOUR / 2)]);
+
+	const text = f.run();
+
+	assert.match(text, /^model +3 h \(2 h\) +3 h \(2 h\)$/m);
+	assert.match(text, /^heavy queue +n\/a \(n\/a\) +n\/a \(n\/a\)$/m);
+	assert.match(text, /^go test +1 \(0\) +0\.5 h \(0 h\) +0 \(0\) +0 \(0\) +0 \(0\)$/m);
+});
+
+/** A `gh` that answers the two lists with `pulls` and CI `runs`, and notes each call in `gh.log`. */
+const answering = (pulls: unknown[], runs: unknown[]) => `
+const { appendFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+appendFileSync(process.env.HOME + "/gh.log", args.join(" ") + "\\n");
+const page = Number(/[?&]page=(\\d+)/.exec(args[1])?.[1] ?? 1);
+if (args[1].includes("/pulls?")) console.log(JSON.stringify(page === 1 ? ${JSON.stringify(pulls)} : []));
+else if (args[1].includes("/actions/runs?")) {
+	const [from, to] = /created=([^&]+)/.exec(args[1])[1].split("..").map((day) => Date.parse(day));
+	const within = ${JSON.stringify(runs)}.filter((r) => Date.parse(r.created_at) >= from && Date.parse(r.created_at) <= to);
+	console.log(JSON.stringify({ total_count: within.length, workflow_runs: page === 1 ? within : [] }));
+} else process.exit(1);
+`;
+
+test("given pull requests and CI runs on GitHub, when the report runs, then it counts them over REST", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(1, 1), ago(1))]);
+	const pull = (created: number, merged: number | null) => ({ created_at: iso(created), merged_at: merged && iso(merged), updated_at: iso(merged ?? created) });
+	const ci = (at: number, conclusion: string, head_branch = "feat") => ({
+		name: "smoke", head_branch, conclusion, created_at: iso(at), run_started_at: iso(at), updated_at: iso(at + HOUR / 2),
+	});
+	f.gh(answering([pull(ago(3), ago(1)), pull(ago(2), null), pull(ago(10), ago(9))], [ci(ago(3), "success"), ci(ago(2), "failure"), ci(ago(2), "cancelled"), ci(ago(10), "success", "other")]));
+
+	const { pullRequests, checks } = f.report();
+
+	assert.deepEqual(pullRequests, { merged: { current: 1, previous: 1 }, hoursToMerge: { current: 48, previous: 24 } });
+	assert.deepEqual(checks["CI smoke"], {
+		runs: { current: 2, previous: 1 },
+		hours: { current: 1, previous: 0.5 },
+		failures: { current: 1, previous: 0 },
+		repeats: { current: 1, previous: 0 },
+		caught: { current: 1, previous: 0 },
+	});
+	for (const line of readFileSync(join(f.home, "gh.log"), "utf8").trim().split("\n")) assert.match(line, /^api repos\/me\/app\//);
+});
+
+test("given GitHub down, when the report runs, then only its numbers are left out, and it says so", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(1, 1), ago(1)), ...bash("go test", ago(1), ago(1) + HOUR)]);
+
+	const report = f.report();
+
+	assert.equal(report.pullRequests, null);
+	assert.equal(report.time.model.sum.current, 1);
+	assert.equal(report.checks["go test"].runs.current, 1);
+	assert.ok(report.notes.some((note: string) => /GitHub/.test(note) && /offline/.test(note)));
+	assert.match(f.run(), /GitHub/);
 });
