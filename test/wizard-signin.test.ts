@@ -34,6 +34,8 @@ interface Opts {
 	noCli?: boolean;
 	/** The window cannot open the page. */
 	refused?: boolean;
+	/** Which look at the pages is slow, counted from the first, and by how many milliseconds. */
+	slow?: { look: number; ms: number };
 	/** What the shell of a pane has in its environment, as herdr starts it with its own. */
 	paneShell?: Record<string, string>;
 }
@@ -145,6 +147,7 @@ function load(opts: Opts = {}) {
 	const blocked: boolean[] = [];
 	/** The browser settings of this process that a call of the CLI saw. */
 	const inherited: string[] = [];
+	let looks = 0;
 	const pi = {
 		getActiveTools: () => [] as string[],
 		setActiveTools: () => {},
@@ -168,6 +171,7 @@ function load(opts: Opts = {}) {
 			if (command === "agent-browser") {
 				cli.push(args);
 				inherited.push(...Object.keys(seen).filter((name) => name.startsWith("AGENT_BROWSER_")));
+				if (args.includes("tab") && ++looks === opts.slow?.look) await new Promise((r) => setTimeout(r, opts.slow!.ms));
 				return browser.run(args);
 			}
 			if (command === "sh") pages.push(args.at(-1)!);
@@ -264,6 +268,18 @@ test("an address the page is at as the window opens proves nothing: no sign-in a
 	assert.equal(s.browser.launched.length, 1);
 	none(s);
 });
+
+for (const [which, opts] of [
+	["the first look, however long it takes", { redirect: "https://sso.example.org/login", user: "waits", slow: { look: 1, ms: 2100 } }],
+	["a later look that starts within the first two seconds", { slow: { look: 2, ms: 2100 } }],
+] as [string, Opts][])
+	test(`an address seen by ${which}, was there as the window opened`, async () => {
+		const s = await running(opts);
+		const address = opts.redirect ? "https://sso.example.org/" : "https://app.example.com/dashboard";
+		assert.match(await s.run({ signin: signin({ text: undefined, address }) }), /proves nothing/);
+		none(s);
+		await s.call("wizard_plan", { op: "stop" });
+	});
 
 test("an address that proves nothing leaves an earlier sign-in as it was", async () => {
 	const opts: Opts = {};
