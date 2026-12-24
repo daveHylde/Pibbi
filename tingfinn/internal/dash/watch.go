@@ -26,6 +26,10 @@ const ownerGrace = 7 * time.Minute
 // neither Waiting nor Upcoming, before herr-nilsson hears of it: a session waiting on CI or a reply idles a while.
 const idleGrace = 10 * time.Minute
 
+// draftStale is how long a draft PR may stand still before herr-nilsson hears
+// of it, to have it landed or closed: a day, and again for each further one.
+const draftStale = 24 * time.Hour
+
 // stallAfter is how long ready work may go with no session working before the
 // board raises `incident: stalled`.
 const stallAfter = 10 * time.Minute
@@ -103,7 +107,7 @@ func (m *Model) canWatch() bool {
 // problem that is new or due again: a session's (judgeSessions), a tab that
 // turned unaccounted, idle, gone, waiting outside Waiting on you or done and
 // outstayed its grace, a Waiting on you item with nothing open for the user, and
-// a stall. It closes a done session's tab once its PR merged, and sends the digest (digest.go).
+// a stall, and tells each stale draft PR (judgeDrafts). It closes a done session's tab once its PR merged, and sends the digest (digest.go).
 func (m *Model) judge() tea.Cmd {
 	if !m.canWatch() {
 		return nil
@@ -120,6 +124,7 @@ func (m *Model) judge() tea.Cmd {
 	m.judgeUpcoming(r, d)
 	m.judgeTmp(r)
 	m.judgeParked(r, d)
+	m.judgeDrafts(r, ps)
 
 	ready, known := m.readyToStart()
 	switch {
@@ -252,6 +257,31 @@ func (m *Model) judgeUpcoming(r *round, d *nilsson.Doc) {
 		case slices.ContainsFunc(u.After, func(a nilsson.After) bool { _, known := m.waitDone(a); return !known }):
 			r.keep(key)
 		}
+	}
+}
+
+// judgeDrafts tells herr-nilsson of each draft PR that has stood still for
+// draftStale, once for each full day, also when its session is parked, gone or
+// on hold. While the open PRs cannot be read, what was told stays told.
+func (m *Model) judgeDrafts(r *round, ps *prSet) {
+	if !ps.read {
+		for key := range r.w.problems {
+			if strings.HasPrefix(key, "draft\x00") {
+				r.keep(key)
+			}
+		}
+		return
+	}
+	for _, p := range ps.prs {
+		if !p.IsDraft || p.Moved.IsZero() || r.now.Sub(p.Moved) < draftStale {
+			continue
+		}
+		owner, days := m.prOwner(p, ps), int(r.now.Sub(p.Moved)/draftStale)
+		if owner == "" {
+			owner = "needs an owner"
+		}
+		r.once(fmt.Sprintf("draft\x00%d\x00%d", p.Number, days),
+			fmt.Sprintf("draft PR #%d (%s) has not moved for %d day(s): land it or close it", p.Number, owner, days))
 	}
 }
 

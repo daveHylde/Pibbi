@@ -325,6 +325,13 @@ its own herr-nilsson. Where the quota cannot be read (no quota, no `quotactl_fd`
 counts. On a system where the file system cannot be read (neither Linux nor macOS), nothing shows and
 nothing is mailed.
 
+### Stale drafts
+
+A draft PR that has not moved for a day (opened, last commit, draft or ready) goes to herr-nilsson to be landed or closed:
+`draft PR #<n> (<owner>) has not moved for <k> day(s): land it or close it`, the owner as the Open PRs section names it, or
+`needs an owner`. It is told once for each full day it has stood still, whatever its session does: parked, paused, idle,
+gone or on hold excuses none. While the open PRs cannot be read, what was told stays told, and it is never an incident.
+
 ### The judge
 
 One case code cannot tell: a session whose herdr status is working, with no progress for 15 minutes and waiting for
