@@ -1,10 +1,13 @@
 /** The setup report's command line, run with a temporary home: written session logs, statistics and heavy log, and a fake `gh`. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+import { mdName } from "../scripts/setup-inventory.ts";
 
 const SCRIPT = join(import.meta.dirname, "..", "scripts", "setup-report.ts");
 const HOUR = 3_600_000;
@@ -112,14 +115,17 @@ function fixture() {
 				.join("\n"),
 		);
 	};
+	/** Added to the report's environment. */
+	const extra: Record<string, string> = {};
+	const spawn = (...args: string[]) =>
+		spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, ...extra }, encoding: "utf8" });
 	const run = (...args: string[]) => {
-		const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
-		const r = spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], { env, encoding: "utf8" });
+		const r = spawn(...args);
 		assert.equal(r.status, 0, r.stderr);
 		return r.stdout;
 	};
 	const report = (...args: string[]) => JSON.parse(run("--json", ...args));
-	return { home, agent, write, repo, session, stats, heavy, gh, run, report };
+	return { home, agent, write, repo, session, stats, heavy, gh, extra, spawn, run, report };
 }
 
 test("given two sessions working at the same time, when the report runs, then it gives summed and overlap-free hours", () => {
@@ -557,7 +563,7 @@ test("given the automatic retro's model runs, when the report runs, then the ret
 	const retroRun = (id: string, from: number, hours: number, usage: Record<string, number>) => {
 		const entries = [used(model(from, from + hours * HOUR), usage)];
 		const header = { type: "session", id, timestamp: iso(from), cwd };
-		f.write(`.pi/agent/sessions/retro-runs/${iso(from).replace(/[:.]/g, "-")}_${id}.jsonl`, [header, ...entries].map((entry) => JSON.stringify(entry)).join("\n"));
+		f.write(`.pi/agent/sessions/retro-runs/${iso(from).replace(/[:.]/g, "-")}_${id}.jsonl`, [header, ...entries].map((entry) => JSON.stringify(entry)).join("\n") + '\n{"timestamp":');
 	};
 	f.session("work", cwd, [used(model(ago(10), ago(10) + 1000), { input: 5 })]);
 	retroRun("proposer", ago(1), 1, { input: 100, cacheWrite: 20, cacheRead: 1000 });
@@ -574,4 +580,113 @@ test("given the automatic retro's model runs, when the report runs, then the ret
 	assert.deepEqual(retro.tokens, { cached: { current: 1200, previous: 70 }, new: { current: 130, previous: 7 } });
 	assert.equal(retro.lastUsed, iso(ago(1) + 2.5 * HOUR));
 	assert.match(f.run("--repo", "lib"), /^Automatic retro: .*2 \(1\).*1\.5 h \(2 h\)/m);
+});
+
+test("given shell syntax around a test run, when the report runs, then only the commands that are run count as checks", () => {
+	const f = fixture();
+	// No repository here: the directory names it.
+	const cwd = join(f.home, "plain");
+	mkdirSync(cwd);
+	const commands = [
+		"go \\\n test ./...",
+		"ls # ; cargo test",
+		"cat <<END > notes\ndotnet test\nEND\nmake test",
+		'cat << "$X"',
+		"bash -lc 'npm run lint'",
+	];
+	f.session("a", cwd, commands.flatMap((command, i) => bash(command, ago(1, 10 - i), ago(1, 9 - i))));
+
+	const { checks } = f.report();
+
+	assert.deepEqual(Object.keys(checks).sort(), ["go test", "make test", "npm run lint"]);
+	const bad = f.spawn("--sort", "name");
+	assert.equal(bad.status, 2);
+	assert.match(bad.stderr, /^usage: /);
+});
+
+test("given more CI runs than GitHub lists for one query, when the report runs, then it halves the time and counts them all", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(1, 1), ago(1))]);
+	const ci = (at: number) => ({ name: "smoke", head_branch: "feat", conclusion: "success", created_at: iso(at), run_started_at: iso(at), updated_at: iso(at + HOUR) });
+	// A query longer than ten days claims too many runs to list.
+	f.gh(answering([], [ci(ago(12)), ci(ago(2))]).replace("total_count: within.length", "total_count: to - from > 10 * 86_400_000 ? 1001 : within.length"));
+
+	const { checks } = f.report();
+
+	assert.deepEqual(checks["CI smoke"].runs, { current: 1, previous: 1 });
+});
+
+test("given a compaction, when the report runs, then later requests send what it loads and its summary", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const at = ago(1);
+	const tool = (name: string) => ({ name, description: "d".repeat(400), parameters: {} });
+	const compaction = (when: number, fields: Entry): Entry => ({ type: "compaction", id: `e${++ids}`, timestamp: iso(when), summary: "s".repeat(4000), ...fields });
+	f.session("a", cwd, [
+		loads(at, {}, "dropped"),
+		compaction(at + 1000, { systemMessage: { toolsAdded: [tool("kept")] } }),
+		compaction(at + 2000, {}),
+		used(model(at + 3000, at + 4000), { input: 100 }),
+	]);
+
+	const report = f.report();
+
+	assert.equal(part(report, "tool:kept").tokens.new.current > 100, true);
+	assert.equal(part(report, "tool:dropped")?.tokens.new.current ?? 0, 0);
+	assert.equal(report.tokens.estimated.current > 1000, true);
+});
+
+test("given an old session and typed commands, when the report runs, then each part keeps its last use", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.write(".agents/skills/once/SKILL.md", "Do it once.");
+	f.write(".pi/agent/agents/Helper.md", "You help.");
+	const doc = f.write("repos/app/OLD.md", "Old.");
+	execFileSync("git", ["-C", cwd, "add", "-A"]);
+	const system = loads(ago(30), { project_context: `<project_instructions path="${doc}">\nOld.\n</project_instructions>`, preamble: '<active_agent name="Helper"/>' });
+	const old = f.session("old", cwd, [system, says(ago(30), '<skill name="once" location="x">'), '{"type":"message","role":"user"']);
+	utimesSync(old, new Date(ago(30)), new Date(ago(30)));
+	f.session("a", cwd, [model(ago(1, 1), ago(1))]);
+	f.stats([
+		{ at: ago(1), session: "a", kind: "tool", name: "named_tool" },
+		{ at: ago(1), session: "a", kind: "command", name: "mystery" },
+	]);
+
+	const report = f.report();
+
+	for (const id of ["skill:once", "md:app/OLD.md", "agent:Helper"]) assert.equal(part(report, id).lastUsed, iso(ago(30)), id);
+	assert.equal(part(report, "tool:named_tool").lastUsed, iso(ago(1)));
+});
+
+test("given a broken skill link and an extension with an unreadable directory, when the report runs, then it lists the rest", (t) => {
+	const f = fixture();
+	f.write(".agents/skills/fine/SKILL.md", "Fine.");
+	symlinkSync(join(f.home, "gone"), join(f.home, ".agents", "skills", "broken"));
+	f.write(".pi/agent/extensions/shut/index.ts", 'export default (pi) => pi.registerTool({ name: "shut_tool" });');
+	const locked = join(f.agent, "extensions", "shut", "locked");
+	mkdirSync(locked, { mode: 0 });
+	t.after(() => chmodSync(locked, 0o700));
+
+	const report = f.report();
+
+	assert.ok(part(report, "skill:fine"));
+	assert.equal(part(report, "skill:broken"), undefined);
+});
+
+test("given a copy that cannot find Pi, when the report runs, then it does not say a setting of Pi's is unread", () => {
+	const f = fixture();
+	const hooks = f.write("no-pi.mjs", 'export const resolve = (name, context, next) => { if (name === "@earendil-works/pi-coding-agent") throw new Error("not installed"); return next(name, context); };');
+	const preload = f.write("preload.mjs", `import { register } from "node:module";\nregister(${JSON.stringify(pathToFileURL(hooks).href)});`);
+	f.extra.NODE_OPTIONS = `--import=${pathToFileURL(preload).href}`;
+	f.write(".pi/agent/settings.json", JSON.stringify({ nobodyReadsThisEither: true }));
+
+	const setting = part(f.report(), "setting:nobodyReadsThisEither");
+
+	assert.equal(setting.read, null);
+});
+
+test("given a doc of a checkout outside ~/repos, when it is named, then it takes the name of the deepest repo holding it", () => {
+	assert.equal(mdName("/srv/app/docs/A.md", ["/srv/app"]), "app/docs/A.md");
+	assert.equal(mdName("/srv/app/sub/A.md", ["/srv/app", "/srv/app/sub"]), "sub/A.md");
 });

@@ -108,12 +108,7 @@ export function inventory(repos: string[]): Inventory {
 	for (const dir of [join(ROOT, "skills"), join(ROOT, "node_modules", "pi-btw", "skills"), join(homedir(), ".agents", "skills"), join(agentDir, "skills"), ...repos.flatMap((repo) => [join(repo, ".pi", "skills"), join(repo, ".agents", "skills")])]) skillsIn(dir, skills);
 
 	const extensions = new Map<string, Extension>();
-	let manifest: { pi?: { extensions?: string[] } } = {};
-	try {
-		manifest = JSON.parse(read(join(ROOT, "package.json")));
-	} catch {
-		// a copy without a manifest has no extensions to list
-	}
+	const manifest: { pi?: { extensions?: string[] } } = JSON.parse(read(join(ROOT, "package.json")));
 	const entries = (manifest.pi?.extensions ?? []).map((entry) => [extensionName(entry), join(ROOT, entry)]);
 	for (const file of list(join(agentDir, "extensions"))) {
 		const path = join(agentDir, "extensions", file);
@@ -124,12 +119,7 @@ export function inventory(repos: string[]): Inventory {
 
 	const guards = new Set<string>([...extensions.values()].flatMap((extension) => extension.guards));
 	for (const top of ["extensions", "vendor"]) {
-		let files: string[] = [];
-		try {
-			files = readdirSync(join(ROOT, top), { recursive: true, encoding: "utf8" });
-		} catch {
-			// this copy has no such directory
-		}
+		const files = readdirSync(join(ROOT, top), { recursive: true, encoding: "utf8" });
 		for (const guard of readExtension(files.filter((file) => /\.(ts|js|mjs)$/.test(file) && !file.includes("node_modules")).map((file) => join(ROOT, top, file))).guards) guards.add(guard);
 	}
 
