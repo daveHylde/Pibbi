@@ -30,7 +30,7 @@ type runOrg struct {
 
 // helper is a process of the session itself, sharing its process group.
 func helper(pid int) proc {
-	return proc{PID: pid, PPID: 100, PGRP: 100, SID: 100, Start: fmt.Sprintf("s%d", pid), Comm: "claude", Argv: []string{"claude"}}
+	return proc{PID: pid, PPID: 100, PGRP: 100, SID: 100, Start: fmt.Sprintf("s%d", pid), Comm: "agent", Argv: []string{"agent"}}
 }
 
 // cmdProc is a command of pid's parent ppid, leading its own process group.
