@@ -661,8 +661,10 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	const openPane = async (dir: string, cwd: string, args: string[]): Promise<() => Promise<boolean>> => {
 		// herdr types the command into the pane's shell, so a script of several lines goes through a file
 		const launcher = join(dir, "pane.sh");
-		const exports = Object.entries(browserEnv(dir) ?? {}).map(([name, value]) => `export ${name}=${quote(value)}\n`);
-		writeFileSync(launcher, `${exports.join("")}exec bash ${args.map(quote).join(" ")}\n`, { mode: 0o600 });
+		const browser = browserEnv(dir);
+		// the pane's shell has its own environment, whose browser settings would beat the wizard's profile
+		const settings = browser ? ["unset ${!AGENT_BROWSER_@}\n", ...Object.entries(browser).map(([name, value]) => `export ${name}=${quote(value)}\n`)] : [];
+		writeFileSync(launcher, `${settings.join("")}exec bash ${args.map(quote).join(" ")}\n`, { mode: 0o600 });
 		// a user who is elsewhere stays there; a herdr that does not say counts as elsewhere
 		const own = await herdr(exec, "pane", "get", env.HERDR_PANE_ID!).catch(() => undefined);
 		const { pane } = await herdr(exec, "pane", "split", env.HERDR_PANE_ID!, "--direction", "down", "--ratio", "0.6", "--cwd", cwd, own?.pane?.focused ? "--focus" : "--no-focus");
