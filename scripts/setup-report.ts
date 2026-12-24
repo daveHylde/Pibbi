@@ -10,6 +10,7 @@ import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { agentDirPath } from "../extensions/settings-file.ts";
@@ -22,6 +23,10 @@ const SLACK = 3000;
 const WEEKS = ["current", "previous"] as const;
 const CATEGORIES = ["model", "checks", "gate", "ci", "mergeTrain", "heavyQueue", "other", "questions"] as const;
 type Category = (typeof CATEGORIES)[number];
+/** The commands a session asks its forge with, as its log has them. */
+const ASKS_FORGE = ["gh", "forge"];
+/** `forge` calls `gh` in a GitHub repository, which is the only kind the report reads. */
+const FORGE = fileURLToPath(new URL("forge.mjs", import.meta.url));
 
 type Span = [from: number, to: number];
 type Weeks<T> = { current: T; previous: T };
@@ -173,15 +178,15 @@ function readCommand(text: string, cwd: string): Command {
 				visit(rest[2] ?? "");
 				continue;
 			}
-			if (shell) rest = rest.slice(1).filter((word) => !word.startsWith("-"));
+			if (shell) rest = rest.slice(rest.findIndex((word, i) => i > 0 && !word.startsWith("-")) >>> 0);
 			const [first = "", second = "", third = ""] = rest;
 			const tool = basename(first);
 			if (tool === "cd") dir = resolve(dir, second.replace(/^~(?=\/|$)/, homedir()));
 			else if (tool === "sleep") waits = true;
 			else if (tool === "merge-train.sh") train = true;
-			else if (tool === "ci-green.sh" || (tool === "gh" && ((second === "run" && third === "watch") || (second === "pr" && third === "checks" && rest.includes("--watch"))))) ciWait = true;
-			else if (tool === "gh" && rest.some((word) => /\bmerged(_at|At)?\b/.test(word))) asksMerged = true;
-			else if (tool === "gh" && rest.some((word) => /check-runs|check-suites|actions\/runs|^checks$|statusCheckRollup/.test(word))) asksCi = true;
+			else if (tool === "ci-green.sh" || (tool === "ci-watch.sh" && rest.includes("--wait")) || (ASKS_FORGE.includes(tool) && ((second === "run" && third === "watch") || (second === "pr" && third === "checks" && rest.includes("--watch"))))) ciWait = true;
+			else if (ASKS_FORGE.includes(tool) && rest.some((word) => /\bmerged(_at|At)?\b/.test(word))) asksMerged = true;
+			else if (ASKS_FORGE.includes(tool) && rest.some((word) => /check-runs|check-suites|actions\/runs|^checks$|statusCheckRollup/.test(word))) asksCi = true;
 			else {
 				const name = checkName(rest);
 				if (name) checks.push({ name, key: `${dir}\0${rest.join(" ")}` });
@@ -229,12 +234,12 @@ const GH_AT_ONCE = 8;
 const execAsync = promisify(execFile);
 let ghRunning = 0;
 const ghWaiting: Array<() => void> = [];
-/** One `gh api` call, at most `GH_AT_ONCE` at a time. */
+/** One `forge api` call, at most `GH_AT_ONCE` at a time. */
 async function ghApi<T>(path: string): Promise<T> {
 	while (ghRunning >= GH_AT_ONCE) await new Promise<void>((free) => ghWaiting.push(free));
 	ghRunning++;
 	try {
-		return JSON.parse((await execAsync("gh", ["api", path], { maxBuffer: 256 * 1024 * 1024, timeout: 30_000 })).stdout) as T;
+		return JSON.parse((await execAsync(process.execPath, ["--no-warnings", FORGE, "api", path], { env: { ...process.env, GH_REPO: `github.com/${path.split("/").slice(1, 3).join("/")}` }, maxBuffer: 256 * 1024 * 1024, timeout: 30_000 })).stdout) as T;
 	} finally {
 		ghRunning--;
 		ghWaiting.shift()?.();
