@@ -641,15 +641,36 @@ describe("restart.sh", { concurrency: 3 }, () => {
 		assert.match((await o.run(["--drain-off", NAME])).err, /no drain to call off/);
 	});
 
+	// A jq of the command's own: the script gets the real one's path.
+	const wrapJq = (o: { T: string }, script: (jq: string) => string) => {
+		const jq = execFileSync("bash", ["-c", "command -v jq"], { encoding: "utf8" }).trim();
+		fs.writeFileSync(path.join(o.T, "bin/jq"), `#!/bin/bash\n${script(jq)}`, { mode: 0o755 });
+	};
+
+	test("a drain goes on when one read of its mark does not parse, not ending as called off", async (t) => {
+		const o = await fleet(t);
+		// The first read of whose the mark is fails as jq does on a half-written one.
+		wrapJq(
+			o,
+			(jq) => `[[ "$*" == *'.since // 0'* ]] && rm "$FAKE/torn" 2>/dev/null || exec ${jq} "$@"
+echo 'jq: parse error: Unfinished JSON term at EOF' >&2
+exit 5
+`,
+		);
+		o.touch("torn");
+		const r = await o.run(["--drain", NAME]);
+		assert.ok(!fs.existsSync(path.join(o.T, "torn")), "no read failed");
+		assert.equal(r.code, 0, r.err);
+		assert.notEqual(o.world().pid, o.first);
+	});
+
 	test("a drain called off while the command refreshes its mark ends as called off, and the mark stays gone", async (t) => {
 		const o = await fleet(t);
-		const jq = execFileSync("bash", ["-c", "command -v jq"], { encoding: "utf8" }).trim();
 		// $FAKE/call-off is "<before|after> <waiting|marked>": the mark is removed before the refresh reads it, or between
 		// its read and its write, in the wait or after the session is marked as restarting. The refresh's last argument is it.
-		fs.writeFileSync(
-			path.join(o.T, "bin/jq"),
-			`#!/bin/bash
-read -r when caller <"$FAKE/call-off"
+		wrapJq(
+			o,
+			(jq) => `read -r when caller <"$FAKE/call-off"
 at=waiting; [ ! -f "$XDG_STATE_HOME/pibbi/restarting/${NAME}.json" ] || at=marked
 [[ "$*" == *'.expires = $expires'* && $caller == "$at" ]] || exec ${jq} "$@"
 [ "$when" != before ] || rm "\${@: -1}"
@@ -657,7 +678,6 @@ ${jq} "$@"; status=$?
 [ "$when" != after ] || rm "\${@: -1}"
 exit $status
 `,
-			{ mode: 0o755 },
 		);
 		for (const point of ["before waiting", "after waiting", "before marked", "after marked"]) {
 			fs.writeFileSync(path.join(o.T, "call-off"), `${point}\n`);
