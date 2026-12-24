@@ -88,6 +88,17 @@ _Avoid_: Decline, cancel
 A thing that waits on David: a question, a wizard or a check that herr-nilsson lists for him, or that tingfinn finds itself. The board marks it `▶` on a line, numbered while something is open for him to act on.
 _Avoid_: Waiting row, todo, blocker
 
+**Wizard**:
+A plan a session runs by itself, asking the user only for what only they can do or should sign off.
+
+**Go**:
+The user's answer that lets the one thing on the card happen now.
+_Avoid_: Approval
+
+**Sign-off**:
+A Go to a change of production or one that cannot be undone.
+_Avoid_: Risky, plan approval
+
 **Footprint**:
 The estimate of what a spec will touch: features, GUI areas, configuration, infrastructure and likely files. It is an estimate, not a promise.
 _Avoid_: Expected areas, scope

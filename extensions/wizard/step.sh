@@ -3,7 +3,8 @@
 #
 #   step.sh <state dir> <step id> <command>                        an agent's command, in the background
 #   step.sh <state dir> <step id> --interactive <script> [tell]     a script the user types into, in its own pane
-#   step.sh <state dir> <step id> --secret <name> --to <sink> [tell]  a value the user pastes, in its own pane
+#   step.sh <state dir> <step id> --secret <name> --to <sink> [--secret …] [tell]
+#                                                                   values the user pastes, in one pane
 #
 # Every step appends to <state dir>/stage.log a timestamped header and a footer carrying its exit code:
 #   === step <id> start <ISO time> ===
@@ -26,7 +27,8 @@
 # environment, a temp file or the log, and the sink's output is discarded, as it may repeat the value. The sink is a
 # shell command (`gh secret set NAME`, `pass insert -m path`), or env:<file>, which sets <name> in an env file made
 # 0600. The step's output is one line, `received <name>, <n> chars, sink exit <code>`, and its exit code the sink's;
-# a value that is empty or not one whole line is not stored (exit 1).
+# a value that is empty or not one whole line is not stored (exit 1). Several secrets are asked for one after another, and
+# the first that is not stored, or whose sink fails, ends the step.
 set +xa
 set -u
 dir=$1 id=$2
@@ -121,6 +123,8 @@ secret_step() {
 	# an inherited export attribute would put these in the sink's environment
 	unset name value
 	name=$1 value=
+	# a pane closed before this value is stored is an interruption, whatever an earlier one ended with
+	ended= code=1
 	tty=$(stty -g) || { say "secret $name not stored: no terminal"; code=1; return; }
 	stty -echo
 	printf 'Paste the value of %s and press Enter (no echo): ' "$name"
@@ -168,7 +172,14 @@ tell=
 case $#:$3 in
 3:*) shown=$3 ;;
 *:--interactive) shown="$3 $4" tell=${5-} ;;
-*) shown="$3 $4 $5 $6" tell=${7-} ;;
+*)
+	shown= i=3
+	while [[ ${!i-} == --secret ]]; do
+		shown+="${shown:+ }${*:i:4}"
+		((i += 4))
+	done
+	tell=${!i-}
+	;;
 esac
 # the command that opened the pane is of no use to the user; C0 characters could hide what follows
 [[ -z $tell ]] || printf '\033[H\033[2J%s\n\n' "$(tr -d '\000-\010\013-\037' <<<"$tell" | fold -s -w "$(tput cols 2>/dev/null || echo 80)")"
@@ -176,7 +187,15 @@ printf '\n=== step %s start %s ===\n$ %s\n' "$id" "$(date -Iseconds)" "$shown" >
 case $#:$3 in
 3:*) command_step "$3" ;;
 *:--interactive) interactive_step "$4" ;;
-*) secret_step "$4" "$6" ;;
+*)
+	i=3
+	while [[ ${!i-} == --secret ]]; do
+		j=$((i + 1)) k=$((i + 3))
+		secret_step "${!j}" "${!k}"
+		((code == 0)) || break
+		((i += 4))
+	done
+	;;
 esac
 ended=1
 if (($# > 3 && code)); then
