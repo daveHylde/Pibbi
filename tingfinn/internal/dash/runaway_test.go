@@ -462,12 +462,14 @@ func TestThatItIsNotClearIsNotMailedAgainAfterARestart(t *testing.T) {
 	for name, folder := range map[string]bool{"the temp directory": false, "a session folder": true} {
 		t.Run(name, func(t *testing.T) {
 			o := newRunOrg(t)
+			want := 1
 			if folder {
 				o = folderOrg(t)
 				o.folders["aaaaaa"] = 60 << 30
+				want = 2 // the folder's size too
 			}
 			o.table = []proc{piProc, helper(110), makeIt, child(201, makeIt)}
-			if got := o.write(time.Minute, 5*time.Second); len(got) != 1 {
+			if got := o.write(time.Minute, 5*time.Second); len(got) != want {
 				t.Fatalf("mails %q", got)
 			}
 			o.m.releaseTmp()
@@ -580,12 +582,12 @@ func TestASessionFolderNobodyIsSeenFillingStopsNothing(t *testing.T) {
 	o.table = []proc{piProc, helper(110), makeIt, child(201, makeIt)}
 	o.folders["aaaaaa"] = 60 << 30
 	mails := o.write(5*time.Minute, 5*time.Second)
-	if len(mails) != 1 {
+	if len(mails) != 2 { // the folder's size, and that it is not clear
 		t.Fatalf("mails %q", mails)
 	}
 	has(t, mails, "not clear which command", "session folder", "nothing is stopped")
 	o.stopped()
-	if msgs := mailbox(t, "spec7-owner"); len(msgs) != 0 {
+	if msgs := mailbox(t, "spec7-owner"); len(msgs) != 1 || strings.Contains(msgs[0], "make leak") {
 		t.Errorf("to the session %q", msgs)
 	}
 }
