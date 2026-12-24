@@ -641,6 +641,34 @@ describe("restart.sh", { concurrency: 3 }, () => {
 		assert.match((await o.run(["--drain-off", NAME])).err, /no drain to call off/);
 	});
 
+	test("a drain called off while the command refreshes its mark ends as called off, and the mark stays gone", async (t) => {
+		const o = await fleet(t);
+		const jq = execFileSync("bash", ["-c", "command -v jq"], { encoding: "utf8" }).trim();
+		// $FAKE/call-off is "<before|after> <waiting|marked>": the mark is removed before the refresh reads it, or between
+		// its read and its write, in the wait or after the session is marked as restarting. The refresh's last argument is it.
+		fs.writeFileSync(
+			path.join(o.T, "bin/jq"),
+			`#!/bin/bash
+read -r when caller <"$FAKE/call-off"
+at=waiting; [ ! -f "$XDG_STATE_HOME/pibbi/restarting/${NAME}.json" ] || at=marked
+[[ "$*" == *'.expires = $expires'* && $caller == "$at" ]] || exec ${jq} "$@"
+[ "$when" != before ] || rm "\${@: -1}"
+${jq} "$@"; status=$?
+[ "$when" != after ] || rm "\${@: -1}"
+exit $status
+`,
+			{ mode: 0o755 },
+		);
+		for (const point of ["before waiting", "after waiting", "before marked", "after marked"]) {
+			fs.writeFileSync(path.join(o.T, "call-off"), `${point}\n`);
+			const r = await o.run(["--drain", NAME]);
+			assert.equal(r.code, 1, `${point}: ${r.out}${r.err}`);
+			assert.match(r.err, /the drain of spec7-owner was called off/, point);
+			assert.deepEqual([o.files("drain"), o.files("restarting"), o.files("quit"), o.files("failed")], [[], [], [], []], point);
+			assert.ok(o.alive(o.first), point);
+		}
+	});
+
 	test("the command asks the session right before the quit: a plain restart refuses with every reason, a drain waits on", async (t) => {
 		const o = await fleet(t);
 		o.touch("subagent");
