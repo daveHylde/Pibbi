@@ -55,15 +55,15 @@ function statusOf(statuses: DepStatus[], id: string): DepStatus {
 	return status;
 }
 
-test("the probe covers the five deps the ticket names", () => {
+test("the probe covers the six deps the ticket names", () => {
 	assert.deepEqual(
 		DEPENDENCIES.map((dep) => dep.id),
-		["dlv", "gopls", "debugpy", "lldb-dap", "bash-language-server"],
+		["dlv", "gopls", "debugpy", "lldb-dap", "bash-language-server", "agent-browser"],
 	);
 });
 
 test("a stubbed PATH decides found/missing and reports each path", async () => {
-	const dir = await stubPath(["dlv", "gopls", "python3", "bash-language-server"]);
+	const dir = await stubPath(["dlv", "gopls", "python3", "bash-language-server", "agent-browser"]);
 	const statuses = probeDependencies({ PATH: dir }, { hasModule: () => true });
 
 	assert.equal(statusOf(statuses, "dlv").found, true);
@@ -88,7 +88,7 @@ test("an empty PATH finds nothing and asks no interpreter", async () => {
 			},
 		},
 	);
-	assert.equal(statuses.length, 5);
+	assert.equal(statuses.length, 6);
 	assert.ok(statuses.every((status) => !status.found && status.path === null));
 });
 
@@ -111,7 +111,7 @@ test("debugpy needs the interpreter and the module", async () => {
 });
 
 test("the install plan picks the package manager that is on PATH", async () => {
-	// Only the toolchains are installed, so all five deps are missing.
+	// Only the toolchains are installed, so all six deps are missing.
 	const dir = await stubPath(["python3", "go", "npm"]);
 	const statuses = probeDependencies({ PATH: dir }, { hasModule: () => false });
 	const plan = planInstalls(statuses.filter((status) => !status.found), { PATH: dir });
@@ -123,6 +123,7 @@ test("the install plan picks the package manager that is on PATH", async () => {
 			["gopls", "go", ["go", "install", "golang.org/x/tools/gopls@latest"]],
 			["debugpy", "pip", ["python3", "-m", "pip", "install", "--user", "debugpy"]],
 			["bash-language-server", "npm", ["npm", "install", "-g", "bash-language-server"]],
+			["agent-browser", "npm", ["npm", "install", "-g", "agent-browser"]],
 		],
 	);
 	assert.deepEqual(
@@ -168,7 +169,9 @@ function fakeInstaller(dir: string, state: { debugpy: boolean }) {
 				? "gopls"
 				: line.includes("bash-language-server")
 					? "bash-language-server"
-					: "lldb-dap";
+					: line.includes("agent-browser")
+						? "agent-browser"
+						: "lldb-dap";
 		const file = path.join(dir, program);
 		await fs.writeFile(file, "#!/bin/sh\nexit 0\n");
 		await fs.chmod(file, 0o755);
@@ -178,7 +181,7 @@ function fakeInstaller(dir: string, state: { debugpy: boolean }) {
 }
 
 test("with every dep found the doctor asks nothing and installs nothing", async () => {
-	const dir = await stubPath(["dlv", "gopls", "python3", "lldb-dap", "bash-language-server"]);
+	const dir = await stubPath(["dlv", "gopls", "python3", "lldb-dap", "bash-language-server", "agent-browser"]);
 	let confirmations = 0;
 	let installations = 0;
 	const outcome = await runDoctor({
@@ -197,7 +200,7 @@ test("with every dep found the doctor asks nothing and installs nothing", async 
 
 	assert.equal(confirmations, 0);
 	assert.equal(installations, 0);
-	assert.match(outcome.report, /5 of 5 machine dependencies found/);
+	assert.match(outcome.report, /6 of 6 machine dependencies found/);
 	assert.match(outcome.report, /dlv\s+found\s+\S*dlv/);
 });
 
@@ -218,7 +221,7 @@ test("no UI means no install, only the commands", async () => {
 	assert.equal(installations, 0, "nothing is ever installed without consent");
 	assert.match(outcome.report, /nothing was installed/i);
 	assert.match(outcome.report, /go install github\.com\/go-delve\/delve\/cmd\/dlv@latest/);
-	assert.match(outcome.report, /0 of 5 machine dependencies found/);
+	assert.match(outcome.report, /0 of 6 machine dependencies found/);
 });
 
 test("a declined confirmation installs nothing", async () => {
@@ -265,16 +268,17 @@ test("consent installs through the detected managers, then the probe reports the
 		["python3", "-m", "pip", "install", "--user", "debugpy"],
 		["sudo", "apt-get", "install", "-y", "lldb"],
 		["npm", "install", "-g", "bash-language-server"],
+		["npm", "install", "-g", "agent-browser"],
 	]);
 	assert.deepEqual(
 		steps.map((step) => step.id),
-		["dlv", "gopls", "debugpy", "lldb-dap", "bash-language-server"],
+		["dlv", "gopls", "debugpy", "lldb-dap", "bash-language-server", "agent-browser"],
 	);
 	assert.match(confirmation, /go install github\.com\/go-delve\/delve\/cmd\/dlv@latest/);
 	assert.match(confirmation, /sudo apt-get install -y lldb/);
-	assert.match(outcome.report, /5 of 5 machine dependencies found/);
-	assert.match(outcome.report, /Installed: dlv \(go\), gopls \(go\), debugpy \(pip\), lldb-dap \(apt-get\), bash-language-server \(npm\)/);
-	assert.equal(outcome.installed.length, 5);
+	assert.match(outcome.report, /6 of 6 machine dependencies found/);
+	assert.match(outcome.report, /Installed: dlv \(go\), gopls \(go\), debugpy \(pip\), lldb-dap \(apt-get\), bash-language-server \(npm\), agent-browser \(npm\)/);
+	assert.equal(outcome.installed.length, 6);
 });
 
 test("a failed install is reported with the command to run by hand", async () => {
@@ -357,7 +361,7 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 		else process.env.PI_CODING_AGENT_DIR = agentDir;
 	}
 	assert.equal(installations, 0, "a UI-less mode never installs");
-	assert.match(sent, /^Pibbi doctor — \d of 5 machine dependencies found/);
+	assert.match(sent, /^Pibbi doctor — \d of 6 machine dependencies found/);
 	assert.match(sent, /^jev: disabled — REQUESTY_API_KEY is not set/m, "no key is reported as disabled, not missing");
 
 	await registered?.options.handler("", ctx);
@@ -411,7 +415,7 @@ test("only an entry Pi would load counts as a twin", async () => {
 });
 
 test("the doctor report names the twin and what it collides over", async () => {
-	const dir = await stubPath(["dlv", "gopls", "python3", "lldb-dap", "bash-language-server"]);
+	const dir = await stubPath(["dlv", "gopls", "python3", "lldb-dap", "bash-language-server", "agent-browser"]);
 	const outcome = await runDoctor({
 		env: { PATH: dir },
 		hasUI: false,

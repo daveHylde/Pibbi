@@ -8,11 +8,12 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { alive, fakeServe, git, machines, SCOPES, type Sent, succeeded, write } from "./away-fake.ts";
+import { snapshot } from "../scripts/away-code.ts";
 
 /** A job that ignores TERM, with a child in a session of its own; `orphan`: one whose parent has ended too. */
 const job = (orphan: boolean) => `process.on("SIGTERM", () => {});
@@ -171,6 +172,46 @@ for (const [name, stop] of Object.entries(EARLY))
 		await new Promise((resolve) => setTimeout(resolve, 2500));
 		assert.deepEqual(snapshots(tmp), [], "git wrote it anew");
 	});
+
+test("a stop removes the snapshot folder though something still writes into it", { timeout: 60_000 }, async (t) => {
+	const m = machines(t);
+	const tmp = join(m.base, "tmp");
+	mkdirSync(tmp);
+	// The filter outlives the killed git and writes as git does, a temp file renamed, as a git killed late may.
+	write(join(m.base, "writer.cjs"), `const fs = require("fs"); const end = Date.now() + 1000; fs.writeFileSync(process.argv[2], "");
+for (let i = 0; Date.now() < end; i++) try {
+	const dir = process.env.GIT_OBJECT_DIRECTORY + "/" + (i % 256);
+	fs.mkdirSync(dir, { recursive: false });
+	fs.writeFileSync(dir + "/tmp", "");
+	fs.renameSync(dir + "/tmp", dir + "/late");
+} catch {}`);
+	git(m.checkout, "config", "filter.late.clean", `node '${m.base}/writer.cjs' '${m.base}/filtering'; cat`);
+	write(join(m.checkout, ".git", "info", "attributes"), "uncommitted.txt filter=late\n");
+	write(join(m.checkout, "uncommitted.txt"), "uncommitted");
+	const sent = m.send("npm run test", { env: { TMPDIR: tmp } });
+	await sent.until(() => existsSync(join(m.base, "filtering")));
+	sent.child.kill("SIGINT");
+	assert.equal(await sent.ended, 130);
+	assert.deepEqual(snapshots(tmp), []);
+});
+
+test("a snapshot folder that cannot be removed is named once, after 5 seconds", { timeout: 60_000 }, async (t) => {
+	const m = machines(t);
+	const said = t.mock.method(console, "error", () => {});
+	const copy = await snapshot(m.checkout);
+	const folder = dirname(copy.env.GIT_OBJECT_DIRECTORY!);
+	chmodSync(folder, 0o500);
+	t.after(() => {
+		chmodSync(folder, 0o700);
+		rmSync(folder, { recursive: true });
+	});
+	const start = Date.now();
+	copy.dispose();
+	const took = Date.now() - start;
+	assert.ok(took >= 5000 && took < 15_000, `${took} ms`);
+	copy.dispose();
+	assert.deepEqual(said.mock.calls.map((c) => String(c.arguments[0]).includes(folder)), [true]);
+});
 
 test("stopping a moved job exits as soon as it is confirmed gone, not after the 10 s it would wait", { timeout: 60_000 }, async (t) => {
 	const m = machines(t, { unit: 1000 });
