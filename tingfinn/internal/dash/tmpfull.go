@@ -1,37 +1,46 @@
 package dash
 
-// How full the temp directory's file system is: read once a minute, shown in the
-// slots card from tmpWarn and mailed by the watch. From tmpWarn the board also
-// starts tmp-clean (tmpclean_board.go). No work is held back.
+// How full the temp directory's file system is: read every few seconds, always
+// shown in the slots card and mailed by the watch from tmpWarn, as is a disk
+// with little room left for the session folders. From tmpWarn the board also
+// starts tmp-clean (tmpclean_board.go). A command that fills either is warned,
+// then stopped (runaway.go). One of the watching boards acts.
 
 import (
 	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
 const (
 	tmpWarn   = 80 // percent used from which it is shown and mailed
 	tmpRed    = 95
-	tmpEvery  = time.Minute
-	tmpGroups = 5 // how many groups of names the mail lists
+	tmpEvery  = 5 * time.Second
+	tmpGroups = 5 // how many groups of names, and session folders, a mail lists
 	tmpKey    = "tmp"
+
+	diskLow     = 50 << 30        // free bytes under which the session folders' disk is mailed
+	diskKey     = "disk"          //
+	folderEvery = 5 * time.Minute // between two walks of the session folders
 )
 
 // fsUse is a file system's inodes and blocks, as statfs counts them, and the
 // user's own quota on it.
 type fsUse struct {
 	files, ffree, blocks, bfree, bavail uint64
+	bsize                               uint64
 	quota                               quotaUse
 }
 
@@ -80,9 +89,24 @@ type tmpFull struct {
 	inodes, space int
 	// the shares of the user's quota
 	qinodes, qspace int
-	list            string // what fills it; "" when no mail was due at this read
-	readAt          time.Time
-	reading, read   bool
+	failed          bool // it could not be read
+	// what is used of it
+	usedBytes, usedFiles uint64
+	list                 string // what fills it, until the mail that was due has it
+	readAt               time.Time
+	reading, read        bool
+	listing              bool
+	// diskFree is the free bytes of the session folders' disk; diskRead whether
+	// they are known.
+	diskFree uint64
+	diskRead bool
+}
+
+// folderSizes is the session folders as last walked.
+type folderSizes struct {
+	entries       []entryUse
+	at            time.Time
+	reading, read bool
 }
 
 // pct is the highest of the shares; 0 when none could be read.
@@ -109,48 +133,221 @@ func MachineTmp() string {
 	return dir
 }
 
-// tmpCmd reads TmpDir's file system once a minute. The entries are listed only
-// when the watch has a mail to write about them: there can be very many.
+// WatchTemp has this board, one that hands out work, act on the temp space: the
+// largest session folders, and runaway commands.
+func (m *Model) WatchTemp() {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return // coverage-ignore: no home directory
+	} // coverage-ignore: closes the branch above
+	state := filepath.Dir(nilsson.MailRoot())
+	m.tmpState, m.sessionRoot = filepath.Join(state, "tmp-watch"), sessionTmpRoot(cache)
+	m.sessionStates = filepath.Join(filepath.Dir(state), "pibbi", "sessions")
+}
+
+// leads reports whether this board is the one that acts for the machine: of the
+// watching boards, the one holding the lock. Without a state folder each
+// watching board does.
+func (m *Model) leads() bool {
+	switch {
+	case !m.Watch:
+		return false
+	case m.tmpState == "" || m.tmpLock != nil:
+		return true
+	}
+	if err := os.MkdirAll(m.tmpState, 0o700); err != nil {
+		return false
+	}
+	f, err := os.OpenFile(filepath.Join(m.tmpState, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return false // coverage-ignore: the folder was just made
+	} // coverage-ignore: closes the branch above
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		f.Close()
+		return false
+	}
+	m.tmpLock = f
+	return true
+}
+
+// releaseTmp lets another board lead, as the end of this process does.
+func (m *Model) releaseTmp() {
+	if m.tmpLock != nil {
+		m.tmpLock.Close()
+		m.tmpLock = nil
+	}
+}
+
+// tmpCmd reads how full TmpDir's file system, and the session folders' disk,
+// are. What walks entries runs after it, on its own.
 func (m *Model) tmpCmd() tea.Cmd {
 	now := m.now()
 	if m.TmpDir == "" || m.tmp.reading || !m.tmp.readAt.IsZero() && now.Sub(m.tmp.readAt) < tmpEvery {
 		return nil
 	}
 	m.tmp.reading, m.tmp.readAt = true, now
-	due := false
-	if m.Watch {
-		m.loadWatch()
-		p := m.watch.problems[tmpKey]
-		due = p == nil || p.due(now)
-	}
-	dir, stat, list := m.TmpDir, m.statTmp, m.listTmp
+	dir, root, stat := m.TmpDir, m.sessionRoot, m.statTmp
 	return func() tea.Msg {
 		t := tmpFull{readAt: now, read: true}
-		if u, err := stat(dir); err == nil {
+		u, err := stat(dir)
+		if err == nil {
 			t.inodes, t.space = u.shares()
 			t.qinodes, t.qspace = u.quota.shares()
+			// the user's quota is their share of these, not more on top
+			t.usedBytes, t.usedFiles = (u.blocks-u.bfree)*u.bsize, u.files-u.ffree
 		}
-		if due && t.pct() >= tmpWarn {
-			t.list = tmpList(dir, now, list)
+		t.failed = err != nil || u.files == 0 && u.blocks == 0
+		if root != "" {
+			// the disk is that of the nearest folder there is: the root comes with the first session
+			for d := root; ; d = filepath.Dir(d) {
+				du, err := stat(d)
+				if errors.Is(err, os.ErrNotExist) && d != filepath.Dir(d) {
+					continue
+				}
+				t.diskFree, t.diskRead = du.bavail*du.bsize, err == nil && du.blocks != 0
+				break
+			}
 		}
 		return applyMsg(func(m *Model) tea.Cmd {
+			t.list, t.listing = m.tmp.list, m.tmp.listing
 			m.tmp = t
-			return m.cleanTmpCmd(t.pct())
+			clean := m.cleanTmpCmd(t.pct()) // each open board's, not the leader's only
+			if !m.Watch {
+				return clean
+			}
+			m.leader = m.leads()
+			if !m.leader {
+				return clean
+			}
+			return tea.Batch(clean, m.listCmd(), m.foldersCmd(), m.runawayCmd())
 		})
 	}
 }
 
-// judgeTmp raises a temp directory that is nearly full. Until it was read, and
-// between the listings, the problem is kept as it is.
+// listCmd lists what fills a nearly full temp directory, when the watch has a
+// mail to write about it: there can be very many entries.
+func (m *Model) listCmd() tea.Cmd {
+	m.loadWatch()
+	if p := m.watch.problems[tmpKey]; m.tmp.pct() < tmpWarn || m.tmp.listing || m.tmp.list != "" || p != nil && !p.due(m.now()) {
+		return nil
+	}
+	m.tmp.listing = true
+	dir, now, measure, procs := m.TmpDir, m.now(), m.measureTmp, m.procs
+	states, root := m.sessionStates, m.sessionRoot
+	return func() tea.Msg {
+		entries, err := measure(dir, nil)
+		list := ""
+		if err != nil {
+			list = "its entries could not be listed: " + oneLine(err.Error())
+		} else {
+			list = groupList(entries, now, holderSessions(dir, procs(), readSessionSet(states, root)))
+		}
+		return applyMsg(func(m *Model) tea.Cmd {
+			m.tmp.list, m.tmp.listing = list, false
+			return nil
+		})
+	}
+}
+
+// foldersCmd walks the session folders every folderEvery.
+func (m *Model) foldersCmd() tea.Cmd {
+	now := m.now()
+	if m.sessionRoot == "" || m.folders.reading || !m.folders.at.IsZero() && now.Sub(m.folders.at) < folderEvery {
+		return nil
+	}
+	m.folders.reading, m.folders.at = true, now
+	root, measure := m.sessionRoot, m.measureTmp
+	return func() tea.Msg {
+		entries, err := measure(root, nil)
+		return applyMsg(func(m *Model) tea.Cmd {
+			m.folders.reading = false
+			m.folders.entries, m.folders.read = entries, err == nil || errors.Is(err, os.ErrNotExist)
+			return nil
+		})
+	}
+}
+
+// holderSessions names, for each entry of dir, the sessions whose processes
+// hold a file open in it or work in it.
+func holderSessions(dir string, table []proc, set sessionSet) map[string][]string {
+	all, out := byPID(table), map[string][]string{}
+	for _, p := range table {
+		held := p.holds(dir)
+		if len(held) == 0 {
+			continue
+		}
+		s, ok := set.sessionOf(all, p)
+		if !ok {
+			continue
+		}
+		label := set.label(s.PID, s.Start)
+		for _, name := range held {
+			if !slices.Contains(out[name], label) {
+				out[name] = append(out[name], label)
+			}
+		}
+	}
+	return out
+}
+
+// judgeTmp raises a temp directory that is nearly full, and a disk with little
+// room for the session folders. Until they were read, and between the listings,
+// the problems are kept as they are.
 func (m *Model) judgeTmp(r *round) {
 	switch t := m.tmp; {
-	case m.TmpDir == "" || t.read && t.pct() < tmpWarn:
+	case m.TmpDir == "" || t.read && (t.pct() < tmpWarn || !m.leader):
 	case t.list == "":
 		r.keep(tmpKey)
 	default:
 		r.raise(tmpKey, fmt.Sprintf("%s is %d%% full%s; %s; have the sessions that own the files clean up",
 			m.TmpDir, t.pct(), t.shareText(), t.list))
+		m.tmp.list = ""
 	}
+	switch t := m.tmp; {
+	case m.sessionRoot == "" || t.read && (!t.diskRead || t.diskFree >= diskLow || !m.leader):
+	case !t.read || !m.folders.read:
+		r.keep(diskKey)
+	default:
+		r.raise(diskKey, fmt.Sprintf("the disk with the session folders (%s) has %s free; %s",
+			m.sessionRoot, size(t.diskFree), folderList(m.folders.entries, readSessionSet(m.sessionStates, m.sessionRoot))))
+	}
+}
+
+// folderList names the largest session folders, each with its session.
+func folderList(entries []entryUse, set sessionSet) string {
+	top := slices.SortedFunc(slices.Values(entries), func(a, b entryUse) int {
+		return cmp.Or(cmp.Compare(b.bytes, a.bytes), strings.Compare(a.name, b.name))
+	})
+	var out []string
+	for _, e := range top[:min(len(top), tmpGroups)] {
+		s := e.name + " " + size(e.bytes)
+		for _, f := range set.folders {
+			if filepath.Base(f.Path) == e.name && f.Session != "" {
+				who := set.label(f.PID, f.Started)
+				if strings.HasPrefix(who, "pid ") {
+					who = f.Session
+				}
+				s += " (session " + who + ")"
+			}
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return "no session folder takes any of it"
+	}
+	return "largest session folders: " + strings.Join(out, ", ")
+}
+
+// size is n bytes in the largest unit that keeps it readable.
+func size(n uint64) string {
+	if n < 1<<10 {
+		return fmt.Sprintf("%d B", n)
+	}
+	v, unit := float64(n)/(1<<10), 0
+	for ; v >= 1<<10 && unit < 3; unit++ {
+		v /= 1 << 10
+	}
+	return fmt.Sprintf("%.1f %s", v, []string{"KB", "MB", "GB", "TB"}[unit])
 }
 
 // tmpSt is the colour of a temp directory pct percent full.
@@ -161,59 +358,92 @@ func tmpSt(pct int) lipgloss.Style {
 	return warnSt
 }
 
-// tmpLine is the slots card's line for pct.
-func tmpLine(pct int) string {
-	return meter("/tmp", float64(pct)/100, tmpSt(pct), fmt.Sprintf("%d%%", pct))
+// tmpShown is the temp directory's line as styled text: how full it is, or that
+// it cannot be told.
+func (t tmpFull) tmpShown() (string, lipgloss.Style) {
+	switch {
+	case t.failed:
+		return "not readable", dim
+	case t.pct() < tmpWarn:
+		return fmt.Sprintf("%d%% full", t.pct()), plain
+	}
+	return fmt.Sprintf("%d%% full", t.pct()), tmpSt(t.pct())
 }
 
-// tmpRow puts a nearly full temp directory in the snapshot.
-func (m *Model) tmpRow(b *ovBuilder) {
-	if pct := m.tmp.pct(); pct >= tmpWarn {
-		b.line("tmp", fmt.Sprintf("/tmp: %d%% full", pct), tmpSt(pct))
+// tmpLine is the slots card's line.
+func tmpLine(t tmpFull) string {
+	s, st := t.tmpShown()
+	if t.failed {
+		return fmt.Sprintf("%-7s", "/tmp") + st.Render(s)
 	}
+	return meter("/tmp", float64(t.pct())/100, st, strings.TrimSuffix(s, " full"))
+}
+
+// tmpRow puts the temp directory in the snapshot.
+func (m *Model) tmpRow(b *ovBuilder) {
+	if m.TmpDir == "" || !m.tmp.read {
+		return
+	}
+	s, st := m.tmp.tmpShown()
+	b.line("tmp", "/tmp: "+s, st)
 }
 
 // group is the entries whose names share a prefix.
 type group struct {
-	name   string
-	count  int
-	oldest time.Time
+	name         string
+	count        int
+	bytes, files uint64
+	oldest       time.Time
+	sessions     []string
 }
 
-// tmpList names dir's largest groups of names, with count and age.
-func tmpList(dir string, now time.Time, list func(string, func(string, time.Time)) error) string {
+// groupList names the largest groups of names by size and by number of files,
+// each with the sessions that hold its entries.
+func groupList(entries []entryUse, now time.Time, sessions map[string][]string) string {
 	groups := map[string]*group{}
-	err := list(dir, func(name string, mod time.Time) {
-		key := nameGroup(name)
+	for _, e := range entries {
+		key := nameGroup(e.name)
 		g := groups[key]
 		if g == nil {
-			g = &group{name: key, oldest: mod}
+			g = &group{name: key, oldest: e.mod}
 			groups[key] = g
 		}
 		g.count++
-		if mod.Before(g.oldest) {
-			g.oldest = mod
+		g.bytes += e.bytes
+		g.files += e.files
+		if e.mod.Before(g.oldest) {
+			g.oldest = e.mod
 		}
-	})
-	if err != nil {
-		return "its entries could not be listed: " + oneLine(err.Error())
-	}
-	top := slices.SortedFunc(maps.Values(groups), func(a, b *group) int {
-		return cmp.Or(cmp.Compare(b.count, a.count), strings.Compare(a.name, b.name))
-	})
-	var out []string
-	for _, g := range top[:min(len(top), tmpGroups)] {
-		age := now.Sub(g.oldest)
-		s := fmt.Sprintf("%d min", mins(age))
-		switch {
-		case age >= 48*time.Hour:
-			s = fmt.Sprintf("%d d", int(age.Hours())/24)
-		case age >= time.Hour:
-			s = fmt.Sprintf("%d h", int(age.Hours()))
+		for _, s := range sessions[e.name] {
+			if !slices.Contains(g.sessions, s) {
+				g.sessions = append(g.sessions, s)
+			}
 		}
-		out = append(out, fmt.Sprintf("%s ×%d (oldest %s)", g.name, g.count, s))
 	}
-	return "largest groups of names: " + strings.Join(out, ", ")
+	top := func(of func(*group) uint64) string {
+		sorted := slices.SortedFunc(maps.Values(groups), func(a, b *group) int {
+			return cmp.Or(cmp.Compare(of(b), of(a)), strings.Compare(a.name, b.name))
+		})
+		var out []string
+		for _, g := range sorted[:min(len(sorted), tmpGroups)] {
+			age := now.Sub(g.oldest)
+			s := fmt.Sprintf("%d min", mins(age))
+			switch {
+			case age >= 48*time.Hour:
+				s = fmt.Sprintf("%d d", int(age.Hours())/24)
+			case age >= time.Hour:
+				s = fmt.Sprintf("%d h", int(age.Hours()))
+			}
+			s = fmt.Sprintf("%s ×%d (%s, %s, oldest %s", g.name, g.count, size(g.bytes), plural(int(g.files), "file"), s)
+			if len(g.sessions) > 0 {
+				slices.Sort(g.sessions)
+				s += ", session " + strings.Join(g.sessions, " and ")
+			}
+			out = append(out, s+")")
+		}
+		return strings.Join(out, ", ")
+	}
+	return "largest by size: " + top(func(g *group) uint64 { return g.bytes }) + "; most files: " + top(func(g *group) uint64 { return g.files })
 }
 
 // nameGroup is name without the part that makes a temp name its own: a run of
@@ -243,28 +473,4 @@ func nameGroup(name string) string {
 		return name[:len(name)-6] + "*"
 	}
 	return name
-}
-
-// listDir calls each for every entry of dir, reading them in batches: there can
-// be hundreds of thousands. One removed while listing is skipped.
-func listDir(dir string, each func(name string, mod time.Time)) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	for {
-		entries, err := f.ReadDir(1000)
-		for _, e := range entries {
-			if i, err := e.Info(); err == nil {
-				each(e.Name(), i.ModTime())
-			}
-		}
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err // coverage-ignore: a directory that opens and then fails to read
-		} // coverage-ignore: closes the branch above
-	}
 }
