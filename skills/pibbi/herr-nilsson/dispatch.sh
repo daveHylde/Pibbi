@@ -13,8 +13,9 @@
 #   - The sessions file is brought up to date: each implementation session gets its spec branch (`spec/<n>-…`) and PR,
 #     and the PR, and every other open `spec/<n>-…` PR listed by no adopted session, goes into `owners` (an entry there
 #     already stays), so the merge train still tells it once it is dropped. A PR an adopted session lists becomes the
-#     session's own only when it has no other. Into `owners` goes also an open PR with no entry, listed by no adopted session, that works on the session's issue: its branch's number (`<n>-…`), that issue's parent, an issue
-#     it closes or that one's parent (merge-train/pr-lib.sh, one query for all such PRs; a failed one is logged). That
+#     session's own only when it has no other. Into `owners` goes also an open PR with no entry, listed by no adopted
+#     session, that works on the session's issue: its branch's number (`<n>-…`), that issue's parent, an issue it
+#     closes or that one's parent (merge-train/pr-lib.sh, one query for all such PRs; a failed one is logged). That
 #     leaves the session's `pr` and `branch` alone.
 #     One whose agent is gone is dropped when it is finished (its spec PR merged or closed after the latest approval, its
 #     issue closed, or --finish) or its approval is withdrawn; a herdr
