@@ -10,7 +10,7 @@ import { tmpDir } from "./sandbox.ts";
 // tingfinn on a real Gitea with a real runner: what it asks `forge` for, its snapshot, and board-up.sh.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BOARD_UP = path.join(ROOT, "skills/pibbi/herr-nilsson/board-up.sh");
-const noGo = spawnSync("go", ["version"]).status !== 0 && "no Go";
+const noGo = spawnSync("go", ["version"], { timeout: 60_000 }).status !== 0 && "no Go";
 
 const WORKFLOW = `name: Checks
 on: push
