@@ -39,8 +39,16 @@ export interface Origin {
 	host: string;
 }
 
+/** Each directory is asked once per process: a verb lists the checkouts and scopes the sessions many times over. */
+const origins = new Map<string, Origin | undefined>();
+
 /** A checkout's repository as the stores name it, and where it is; none without an origin on a forge this machine knows. */
 export function originOf(dir: string): Origin | undefined {
+	if (!origins.has(dir)) origins.set(dir, askOrigin(dir));
+	return origins.get(dir);
+}
+
+function askOrigin(dir: string): Origin | undefined {
 	try {
 		const url = spawnSync("git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 60_000 }).stdout.trim();
 		// a local path is no forge's, though it too ends in two names

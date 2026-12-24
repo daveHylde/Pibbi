@@ -38,11 +38,12 @@
  * A repository on Gitea is `host/owner/name` here (forge-address.ts). Its forge is asked through `forge`, never this
  * checkout's.
  */
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { execFile, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { activeProfile } from "../extensions/profile-config.ts";
 import { agentDirPath } from "../extensions/settings-file.ts";
@@ -567,11 +568,14 @@ const earlierBlock = (state: State) => {
 	return past.length ? `Earlier suggestions (do not repeat one without new evidence):\n${past.join("\n")}` : "";
 };
 
-/** The names of the parts the setup report lists. */
+let parts: string[] | undefined;
+/** The names of the parts the setup report lists, read once per process: every proposed change asks for them. */
 function knownParts(): string[] {
+	if (parts) return parts;
 	const covered = coveredRepos().repos;
 	const { skills, prompts, agents, extensions, guards } = inventory(primaryCheckouts().filter((c) => covers(covered, c.repo)).map((c) => c.dir));
-	return [...skills.keys(), ...prompts.keys(), ...agents.keys(), ...extensions.keys(), ...guards, ...[...extensions.values()].flatMap((e) => e.tools)];
+	parts = [...skills.keys(), ...prompts.keys(), ...agents.keys(), ...extensions.keys(), ...guards, ...[...extensions.values()].flatMap((e) => e.tools)];
+	return parts;
 }
 
 /** One proposed change as a candidate, or why its removal is refused; throws on one that cannot be filed as given. */
@@ -846,16 +850,21 @@ ${sources.report ? fence("report", sources.report) : ""}`,
 	return objections;
 }
 
-/** The setup report of the covered repos; none when it cannot be made, and the run goes on without it. */
-function setupReport(only = coveredRepos().repos, at?: number, days?: number): Report | undefined {
+/**
+ * The setup report of the covered repos; none when it cannot be made, and the run goes on without it. A child process,
+ * so two can be made beside each other.
+ */
+async function setupReport(only = coveredRepos().repos, at?: number, days?: number): Promise<Report | undefined> {
 	try {
-		// over other than the week, a bare name keeps the report off the forge
-		const repos = only.flatMap((repo) => ["--repo", days ? basename(repo) : repo]);
-		const args = ["--experimental-strip-types", "--no-warnings", REPORT, "--json", ...repos, ...(days ? ["--days", String(days)] : [])];
+		// over other than the week only the parts are read, which the forge has no say in
+		const args = ["--experimental-strip-types", "--no-warnings", REPORT, "--json", ...only.flatMap((repo) => ["--repo", repo]), ...(days ? ["--days", String(days), "--no-forge"] : [])];
 		const env = at ? { ...process.env, DISPATCH_NOW: String(Math.floor(at / 1000)) } : process.env;
-		return JSON.parse(command(process.execPath, args, { timeout: REPORT_TIMEOUT, env })) as Report;
+		const made = promisify(execFile)(process.execPath, args, { env, maxBuffer: 16 * 1024 * 1024, timeout: REPORT_TIMEOUT });
+		made.child.stdin?.end();
+		return JSON.parse((await made).stdout) as Report;
 	} catch (error) {
-		console.error(`retro-check: the setup report was not made: ${(error as Error).message}`);
+		const { stderr, message } = error as Error & { stderr?: string };
+		console.error(`retro-check: the setup report was not made: ${clean((stderr || message).trim()).slice(-300)}`);
 		return undefined;
 	}
 }
@@ -880,17 +889,17 @@ function textsOf(area: Area, checkout: string): string {
 }
 
 /** What `/retro` by hand starts from: the report of `repo` or of every covered repo, the next area, and the card's past. */
-function review(file: string, checkout: string, repo: string | undefined, now: number): void {
+async function review(file: string, checkout: string, repo: string | undefined, now: number): Promise<void> {
 	const { repos, unset } = coveredRepos();
 	if (unset) console.log(`pibbi.retroRepos is unset, so the retro covers ${repos.join(", ")} alone`);
-	const report = setupReport(repo ? [repo] : repos);
+	const only = repo ? [repo] : repos;
+	const [report, long] = await Promise.all([setupReport(only), setupReport(only, now, REMOVAL_DAYS)]);
 	const { area } = claimArea(file, report?.parts ?? [], now);
 	console.log(report ? `<report>\n${fenced(render(report))}\n</report>` : "The setup report could not be made.");
 	console.log(`<texts area="${area}">\n${fenced(textsOf(area, checkout))}\n</texts>`);
 	const { suggestion, history, removals, kept } = load(file)!;
-	const long = report && setupReport(repo ? [repo] : repos, now, REMOVAL_DAYS);
 	const extensions = inventory(retroRepos(checkout).map((r) => r.dir)).extensions;
-	console.log(`<removals>\n${long ? fenced(removableLines(removableParts(long.parts, removals ?? [], kept ?? {}, toolsOfPart(extensions), now))) : ""}\n</removals>`);
+	console.log(`<removals>\n${report && long ? fenced(removableLines(removableParts(long.parts, removals ?? [], kept ?? {}, toolsOfPart(extensions), now))) : ""}\n</removals>`);
 	const of = (s: { repo?: string; note?: number }) => (s.repo ? ` (${s.repo}${s.note ? `#${s.note}` : ""})` : "");
 	const card = suggestion ? [`on the card: ${suggestion.title}${of(suggestion)}\n${suggestion.body}`] : [];
 	const refused = history
@@ -899,7 +908,7 @@ function review(file: string, checkout: string, repo: string | undefined, now: n
 	console.log(`<earlier>\n${fenced([...card, ...refused].join("\n"))}\n</earlier>`);
 }
 
-function run(file: string, checkout: string, now: number, notify: string): void {
+async function run(file: string, checkout: string, now: number, notify: string): Promise<void> {
 	const looping = update(file, (s) => {
 		if (s.running && now - s.running < RUN_STALE) return undefined;
 		const problems = newLoops(s, now);
@@ -937,10 +946,11 @@ function run(file: string, checkout: string, now: number, notify: string): void 
 		let reading: Sources["reading"];
 		let { numbers, evidence } = state.day!;
 		if (first) {
-			numbers = setupReport();
+			const [week, long] = await Promise.all([setupReport(), setupReport(undefined, now, REMOVAL_DAYS)]);
+			numbers = week;
 			report = numbers ? render(numbers) : "";
 			claimed = claimArea(file, numbers?.parts ?? [], now);
-			evidence = numbers && setupReport(undefined, now, REMOVAL_DAYS)?.parts;
+			evidence = numbers && long?.parts;
 			reading = { area: claimed.area, texts: textsOf(claimed.area, checkout) };
 		}
 		title = problems[0]?.error.slice(0, 80) ?? (reading ? `the review of ${reading.area}` : title);
@@ -1217,14 +1227,14 @@ function harmTable(file: string, change: Change, at: number): { table: string; s
 }
 
 /** The result of one shipped change: its friction and its number again, what else shipped, and for a removal the harm. */
-function judge(file: string, change: Change, shipped: { url: string; at: number }) {
+async function judge(file: string, change: Change, shipped: { url: string; at: number }) {
 	const friction = change.problems.length ? compare(change, shipped) : undefined;
 	let outcome: Outcome = friction?.outcome ?? "too little data";
 	let reason = friction?.reason ?? "";
 	const extra: string[] = [];
 	let harm: { table: string; seen: boolean } | undefined;
 	if (change.metric) {
-		const report = setupReport(undefined, shipped.at + WINDOW);
+		const report = await setupReport(undefined, shipped.at + WINDOW);
 		if (!report) throw new Error("the number cannot be read without the setup report");
 		const value = metricValue(report, change.metric.path);
 		const numbers = `\`${change.metric.path}\`: ${change.metric.value} when suggested, ${value ?? "not known"} in the week after`;
@@ -1303,7 +1313,7 @@ function watch(file: string, removal: Removal, now: number): void {
 }
 
 /** One due change, one step on: not shipped yet, measured, or its undo put on the card. */
-function measureOne(file: string, change: Change, now: number): void {
+async function measureOne(file: string, change: Change, now: number): Promise<void> {
 	const same = (c: Change) => c.repo === change.repo && c.issue === change.issue;
 	const set = (values: Partial<Change>) => update(file, (s) => Object.assign(s.changes!.find(same)!, values));
 	const settle = (s: State) => {
@@ -1328,7 +1338,7 @@ function measureOne(file: string, change: Change, now: number): void {
 			const kept = (s.shipped ?? []).filter((o) => now - o.at <= 3 * WINDOW && !(o.repo === change.repo && o.issue === change.issue));
 			s.shipped = [...kept, { repo: change.repo, issue: change.issue, title: change.title, at: shipped.at, aims: aims(change) }];
 		});
-		const result = judge(file, change, shipped);
+		const result = await judge(file, change, shipped);
 		const posted = forge(["issue", "view", String(change.issue), "-R", change.repo, "--json", "comments", "--jq", ".comments[].body"]);
 		if (!posted.includes(MEASURED)) forge(["issue", "comment", String(change.issue), "-R", change.repo, "--body-file", "-"], { input: result.comment });
 		if (!change.undo) failed = result.failed;
@@ -1360,14 +1370,14 @@ function measureOne(file: string, change: Change, now: number): void {
 	});
 }
 
-function measure(file: string, now: number): void {
+async function measure(file: string, now: number): Promise<void> {
 	const state = load(file);
 	if (!state || (state.running && now - state.running < RUN_STALE)) return;
 	const errors: string[] = [];
 	for (const change of state.changes ?? []) {
 		if (now < change.next || (change.failed && load(file)!.suggestion)) continue;
 		try {
-			measureOne(file, change, now);
+			await measureOne(file, change, now);
 		} catch (error) {
 			errors.push(`${change.repo}#${change.issue}: ${(error as Error).message}`);
 		}
@@ -1382,7 +1392,7 @@ function measure(file: string, now: number): void {
 	if (errors.length) throw new Error(errors.join("; "));
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
 	const [verb, ...rest] = argv;
 	const flags: Record<string, string> = {};
 	const words: string[] = [];
@@ -1428,11 +1438,11 @@ function main(argv: string[]): number {
 		return true;
 	});
 	if (verb === "measure") {
-		measure(file, now);
+		await measure(file, now);
 		return 0;
 	}
 	if (verb === "review") {
-		review(file, flags.checkout, flags.repo, now);
+		await review(file, flags.checkout, flags.repo, now);
 		return 0;
 	}
 	const state = load(file)!;
@@ -1454,14 +1464,14 @@ function main(argv: string[]): number {
 		return claimed ? 0 : 1;
 	}
 	if (verb === "release") update(file, ({ suggestion }) => delete suggestion?.opened);
-	else if (verb === "run") run(file, flags.checkout, now, flags.notify || "herr-nilsson");
+	else if (verb === "run") await run(file, flags.checkout, now, flags.notify || "herr-nilsson");
 	else answer(file, state, words[0] as "yes" | "no", flags.home, flags.priority, now);
 	return 0;
 }
 
 if (import.meta.main) {
 	try {
-		process.exitCode = main(process.argv.slice(2));
+		process.exitCode = await main(process.argv.slice(2));
 	} catch (error) {
 		console.error(`retro-check: ${(error as Error).message}`);
 		process.exitCode = 1;
