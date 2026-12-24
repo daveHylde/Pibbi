@@ -764,7 +764,7 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	case snap:
 		m.offBoardRows(b, ps, bd.off)
 	case len(m.ov.triage) >= gh.TriageLimit:
-		b.line("triage-more", fmt.Sprintf("there may be more that need triage: GitHub was asked for %d", gh.TriageLimit), dim)
+		b.line("triage-more", fmt.Sprintf("there may be more that need triage: %s was asked for %d", m.forge(), gh.TriageLimit), dim)
 	}
 }
 

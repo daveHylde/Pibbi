@@ -58,7 +58,7 @@ func main() {
 		err = fmt.Errorf("empty repository name")
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub repo or pass --repo owner/name)\n", err)
+		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub or Gitea repo, or pass --repo owner/name or host/owner/name)\n", err)
 		os.Exit(1)
 	}
 	c := client(name)                // coverage-ignore: main has no test
