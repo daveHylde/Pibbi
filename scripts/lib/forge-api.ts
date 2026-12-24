@@ -4,6 +4,8 @@
  * the login's.
  */
 import { type Api, type Call, type Command, HttpError, printJson } from "./forge-gitea.ts";
+import { label } from "./forge-issues.ts";
+import { linkFields } from "./forge-links.ts";
 import { pulls, tip } from "./forge-prs.ts";
 import { paged } from "./forge-runs.ts";
 import { files } from "./forge-train.ts";
@@ -61,11 +63,27 @@ function branchPulls({ api, repo }: Call, _: string, query: URLSearchParams): un
 	return found.filter((pr) => pr.head.ref === branch.join(":") && pr.head.repo?.full_name === pr.base.repo.full_name);
 }
 
+/** An issue, as the dispatcher reads it: its state, labels, parent and how many blockers are open. */
+function issue({ api, repo }: Call, number: string): unknown {
+	const found = api.request("GET", `/repos/${repo}/issues/${number}`);
+	const links = linkFields(api, repo);
+	const parent = links.parent(found) as { url: string } | undefined;
+	const blockers = (links.blockedBy(found) as { nodes: { state: string }[] }).nodes;
+	return {
+		number: found.number,
+		state: found.state,
+		labels: found.labels.map(label),
+		parent_issue_url: parent?.url,
+		issue_dependencies_summary: { blocked_by: blockers.filter((b) => b.state === "OPEN").length },
+	};
+}
+
 const ROUTES: Route[] = [
 	// Every Gitea repository can merge once the checks succeed; the ready gate asks no more about it.
 	{ path: /^$/, answer: () => ({ allow_auto_merge: true }) },
 	{ path: /^pulls\/(\d+)\/files$/, query: ["per_page"], options: ["paginate"], answer: pullFiles },
 	{ path: /^pulls$/, query: ["state", "head"], answer: branchPulls },
+	{ path: /^issues\/(\d+)$/, answer: issue },
 	// A branch's tip, as ci-watch.sh asks for it.
 	{ path: /^git\/ref\/heads\/(.+)$/, answer: ({ api, repo }, name) => ({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }) },
 	{ path: /^git\/matching-refs\/heads\/(.+)$/, answer: branches },

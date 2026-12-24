@@ -275,6 +275,16 @@ esac
 		assert.equal((await gitea.api<unknown[]>("GET", `/repos/tester/app/issues/${made.number}/comments`)).length, 1);
 	});
 
+	test("a checkout under ~/repos with no origin is passed over, and the notes of the others are still found", () => {
+		// read before the others
+		assert.equal(spawnSync("git", ["init", "-q", path.join(dir, "home", "repos", "a-local")], { env, timeout: 60_000 }).status, 0);
+		fs.writeFileSync(path.join(dir, "notes.json"), JSON.stringify([{ ...HUB_NOTE, repository: { nameWithOwner: "o/x" } }]));
+		fresh();
+		const checked = retro(61, "check", app);
+		assert.equal(checked.out, "run", checked.err);
+		assert.equal(checked.err, "");
+	});
+
 	// Last: Gitea is gone afterwards.
 	test("a Gitea that cannot be reached is said, and what was offered of its notes is kept", () => {
 		spawnSync("docker", ["stop", "-t", "1", gitea.container], { env: { ...process.env, HOME: os.userInfo().homedir }, timeout: 60_000 });
