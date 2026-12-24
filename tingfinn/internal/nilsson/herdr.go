@@ -39,10 +39,12 @@ type Tab struct {
 	Label   string // label without the "[N] " prefix
 	Status  string // agent_status: working, idle, done, …
 	Agents  []string
+	Panes   []string // the panes its agents run in
 	// Workspace names the workspace of a tab outside the repo's ("[2] docs");
 	// "" = the repo's own.
 	Workspace string
 	Prompt    Prompt // whether it asks the user something; read only for the tabs ReadPrompts was given
+	Asks      Prompt // whether a pane beside its agent shows a typed prompt; read only for the repo's tabs
 }
 
 // FindTab is the tab whose herdr id is exactly label, else the one labelled
@@ -72,11 +74,13 @@ func FindTab(tabs []Tab, label string) *Tab {
 // Named reports whether name names t, as FindTab matches it.
 func (t Tab) Named(name string) bool { return FindTab([]Tab{t}, name) != nil }
 
+// RepoName is the name of repo ("owner/name", or with its host) without them.
+func RepoName(repo string) string { return repo[strings.LastIndex(repo, "/")+1:] }
+
 // NilssonAgent is the agent name herr-nilsson runs under for repo ("owner/name"),
 // lowercased because herdr agent names are [a-z][a-z0-9_-]*.
 func NilssonAgent(repo string) string {
-	_, name, _ := strings.Cut(repo, "/")
-	return "herr-nilsson-" + strings.ToLower(name)
+	return "herr-nilsson-" + strings.ToLower(RepoName(repo))
 }
 
 func (h Herdr) run(ctx context.Context, machine string, out any, args ...string) error {
@@ -114,6 +118,7 @@ func (h Herdr) Machines(ctx context.Context) ([]string, error) {
 type herdrAgent struct {
 	Name        string `json:"name"`
 	TabID       string `json:"tab_id"`
+	PaneID      string `json:"pane_id"`
 	WorkspaceID string `json:"workspace_id"`
 }
 
@@ -159,7 +164,7 @@ func (h Herdr) Tabs(ctx context.Context, machine, repo string) ([]Tab, error) {
 		if err := h.run(ctx, machine, &wl, "workspace", "list"); err != nil {
 			return nil, err
 		}
-		_, name, _ := strings.Cut(repo, "/")
+		name := RepoName(repo)
 		for _, w := range wl.Result.Workspaces {
 			if _, l := splitLabel(w.Label); strings.EqualFold(l, name) {
 				ws = w.ID
@@ -190,7 +195,13 @@ func (h Herdr) Tabs(ctx context.Context, machine, repo string) ([]Tab, error) {
 		}
 		tab := Tab{Machine: machine, ID: t.ID, Pos: pos, Label: label, Status: t.Status}
 		for _, a := range al.Result.Agents {
-			if a.TabID == t.ID && a.Name != "" {
+			if a.TabID != t.ID {
+				continue
+			}
+			if a.PaneID != "" {
+				tab.Panes = append(tab.Panes, a.PaneID)
+			}
+			if a.Name != "" {
 				tab.Agents = append(tab.Agents, a.Name)
 			}
 		}
@@ -263,7 +274,13 @@ func (h Herdr) OtherTabs(ctx context.Context, machine string, own []Tab) ([]Tab,
 			tab.Workspace = t.WorkspaceID
 		}
 		for _, a := range al.Result.Agents {
-			if a.TabID == t.ID && a.Name != "" {
+			if a.TabID != t.ID {
+				continue
+			}
+			if a.PaneID != "" {
+				tab.Panes = append(tab.Panes, a.PaneID)
+			}
+			if a.Name != "" {
 				tab.Agents = append(tab.Agents, a.Name)
 			}
 		}

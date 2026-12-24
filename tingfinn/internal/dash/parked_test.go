@@ -2,13 +2,16 @@ package dash
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
@@ -160,18 +163,29 @@ func TestTheBoardShowsAParkedSessionAndItsReason(t *testing.T) {
 	park(o)
 	o.m.ov.doc.Parked = append(o.m.ov.doc.Parked, nilsson.Parked{Name: "gone-long-ago", Machine: "laptop", Reason: "after the release"})
 	inTab(o, "idle", true)
-	for _, snap := range []bool{true, false} {
+	text := func(snap bool) string {
 		var b strings.Builder
 		for _, r := range o.m.ovRows(160, snap) {
 			b.WriteString(ansi.Strip(strings.Join(r.lines, "\n")) + "\n")
-		}
-		for _, w := range []string{"Parked", "spec7-owner", "waits for Monday", "gone-long-ago on laptop", "after the release"} {
-			if !strings.Contains(b.String(), w) {
-				t.Errorf("snap %t: the board lacks %q:\n%s", snap, w, b.String())
+			for _, mark := range r.marks {
+				b.WriteString(mark[0] + " " + mark[1] + "\n")
 			}
 		}
 		if strings.Contains(b.String(), "idle, not in Waiting on you") {
 			t.Errorf("snap %t: parked reads as idle:\n%s", snap, b.String())
+		}
+		return b.String()
+	}
+	// The snapshot lists them; the screen marks their lines ⏸, the reason in i.
+	for snap, wants := range map[bool][]string{
+		true:  {"Parked", "spec7-owner", "waits for Monday", "gone-long-ago on laptop", "after the release"},
+		false: {"#7 thing", "[7] ⏸", "spec7-owner: waits for Monday", "gone-long-ago on laptop", "gone-long-ago on laptop: after the release"},
+	} {
+		got := text(snap)
+		for _, w := range wants {
+			if !strings.Contains(got, w) {
+				t.Errorf("snap %t: the board lacks %q:\n%s", snap, w, got)
+			}
 		}
 	}
 	if why, stuck := o.m.sessionWaits(o.m.ov.doc.Kids[0], owned("idle", o.now), true, pullLine{}); stuck || why != "parked: waits for Monday" {
@@ -255,5 +269,163 @@ func TestTheDigestShowsAParkedSessionsQuestionAndThatItIsParked(t *testing.T) {
 	why, stuck := o.m.sessionWaits(o.m.ov.doc.Kids[0], s, true, pullLine{})
 	if !stuck || why != `parked: waits for Monday; your answer to "which one?"` {
 		t.Errorf("digest: %q %t", why, stuck)
+	}
+}
+
+// linesWith are the board's lines holding s.
+func linesWith(got, s string) string {
+	var out []string
+	for _, l := range strings.Split(got, "\n") {
+		if strings.Contains(l, s) {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// A parked session has ⏸ instead of its status mark, and its reason in i, also
+// when an item that waits on the user shows its tab.
+func TestTheBoardMarksAParkedSession(t *testing.T) {
+	m := boardModel(t)
+	m.ov.doc.Parked = []nilsson.Parked{{Name: "spec3117-owner", Reason: "waits for Monday"}}
+	got := priorityText(m)
+	if l := linesWith(got, "#3117"); !strings.Contains(l, "[4] ⏸") || strings.Contains(l, "○") {
+		t.Errorf("#3117 = %q\n%s", l, got)
+	}
+	if strings.Contains(got, "Parked") {
+		t.Errorf("the section is left:\n%s", got)
+	}
+	if s := iText(t, m, 3117); !strings.Contains(s, "spec3117-owner: waits for Monday") {
+		t.Errorf("i lacks the reason: %s", s)
+	}
+	m.ov.doc.Waiting = []nilsson.Waiting{{Action: "choose", Issue: 3117, Tab: "spec3117-owner"}}
+	got = priorityText(m)
+	if l := linesWith(got, "#3117"); !strings.Contains(l, "▶") || !strings.Contains(l, "[4] ⏸") {
+		t.Errorf("#3117 with an item = %q\n%s", l, got)
+	}
+}
+
+// A parked session with no tab is on its issue's line; only one whose issue is
+// unknown or has no line is a No issue line, so that it can be seen and dropped.
+func TestAParkedSessionWithoutATabIsOnItsIssuesLine(t *testing.T) {
+	m := boardModel(t)
+	m.ov.doc.Kids = append(m.ov.doc.Kids,
+		nilsson.Kid{Name: "spec4000-owner", Issue: 4000, Title: "Stray fix", State: "working"},
+		nilsson.Kid{Name: "kc-second", Issue: 3117, Title: "Second pass", State: "working"},
+		nilsson.Kid{Name: "secrets-spec", Issue: 2481, Title: "Secrets spec", State: "working"})
+	m.ov.doc.Parked = []nilsson.Parked{
+		{Name: "spec4000-owner", Reason: "no hurry"},
+		{Name: "spec4200-owner", Reason: "in no file"},
+		{Name: "kc-second", Reason: "one at a time"},
+		{Name: "secrets-spec", Reason: "waits for its ticket"},
+		{Name: "spec9999-owner", Reason: "no line"},
+		{Name: "gone-long-ago", Machine: "laptop", Reason: "after the release"},
+		{Name: "grill-ws", Reason: "later"},
+	}
+	got := priorityText(m)
+	at := strings.Index(got, "Urgent ·")
+	noIssue, levels := got[:at], got[at:]
+	for _, want := range []string{"spec9999-owner", "gone-long-ago on laptop", "grill wizard-sessions"} {
+		if l := linesWith(noIssue, want); !strings.Contains(l, "⏸") {
+			t.Errorf("No issue lacks %q with ⏸:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"Stray fix", "spec4200", "Second pass", "Secrets spec"} {
+		if strings.Contains(noIssue, not) {
+			t.Errorf("No issue has %q:\n%s", not, noIssue)
+		}
+	}
+	// The cell is the live session's where there is one, with ⏸ after it.
+	for n, cell := range map[int]string{4000: "no tab ⏸", 4200: "no tab ⏸", 3117: "[4] ○ ⏸", 2481: "[1] ✓ ⏸"} {
+		if l := linesWith(levels, fmt.Sprintf("#%d", n)); !strings.Contains(l, cell) {
+			t.Errorf("#%d lacks %q: %q\n%s", n, cell, l, got)
+		}
+	}
+	for n, why := range map[int]string{4000: "no hurry", 4200: "in no file", 3117: "one at a time", 2481: "waits for its ticket"} {
+		if s := iText(t, m, n); !strings.Contains(s, why) {
+			t.Errorf("i of #%d lacks the reason: %s", n, s)
+		}
+	}
+	m.w, m.h = 200, 60
+	m.ovRebuild()
+	k := slices.IndexFunc(m.rows, func(r ovRow) bool { return r.key == "parked:laptop/gone-long-ago" })
+	if k < 0 || m.rows[k].agent != "gone-long-ago" {
+		t.Fatalf("no line to write to: %d", k)
+	}
+	m.cur = k
+	key(t, m, "i")
+	if s := ansi.Strip(m.View()); !strings.Contains(s, "after the release") {
+		t.Errorf("i lacks the reason:\n%s", s)
+	}
+}
+
+// A ticket's parked session is on its spec's line, also behind another session.
+func TestATicketsParkedSessionIsOnItsSpecsLine(t *testing.T) {
+	m := boardModel(t)
+	m.ov.doc.Parked = []nilsson.Parked{{Name: "spec3174-owner", Reason: "waits for the node"}}
+	got := priorityText(m)
+	if l := linesWith(got, "#2481"); !strings.Contains(l, "[1] ✓ ⏸") {
+		t.Errorf("#2481 = %q\n%s", l, got)
+	}
+	if s := iText(t, m, 2481); !strings.Contains(s, "spec3174-owner: waits for the node") {
+		t.Errorf("i lacks the reason: %s", s)
+	}
+}
+
+// A parked session that is one of several agents in a tab marks that tab's
+// line, and gets no "no tab" line of its own, also when the sessions file has
+// both agents; the snapshot still lists it.
+func TestAParkedSecondAgentOfATabMarksItsLine(t *testing.T) {
+	for _, listed := range []bool{false, true} {
+		m := boardModel(t)
+		before := priorityText(m)
+		l := linesWith(before, "#3117")
+		for mc, tabs := range m.ov.tabs {
+			for i := range tabs {
+				if strings.Contains(l, fmt.Sprintf("[%d]", tabs[i].Pos)) && mc == "" {
+					tabs[i].Agents = append(tabs[i].Agents, "grill-second")
+				}
+			}
+		}
+		if listed {
+			m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "grill-second", State: "working"})
+		}
+		m.ov.doc.Parked = []nilsson.Parked{{Name: "grill-second", Reason: "waits for Monday"}}
+		got := priorityText(m)
+		if l := linesWith(got, "#3117"); !strings.Contains(l, "⏸") {
+			t.Errorf("listed %v: #3117 lacks ⏸: %q\n%s", listed, l, got)
+		}
+		if strings.Contains(got, "grill-second") || strings.Contains(got, "no tab ⏸") {
+			t.Errorf("listed %v: a line of its own:\n%s", listed, got)
+		}
+		if s := iText(t, m, 3117); !strings.Contains(s, "grill-second: waits for Monday") {
+			t.Errorf("listed %v: i lacks the reason: %s", listed, s)
+		}
+		if s := snapshotText(m); listed && !strings.Contains(s, "grill-second (no tab)") {
+			t.Errorf("the snapshot lost the session:\n%s", s)
+		}
+	}
+}
+
+// A parked second agent of a tab that works on another issue than the tab's
+// stands on that issue's line, whether or not the sessions file has it.
+func TestAParkedSecondAgentOnAnotherIssueIsOnThatLine(t *testing.T) {
+	for _, listed := range []bool{false, true} {
+		m := boardModel(t)
+		l := linesWith(priorityText(m), "#3117")
+		for i, tab := range m.ov.tabs[""] {
+			if strings.Contains(l, fmt.Sprintf("[%d]", tab.Pos)) {
+				m.ov.tabs[""][i].Agents = append(tab.Agents, "spec3130-owner")
+			}
+		}
+		m.ov.board = append(m.ov.board, forge.Issue{Number: 3130, Title: "Another issue", Open: true})
+		if listed {
+			m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec3130-owner", Issue: 3130, State: "working"})
+		}
+		m.ov.doc.Parked = []nilsson.Parked{{Name: "spec3130-owner", Reason: "waits for Monday"}}
+		got := priorityText(m)
+		if l := linesWith(got, "#3130"); !strings.Contains(l, "no tab ⏸") {
+			t.Errorf("listed %v: #3130 lacks its parked session: %q\n%s", listed, l, got)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,10 +40,10 @@ type confirmAct struct {
 const mergeModeCurrent = " (current)"
 
 var actions = []action{
-	{key: "n", hint: "next", label: "Put the item first in the order (next)",
+	{key: "f", hint: "next", label: "Put the item first in the order (next)",
 		when: func(r ovRow) bool { return r.placed && !r.next },
 		run:  func(m *Model, r ovRow) tea.Cmd { return m.markNext("next", r.issue) }},
-	{key: "n", hint: "unnext", label: "Take the next mark off",
+	{key: "f", hint: "unnext", label: "Take the next mark off",
 		when: func(r ovRow) bool { return r.placed && r.next },
 		run:  func(m *Model, r ovRow) tea.Cmd { return m.markNext("unnext", r.issue) }},
 	{key: "e", hint: "enqueue", label: "Enqueue the PR: run the ready gate with your yes (--yes)",
@@ -116,11 +117,12 @@ var actions = []action{
 	{key: "i", hint: "full text", label: "Show the waiting item or board line in full: nothing is cut there",
 		when: func(r ovRow) bool { return r.wait != nil || r.full != nil },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			if r.wait == nil {
-				m.modal = &waitModal{title: "Priority board", lines: r.full}
-			} else {
-				m.modal = &waitModal{title: "Waiting on you", lines: m.waitDetail(r)}
+			lines := r.full
+			if r.wait != nil {
+				lines = m.waitDetail(r)
 			}
+			lines = append(slices.Clip(lines), r.marks...)
+			m.modal = &waitModal{title: "Priority board", lines: lines}
 			return nil
 		}},
 	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row, in a box for more lines", noRow: true,
@@ -235,8 +237,12 @@ func rowRef(r ovRow) string {
 	default:
 		return ""
 	}
-	if r.machine != "" {
-		what += " on " + r.machine
+	machine := r.machine // the session's; a line with an item is about the item
+	if r.wait != nil {
+		machine = r.wait.Machine
+	}
+	if machine != "" {
+		what += " on " + machine
 	}
 	shown := strings.Join(r.lines, " ")
 	if r.from > 0 {
@@ -287,10 +293,23 @@ func (helpModal) update(m *Model, msg tea.Msg) tea.Cmd {
 
 func (helpModal) view(*Model) string {
 	lines := []string{titleSt.Render("Keys"), "",
-		"j/k ↑↓  move · g/G  top/bottom · ctrl+d/u  page",
+		"j/k ↑↓  move · g/G  top/bottom · ctrl+d/u  page · tab  to ▶1, then the next number",
+		"n  to the next line that waits on you, down the screen and round",
 		"enter/l  focus the row's tab in herdr; nothing on a row with no tab",
 		"r  reload now · q  quit (stops the merge train this dashboard runs) · ctrl+c  quit without asking",
-		"w  write to herr-nilsson in the field: enter sends (about the selected row), tab drops the row, esc leaves", ""}
+		"w  write to herr-nilsson in the field: enter sends (about the selected row), tab drops the row, esc leaves", "",
+		errSt.Render("▶1") + " " + warnSt.Render("▶2") + " " + greySt.Render("▶3") + " ▶4  waits on you, in the order to do them: red holds up the release or",
+		"  running work, yellow something, grey nothing, no colour urgency not set",
+		"  Its whole line is light yellow, stronger when selected; there ▶ is dark red, brown, grey or black",
+		"  (16 colours: red, magenta, blue, black)",
+		dim.Render("▶") + "  listed for you, but nothing is open for you to act on yet",
+		blockedMark + "  blocked by another issue, or waits for a merge or apply; where the place in the order stands",
+		pendingMark + "  pending: a date, a gate, a hold, a lock, a free slot, a missing Priority or the limit",
+		"   on unfinished specs",
+		errSt.Render("!") + "  needs attention: an incident, a tab without an owner, a stopped rollout; i says what",
+		warnSt.Render("↻") + "  the session runs old code and waits or restarts; " + errSt.Render("↻") + " the rollout stopped there",
+		"◇  needs triage; herr-nilsson puts it to you",
+		parkedGlyph.st.Render(parkedGlyph.mark) + "  parked: put aside on purpose; i says why", ""}
 	for _, a := range actions {
 		lines = append(lines, fmt.Sprintf("%s  %s", bold.Render(a.key), a.label))
 	}

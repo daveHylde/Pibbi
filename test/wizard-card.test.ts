@@ -39,15 +39,15 @@ function cards(keys: string[][], { signal, ui, mode = "tui" }: { signal?: AbortS
 	return { shown, call, ask: ((question, options) => ask(pi, ctx, "call-1", question, options, signal)) as Ask };
 }
 
-const step: Step = { id: "2", title: "Delete the old DNS zone", actor: "agent", why: "w", verify: "v", risk: "Lookups of old.example stop", target: "DNS account 42", undo: "no", risky: true, status: "running" };
+const step: Step = { id: "2", title: "Delete the old DNS zone", actor: "agent", intro: "The old zone is unused. We delete it.", verify: "v", target: "DNS account 42", undo: "no", signoff: "irreversible", status: "running" };
 const run = { code: Array.from({ length: 12 }, (_, i) => `echo part ${i}`).join("\n"), pane: true, files: [] };
 
 test("a run is asked on the real card, short; Show the script shows all of it above the yes", async () => {
 	const s = cards([[DOWN, DOWN, DOWN, ENTER], [DOWN, ENTER]]);
-	assert.deepEqual(await askRun(s.ask, step, run), { choice: "Yes" });
+	assert.deepEqual(await askRun(s.ask, step, run), { choice: "Go" });
 	assert.equal(s.shown.length, 2);
-	for (const part of ["Run step 2: Delete the old DNS zone?", "Target: DNS account 42", "Changes: Lookups of old.example stop", "Can be undone: no", "Show the script"]) assert.ok(s.shown[0].includes(part), part);
-	assert.doesNotMatch(s.shown[0], /echo part/);
+	for (const part of ["The old zone is unused. We delete it.", "This cannot be undone.", "Go", "Later", "Show the script"]) assert.ok(s.shown[0].includes(part), part);
+	assert.doesNotMatch(s.shown[0], /echo part|Delete the old DNS zone|DNS account 42/);
 	assert.match(s.shown[1], /echo part 0[\s\S]*echo part 11/);
 });
 
@@ -89,9 +89,9 @@ test("a stopped call closes the card, and is no answer", async () => {
 
 test("a client that would cut the script is not asked to approve it; a short one it shows whole", async () => {
 	const titles: string[] = [];
-	const select = async (title: string, options: string[]) => (titles.push(title), options.find((o) => o.includes(titles.length % 2 ? "Show the script" : "Yes")));
+	const select = async (title: string, options: string[]) => (titles.push(title), options.find((o) => o.includes(titles.length % 2 ? "Show the script" : "Go")));
 	const client = { mode: "rpc", ui: { select, input: async () => undefined } };
-	assert.deepEqual(await askRun(cards([], client).ask, step, run), { choice: "Yes" });
+	assert.deepEqual(await askRun(cards([], client).ask, step, run), { choice: "Go" });
 	assert.match(titles[1], /echo part 0[\s\S]*echo part 11/);
 	await assert.rejects(() => askRun(cards([], client).ask, step, { ...run, code: `${"echo a\n".repeat(100)}rm -rf /important` }), /cannot read all of this one here and nothing ran/);
 	assert.equal(titles.length, 3);

@@ -1,6 +1,7 @@
 import { ROOT, tmpDir } from "./sandbox.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -216,4 +217,74 @@ test("a session has forge on its PATH, once", async () => {
 	process.env.PATH = before;
 	const pkg = JSON.parse(fs.readFileSync(path.join(BIN, "../../package.json"), "utf8"));
 	assert.ok(pkg.pi.extensions.includes("./extensions/forge-path.ts"));
+});
+
+const GITHUB = { origin: "https://github.com/o/r.git" };
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Runs forge with its cache in `cache`; gives what it wrote and the files it keeps. */
+function cached(cache: string) {
+	const done = spawnSync(FORGE, ARGS, {
+		cwd: repo(GITHUB),
+		env: env(`${fake}:${bare}`, { XDG_CACHE_HOME: cache }),
+		encoding: "utf8",
+		timeout: 60_000,
+	});
+	assert.equal(done.stdout, "out\n\x01", done.stderr);
+	const kept = path.join(cache, "pibbi/forge");
+	const files = fs.existsSync(kept) ? fs.readdirSync(kept).map((f) => path.join(kept, f)) : [];
+	return { stderr: done.stderr, kept, files };
+}
+
+test("forge keeps its stripped sources and runs them in the next call", () => {
+	const cache = tmpDir("cache-");
+	const { kept, files } = cached(cache);
+	assert.ok(files.length > 5, files.join(" "));
+	assert.deepEqual(files.filter((f) => !/^[0-9a-f]{64}$/.test(path.basename(f))), []);
+	assert.equal(fs.statSync(kept).mode & 0o777, 0o700);
+	for (const f of files) {
+		const source = `${fs.readFileSync(f, "utf8").slice(65)}\nprocess.stderr.write("kept ");`;
+		fs.writeFileSync(f, `${sha256(source)}\n${source}`);
+	}
+	assert.match(cached(cache).stderr, /^(kept ){6,}/);
+});
+
+test("forge makes a damaged kept source again", () => {
+	const cache = tmpDir("cache-");
+	const { files } = cached(cache);
+	const whole = files.map((f) => fs.readFileSync(f, "utf8"));
+	files.forEach((f, i) => fs.writeFileSync(f, i % 2 ? "" : whole[i].slice(0, -20)));
+	assert.equal(cached(cache).stderr, "err\n");
+	assert.deepEqual(files.map((f) => fs.readFileSync(f, "utf8")), whole);
+});
+
+test("forge works with a cache it cannot write, and leaves no temporary file", () => {
+	const blocked = path.join(tmpDir("cache-"), "file");
+	fs.writeFileSync(blocked, "");
+	assert.equal(cached(blocked).stderr, "err\n");
+
+	// A directory stands where each kept source should go, so the rename fails.
+	const cache = tmpDir("cache-");
+	const { files } = cached(cache);
+	for (const f of files) {
+		fs.rmSync(f);
+		fs.mkdirSync(f);
+	}
+	const again = cached(cache);
+	assert.equal(again.stderr, "err\n");
+	assert.deepEqual(again.files.sort(), files.sort());
+});
+
+test("forge keeps nothing in the directory it is called in", () => {
+	for (const more of [{ XDG_CACHE_HOME: "rel", HOME: "" }, { XDG_CACHE_HOME: "", HOME: "" }]) {
+		const cwd = repo(GITHUB);
+		const done = spawnSync(FORGE, ["repo", "key", "o/r"], { cwd, env: env(bare, more), encoding: "utf8", timeout: 60_000 });
+		assert.equal(done.stdout, "o_r\n", done.stderr);
+		assert.deepEqual(fs.readdirSync(cwd), [".git"]);
+	}
+});
+
+test("forge repo gitea says nothing in a GitHub checkout, without asking gh", () => {
+	const done = spawnSync(FORGE, ["repo", "gitea"], { cwd: repo(GITHUB), env: env(bare, {}), encoding: "utf8", timeout: 60_000 });
+	assert.deepEqual([done.status, done.stdout], [0, "\n"], done.stderr);
 });

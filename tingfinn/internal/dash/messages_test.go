@@ -107,7 +107,7 @@ func TestFieldTakesTheKeys(t *testing.T) {
 		t.Errorf("a board key fired: modal %v, cursor %d->%d, calls %v", m.modal, cur, m.cur, h.calls[calls:])
 	}
 	key(t, m, "esc")
-	if s := screenText(m); !strings.Contains(s, "qMtajGr?x") || !strings.Contains(s, "about PR #43") {
+	if s := screenText(m); !strings.Contains(s, "qMtajGr?x") || !strings.Contains(s, "about waiting item ▶ kid-a (approve the schema)") {
 		t.Errorf("Esc lost the draft:\n%s", s)
 	}
 	key(t, m, "j")
@@ -145,13 +145,13 @@ func TestFieldMessageAboutRow(t *testing.T) {
 	box := claimBox(t, "herr-nilsson-r")
 	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "w")
-	if s := screenText(m); !strings.Contains(s, "› about PR #43") {
+	if s := screenText(m); !strings.Contains(s, "› about waiting item ▶ kid-a (approve the schema)") {
 		t.Errorf("the field does not show the row:\n%s", s)
 	}
 	key(t, m, "why red?")
 	key(t, m, "enter")
 	got := inbox(t, box)
-	if !strings.HasPrefix(got, "user about PR #43 (#5 Overview tab · 1/3 · kid-a [2] · #43 CI ✗ · with you: approve the schema)\n\nwhy red?\n\n") {
+	if !strings.HasPrefix(got, "user about waiting item ▶ kid-a (approve the schema)\n\nwhy red?\n\n") {
 		t.Errorf("message = %q", got)
 	}
 	for _, want := range []string{"board message 1", " reply --decisions '" + m.ov.decisions + "' --id 1 --text '"} {
@@ -163,14 +163,14 @@ func TestFieldMessageAboutRow(t *testing.T) {
 		t.Errorf("typed into a pane: %v", h.calls)
 	}
 	s := screenText(m)
-	if strings.Count(s, "why red?") != 1 || !strings.Contains(nextLine(t, s, "▶ #5 Overview tab"), "you: why red? · unanswered") {
+	if strings.Count(s, "why red?") != 1 || !strings.Contains(nextLine(t, s, "▶1     #5 Overview tab"), "you: why red? · unanswered") {
 		t.Errorf("not under its row, unanswered:\n%s", s)
 	}
 	if _, err := reply(t, m, "1", "a flaky test,\nrerunning"); err != nil {
 		t.Fatal(err)
 	}
 	s = screenText(m)
-	rest := after(t, s, "▶ #5 Overview tab")
+	rest := after(t, s, "▶1     #5 Overview tab")
 	if !strings.Contains(rest, "herr-nilsson: a flaky test, rerunning") || strings.Contains(s, "unanswered") {
 		t.Errorf("reply not under its row:\n%s", s)
 	}
@@ -196,7 +196,7 @@ func TestFieldGeneralMessage(t *testing.T) {
 		t.Errorf("tab did not drop the row:\n%s", s)
 	}
 	key(t, m, "tab")
-	if s := screenText(m); !strings.Contains(s, "› about PR #43") {
+	if s := screenText(m); !strings.Contains(s, "› about waiting item ▶ kid-a (approve the schema)") {
 		t.Errorf("tab did not take the row back:\n%s", s)
 	}
 	key(t, m, "tab")
@@ -220,14 +220,14 @@ func TestFieldGeneralMessage(t *testing.T) {
 func TestFieldTargetIsFixed(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	box := claimBox(t, "herr-nilsson-r")
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "w")
 	key(t, m, "which ")
 	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "kid-a", What: "rotate the keys"}}
 	m.ovRebuild()
 	key(t, m, "schema?")
 	key(t, m, "esc")
-	selectRow(t, m, "rotate the keys")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "w")
 	if s := screenText(m); !strings.Contains(s, "about waiting item ▶ kid-a (approve the schema)") || !strings.Contains(s, "row gone") {
 		t.Errorf("the draft moved to another row:\n%s", s)
@@ -284,7 +284,7 @@ func TestMessageKeyIsTheSamePath(t *testing.T) {
 	}
 	box := claimBox(t, "herr-nilsson-r")
 	key(t, m, "ctrl+s")
-	if got := inbox(t, box); !strings.HasPrefix(got, "user about PR #43 (") || !strings.Contains(got, "--id ") {
+	if got := inbox(t, box); !strings.HasPrefix(got, "user about waiting item ▶ kid-a (approve the schema)") || !strings.Contains(got, "--id ") {
 		t.Errorf("message = %q", got)
 	}
 	if s := screenText(m); m.modal != nil || !strings.Contains(s, "you: why red? · unanswered") {
@@ -355,7 +355,7 @@ func TestReplyCommand(t *testing.T) {
 	}
 }
 
-// Messages that do not fit beside the field are listed at the end of the board;
+// Messages that do not fit beside the field are No issue lines;
 // an answered one leaves a day after its reply.
 func TestFieldOverflowAndAge(t *testing.T) {
 	m, _, _ := overviewTest(t)
@@ -368,9 +368,8 @@ func TestFieldOverflowAndAge(t *testing.T) {
 	if _, err := reply(t, m, "1", "one"); err != nil {
 		t.Fatal(err)
 	}
-	key(t, m, "G")
-	s := screenText(m)
-	for _, want := range []string{"Messages", "first?", "herr-nilsson: one", "third?"} {
+	s := strings.Join(section(m.rows, "Priority board"), "\n") + screenText(m)
+	for _, want := range []string{"No issue", "first?", "herr-nilsson: one", "third?"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -437,7 +436,7 @@ func TestMessageWithoutDecisionsFile(t *testing.T) {
 }
 
 // A newest message too long to stand beside the field is cut there and listed
-// in full at the end of the board.
+// in full under No issue.
 func TestFieldLongReply(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	claimBox(t, "herr-nilsson-r")
@@ -451,8 +450,7 @@ func TestFieldLongReply(t *testing.T) {
 	if len(lines) != 10 || !strings.HasSuffix(lines[7], "…") {
 		t.Errorf("not cut beside the field:\n%s", strings.Join(lines, "\n"))
 	}
-	key(t, m, "G")
-	if s := screenText(m); !strings.Contains(s, "the end") {
+	if s := strings.Join(section(m.rows, "Priority board"), "\n"); !strings.Contains(s, "the end") {
 		t.Errorf("not listed in full:\n%s", s)
 	}
 }

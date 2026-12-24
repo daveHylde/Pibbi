@@ -43,6 +43,8 @@ main() {
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   # shellcheck source=agent-checks.sh
   source "$here/agent-checks.sh" # now_ms
+  # shellcheck source=published.sh
+  source "$here/published.sh" # live_states
   pkg=$(cd "$here/../../.." && pwd)
   state="${XDG_STATE_HOME:-$HOME/.local/state}"
   root="$state/pibbi"
@@ -176,22 +178,12 @@ finish() { # <phase> <error>
   exit 0
 }
 
-started_at() {
-  local stat
-  stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
-  stat=${stat##*) }
-  # shellcheck disable=SC2086
-  set -- $stat
-  echo "${20}"
-}
 pane_pi() { herdr pane process-info --pane "$1" 2>/dev/null | jq -r '[.result.process_info.foreground_processes[] | select(.name == "pi")][0].pid // empty'; }
 # The state files of live processes.
 published() {
-  local file state_json pid
-  for file in "$root"/sessions/*.json; do
-    state_json=$(jq -c . "$file" 2>/dev/null) || continue
+  local state_json pid
+  live_states "$root" | while IFS= read -r state_json; do
     pid=$(jq -r .pid <<<"$state_json")
-    [ "$(started_at "$pid")" = "$(jq -r .started <<<"$state_json")" ] || continue
     # Not carried on by a failed start, as it is never written to disk.
     tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep '^--api-key' >/dev/null && state_json=$(jq -c '.loaded = null' <<<"$state_json")
     echo "$state_json"

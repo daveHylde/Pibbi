@@ -62,6 +62,7 @@ type orderItem struct {
 	Approved bool    // David said yes to its start
 	Tickets  int     // open tickets; more than none makes it a spec
 	Reason   string  // why it stands there, or what it waits for
+	Blocked  bool    // an issue blocks it; only a waiting item says, false without the field
 }
 
 // workOrder is what `slots.ts order --json --cached` prints.
@@ -72,6 +73,7 @@ type workOrder struct{ Order, Waiting []orderItem }
 type place struct {
 	n, rank int
 	next    bool
+	blocked bool // an issue blocks it
 	started bool
 	reason  string
 }
@@ -82,7 +84,7 @@ func (m *Model) places() map[int]place {
 	if o := m.ov.order; o != nil {
 		live := m.liveIssues()
 		for i, it := range slices.Concat(o.Order, o.Waiting) {
-			p := place{rank: i, next: it.Next != nil, started: it.Started, reason: clean1(it.Reason)}
+			p := place{rank: i, next: it.Next != nil, blocked: it.Blocked, started: it.Started, reason: clean1(it.Reason)}
 			if i < len(o.Order) {
 				full := m.noFreeSlot(it, live)
 				if full == "" {

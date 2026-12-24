@@ -8,7 +8,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const KEEP = new Set(["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "SHELL", "NODE_V8_COVERAGE", "NODE_TEST_CONTEXT", "CI", "DOCKER_HOST", "DOCKER_CONTEXT", "HEAVY_SLOT"]);
+// RUNNER_TRACKING_ID: the CI runner finds (and names, then ends) the processes a job left over by it.
+const KEEP = new Set(["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "SHELL", "NODE_V8_COVERAGE", "NODE_TEST_CONTEXT", "CI", "DOCKER_HOST", "DOCKER_CONTEXT", "HEAVY_SLOT", "RUNNER_TRACKING_ID"]);
 for (const name of Object.keys(process.env)) if (!KEEP.has(name)) delete process.env[name];
 
 export const ROOT = mkdtempSync(join(tmpdir(), "pibbi-test-"));

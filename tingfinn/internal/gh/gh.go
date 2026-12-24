@@ -123,8 +123,8 @@ type closingIssue struct {
 // tickedLine is a ticked task-list line whose text starts with an issue.
 var tickedLine = regexp.MustCompile(`(?m)^[ \t]*[-*] \[[xX]\] #(\d+)\b`)
 
-// landed is the issues on body's ticked task-list lines; nil for none.
-func landed(body string) []int {
+// TickedIssues is the issues on body's ticked task-list lines; nil for none.
+func TickedIssues(body string) []int {
 	var out []int
 	for _, m := range tickedLine.FindAllStringSubmatch(body, -1) {
 		if n, err := strconv.Atoi(m[1]); err == nil {
@@ -274,7 +274,7 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 		p := OpenPR{
 			Number: n.Number, Title: n.Title, Author: n.Author.Login, HeadRefName: n.HeadRefName, IsDraft: n.IsDraft,
 			ReviewDecision: n.ReviewDecision, MergeState: n.MergeStateStatus, AutoMerge: n.AutoMergeRequest != nil,
-			Moved: n.CreatedAt, MoreFiles: n.ChangedFiles > len(n.Files.Nodes), Landed: landed(n.Body),
+			Moved: n.CreatedAt, MoreFiles: n.ChangedFiles > len(n.Files.Nodes), Landed: TickedIssues(n.Body),
 		}
 		moved := func(t time.Time) {
 			if t.After(p.Moved) {
@@ -459,13 +459,22 @@ func rollupState(s string) string {
 
 // TriageIssue is an open issue labelled needs-triage.
 type TriageIssue struct {
-	Number int    `json:"number"`
-	Title  string `json:"title"`
+	Number int     `json:"number"`
+	Title  string  `json:"title"`
+	Labels []Label `json:"labels"`
 }
 
-// TriageIssues lists up to 100 open issues labelled needs-triage.
+// Label is an issue's label.
+type Label struct {
+	Name string `json:"name"`
+}
+
+// TriageLimit is how many issues that need triage are asked for.
+const TriageLimit = 100
+
+// TriageIssues lists up to TriageLimit open issues labelled needs-triage.
 func (c *Client) TriageIssues(ctx context.Context) ([]TriageIssue, error) {
-	b, err := c.run(ctx, "issue", "list", "--state", "open", "--label", "needs-triage", "--limit", "100", "--json", "number,title")
+	b, err := c.run(ctx, "issue", "list", "--state", "open", "--label", "needs-triage", "--limit", strconv.Itoa(TriageLimit), "--json", "number,title,labels")
 	if err != nil {
 		return nil, err
 	}
