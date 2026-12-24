@@ -25,15 +25,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 const world = JSON.parse(fs.readFileSync(path.join(__dirname, "world.json"), "utf8"));
 const args = process.argv.slice(2);
-if (fs.existsSync(path.join(__dirname, "fail-" + args[0]))) { console.error("gh: HTTP 502"); process.exit(1); }
+// \`forge issue view\` asks REST, for the repo in GH_REPO.
+const issue = args[0] === "api" && /^repos\\/\\{owner\\}\\/\\{repo\\}\\/issues\\/(\\d+)$/.exec(args[1]);
+if (fs.existsSync(path.join(__dirname, "fail-" + (issue ? "issue" : args[0])))) { console.error("gh: HTTP 502"); process.exit(1); }
 const after = (flag) => args[args.indexOf(flag) + 1];
 const list = (nodes) => ({ totalCount: nodes.length, nodes });
 if (args[0] === "pr") {
 	const head = after("--search").replace("head:", "");
 	const prs = (world[after("--repo")].prs ?? []).filter((p) => p.headRefName.startsWith(head));
 	console.log(JSON.stringify(prs.map((p) => ({ closedAt: null, isCrossRepository: false, ...p }))));
-} else if (args[0] === "issue") {
-	console.log(JSON.stringify({ state: world[after("--repo")].issues[args[2]]?.state ?? "OPEN" }));
+} else if (issue) {
+	console.log(JSON.stringify({ state: (world[process.env.GH_REPO].issues[issue[1]]?.state ?? "OPEN").toLowerCase() }));
 } else {
 	const field = (name) => args.find((a) => a.startsWith(name + "=")).slice(name.length + 1);
 	const repo = field("owner") + "/" + field("name");

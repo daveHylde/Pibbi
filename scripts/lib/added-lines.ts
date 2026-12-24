@@ -50,6 +50,9 @@ export function addedLines(root: string, base: string, keep: (file: string) => b
 /** `path` as it was at `base`, or null when it was not there. */
 export const fileAt = (root: string, base: string, path: string) => tryGit(root, "show", `${base}:${path}`);
 
+/** The files directly in `dir` as it was at `base`. */
+export const filesAt = (root: string, base: string, dir: string) => (tryGit(root, "ls-tree", "-z", "--name-only", base, `${dir}/`) ?? "").split("\0").filter(Boolean);
+
 /** Every file the branch changes or adds, deleted ones left out. */
 export function changedFiles(root: string, base: string): Set<string> {
 	const listed = [...git(root, "diff", "--name-only", "-z", "--diff-filter=d", base).split("\0"), ...git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0")];
