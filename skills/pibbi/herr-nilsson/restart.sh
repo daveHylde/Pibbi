@@ -217,10 +217,11 @@ retries=0
 failed_file="$root/failed/$start_name.json"
 drain_since=""
 # Whether the mark is this command's drain. A read may meet a write half done, so one that does not parse is tried again.
+# `return $?`, not bare: from the EXIT trap, bash up to 5.2 gives a bare return the status from before the trap.
 ours() {
   local since try
   for try in 1 2 3; do
-    since=$(jq -r '.since // 0' "$drain_mark" 2>/dev/null) && [ -n "$since" ] && { [ "$since" = "$drain_since" ]; return; }
+    since=$(jq -r '.since // 0' "$drain_mark" 2>/dev/null) && [ -n "$since" ] && { [ "$since" = "$drain_since" ]; return $?; }
     [ -f "$drain_mark" ] || return 1
     sleep 0.05
   done
