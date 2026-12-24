@@ -7,10 +7,10 @@ Use this authoritative public reference before enabling or explaining network, c
 ### 🔎 Native GitHub pull requests
 
 `$github_pr` is independent of `pi-github-pr`; installing that extension is not required.
-It runs one bounded GitHub CLI query for the current branch:
+It runs one bounded query for the current branch through Pibbi's `forge`, which answers as `gh` does in a GitHub repository and in a Gitea one (on Windows it runs `gh`, so GitHub only):
 
 ```text
-gh pr view --json number,isDraft,url,state,closedAt,mergedAt,reviewDecision,statusCheckRollup
+forge pr view --json number,isDraft,url,state,closedAt,mergedAt,reviewDecision,statusCheckRollup
 ```
 
 Install and authenticate `gh` first:
@@ -84,7 +84,7 @@ Branch changes clear the old PR before querying the new branch.
 Closed and merged PRs remain visible for 24 hours, then expire without waiting for the next refresh.
 Missing `gh`, missing authentication, no current PR, timeout, malformed or oversized output, and network failures all render an empty module without exposing raw errors or credentials.
 
-The query sends the repository and current branch through authenticated `gh` to the repository's configured GitHub host.
+The query sends the repository and current branch through authenticated `gh` (in a Gitea repository, `tea`'s login) to the repository's own host.
 It requests only the fields above—never comments, review bodies, inline comments, or review threads.
 Footer rendering and previews read only the immutable cached snapshot and perform no network or subprocess work.
 

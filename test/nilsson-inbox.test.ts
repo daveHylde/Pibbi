@@ -115,7 +115,7 @@ const collect = (root: string, pane: string) => mailboxesFor(root, pane).flatMap
 
 function harness(
 	env: NodeJS.ProcessEnv,
-	opts: { hasUI?: boolean; idle?: boolean | (() => boolean); ctx?: Ctx } = {},
+	opts: { hasUI?: boolean; idle?: boolean | (() => boolean); ctx?: Ctx; intervalMs?: number } = {},
 ) {
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => any>();
 	const sent: { text: string; options: unknown }[] = [];
@@ -124,7 +124,7 @@ function harness(
 		sendUserMessage: (text: string, options: unknown) => sent.push({ text, options }),
 		events: { on: () => () => {} },
 	};
-	inbox(pi as never, { intervalMs: 10, env });
+	inbox(pi as never, { intervalMs: opts.intervalMs ?? 10, env });
 	const idle = opts.idle;
 	const ctx = { hasUI: opts.hasUI ?? true, isIdle: typeof idle === "function" ? idle : () => idle ?? true, hasPendingMessages: () => false, sessionManager: { getBranch: (): unknown[] => [] }, ...opts.ctx };
 	const emit = (n: string, e: unknown = {}) => handlers.get(n)?.(e, ctx);
@@ -307,7 +307,8 @@ test("an idle claimed pane is never woken, however long it sits: only mail and a
 	const state = tmpState();
 	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
 	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
-	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" });
+	// The production interval: the mocked clock runs every check, and at the harness's 10 ms that is 720,000 of them.
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { intervalMs: 1000 });
 	h.start();
 	for (let i = 0; i < 12; i++) {
 		t.mock.timers.tick(10 * 60_000); // two hours idle, in 10-minute steps
