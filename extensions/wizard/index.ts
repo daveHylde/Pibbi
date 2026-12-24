@@ -797,8 +797,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					Type.Object(
 						{
 							url: Type.String({ description: "The http or https page to sign in at" }),
-							text: Type.Optional(Type.String({ description: "The sign that they are in: a text only a signed-in page has. Give text or address" })),
-							address: Type.Optional(Type.String({ description: "The sign that they are in: what the signed-in page's address starts with. Not one url starts with, nor one the page is at as it opens (a redirect to the login page): that proves nothing and the window closes" })),
+							text: Type.Optional(Type.String({ description: "The sign that they are in: a text only a signed-in page has, a surer sign than address. Give text or address" })),
+							address: Type.Optional(Type.String({ description: "The sign that they are in: what the signed-in page's address starts with. Not one url starts with, nor one the page is at as it opens (a redirect to the login page): that proves nothing and the window closes. Headless, it also takes no visible password field there; text is surer" })),
 							clicks: Type.Array(Type.String(), { description: `What the user does in their own browser if the hidden one is of no use, one to four lines, each ${max("click")}` }),
 						},
 						{ description: "Sign the hidden browser in" },

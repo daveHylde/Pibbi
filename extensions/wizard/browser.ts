@@ -23,6 +23,9 @@ export interface Signin {
 
 /** An address sign seen this soon after the page is open was there before the user could have signed in. */
 const AT_ONCE_MS = 2000;
+/** How long a headless page gets to send a lost sign-in elsewhere before its address counts. */
+const SETTLE_MS = 2000;
+const PASSWORD_SHOWN = `[...document.querySelectorAll("input[type=password]")].some((e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))`;
 /** What {@link signIn} returns then: the agent takes another sign, and nothing is handed to the user. */
 export const UNPROVEN = "the address already matched as the window opened, before the user can have signed in, so it proves nothing";
 
@@ -141,6 +144,12 @@ async function signed(exec: Exec, session: string[], { text, address }: Signin):
 	return (tabs as { url: string }[]).some((tab) => tab.url.startsWith(address!));
 }
 
+/** Whether the hidden browser is still signed in. An address may be answered by a login page, so it must show no password field. */
+async function stillSigned(exec: Exec, session: string[], signin: Signin): Promise<boolean> {
+	if (!(await signed(exec, session, signin))) return false;
+	return !!signin.text || (await run(exec, [...session, "eval", PASSWORD_SHOWN])).result === false;
+}
+
 /**
  * Opens the sign-in window, waits for the sign and leaves the hidden browser signed in. `halted` says why to give up.
  * Returns why it did not work, after which no window is left and the hidden browser is as it was.
@@ -203,8 +212,9 @@ export async function signIn(exec: Exec, dir: string, signin: Signin, seconds: n
 		why = "the sign-in did not survive the change to a hidden browser";
 		await restore();
 		await run(exec, [...hidden, "open", seen]);
+		if (signin.address) await sleep(SETTLE_MS);
 		for (let n = 0; n < 10; n++) {
-			if (await signed(exec, hidden, signin).catch(() => false)) return (why = undefined);
+			if (await stillSigned(exec, hidden, signin).catch(() => false)) return (why = undefined);
 			await sleep(500);
 		}
 		return why;
