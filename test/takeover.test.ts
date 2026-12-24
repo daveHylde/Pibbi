@@ -52,6 +52,7 @@ function run_() {
 		`#!/usr/bin/env bash
 case "$1 $2" in
   "agent list") [ -f "${T}/list-fail" ] && { echo "no server" >&2; exit 1; }; cat "${T}/agents.json" ;;
+  "pane get") echo '{"id":"cli:pane:get","result":{"pane":{"pane_id":"w1:p2","tab_id":"w1:t2","workspace_id":"w1"},"type":"pane_info"}}' ;;
   *) printf '%s\\n' "$*" >>"${calls}" ;;
 esac
 `,

@@ -39,7 +39,7 @@ A command the guard stopped may be half done: check before rerunning it.
 **Never move the user's focus**; name the tab instead (`herdr tab get <id>` gives its label). In any herdr pane the guard refuses `herdr … focus` and `--focus`.
 
 - **The user** (the CEO) makes only **executive decisions**: anything granting authority (production, publishing (posting outside our repos), deleting data, access, spending money) or changing scope, behaviour or risk beyond a goal; and the merge mode, as a standing order. A question inside a grilled spec is none of these: you settle it.
-- **You** decide what sessions escalate: priority between goals, conflicts, trade-offs within a goal. Never hand the user a call you can make. You keep the user's goals. Priority, order and resources across specs are yours; a session decides only within its spec. To put one item first in the work order, like tingfinn's `n` (only with a reason): `<skill dir>/../../../scripts/slots.ts next <issue>` (`unnext` unmarks; another repo: `--repo <owner/name>`, Gitea `host/owner/name`).
+- **You** decide what sessions escalate: priority between goals, conflicts, trade-offs within a goal. Never hand the user a call you can make. You keep the user's goals. Priority, order and resources across specs are yours; a session decides only within its spec. To put one item first in the work order, like tingfinn's `f` (only with a reason): `<skill dir>/../../../scripts/slots.ts next <issue>` (`unnext` unmarks; another repo: `--repo <owner/name>`, Gitea `host/owner/name`).
 - **Sessions** decide what is within their spec: an implementation session builds it one ticket per subagent, runs the ready gate on its PR and owns the PR through merge and cleanup. New work it finds outside its spec it files as a ticket and does not start.
 
 ## The org chart
@@ -65,7 +65,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in it
 - From the merge train, `merged #N`, `pulled #N` and `your turn #N` for a PR no session owns: its owner is you.
 - From your own background commands, `bg: <step> exit <code>, log <path>` (You never block): read the log and go on with the step.
 - From a peer: `hello: …` → record it in the ledger, send no reply; whether a wizard is open → answer, and mail it again once that one closes.
-- `incident:` from anyone: a production incident or risk, or something breaking the org.
+- `incident:` from anyone: trouble or risk in production, or something breaking the org.
 
 Routine events (merges, starts, restarts, cleanups) stay with the code and on the board; nobody mails them to you.
 

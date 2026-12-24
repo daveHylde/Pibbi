@@ -111,7 +111,7 @@ type ovRow struct {
 	rank    int              // a board line's number among what waits on the user; 0 = none
 	placed  bool             // a board line the order has, not started
 	next    bool             // and marked next
-	mark    glyph            // ▶ and its number, first on its line; the selection keeps its colour
+	mark    glyph            // ▶ and its number, first on its line; numbered, readyLine colours it; dimmed, it keeps its colour when selected
 	full    [][2]string      // a board line's full text, for i
 	bad     string           // the red ! after mark, in the first column
 	marks   [][2]string      // what its ! and ↻ stand for, for i

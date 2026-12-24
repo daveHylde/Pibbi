@@ -4,7 +4,7 @@
  *   const gitea = noDocker ? undefined : await startGitea();   // in before()
  *   await gitea?.stop();                                        // in after()
  *
- * with `{ skip: noDocker }` on its tests. It runs on a port Docker picks, under `heavy` where there is one, with two
+ * with `{ skip: noDocker }` on its tests. It runs on a port Docker picks, under `heavy --max S` where there is a `heavy`, with two
  * accounts (`tester`, an admin, and `reviewer`) logged in with a pinned tea in a temporary config, never the user's.
  * `await gitea.runner()` adds an Actions runner for `runs-on: ubuntu-latest`, in a container of its own.
  * The containers, their volumes and the config are removed by a process of its own as soon as this one is gone, so a failed,
@@ -156,13 +156,14 @@ export async function startGitea(): Promise<Gitea> {
 		server__SSH_PORT: String(SSH_PORT),
 	};
 	// Attached, so that heavy's slot is held for as long as the Gitea runs. Under an outer heavy it passes straight through.
+	// An S whatever the records say: heavy does not see what runs in the container, and a test file waits for each one.
 	const run = [
 		"docker", "run", "--name", container, "-p", "127.0.0.1::3000",
 		...Object.entries(settings).flatMap(([k, v]) => ["-e", `GITEA__${k}=${v}`]),
 		IMAGE,
 	];
 	const heavy = bounded("command -v heavy", MINUTE, "sh", ["-c", "command -v heavy"], { stdio: "ignore" }).status === 0;
-	const [command, ...args] = heavy ? ["heavy", ...run] : run;
+	const [command, ...args] = heavy ? ["heavy", "--max", "S", ...run] : run;
 	const server = spawn(command, args, { env: hostEnv(), stdio: ["ignore", "ignore", "pipe"] });
 	reaper.stdin!.write(`${server.pid}\n`);
 	let stderr = "";
