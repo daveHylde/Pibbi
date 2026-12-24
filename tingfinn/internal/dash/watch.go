@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 )
@@ -277,13 +279,39 @@ func (m *Model) judgeDrafts(r *round, ps *prSet) {
 		if !p.IsDraft || p.Moved.IsZero() || r.now.Sub(p.Moved) < draftStale {
 			continue
 		}
-		owner, days := m.prOwner(p, ps), int(r.now.Sub(p.Moved)/draftStale)
-		if owner == "" {
-			owner = "needs an owner"
-		}
+		owner, days := m.draftOwner(p, ps), int(r.now.Sub(p.Moved)/draftStale)
 		r.once(fmt.Sprintf("draft\x00%d\x00%d", p.Number, days),
 			fmt.Sprintf("draft PR #%d (%s) has not moved for %d day(s): land it or close it", p.Number, owner, days))
 	}
+}
+
+// draftOwner is prOwner as a stale draft's mail names it: a parked session is
+// marked so, also one in no sessions file, which prOwner does not know: its live
+// session holds the PR, or its spec<n>-owner name has the issue. Work parked on
+// purpose gets no second session.
+func (m *Model) draftOwner(p gh.OpenPR, ps *prSet) string {
+	who, mc := m.prHolder(p, ps)
+	if _, ok := m.parked(mc, who); ok {
+		return who + ", parked"
+	}
+	if owner := m.prOwner(p, ps); owner != "" {
+		return owner
+	}
+	for _, park := range m.ov.doc.Parked {
+		s := ownerName.FindStringSubmatch(park.Name)
+		if s != nil {
+			if n, _ := strconv.Atoi(s[1]); worksOn(p, n) {
+				return park.Name + ", parked"
+			}
+		}
+		for _, s := range m.watch.round.Sessions {
+			if s.Machine == park.Machine && strings.EqualFold(s.Name, park.Name) &&
+				slices.ContainsFunc(m.sessionPRs(ps, s), func(q gh.OpenPR) bool { return q.Number == p.Number }) {
+				return park.Name + ", parked"
+			}
+		}
+	}
+	return "needs an owner"
 }
 
 // tabsUnread reports whether machine mc's tabs are not known now.
