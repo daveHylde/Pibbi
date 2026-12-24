@@ -2020,6 +2020,26 @@ test("dispatch.sh tells an adopted session, and one on another machine (#565)", 
 	for (const name of ["davids", "laptops"]) assert.equal(fs.readdirSync(path.join(mail, name, "new")).length, 1, name);
 });
 
+test("dispatch.sh stops a session live only by its published process, when its issue is dropped (#565)", () => {
+	const o = building();
+	o.claim();
+	o.set({ agents: [] });
+	publish(o, "3333.json", { name: "spec565-owner" });
+	o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	assert.equal(o.got().length, 1);
+});
+
+test("dispatch.sh does not look for dropped work in a Gitea repo, which keeps no close reason (#565)", () => {
+	const o = building();
+	const listed = o.read();
+	listed.kids[0].repo = "git.example.com/o/x";
+	fs.writeFileSync(o.sessions, JSON.stringify(listed));
+	const r = o.run();
+	assert.doesNotMatch(r.out + r.err, /could not read the closed issues/);
+	assert.doesNotMatch(o.ghLog(), /git\.example\.com\/o\/x\/issues\?state=closed/);
+});
+
 test("dispatch.sh withdraws all of a session's questions and stops it, once, when its issue is closed as not planned (#565)", () => {
 	const o = building();
 	o.claim();
