@@ -871,6 +871,27 @@ test("given GitHub cannot list the notes, the retro still works on measured fric
 	assert.ok(b.read().suggestion);
 });
 
+test("notes a run was offered and left come after those it was not", () => {
+	const b = box();
+	notes(b, ...Array.from({ length: 22 }, (_, i) => note(100 + i, i < 20 ? { body: "**Kind:** doc\n**Seen:** 5\n\nOften." } : {})));
+	const offered = () => [...block(b.calls().at(-1)!.at(-1)!).matchAll(/^### o\/x#(\d+)$/gm)].map((m) => Number(m[1]));
+	b.at(61);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.ok(!offered().includes(120) && !offered().includes(121), "most seen first");
+	b.at(2 * DAY);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.deepEqual(offered().slice(0, 2), [120, 121]);
+	assert.equal(offered().length, 20);
+	// a note closed since is forgotten
+	notes(b, note(121));
+	b.at(4 * DAY);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.deepEqual(Object.keys(b.read().offered), ["o/x#121"]);
+});
+
 const NOTE = "**Kind:** doc\n**Seen:** 3\n\nThe snag of note 7.";
 
 /** A suggestion from note o/x#7 waiting for its answer; `view` is what GitHub then says of the note. */
