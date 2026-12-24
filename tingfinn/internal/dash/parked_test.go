@@ -11,6 +11,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
@@ -402,6 +403,29 @@ func TestAParkedSecondAgentOfATabMarksItsLine(t *testing.T) {
 		}
 		if s := snapshotText(m); listed && !strings.Contains(s, "grill-second (no tab)") {
 			t.Errorf("the snapshot lost the session:\n%s", s)
+		}
+	}
+}
+
+// A parked second agent of a tab that works on another issue than the tab's
+// stands on that issue's line, whether or not the sessions file has it.
+func TestAParkedSecondAgentOnAnotherIssueIsOnThatLine(t *testing.T) {
+	for _, listed := range []bool{false, true} {
+		m := boardModel(t)
+		l := linesWith(priorityText(m), "#3117")
+		for i, tab := range m.ov.tabs[""] {
+			if strings.Contains(l, fmt.Sprintf("[%d]", tab.Pos)) {
+				m.ov.tabs[""][i].Agents = append(tab.Agents, "spec3130-owner")
+			}
+		}
+		m.ov.board = append(m.ov.board, forge.Issue{Number: 3130, Title: "Another issue", Open: true})
+		if listed {
+			m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec3130-owner", Issue: 3130, State: "working"})
+		}
+		m.ov.doc.Parked = []nilsson.Parked{{Name: "spec3130-owner", Reason: "waits for Monday"}}
+		got := priorityText(m)
+		if l := linesWith(got, "#3130"); !strings.Contains(l, "no tab ⏸") {
+			t.Errorf("listed %v: #3130 lacks its parked session: %q\n%s", listed, l, got)
 		}
 	}
 }
