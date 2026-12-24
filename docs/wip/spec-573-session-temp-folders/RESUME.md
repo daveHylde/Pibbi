@@ -10,7 +10,7 @@
 - Done: #574
 - Done: #575
 - In progress: #577 (worktree `../Pibbi.577-runaway-command`; closing the gaps below)
-- In progress: #576 (dotfiles `main`; not started)
+- In progress: #576 (timer live in dotfiles, still on the old rule until Pibbi is installed; left: read the dry run before the merge, `~/.cache/573-dry/list.txt`, and the first real run after the install)
 
 ## Open decisions
 
