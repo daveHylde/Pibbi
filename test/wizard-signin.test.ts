@@ -141,6 +141,8 @@ function load(opts: Opts = {}) {
 	const pages: string[] = [];
 	const cli: string[][] = [];
 	const blocked: boolean[] = [];
+	/** The browser settings of this process that a call of the CLI saw. */
+	const inherited: string[] = [];
 	const pi = {
 		getActiveTools: () => [] as string[],
 		setActiveTools: () => {},
@@ -156,8 +158,14 @@ function load(opts: Opts = {}) {
 		on: (n: string, h: (e: unknown, ctx: unknown) => unknown) => handlers.set(n, h),
 		sendUserMessage: () => {},
 		exec: async (command: string, args: string[]) => {
+			const seen = { ...process.env };
+			if (command === "env") {
+				for (; args[0] === "-u"; args = args.slice(2)) delete seen[args[1]];
+				[command, ...args] = args;
+			}
 			if (command === "agent-browser") {
 				cli.push(args);
+				inherited.push(...Object.keys(seen).filter((name) => name.startsWith("AGENT_BROWSER_")));
 				return browser.run(args);
 			}
 			if (command === "sh") pages.push(args.at(-1)!);
@@ -187,7 +195,7 @@ function load(opts: Opts = {}) {
 	});
 	const call = async (name: string, params: object, c: object = ctx(), signal?: AbortSignal): Promise<string> => (await tools.get(name).execute("id", params, signal, undefined, c)).content[0].text;
 	const emit = (name: string, event: object = {}) => handlers.get(name)!(event, ctx());
-	return { root, xdg, env, browser, cards, pages, cli, blocked, call, ctx, emit, tools };
+	return { root, xdg, env, browser, cards, pages, cli, inherited, blocked, call, ctx, emit, tools };
 }
 
 const step = (more: object = {}) => ({ id: "1", title: "Make the key", actor: "agent", intro: "We need a new key.", verify: "v", ...more });
@@ -262,6 +270,20 @@ test("an address that proves nothing leaves an earlier sign-in as it was", async
 	assert.deepEqual(more, []);
 	assert.ok(!hidden.headed && hidden.cookies.has("app.example.com"));
 	assert.ok(!existsSync(join(s.profile, "state.json")));
+});
+
+test("no call of the browser CLI sees a browser setting the session inherited: it would beat the wizard's own profile", async (t) => {
+	// either would send the sign-in to another browser, the user's own among them
+	Object.assign(process.env, { AGENT_BROWSER_CDP: "9222", AGENT_BROWSER_PROVIDER: "remote" });
+	t.after(() => {
+		delete process.env.AGENT_BROWSER_CDP;
+		delete process.env.AGENT_BROWSER_PROVIDER;
+	});
+	const s = await running();
+	assert.match(await s.run(), /signed in/i);
+	await s.call("wizard_plan", { op: "stop" });
+	assert.ok(s.cli.some((args) => args[0] === "--version") && s.cli.length > 3);
+	assert.deepEqual(s.inherited, []);
 });
 
 test("only a plain Go opens a window", async () => {
