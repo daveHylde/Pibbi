@@ -34,6 +34,10 @@ interface Opts {
 	noCli?: boolean;
 	/** The window cannot open the page. */
 	refused?: boolean;
+	/** Headless, a script of the page sends it back to the login page a moment after it is open. */
+	bounce?: boolean;
+	/** Headless, the page at the address is a login form. */
+	loginForm?: boolean;
 	/** Which look at the pages is slow, counted from the first, and by how many milliseconds. */
 	slow?: { look: number; ms: number };
 	/** What the shell of a pane has in its environment, as herdr starts it with its own. */
@@ -47,6 +51,8 @@ interface Browser {
 	/** The sites it holds a session cookie for. */
 	cookies: Set<string>;
 	chrome: ChildProcess;
+	/** When it last opened a page. */
+	opened?: number;
 }
 
 /** A live process that looks like Chrome on `profile`, named by the lock file Chrome leaves in it. */
@@ -103,6 +109,7 @@ function fakeBrowser(opts: Opts) {
 		if (command === "open") {
 			if (opts.refused && a !== "about:blank") return failed("Navigation failed: net::ERR_BLOCKED_BY_CLIENT");
 			browser.url = a;
+			browser.opened = Date.now();
 			if (browser.headed && a !== "about:blank") {
 				const window = browser;
 				const at = new URL(a).host;
@@ -125,8 +132,10 @@ function fakeBrowser(opts: Opts) {
 		}
 		if (command === "eval") {
 			if (a === "location.href") return reply({ result: browser.url });
+			if (a.includes("password")) return reply({ result: !!opts.loginForm && !browser.headed });
 			return reply({ result: signedIn(browser) });
 		}
+		if (command === "tab" && opts.bounce && !browser.headed && Date.now() - browser.opened! > 300) return reply({ tabs: [{ url: PAGE }] });
 		if (command === "tab") return reply({ tabs: [{ url: opts.redirect ?? (signedIn(browser) ? browser.url : PAGE) }] });
 		return failed(`unknown command ${words.join(" ")}`);
 	};
@@ -375,6 +384,13 @@ test("a sign-in that does not survive the change to headless is a normal card", 
 	const s = await running({ lost: true });
 	byHand(s, await s.run(), /did not survive/);
 });
+
+for (const [how, lost] of [["a script sends the page back to the login page", { bounce: true }], ["the address shows a login form", { loginForm: true }]] as const)
+	test(`with an address sign, a sign-in is lost headless when ${how}`, async () => {
+		// the user takes longer over it than a page takes to open
+		const s = await running({ ...lost, after: 2500 });
+		byHand(s, await s.run({ signin: signin({ text: undefined, address: "https://app.example.com/dashboard" }) }), /did not survive/);
+	});
 
 test("without the browser CLI no window is offered: a normal card", async () => {
 	const s = await running({ noCli: true });
