@@ -37,6 +37,8 @@ type Job = { queued: number; start: number; end: number; exit: number; cwd: stri
 type Check = { name: string; key: string };
 type Command = { category: Category; checks: Check[] };
 type Call = Command & { from: number; to: number; failed: boolean; text: string; cwd: string };
+type Run = { check: string; key: string; at: number; hours: number; passed: boolean; failed: boolean };
+type Tally = { runs: number; hours: number; failures: number; repeats: number; caught: number };
 
 /**
  * A command line as the words of each simple command in it. Quoted text stays inside its word and here-document
@@ -224,11 +226,26 @@ function main(argv: string[]): void {
 	};
 
 	const verdicts = new Map<string, number[]>();
+	const runs: Run[] = [];
+	const reviewers = new Map<string, Weeks<number>>();
+	const weekOf = (at: number) => WEEKS.find((week) => at >= periods[week][0] && at <= periods[week][1]);
 	readLog(statsFilePath(process.env.PI_CODING_AGENT_DIR), (line) => {
 		const event = parsed<StatsLine>(line);
 		const at = Date.parse(event?.ts ?? "");
-		if (!(at >= since) || event?.kind !== "verdict") return;
+		if (!(at >= since) || !event) return;
+		if (event.kind === "findings") {
+			const week = weekOf(at);
+			for (const { reviewer } of week && Array.isArray(event.findings) ? event.findings : []) {
+				const count = reviewers.get(String(reviewer)) ?? { current: 0, previous: 0 };
+				count[week as "current" | "previous"]++;
+				reviewers.set(String(reviewer), count);
+			}
+			return;
+		}
+		if (event.kind !== "verdict") return;
 		const session = String(event.session);
+		// Hours come from the gate's time in the session, below; a gate run is one verdict.
+		runs.push({ check: "gate", key: `gate ${session}`, at, hours: 0, passed: event.name === "passed", failed: event.name === "problems found" });
 		verdicts.set(session, [...(verdicts.get(session) ?? []), at]);
 	});
 
@@ -299,8 +316,9 @@ function main(argv: string[]): void {
 		}
 	for (const [from, to] of gates) add("gate", from, to);
 
+	const jobRun = ({ start, end, exit }: Job, { name, key }: Check): Run => ({ check: name, key, at: start, hours: (end - start) / HOUR, passed: exit === 0, failed: exit !== 0 });
 	// Each heavy job ran inside the call that started it, unless that call went on without it (in the background).
-	const queues = new Map<Call, Span[]>();
+	const inCall = new Map<Call, Job[]>();
 	for (const job of jobs) {
 		add("heavyQueue", job.queued, job.start);
 		let best: Call | undefined;
@@ -312,15 +330,57 @@ function main(argv: string[]): void {
 			const points = (sameCheck ? 2 : 0) + (sameDir ? 1 : 0);
 			if (points > 0 && (points > score || (points === score && best && call.to - call.from < best.to - best.from))) [best, score] = [call, points];
 		}
-		if (best) queues.set(best, [...(queues.get(best) ?? []), [job.queued, job.start]]);
-		else if (job.command.category === "checks" && !gates.some(([a, b]) => job.start >= a && job.end <= b + SLACK)) add("checks", job.start, job.end);
+		if (best) inCall.set(best, [...(inCall.get(best) ?? []), job]);
+		else {
+			runs.push(...job.command.checks.map((check) => jobRun(job, check)));
+			if (job.command.category === "checks" && !gates.some(([a, b]) => job.start >= a && job.end <= b + SLACK)) add("checks", job.start, job.end);
+		}
 	}
 	for (const call of calls) {
 		let parts: Span[] = [[call.from, call.to]];
-		for (const queue of queues.get(call) ?? []) parts = parts.flatMap((part) => without(part, queue));
+		const inside = inCall.get(call) ?? [];
+		for (const job of inside) parts = parts.flatMap((part) => without(part, [job.queued, job.start]));
 		for (const [from, to] of parts) add(call.category, from, to);
+		// A script that itself queues its checks names none: the jobs it ran are its checks.
+		if (!call.checks.length) runs.push(...inside.flatMap((job) => job.command.checks.map((check) => jobRun(job, check))));
+		const hours = parts.reduce((sum, [from, to]) => sum + to - from, 0) / HOUR / call.checks.length;
+		call.checks.forEach((check, i) => {
+			// The job's own exit code, which a pipe cannot hide. Else the call's, which names the last command's.
+			const job = inside.find((other) => other.command.checks.some((c) => c.name === check.name));
+			const failed = job ? job.exit !== 0 : call.failed && i === call.checks.length - 1;
+			runs.push({ check: check.name, key: check.key, at: call.from, hours, passed: !failed, failed });
+		});
 	}
-	const hours = (list: Span[]) => Math.round((list.reduce((sum, [from, to]) => sum + to - from, 0) / HOUR) * 100) / 100;
+
+	const checks = new Map<string, Weeks<Tally>>();
+	const tally = (check: string) => {
+		let both = checks.get(check);
+		const none = () => ({ runs: 0, hours: 0, failures: 0, repeats: 0, caught: 0 });
+		if (!both) checks.set(check, (both = { current: none(), previous: none() }));
+		return both;
+	};
+	const passedBefore = new Set<string>();
+	for (const run of runs.sort((a, b) => a.at - b.at)) {
+		const week = weekOf(run.at);
+		if (!week) continue;
+		const count = tally(run.check)[week];
+		count.runs++;
+		count.hours += run.hours;
+		if (run.failed) count.failures++;
+		if (passedBefore.has(`${week} ${run.key}`)) {
+			count.repeats++;
+			if (run.failed) count.caught++;
+		}
+		if (run.passed) passedBefore.add(`${week} ${run.key}`);
+	}
+	for (const [from, to] of gates) {
+		for (const week of WEEKS) {
+			const clipped = Math.min(to, periods[week][1]) - Math.max(from, periods[week][0]);
+			if (clipped > 0) tally("gate")[week].hours += clipped / HOUR;
+		}
+	}
+	const round = (n: number) => Math.round(n * 100) / 100;
+	const hours = (list: Span[]) => round(list.reduce((sum, [from, to]) => sum + to - from, 0) / HOUR);
 	const merged = (list: Span[]) => {
 		const out: Span[] = [];
 		for (const [from, to] of [...list].sort((a, b) => a[0] - b[0])) {
@@ -341,7 +401,14 @@ function main(argv: string[]): void {
 	const time = Object.fromEntries([...spans].map(([category, both]) => [category, measure(both)]));
 	time.total = measure(all);
 
-	if (argv.includes("--json")) console.log(JSON.stringify({ periods, time }, null, 2));
+	const sideBySide = <T>(both: Weeks<T>, read: (week: T) => number) => ({ current: round(read(both.current)), previous: round(read(both.previous)) });
+	const perCheck = Object.fromEntries(
+		[...checks]
+			.sort(([, a], [, b]) => b.current.hours - a.current.hours || b.current.runs - a.current.runs)
+			.map(([check, both]) => [check, Object.fromEntries((["runs", "hours", "failures", "repeats", "caught"] as const).map((field) => [field, sideBySide(both, (count) => count[field])]))]),
+	);
+
+	if (argv.includes("--json")) console.log(JSON.stringify({ periods, time, checks: perCheck, reviewers: Object.fromEntries(reviewers) }, null, 2));
 }
 
 if (import.meta.main) main(process.argv.slice(2));

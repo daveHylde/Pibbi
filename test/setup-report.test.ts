@@ -181,3 +181,45 @@ test("given a check that passed and ran again, when the report runs, then the re
 	assert.deepEqual(current("gate"), { runs: 2, hours: 2, failures: 1, repeats: 1, caught: 1 });
 	assert.deepEqual(reviewers, { Bugs: { current: 2, previous: 0 }, Spec: { current: 0, previous: 1 } });
 });
+
+test("given a torn or unknown log line, when the report runs, then the rest is still counted", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const [asked, answered] = bash("go test ./...", ago(1, 2), ago(1, 1));
+	const unknown = ["null", "[1]", '"text"', "7", JSON.stringify({ type: "from_the_future", message: { role: "oracle" } }), JSON.stringify({ type: "message", message: { role: "assistant", content: "text" } })];
+	f.session("a", cwd, [...unknown, asked, answered, '{"type":"message","mess']);
+	f.stats(['{"ts":', "null", { at: ago(1), session: "a", kind: "findings", name: "app", findings: [{ reviewer: "Bugs" }] }, { at: ago(1), session: "a", kind: "from_the_future", name: "x" }]);
+	f.heavy(["{", JSON.stringify({ start: "never" }), { start: ago(2), run: 3600, waited: 3600, cwd, cmd: ["cargo", "test"] }]);
+
+	const { time, checks, reviewers } = f.report();
+
+	assert.equal(time.checks.sum.current, 2);
+	assert.equal(time.heavyQueue.sum.current, 1);
+	assert.equal(checks["go test"].runs.current, 1);
+	assert.equal(checks["cargo test"].runs.current, 1);
+	assert.equal(reviewers.Bugs.current, 1);
+});
+
+test("given a source that is missing or starts this week, when the report runs, then its numbers are not available and never 0", () => {
+	const none = fixture().report();
+	assert.deepEqual(none.time.model.sum, { current: null, previous: null });
+	assert.deepEqual(none.time.heavyQueue.sum, { current: null, previous: null });
+	assert.equal(none.reviewers, null);
+	assert.deepEqual(none.checks, {});
+
+	const f = fixture();
+	const cwd = f.repo("app");
+	// Session logs cover both weeks, the statistics only this one, and there is no heavy log.
+	f.session("old", cwd, [model(ago(20), ago(20) + HOUR)]);
+	f.session("a", cwd, [model(ago(1, 2), ago(1, 1)), ...ran("verify_gate", {}, ago(1, 1), ago(1))]);
+	f.stats([{ at: ago(1), session: "a", kind: "verdict", name: "passed" }]);
+
+	const { time, checks, reviewers, notes } = f.report();
+
+	assert.deepEqual(time.model.sum, { current: 1, previous: 0 });
+	assert.deepEqual(time.heavyQueue.sum, { current: null, previous: null });
+	assert.deepEqual(checks.gate.runs, { current: 1, previous: null });
+	assert.deepEqual(reviewers, {});
+	assert.ok(notes.some((note: string) => /heavy/i.test(note)));
+	assert.ok(notes.some((note: string) => /week before/i.test(note)));
+});
