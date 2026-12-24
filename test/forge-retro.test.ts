@@ -52,6 +52,9 @@ describe("retro on Gitea", { skip: noDocker }, () => {
 	before(async () => {
 		gitea = await startGitea();
 		await gitea.repo("app");
+		// An organisation of the login's, with a repository of its own.
+		await gitea.api("POST", "/orgs", { username: "acme" });
+		await gitea.api("POST", "/orgs/acme/repos", { name: "tool", auto_init: true });
 		name = `${new URL(gitea.url).host}/tester/app`;
 		dir = tmpDir("forge-retro-");
 		for (const d of ["bin", "agent", "home/repos"]) fs.mkdirSync(path.join(dir, d), { recursive: true });
@@ -95,6 +98,7 @@ esac
 		};
 		app = checkout("app", `${gitea.url}/tester/app.git`);
 		hub = checkout("x", "git@github.com:o/x.git");
+		checkout("tool", `${gitea.url}/acme/tool.git`);
 	});
 	after(() => gitea?.stop());
 
@@ -144,7 +148,7 @@ esac
 		assert.equal(forge("repo", "view", "git@github.com:o/x.git", "--json", "nameWithOwner"), '{"nameWithOwner":"o/x"}');
 		assert.match(gh(), /^repo view git@github\.com:o\/x\.git/m);
 		assert.equal(forge("api", "user", "--jq", ".login"), "tester");
-		assert.equal(forge("api", "user/orgs", "--jq", ".[].login"), "");
+		assert.equal(forge("api", "user/orgs", "--jq", ".[].login"), "acme");
 	});
 
 	test("given a finding in a Gitea repo, when retro files it twice, then there is one note, seen twice", async () => {
@@ -212,7 +216,7 @@ esac
 		fs.writeFileSync(path.join(dir, "notes.json"), "[]");
 		reply({ ...PROPOSAL, repo: name, problems: [1] }, { agree: true });
 		assert.equal(retro(3, "run", app).code, 0);
-		assert.match(prompts()[0], new RegExp(`- ${name} \\(~/repos/app\\)\n- o/x `));
+		assert.match(prompts()[0], new RegExp(`- ${name} \\(~/repos/app\\)\n- [^\n]*/acme/tool \\(~/repos/tool\\)\n- o/x `));
 		const said = answer(4, "yes", "--priority", "Low");
 		assert.equal(said.code, 0, said.err);
 		const created = (await issues()).find((i) => i.state === "open" && i.title === "Refresh the lock" && i.number !== 1)!;
@@ -272,16 +276,15 @@ esac
 	});
 
 	// Last: Gitea is gone afterwards.
-	test("a Gitea that cannot be reached is not read as having no notes", () => {
+	test("a Gitea that cannot be reached is said, and what was offered of its notes is kept", () => {
 		spawnSync("docker", ["stop", "-t", "1", gitea.container], { env: { ...process.env, HOME: os.userInfo().homedir }, timeout: 60_000 });
 		const kept = `${name}#1`;
-		// GitHub has none: what the last look found still holds, and nothing about Gitea's notes is forgotten.
+		// GitHub has none: no run is promised, and nothing about Gitea's notes is forgotten.
 		fs.writeFileSync(path.join(dir, "notes.json"), "[]");
 		fresh({ noted: true, offered: { [kept]: 5 } });
 		const checked = retro(61, "check", app);
-		assert.equal(checked.out, "run", checked.err);
+		assert.equal(checked.out, "none", checked.err);
 		assert.match(checked.err, /the retro notes were not read: /);
-		assert.equal(state().noted, true);
 		assert.deepEqual(state().offered, { [kept]: 5 });
 		// From a GitHub checkout, GitHub's note is still read, and Gitea's failure said.
 		fs.writeFileSync(path.join(dir, "notes.json"), JSON.stringify([{ ...HUB_NOTE, repository: { nameWithOwner: "o/x" } }]));
@@ -289,5 +292,8 @@ esac
 		const both = retro(61, "check", hub);
 		assert.equal(both.out, "run", both.err);
 		assert.match(both.err, /the retro notes were not read: /);
+		fresh({ offered: { [kept]: 5 } });
+		retro(62, "run", hub); // no model reply: the run fails, after it saved what it offered
+		assert.deepEqual(Object.keys(state().offered).sort(), ["o/x#7", kept].sort());
 	});
 });

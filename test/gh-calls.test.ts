@@ -47,8 +47,6 @@ const EXCEPTIONS: Exception[] = [
 	{ file: "skills/pibbi/herr-nilsson/SKILL.md", why: "moved by #589" },
 	{ file: "skills/pibbi/herr-nilsson/start.md", why: "moved by #589" },
 	{ file: "skills/pibbi/herr-nilsson/proposal-card.md", why: "moved by #589" },
-	{ file: "scripts/retro-check.ts", why: "retro, moved by #589" },
-	{ file: "prompts/retro.md", why: "retro, moved by #589" },
 	{ file: "tingfinn/", why: "moved by #589" },
 ];
 

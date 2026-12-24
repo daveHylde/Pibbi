@@ -57,9 +57,13 @@ printf '%s\\n' "$*" >>"${T}/gh.log"
 case "$1 $2" in
   "issue list") echo '[{"number":7,"title":"An open issue about locks"}]' ;;
   "label create") ;;
+  "api user") echo o ;;
+  "api user/orgs") ;;
+  # forge reads an issue of GitHub over REST
+  "api repos/{owner}/{repo}/issues/"*) jq -c '{node_id: "I_430", state: (.state | ascii_downcase), labels, body, html_url: "https://github.com/o/x/issues/\\(.number // '"\${2##*/}"')"}' "${T}/view.json" ;;
   "search issues") [ -f "${T}/search-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/notes.json" 2>/dev/null || echo '[]' ;;
   "issue create") [ -f "${T}/create-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat >"${T}/issue-body"; echo "https://github.com/o/x/issues/430" ;;
-  "issue view") case "$*" in *state*) cat "${T}/view.json" ;; *) echo '{"id":"I_430"}' ;; esac ;;
+  "issue view") case "$*" in *"--json comments"*) cat "${T}/comments" 2>/dev/null; exit 0 ;; *state*) cat "${T}/view.json" ;; *) echo '{"id":"I_430"}' ;; esac ;;
   "issue edit") case "$*" in
       *--body-file*) cat >"${T}/issue-body"; jq --rawfile b "${T}/issue-body" '.body = $b | .labels += [{name: "ready-for-agent"}]' "${T}/view.json" >"${T}/view.tmp" && mv "${T}/view.tmp" "${T}/view.json" ;;
       *) [ -f "${T}/unlabel-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; exit 0 ;;
@@ -67,7 +71,6 @@ case "$1 $2" in
   "issue comment") [ -f "${T}/comment-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
     cat >>"${T}/comments"; echo x >>"${T}/posts"
     [ -f "${T}/crash" ] && kill -9 $PPID; exit 0 ;;
-  "api repos/"*) cat "${T}/comments" 2>/dev/null; exit 0 ;;
   "api graphql") case "$*" in
       *setIssueFieldValue*) [ -f "${T}/set-fail" ] && { echo "gh: no" >&2; exit 1; }; echo '{}' ;;
       *CLOSED_EVENT*) cat "${T}/closed.json" ;;
