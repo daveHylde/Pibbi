@@ -23,7 +23,7 @@ so `scripts/pibbi-setup --check` reports what a host is still missing and the
 wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
 the local resources it vouches for), an optional `pi-lsp.json` for servers
 outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
-`https://router.requesty.ai`), and a marker so the first-load notice stops. Credentials are
+`https://router.requesty.ai`), a [`forge`](#forge) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
@@ -784,7 +784,9 @@ asserted by `npm test` and the smoke):
 - **a status keeps its extension's colour** — upstream strips the escape codes
   from every status, so the context budget gauge drew yellow and red as plain
   text; the first foreground colour in a status now becomes its style, unless
-  `[extension_status.styles]` styles that key.
+  `[extension_status.styles]` styles that key;
+- **the pull request segment asks [`forge`](#forge)**, so it shows a Gitea
+  repository's PR too (not on Windows, where it still runs `gh`).
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
 requirement as the [status icons](#status-icons). Without one the glyphs render
@@ -1659,8 +1661,14 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 `forge` does what `gh` does, on the forge the repo lives on
 ([why it speaks `gh`'s language](docs/adr/0005-forge-speaks-gh.md)). A session
-has it on its `PATH`; a script outside one calls it by path,
-`<Pibbi>/scripts/bin/forge`. Pibbi's other tools still call `gh`.
+has it on its `PATH`. A script outside one finds it through a link in
+`~/.local/bin`, which `scripts/pibbi-setup` offers to make and never puts over a
+`forge` it did not make; on a machine already set up, with `<Pibbi>` the
+directory pi installed the package in:
+
+```bash
+ln -s <Pibbi>/scripts/bin/forge ~/.local/bin/forge
+```
 
 The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
 else the git remote (`upstream`, then `github`, then `origin`):
@@ -1676,6 +1684,13 @@ else the git remote (`upstream`, then `github`, then `origin`):
 - **Any other host** is an error. Add the login with
   `tea login add --url https://<host>`; the token stays in tea's own file.
 
+A repo on Gitea needs:
+
+- [`tea`](https://gitea.com/gitea/tea) on the `PATH`, and a login for the
+  repo's host (above). The login's token needs `write:repository`,
+  `write:issue`, `read:organization` and `read:user`.
+- `jq` for `--jq`, and `unzip` for `run download`.
+
 On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
 `issue create`, `view`, `list`, `edit`, `comment`, `close` and `reopen`, and
 `label create` and `list`; blocked-by and sub-issues through `gh`'s options
@@ -1685,25 +1700,52 @@ On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
 
 For pull requests it covers `pr create`, `view`, `list`, `edit`, `ready`,
 `close`, `reopen`, `comment`, `diff`, `checks`, `merge` and `update-branch`,
-`repo view`, and `api zen` as the reachability call. Anything else, a command,
-an option or a `--json` field, fails and names itself.
+`repo view`, `auth status` for this repository's host, and `--version`. Anything
+else, a command, an option or a `--json` field, fails and names itself.
 
-CI on Gitea is its Actions: `run list` (`--commit`, `--branch`), `run view`
-(`--log-failed`), `run rerun` (`--failed`), `run cancel`, `pr checks --watch`
-(`--fail-fast`, `--interval`) and the one `api` path for a branch's tip,
-`repos/{owner}/{repo}/git/ref/heads/<branch>`. `ci-watch.sh` and the merge
-train's `ci-green.sh` call `forge`, so both work there.
+CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
+`--event`, `--status`), `run view` (`--log`, `--log-failed`, `--attempt`),
+`run download` (`--name`, `--dir`; it needs `unzip`), `run rerun` (`--failed`),
+`run cancel`, `workflow run` (`-f key=value`, `--ref`), `pr checks --watch`
+(`--fail-fast`, `--interval`) and `pr view --json statusCheckRollup`.
 
-Four commands are `forge`'s own, on both forges. GitHub offers three only
+`api` answers these and no other path, with `--jq`:
+
+- `zen`, the reachability call.
+- `repos/{owner}/{repo}`, of which only `allow_auto_merge`, always true on
+  Gitea, and `repos/{owner}/{repo}/pulls/<n>/files` (`--paginate`,
+  `per_page`). For these two the repository may be named, `repos/<owner>/<repo>`.
+- `repos/{owner}/{repo}/pulls?head=<owner>:<branch>` (`state`), the pull
+  requests of one of the repository's own branches.
+- `repos/{owner}/{repo}/git/ref/heads/<branch>`, a branch's tip.
+- `repos/{owner}/{repo}/git/matching-refs/heads/<prefix>`, the branches under a
+  prefix.
+- `repos/{owner}/{repo}/actions/runs/<id>`, and its `/jobs` or
+  `/attempts/<n>/jobs`.
+- `repos/{owner}/{repo}/commits/<sha>/statuses` (`--paginate`, `--slurp`,
+  `per_page`).
+
+A pull request is named by number, URL or branch, a fork's as `owner:branch`.
+
+`ci-watch.sh`, the merge train (its ready gate, train order and train), the
+verify gate, the wizard, the prompt's pull request segment and `/implement-spec`
+call `forge`, so they work there.
+
+Five commands are `forge`'s own, on both forges. GitHub offers four only
 through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
-for every one), `pr reply <id> --body` and `pr resolve <id>`. The fourth, `pr
+for every one), `pr reply <id> --body`, `pr resolve <id>` and `pr work-issues <number>
+<branch>...` (for each pull request the issues it works on, as the merge train
+and the dispatcher match them to a session). The fifth, `pr
 squash-message <number>`, prints the message a squash merge gets: the title,
 and the commits' messages without what skips CI. It differs from `gh` where Gitea does:
 
 - A commit's `run list` also has each check that is only a commit status, with
   no run behind it, as a run with `databaseId` 0, which cannot be rerun.
-- `run view --log-failed` prints a failed job's whole log: Gitea's is not cut
-  into steps.
+- `run view --log` and `--log-failed` print a job's whole log: Gitea's is not
+  cut into steps, so the step column is `UNKNOWN STEP`.
+- `run download` finds only artifacts uploaded as `upload-artifact` v4 does.
+- `workflow run` refuses an unknown or missing input and a value outside a
+  `choice`'s options, as GitHub does and Gitea does not.
 - A label that does not exist is an error, and nothing is changed.
 - `close` takes no `--reason` but `completed`: Gitea keeps none.
 - `issue list --search` takes words and `in:title`; `pr list --search` also
@@ -1711,6 +1753,12 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
 - A draft is a `WIP:` title, which `forge` hides; a draft's `mergeable` is
   `UNKNOWN`. A thread is one review's comments on a line, and its `isOutdated`
   is `null`.
+- `mergeStateStatus` is `BLOCKED` when the base branch's protection wants a
+  status check or an approval the pull request does not have, or blocks on a
+  rejecting review or an official review request that stands on it. Only an
+  admin of the repository may read the last two rules: for any other login such
+  a review or request reads `BLOCKED`. An outdated branch is `BEHIND`; Gitea's
+  other protection rules do not show there.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
 - A merge closes the issues the pull request closes, dependencies first. Where
@@ -1723,6 +1771,19 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
 
 The verify gate reads the branch's spec and tickets through `forge`, and
 `/setup-matt-pocock-skills` offers Gitea for a remote with a tea login.
+
+The work order, slots, slot line and named locks (`scripts/slots.ts`) work on
+both forges, and share the machine's slots and locks between them. There a
+GitHub repo is `owner/name`, and a Gitea repo `host[:port]/owner/name` with the
+login's web host, so two of one owner and name stay apart: give `--repo` that
+form for a Gitea repo, since a bare `owner/name` is GitHub's. Its standing
+orders are `herr-nilsson/<the same, with _ for />.orders.md`, its merge mode
+is in `.decisions.json` beside them and its merge train's state in a directory of
+that name.
+
+What does not work on Gitea yet, as it still calls `gh`: herr-nilsson (its
+dispatcher and board), tingfinn and the retro. On Windows the prompt's pull
+request segment shows only GitHub's.
 
 ## Skills
 

@@ -76,7 +76,7 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 		getAllTools: () => [],
 		getActiveTools: () => active,
 		setActiveTools: (names: string[]) => (active = names),
-		exec: async (cmd: string) => ({ code: 0, stdout: cmd === "gh" ? await gh() : "", stderr: "" }),
+		exec: async (cmd: string) => ({ code: 0, stdout: cmd === "forge" ? await gh() : "", stderr: "" }),
 	} as never;
 	registerAskUserQuestionTool(pi);
 	inbox(pi, { intervalMs: 10, env });

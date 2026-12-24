@@ -11,6 +11,39 @@ import { tmpDir } from "./sandbox.ts";
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi");
 const CI_WATCH = path.join(SKILLS, "herr-nilsson/ci-watch.sh");
 const CI_GREEN = path.join(SKILLS, "merge-train/ci-green.sh");
+const UPLOAD = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures/upload-artifact.sh"));
+// A zip of TestResults/a.trx, holding "trx-content".
+const ZIP = "UEsDBBQAAAAAAAAAIVzIMPaUDAAAAAwAAAARAAAAVGVzdFJlc3VsdHMvYS50cnh0cngtY29udGVudApQSwECFAMUAAAAAAAAACFcyDD2lAwAAAAMAAAAEQAAAAAAAAAAAAAAgAEAAAAAVGVzdFJlc3VsdHMvYS50cnhQSwUGAAAAAAEAAQA/AAAAOwAAAAAA";
+
+/** Started by hand only: says its inputs and how often it has run, and keeps two artifacts. */
+const DEPLOY = `name: Deploy Run
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+      size:
+        type: choice
+        options: [small, big]
+        default: small
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - shell: bash
+        run: |
+          n=$(($(cat /tmp/deploys-$GITHUB_RUN_ID 2>/dev/null || echo 0) + 1)); echo $n >/tmp/deploys-$GITHUB_RUN_ID
+          echo "tag=\${{ inputs.tag }} size=\${{ inputs.size }} try=$n"
+          echo ${UPLOAD.toString("base64")} | base64 -d >/tmp/upload.sh
+          echo ${ZIP} | base64 -d >/tmp/a.zip
+          bash /tmp/upload.sh test-results /tmp/a.zip
+          bash /tmp/upload.sh other /tmp/a.zip
+  never:
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+`;
 
 /** The branch says what its CI does. */
 const WORKFLOW = `name: Checks
@@ -217,9 +250,138 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		forge("run", "cancel", id);
 	});
 
+	test("--version and auth status say that forge is there and signed in to this repo's Gitea", () => {
+		assert.match(forge("--version"), /^forge version \S+ \(Pibbi\), for Gitea$/);
+		const host = new URL(gitea.url).host;
+		assert.equal(forge("auth", "status"), `${host}\n  ✓ Logged in to ${host} account tester (tea login tester)`);
+		assert.match(fails("auth", "status", "--hostname", "nowhere.test"), /tea login add --url https:\/\/nowhere\.test/);
+		assert.match(fails("auth", "status", "--show-token"), /--show-token is not covered/);
+	});
+
+	let deployed = "";
+
+	test("workflow run starts a workflow with its inputs, and refuses what GitHub would", async () => {
+		await file(".gitea/workflows/deploy.yml", DEPLOY, "main");
+		assert.match(fails("workflow", "run", "deploy.yml", "-f", "tag=v1", "-f", "tga=v1"), /Unexpected inputs provided: \["tga"\]/);
+		assert.match(fails("workflow", "run", "deploy.yml"), /Required input 'tag' not provided/);
+		assert.match(fails("workflow", "run", "deploy.yml", "-f", "tag=v1", "-f", "size=huge"), /'huge' is not one of size's options/);
+		assert.match(fails("workflow", "run", "deploy.yml", "-f", "tag"), /key=value/);
+		assert.match(fails("workflow", "run", "nothing.yml"), /could not find any workflows named nothing\.yml/);
+		assert.match(fails("workflow", "run", "checks.yml"), /workflow_dispatch/);
+		assert.match(fails("workflow", "run"), /needs a workflow/);
+		assert.deepEqual(list("--workflow", "deploy.yml"), []);
+
+		const started = run("forge", ["workflow", "run", "deploy.yml", "-f", "tag=v1"]);
+		assert.equal(started.status, 0, started.stderr);
+		assert.match(started.stderr, /Created workflow_dispatch event for deploy\.yml at main/);
+		deployed = /\/actions\/runs\/(\d+)$/m.exec(started.stdout.trim())![1];
+	});
+
+	test("run list filters by workflow, event and status, and says the branch", async () => {
+		const query = ["--json", "databaseId,headBranch,status,conclusion"];
+		const found = await until("the deploy succeeds", () => json("run", "list", "--workflow", "Deploy Run", ...query), (runs) => runs[0]?.status === "completed");
+		assert.deepEqual(found, [{ databaseId: Number(deployed), headBranch: "main", status: "completed", conclusion: "success" }]);
+		assert.deepEqual(json("run", "list", "-w", "deploy.yml", "-e", "workflow_dispatch", "-s", "success", ...query), found);
+		assert.deepEqual(json("run", "list", "--status", "completed", "--event", "workflow_dispatch", ...query), found);
+		assert.deepEqual(json("run", "list", "--workflow", "deploy.yml", "--event", "push", ...query), []);
+		assert.deepEqual(json("run", "list", "--workflow", "deploy.yml", "--status", "failure", ...query), []);
+		assert.ok(json("run", "list", "--event", "pull_request", ...query).every((r: any) => r.headBranch !== "main"));
+		assert.match(fails("run", "list", "--status", "green"), /invalid argument "green"/);
+		assert.match(fails("run", "list", "--workflow", "nothing.yml"), /could not find any workflows named nothing\.yml/);
+		// A commit status is no run of a workflow, but it has a status.
+		const sha = (await gitea.api("GET", `${at}/branches/bare`)).commit.id;
+		assert.deepEqual(list("--commit", sha, "--workflow", "deploy.yml"), []);
+		assert.deepEqual(list("--commit", sha, "--event", "push"), []);
+		assert.equal(list("--commit", sha, "--status", "success").length, 1);
+		assert.deepEqual(list("--commit", sha, "--status", "failure"), []);
+	});
+
+	test("run view --log prints every job's log, of the attempt asked for, and api reads the run and its jobs", async () => {
+		const log = forge("run", "view", deployed, "--log");
+		assert.match(log, /^deploy\tUNKNOWN STEP\t\d{4}-\d\d-\d\dT[\d:.]+Z tag=v1 size=small try=1$/m);
+		assert.doesNotMatch(log, /^never\t/m);
+
+		forge("run", "rerun", deployed);
+		await until("the rerun succeeds", () => list("--workflow", "deploy.yml"), (runs) => runs[0].status === "completed" && /try=2/.test(run("forge", ["run", "view", deployed, "--log"]).stdout));
+		assert.match(forge("run", "view", deployed, "--log", "--attempt", "1"), /try=1$/m);
+		assert.equal(json("run", "view", deployed, "--attempt", "1", "--json", "jobs").jobs.length, 2);
+		assert.match(fails("run", "view", deployed, "--attempt", "9"), /404/);
+		assert.match(fails("run", "view", deployed, "--attempt", "x"), /--attempt x/);
+		assert.match(fails("run", "view", deployed, "--log", "--log-failed"), /only one of/);
+		assert.match(fails("run", "view", deployed, "--log", "--json", "jobs"), /does not go with/);
+
+		const sha = (await gitea.api("GET", `${at}/branches/main`)).commit.id;
+		const runs = "repos/{owner}/{repo}/actions/runs";
+		assert.equal(forge("api", `${runs}/${deployed}`, "--jq", ".head_sha"), sha);
+		const jobs = (ref: string) => json("api", `${runs}/${ref}/jobs`).jobs;
+		const latest = jobs(deployed);
+		assert.deepEqual(latest.map((j: any) => [j.name, j.conclusion]).sort(), [["deploy", "success"], ["never", "skipped"]]);
+		assert.ok(latest.find((j: any) => j.name === "deploy").steps[0].started_at);
+		assert.deepEqual(jobs(`${deployed}/attempts/1`).map((j: any) => j.run_attempt), [1, 1]);
+		assert.match(fails("api", runs), /actions\/runs` is not covered on Gitea/);
+		assert.match(fails("api", `${runs}/${deployed}`, "--paginate"), /--paginate is not covered/);
+		assert.match(fails("api", "zen", "--jq", "."), /--jq is not covered/);
+	});
+
+	test("run download unpacks a run's artifacts as gh lays them out", async () => {
+		const read = (...parts: string[]) => fs.readFileSync(path.join(...parts, "TestResults/a.trx"), "utf8");
+		const one = tmpDir("download-");
+		forge("run", "download", deployed, "-n", "test-results", "-D", one);
+		assert.equal(read(one), "trx-content\n");
+		assert.match(fails("run", "download", deployed, "--name", "test-results", "--dir", one), /already exists/);
+		const all = tmpDir("download-");
+		forge("run", "download", deployed, "--dir", all);
+		assert.deepEqual([read(all, "test-results"), read(all, "other")], ["trx-content\n", "trx-content\n"]);
+		assert.match(fails("run", "download", deployed, "-n", "nothing", "-D", tmpDir("download-")), /no artifact matches/);
+		const [plain] = list("--workflow", "checks.yml", "--limit", "1");
+		assert.match(fails("run", "download", String(plain.databaseId)), /no valid artifacts found to download.*upload-artifact v4/);
+		assert.match(fails("run", "download"), /needs the run's id/);
+	});
+
+	test("a commit's statuses through api, and a pull request's statusCheckRollup, in GitHub's words", async () => {
+		const { sha, pr } = await feature("rolled");
+		await finished(sha);
+		await gitea.api("POST", `${at}/statuses/${sha}`, { state: "failure", context: "kustomization/jobbi/x" });
+		await gitea.api("POST", `${at}/statuses/${sha}`, { state: "pending", context: "kustomization/jobbi/x", target_url: "https://flux.test/x" });
+
+		const statuses = `repos/{owner}/{repo}/commits/${sha}/statuses`;
+		const pages = json("api", "--paginate", "--slurp", `${statuses}?per_page=100`);
+		assert.equal(pages.length, 1);
+		const flux = pages[0].filter((s: any) => s.context === "kustomization/jobbi/x");
+		// Newest first, as on GitHub.
+		assert.deepEqual(flux.map((s: any) => s.state), ["pending", "failure"]);
+		assert.ok(flux[0].created_at);
+		assert.equal(json("api", `${statuses}?per_page=1`).length, 1);
+		assert.equal(json("api", "--paginate", statuses).length, pages[0].length);
+		assert.equal(forge("api", statuses, "--jq", ".[0].context"), "kustomization/jobbi/x");
+		assert.match(fails("api", "--slurp", statuses), /--slurp needs --paginate/);
+		assert.match(fails("api", "--paginate", "--slurp", statuses, "--jq", "."), /--slurp does not go with --jq/);
+		assert.match(fails("api", `${statuses}?sort=oldest`), /not covered on Gitea/);
+
+		const rollup = json("pr", "view", pr, "--json", "statusCheckRollup").statusCheckRollup;
+		const check = rollup.find((c: any) => c.name === "Checks / test (push)");
+		assert.deepEqual(
+			{ ...check, startedAt: typeof check.startedAt, completedAt: typeof check.completedAt, detailsUrl: /\/actions\/runs\/\d+\/jobs\/\d+$/.test(check.detailsUrl) },
+			{ __typename: "CheckRun", name: "Checks / test (push)", workflowName: "Checks", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "string", completedAt: "string", detailsUrl: true },
+		);
+		const external = rollup.find((c: any) => c.context === "kustomization/jobbi/x");
+		assert.deepEqual({ ...external, startedAt: typeof external.startedAt }, { __typename: "StatusContext", context: "kustomization/jobbi/x", state: "PENDING", targetUrl: "https://flux.test/x", startedAt: "string" });
+	});
+
+	test("statusCheckRollup says a job that has not finished is queued or in progress", async () => {
+		await file(".gitea/workflows/waiting.yml", "on: pull_request\njobs:\n  idle:\n    runs-on: nobody\n    steps:\n      - run: exit 0\n", "main");
+		const { pr } = await feature("unfinished");
+		const idle = await until(
+			"the job shows",
+			() => json("pr", "view", pr, "--json", "statusCheckRollup").statusCheckRollup.find((c: any) => c.name.includes("idle")),
+			(found) => !!found,
+		);
+		assert.deepEqual([idle.status, idle.conclusion, idle.completedAt], ["QUEUED", "", "0001-01-01T00:00:00Z"]);
+	});
+
 	test("what is not covered on Gitea is said", () => {
 		assert.match(fails("run", "watch", "1"), /not covered on Gitea/);
-		assert.match(fails("run", "list", "--workflow", "checks.yml"), /not covered on Gitea/);
+		assert.match(fails("run", "list", "--all"), /not covered on Gitea/);
 		assert.match(fails("run", "view"), /needs the run's id/);
 		assert.match(fails("run", "view", "999999"), /404/);
 		assert.match(fails("api", "repos/{owner}/{repo}/git/ref/heads/no-such", "--jq", ".object.sha"), /404/);
