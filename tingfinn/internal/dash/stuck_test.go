@@ -20,6 +20,7 @@ type org struct {
 	t         *testing.T
 	m         *Model
 	h         *fakeHerdr
+	f         *fakeRunner
 	now       time.Time
 	decisions string
 	round     sessions.Round
@@ -39,7 +40,7 @@ func newOrg(t *testing.T, ss ...sessions.Session) *org {
 
 func (o *org) start() {
 	var clock *time.Time
-	o.m, _, o.h, clock = watchModel(o.t)
+	o.m, o.f, o.h, clock = watchModel(o.t)
 	*clock = o.now
 	o.m.now = func() time.Time { return o.now }
 	o.m.ov.decisions = o.decisions
@@ -666,6 +667,68 @@ func TestADraftUnmovedForADayIsRaisedOnceForEachFullDay(t *testing.T) {
 	o.quiet(time.Hour, "it moved")
 	if len(o.m.watch.problems) != 0 {
 		t.Errorf("a solved problem is kept: %v", o.m.watch.problems)
+	}
+}
+
+// draftRead is the answer to the read of the open PRs: the draft #42, opened at
+// at, closing #7 of repo.
+func draftRead(at time.Time, repo string) string {
+	return fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"o/r","pullRequests":{"nodes":[{"number":42,"isDraft":true,"createdAt":%q,`+
+		`"closingIssuesReferences":{"nodes":[{"number":7,"id":"I_7","repository":{"nameWithOwner":%q}}]}}]}}}}`,
+		at.Format(time.RFC3339), repo)
+}
+
+// reload moves the clock and reads GitHub again, returning the mails sent about drafts.
+func (o *org) reload(d time.Duration) (drafts []string) {
+	o.t.Helper()
+	n := len(sent(o.h))
+	o.now = o.now.Add(d)
+	key(o.t, o.m, "r")
+	o.after(0)
+	for _, mail := range sent(o.h)[n:] {
+		if strings.Contains(mail, "draft PR #") {
+			drafts = append(drafts, mail)
+		}
+	}
+	return drafts
+}
+
+func TestADraftIsNotJudgedOnAListTheLastReadDidNotBring(t *testing.T) {
+	o := newOrg(t)
+	o.f.canned[openPRsPrefix] = draftRead(o.now.Add(-25*time.Hour), "o/r")
+	told := func(got []string, days int) {
+		t.Helper()
+		if want := fmt.Sprintf("has not moved for %d day(s)", days); len(got) != 1 || !strings.Contains(got[0], want) {
+			t.Fatalf("mails = %q, want %q", got, want)
+		}
+	}
+	told(o.reload(0), 1)
+	o.f.fail = openPRsPrefix
+	if got := o.reload(time.Hour); len(got) != 0 {
+		t.Fatalf("a failed read told %q", got)
+	}
+	o.f.fail = ""
+	if got := o.reload(time.Hour); len(got) != 0 {
+		t.Fatalf("a failed read forgot what was told: %q", got)
+	}
+	o.f.fail = openPRsPrefix
+	if got := o.reload(24 * time.Hour); len(got) != 0 {
+		t.Fatalf("judged on the list of an earlier read: %q", got)
+	}
+	o.f.fail = ""
+	told(o.reload(0), 2)
+}
+
+func TestADraftIsJudgedOnAListThatCameWithALabelError(t *testing.T) {
+	o := newOrg(t)
+	o.f.canned[openPRsPrefix] = draftRead(o.now.Add(-25*time.Hour), "o/x")
+	o.f.fail = "api graphql -f query=query($ids"
+	got := o.reload(0)
+	if o.m.ov.prsErr == "" {
+		t.Fatal("the labels were read")
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "has not moved for 1 day(s)") {
+		t.Errorf("mails = %q", got)
 	}
 }
 
