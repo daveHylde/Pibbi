@@ -129,7 +129,7 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   failed: <workflow>`, so it is not taken for the train's state. A run is slow past twice the median of its workflow's
   successful runs in view (at least 5m; 30m when none finished); a run queued 5m or more turns yellow. It costs one
   REST call per GitHub refresh (`actions/runs`, the 50 newest runs: on a busy repo that is the last half hour or so)
-  and keeps the last result between refreshes; a failed call shows `✘ error` and why.
+  and keeps the last result between refreshes; a failed call shows `✘ error` and why, with the runs last read under it.
 - **Pull requests**: every open PR, under two lines of status. The heading counts them and shows the merge train
   (`● train` running, `■ train stopped`, `○ no train yet`, `✘ train:` and the error when its state cannot be read) and the merge mode (`all` green, `safe-only` yellow, `none`
   red). While no train runs, lines under the heading say `down since <time>: <why>` and, when this board tries
