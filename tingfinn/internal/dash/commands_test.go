@@ -174,7 +174,7 @@ func TestWaitingDoneAndMoveKeepWhatTheyDoNotKnow(t *testing.T) {
 	b.refused("2 items match", "waiting", "done", "--tab", "ask")
 	b.refused("no item on Waiting on you", "waiting", "done", "--action", "Z")
 	b.refused("name the item", "waiting", "done")
-	b.refused("--to or --urgency", "waiting", "move", "--action", "C")
+	b.refused("--to, --urgency or --production-incident", "waiting", "move", "--action", "C")
 	b.ok("waiting", "move", "--issue", "3", "--to", "1", "--urgency", "yellow")
 	b.ok("waiting", "move", "--action", "A", "--to", "9")
 	if got := b.actions(); got != "C,B,A" || b.doc().Waiting[0].Urgency != "yellow" {
@@ -362,4 +362,41 @@ func TestAnUrgencyAloneKeepsThePlaceAndADropPassesOthers(t *testing.T) {
 	b.ok("adopted", "add", "--name", "kid-a")
 	b.ok("adopted", "add", "--name", "kid-b")
 	b.ok("adopted", "drop", "--name", "kid-b")
+}
+
+// Spec #585: the production incident mark is set by add and move, taken off by
+// move, and kept by every change that does not name it.
+func TestWaitingProductionIncidentMark(t *testing.T) {
+	b := newBoard(t, cmdHerdr{})
+	marked := func() string {
+		var out []string
+		for _, w := range b.doc().Waiting {
+			if w.ProductionIncident {
+				out = append(out, w.Action)
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	b.ok("waiting", "add", "--tab", "ask", "--action", "A", "--production-incident")
+	b.ok("waiting", "add", "--tab", "ask", "--action", "B")
+	b.ok("waiting", "add", "--tab", "ask", "--action", "C")
+	if got := marked(); got != "A" {
+		t.Fatalf("marked = %q after add", got)
+	}
+	b.ok("waiting", "move", "--action", "B", "--production-incident")
+	b.ok("waiting", "move", "--action", "A", "--to", "3")
+	b.ok("waiting", "move", "--action", "B", "--urgency", "red")
+	b.ok("waiting", "done", "--action", "C")
+	b.ok("set", "--goal", "ship")
+	if got := marked(); got != "B,A" {
+		t.Fatalf("marked = %q after other changes", got)
+	}
+	b.ok("waiting", "move", "--action", "B", "--production-incident=false")
+	if got := marked(); got != "A" {
+		t.Fatalf("marked = %q after taking it off", got)
+	}
+	b.refused("parse error", "waiting", "move", "--action", "A", "--production-incident=maybe")
+	if out, _ := os.ReadFile(b.path); strings.Count(string(out), "production_incident") != 1 {
+		t.Errorf("an unmarked item carries no field:\n%s", out)
+	}
 }
