@@ -98,3 +98,31 @@ func TestTheTrainDirOfAGiteaRepoIsTheOneForgeNames(t *testing.T) {
 		t.Errorf("repo %q: tingfinn's %q, forge's %q", name, got, key)
 	}
 }
+
+// Recorded from Gitea 28.5 through `forge api …/actions/runs`, one run per state: what has not started or ended is 1970.
+const giteaRuns = `{"total_count":4,"workflow_runs":[
+{"id":10,"name":"Waits","head_branch":"main","status":"queued","conclusion":"","created_at":"2026-12-24T07:20:36Z","run_started_at":"1970-01-01T00:00:00Z","updated_at":"1970-01-01T00:00:00Z","pull_requests":[]},
+{"id":6,"name":"Sleeps","head_branch":"main","status":"in_progress","conclusion":"","created_at":"2026-12-24T07:20:36Z","run_started_at":"2026-12-24T07:20:37Z","updated_at":"1970-01-01T00:00:00Z","pull_requests":[]},
+{"id":5,"name":"Passes","head_branch":"main","status":"completed","conclusion":"success","created_at":"2026-12-24T07:20:36Z","run_started_at":"2026-12-24T07:20:37Z","updated_at":"2026-12-24T07:20:37Z","pull_requests":[]},
+{"id":4,"name":"Fails","head_branch":"main","status":"completed","conclusion":"failure","created_at":"2026-12-24T07:20:36Z","run_started_at":"2026-12-24T07:20:37Z","updated_at":"2026-12-24T07:20:37Z","pull_requests":[]}]}`
+
+func TestTheActionsCardOnScreenShowsAGiteaReposRuns(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	f := &fakeRunner{empty: true, canned: map[string]string{"api repos/{owner}/{repo}/actions/runs?per_page=50 -R " + giteaRepo: giteaRuns}}
+	m.repo, m.c = giteaRepo, gitea.New(f, giteaRepo)
+	now := time.Date(2026, 12, 24, 7, 30, 0, 0, time.UTC)
+	m.now = func() time.Time { return now }
+	drive(t, m, m.ovLoad(false, true))
+	at := func(s int) string { return time.Date(2026, 12, 24, 7, 20, s, 0, time.UTC).Local().Format("15:04") }
+	screen := screenText(m)
+	for _, want := range []string{
+		"ACTIONS  ✘1 ◌1 ●1",
+		"✘ 0s " + at(37) + " run on main failed: Fai…",
+		"◌ 9m " + at(36) + " queued Waits main",
+		"● 9m " + at(37) + " Sleeps main",
+	} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("screen lacks %q:\n%s", want, screen)
+		}
+	}
+}
