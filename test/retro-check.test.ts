@@ -686,9 +686,32 @@ test("an open retro note starts a run with no measured friction, looked for hour
 	b.at(61);
 	assert.equal(b.check(), "run");
 	assert.deepEqual(searches(b), ["search issues --label needs-triage --state open --owner o --limit 1000 --json repository,number,title,body,labels"]);
-	assert.equal(b.check(), "none", "the next look is an hour off");
-	assert.equal(searches(b).length, 1);
+	// the dispatcher drops the verdict while paused or without a slot
+	assert.equal(b.check(), "run", "until a run starts");
+	assert.equal(searches(b).length, 1, "the next look is an hour off");
 	assert.equal(b.calls().length, 0);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.check(), "none");
+	b.at(61 + 24 * 60 - 1);
+	assert.equal(b.check(), "none", "a run a day");
+});
+
+test("a run the last look promised is taken back by a look that finds no note or cannot ask, and by a run that finds none", () => {
+	for (const [name, gone] of [
+		["none left", (b: Box) => notes(b)],
+		["GitHub down", (b: Box) => fs.writeFileSync(path.join(b.T, "search-fail"), "")],
+		["a run finds none", (b: Box) => (notes(b), assert.equal(b.retro().code, 0))],
+	] as const) {
+		const b = box();
+		notes(b, note(7));
+		b.at(61);
+		assert.equal(b.check(), "run", name);
+		gone(b);
+		if (name !== "a run finds none") b.at(122);
+		assert.equal(b.check(), "none", name);
+		assert.equal(b.calls().length, 0, name);
+	}
 });
 
 test("within a day of a run, an open note not yet suggested starts nothing, and GitHub is not asked", () => {
