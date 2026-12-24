@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { tmpDir } from "./sandbox.ts";
 import { inParts } from "./parts.ts";
 
-const test = inParts(3); // also run by ci-watch.part*.test.ts
+const test = inParts(4); // also run by ci-watch.part*.test.ts
 
 // herr-nilsson's ci-watch.sh against a fake gh on PATH, fake sleep, date and timeout, a temp exit-file dir and a temp mail root.
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson");
