@@ -10,6 +10,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -676,7 +677,9 @@ func (m *Model) send(l look, session proc, toSession, toNilsson string) tea.Cmd 
 // stop stops the command w: SIGTERM, then SIGKILL for what is left after
 // killGrace. Right before each, the processes and sessions are read again: the
 // session must be the one that was warned, and nothing signalled protected. A
-// pid is signalled only while it is the process that was seen.
+// pid is signalled only while it is the process that was seen. What got no
+// SIGKILL and still runs was not stopped: the warning stays, to be tried again,
+// and herr-nilsson is told.
 func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 	delete(m.runs.Warned, pl.key)
 	m.runs.Stopped[pl.key] = pl.now.at
@@ -684,6 +687,9 @@ func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 	_, tell := m.nilssonTeller()
 	started, kill, sleep, procs, tree := m.started, m.kill, m.sleep, m.procs, maps.Clone(w.Tree)
 	root, states := m.sessionRoot, m.sessionStates
+	// what was to be stopped, by pid its start time; SIGKILL reached killed
+	aimed, killed := map[int]string{}, map[int]bool{}
+	var refused error
 	// signal sends sig to what may still be stopped; kept says why nothing may.
 	signal := func(sig syscall.Signal) (l look, kept string) {
 		l = look{table: procs(), set: readSessionSet(states, root)}
@@ -696,7 +702,14 @@ func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 		}
 		for _, p := range free {
 			if started(p.PID) == p.Start {
-				kill(p.PID, sig)
+				aimed[p.PID] = p.Start
+				err := kill(p.PID, sig)
+				switch {
+				case err != nil && !errors.Is(err, syscall.ESRCH):
+					refused = err
+				case sig == syscall.SIGKILL:
+					killed[p.PID] = true
+				}
 			}
 		}
 		return l, kept
@@ -715,7 +728,27 @@ func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 		st, _ := l.set.state(session)
 		label := l.set.label(w.Session, w.SessionStart)
 		sleep(killGrace)
-		signal(syscall.SIGKILL)
+		_, kept = signal(syscall.SIGKILL)
+		for pid, start := range aimed {
+			if !killed[pid] && started(pid) == start {
+				why := kept
+				if why != "" {
+					why = "it is " + why
+				}
+				if refused != nil {
+					why = refused.Error()
+				}
+				return applyMsg(func(m *Model) tea.Cmd {
+					delete(m.runs.Stopped, pl.key)
+					again := *w
+					again.Tree = tree
+					m.runs.Warned[pl.key] = &again
+					cmd := m.tellOnce(pl, l, fmt.Sprintf("`%s` (session %s) fills it, but it could not be stopped: %s", w.Cmd, label, why))
+					m.saveRunaways()
+					return cmd
+				})
+			}
+		}
 		return mailRunaway(tell, st,
 			fmt.Sprintf("urgent: stopped `%s` and the processes it started: it filled %s, and %s; your code is not the reason it was stopped, the machine was running out of space. Remove what it wrote before you run it again.", w.Cmd, what, why),
 			fmt.Sprintf("stopped `%s` (session %s): it filled %s, and %s", w.Cmd, label, what, why))
