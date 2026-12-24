@@ -14,49 +14,18 @@
 
 ## Notes from 24 December 2026
 
-- The dry run listed `/tmp/.X0-lock`, the lock of David's running desktop. Fixed here: a `*lock` file is read as a pid file. Read a new dry run before the merge.
-- #577: gaps fixed on its branch, the spec branch is merged in; left: its Go tests on that merge, the walk through the criteria, the search of the docs.
-- Standing order: no L, XL or XXL heavy job and no `verify_gate` between 03:15 and 05:15, none put in line after 02:55.
+- #574, #575 and #577 are landed. Fixed after a dry run: a running X server's `/tmp/.X0-lock` was listed for removal.
+- **Blocks the merge, not started:** the dry run of 02:14 lists `/tmp/keepassxc-david.socket` while KeePassXC listens on it. Qt binds under a temporary name and renames, so `/proc/net/unix` has the old path. Fix in `tingfinn/internal/dash/tmpclean_use_linux.go`: read bound sockets by file inode and device through NETLINK_SOCK_DIAG (AF_UNIX, all states, UDIAG_SHOW_VFS; its device is the kernel's encoding, major<<20|minor, not `st_dev`), with `golang.org/x/sys/unix` only. A failed read: socket files stay. Red test first, on sockets the test binds and renames under `t.TempDir()`; README § Cleaning /tmp to match. One fresh `Implementer`, in this worktree.
+- Then: a new dry run (`tmp-clean -n` from a binary built outside the repo), read for files a live process uses, sockets by inode too (`ss -xle`). The rest of the 02:14 list was read and is fine.
+- Then `origin/main` merged in, this folder deleted, and `verify_gate`, not before 05:15 (standing order: no L, XL or XXL heavy job and no `verify_gate` from 03:15 to 05:15, none put in line after 02:55).
 
 ## Open decisions
 
 None.
 
-## Resumed 24 December 2026
-
-`origin/main` is merged in; a fresh `Implementer` works in each ticket worktree. The gaps they close, from the stop on 23 December:
-
-Start nothing until herr-nilsson mails. No subagent or job is running. All three branches are pushed; draft PR #679 is open.
-
-The finishing subagents were stopped while reading and changed nothing. The gaps come from reading the code, not from a failing test: confirm each with a red test first.
-
-#575, last commit `a645eb4`, no test run since the reboot:
-
-- An owner record that exists but cannot be read counts as "no record", so a running session's folder could go. Must mean keep.
-- The owner record is read before the folder is walked: a session resumed during the walk can lose its folder. Read it after.
-- `startedAt` returns "" for an unreadable `stat`, which reads as "ended". Must mean keep.
-- Not looked at: the call site of `cleanTmpCmd` on the board, the CHANGELOG, the "every 10 minutes" claim (the timer is in dotfiles, #576).
-- Open files of other users' and protected processes cannot be seen; only their command lines, sockets and mounts are checked (README says so). Weigh against "whatever cannot be checked is kept".
-
-#577, last commit `cc35e5b`, targeted Go tests (`Runaway|TmpFull|Tmp|...` in `internal/dash`) and `go vet` pass:
-
-- A quiet command can be stopped when nobody is seen writing (folder fallback), or when it holds a small growing file while unseen writes fill the space. Unclear must stop nothing.
-- `grow` and `holdersOf` can follow a reused process number; `stop` does not recheck the session's start time or whether the writer is protected.
-- No mail to herr-nilsson when ownership turns unclear after a warning; a "not clear" mail for a folder can repeat after a board restart.
-- `usedBytes`/`usedFiles` seem to count quota use twice; the real-process test fakes disk growth apart from what it writes.
-- Not finished: the walk through the criteria, and the search of herr-nilsson's instructions and docs for old claims.
-
-Neither branch has the latest integration tip merged in.
-
 ## Next step
 
-0. Claim the inbox (`spec573-owner`), read the standing orders. Fresh `Implementer` per ticket in the existing worktrees, from their commits; ticket texts are in `tickets/` here. Safety for both: tests use made-up roots under `t.TempDir()` only, never the real `/tmp`, `~/.cache` or `/run/user`, and signal only processes they started.
-1. Draft PR is open. Land #575 and #577 as one commit each.
-2. #576 in dotfiles, then `verify_gate`, CI and the ready gate.
-
-Instruction i731085: never hold a heavy slot with a placeholder; run `verify_gate` without a slot.
-
-Instruction i731125: no local full check outside `verify_gate`, subagents included; a ticket runs its targeted test files only.
+The socket fix in the notes below.
 
 ## Settled
 
