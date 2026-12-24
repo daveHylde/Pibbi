@@ -420,10 +420,19 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 
 	// The inbox announces each unread withdrawal here until the session has its mail; `note` goes to the session with it.
 	pi.events.on(ASK_USER_ANSWER_EVENT, (data) => {
-		const event = data as { id?: string; withdrawn?: unknown; note?: string };
-		const plan = open && event.withdrawn ? heed(open) : undefined;
-		if (!open || !plan?.withdrawn || plan.withdrawn.question !== event.id) return;
-		event.note = `Wizard ${basename(open)} carries ${event.id} and is withdrawn: the user did not answer it, so this is neither a yes nor a no. No step of it runs until the plan is drafted anew (wizard_plan op set) and they approve it (op approve), or a new request asks for it (op question).${stillVerify(plan, unrunStep(open))}`;
+		const event = data as { id?: string; withdrawn?: { by: string; reason: string }; requestId?: string; note?: string };
+		let plan = open && event.withdrawn ? heed(open) : undefined;
+		if (!open || !plan) return;
+		const all = event.id === "all";
+		const mail = all ? basename(event.requestId!).replace(/\.(msg|seen)$/, "") : "";
+		if (all && !plan.heard?.includes(mail)) {
+			const { by, reason } = event.withdrawn!;
+			if (!plan.withdrawn) ui?.notify(`Wizard ${basename(open)} is withdrawn by ${by}: ${reason}`, "warning");
+			plan = applyOp(plan, { op: "withdraw", by, reason, mail });
+			writePlan(join(open, "plan.json"), plan);
+		}
+		if (!plan.withdrawn || (!all && plan.withdrawn.question !== event.id)) return;
+		event.note = `Wizard ${basename(open)}${all ? "" : ` carries ${event.id} and`} is withdrawn: the user did not answer it, so this is neither a yes nor a no. No step of it runs until the plan is drafted anew (wizard_plan op set) and they approve it (op approve), or a new request asks for it (op question).${stillVerify(plan, unrunStep(open))}`;
 	});
 
 	/** Opens a new wizard, or an interrupted one, in this session; returns what its agent is told. */
@@ -540,10 +549,12 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	 */
 	const asking = (ctx: ExtensionToolContext, call: string, signal?: AbortSignal): Ask => async (question, options) => {
 		const dir = current();
-		const id = readPlan(planOf(dir))?.question;
+		const before = readPlan(planOf(dir));
+		const id = before?.question;
+		// held while the card was open: by its id, or by a `withdraw all`
 		const taken = async () => {
-			const held = id ? heed(dir) : undefined;
-			if (held?.withdrawn?.question !== id) return undefined;
+			const held = heed(dir);
+			if (!held?.withdrawn || !((id && held.withdrawn.question === id) || (held.heard?.length ?? 0) > (before?.heard?.length ?? 0))) return undefined;
 			await sync(ctx);
 			return held;
 		};
@@ -551,7 +562,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			await taken();
 			throw e;
 		});
-		const held = id ? await taken() : undefined;
+		const held = await taken();
 		if (held) throw new Error(`The user's answer counts for nothing. ${refused(dir, held)}`);
 		return answer;
 	};

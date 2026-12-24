@@ -12,9 +12,10 @@
 # one round and exits 0, 1 when herdr, forge or a board file could not be read):
 #   - The sessions file is brought up to date: each implementation session gets its spec branch (`spec/<n>-…`) and PR,
 #     and the PR, and every other open `spec/<n>-…` PR listed by no adopted session, goes into `owners` (an entry there
-#     already stays), so the merge train still tells it once it is dropped. So does an open PR with no entry, listed by
-#     no adopted session, that works on the session's issue: its branch's number (`<n>-…`), that issue's parent, an issue
-#     it closes or that one's parent (merge-train/pr-lib.sh, one query for all such PRs; a failed one is logged). That
+#     already stays), so the merge train still tells it once it is dropped. A PR an adopted session lists becomes the
+#     session's own only when it has no other. Into `owners` goes also an open PR with no entry, listed by no adopted
+#     session, that works on the session's issue: its branch's number (`<n>-…`), that issue's parent, an issue it
+#     closes or that one's parent (merge-train/pr-lib.sh, one query for all such PRs; a failed one is logged). That
 #     leaves the session's `pr` and `branch` alone.
 #     One whose agent is gone is dropped when it is finished (its spec PR merged or closed after the latest approval, its
 #     issue closed, or --finish) or its approval is withdrawn; a herdr
@@ -47,6 +48,9 @@
 #   - A session in the decisions file's `parked` is not restarted or dropped for being gone; a merged or closed PR or
 #     issue still ends an implementation session. Its issue is not started anew or listed by --list, whatever its
 #     `machine`: the issue of its name (spec<n>-owner) and of its entry (same name and machine).
+#   - A session's agent is gone when herdr has no agent of its name, no running process has published that name
+#     (${XDG_STATE_HOME:-~/.local/state}/pibbi/sessions/<pid>.json, published.sh: herdr may have lost the name, as
+#     after a reboot) and no restart mark holds it. A pi that has not published yet is not seen.
 #   - A session with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark counts as
 #     alive: it is not dropped, restarted or started again, until the mark expires or is removed.
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the
@@ -68,6 +72,13 @@
 #     round asks it, without a model, what is due (new friction or an open retro note). `run` starts it in the background with a free agent slot and no
 #     pause; `card` starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
 #     the script measure each accepted change whose PR merged seven days ago (`measure`).
+#   - Before and after each round, and every 60 s (DISPATCH_DROPPED_S) between rounds and while a round waits for its
+#     session starts (not while it starts a proposal or a card), work closed as not planned is looked for (REST, the
+#     closed issues of each session's GitHub repo since an hour ago or the last successful look; Gitea keeps no close
+#     reason): each live implementation or
+#     adopted session whose issue, or the parent of the closed one, it is gets `withdraw all:` and an `instruction:` to
+#     stop, once per closing, kept in <notify>.dropped in the dispatcher's state folder. A failed send is retried, after
+#     reading that one issue (REST): no longer closed as that closing left it, the mail is dropped; unreadable, it waits.
 # It is the only writer of the sessions file (schema: tingfinn/README.md, The board files), rewritten whole (a temp
 # file, then mv) only when it changed. It never writes the decisions file.
 #
@@ -100,7 +111,10 @@ approvals=$here/../../../scripts/approvals.ts
 order_script=$here/../../../scripts/work-order.ts
 retro=${DISPATCH_RETRO:-$here/../../../scripts/retro-check.ts}
 retry=${DISPATCH_RETRY_S:-600}
+dropped_s=${DISPATCH_DROPPED_S:-60}
+[[ $dropped_s =~ ^[1-9][0-9]*$ ]] || dropped_s=60
 . "$here/../merge-train/pr-lib.sh"
+. "$here/published.sh"
 
 # SIGUSR1 (tingfinn, to restart): end after this round; a merge or a start in progress is finished.
 stop=0 sleeper=''
@@ -215,7 +229,7 @@ tell() {
 
 terms() { # terms N NAME [REPO]: what binds spec N's implementation session, REPO when it is another repo's
   local name=$2 orders=${decisions%.decisions.json}.orders.md
-  printf '%s' "started by the dispatcher for $notify: ${3:+the ticket is $3#$1, and you are in that repo; }first read the standing orders in $orders if it exists (its rules bind you; read it again before you queue a merge), then run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; decide: is for what $notify can settle; a question gets an id (q<n>) its answer names; withdraw q<n>: <reason> takes one back, neither a yes nor a no, and keys sent to another pane never close one; of two conflicting instructions the newest applies, else both do, and if you had done part of the old one say so in a progress: mail; a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. Review once, with verify_gate: no review subagent per ticket or per fix. If your work ends without a PR, run $here/dispatch.sh --finish $1 in this checkout before your done: mail"
+  printf '%s' "started by the dispatcher for $notify: ${3:+the ticket is $3#$1, and you are in that repo; }first read the standing orders in $orders if it exists (its rules bind you; read it again before you queue a merge), then run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; decide: is for what $notify can settle; a question gets an id (q<n>) its answer names; withdraw q<n>: <reason> takes one back, neither a yes nor a no, and keys sent to another pane never close one; a withdraw i<n>: <reason> mail takes back an instruction: do not start it, stop it if under way, mail progress: if part is done, and what it replaced does not come back; of two conflicting instructions the newest applies, else both do, and if you had done part of the old one say so in a progress: mail; a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; a step where the user types a PIN, password or login or presses Enter you open through a wizard (wizard_start) or such a card, never in a bare pane; never notify the user. Review once, with verify_gate: no review subagent per ticket or per fix. If your work ends without a PR, run $here/dispatch.sh --finish $1 in this checkout before your done: mail"
 }
 
 kickoff() { # kickoff N NAME [REPO]: the brief of an approved spec's session
@@ -270,7 +284,7 @@ read_order() { # sets ordered to `slots.ts order --json` of this repo, read once
   fi
 }
 
-# Of the order, what has no session yet: no sessions entry (nor, once started, an adopted one), no live agent of its name, no spec PR merged
+# Of the order, what has no session yet: no sessions entry (nor, once started, an adopted one), no live session of its name, no spec PR merged
 # since its approval, and not parked: the decisions file's `parked` holds back the issue of its name (spec<n>-owner, on
 # any machine) and of its entry of this repo (same name and machine), as tingfinn's parkedWork does. Each carries
 # `since`, when David approved it, else null.
@@ -300,6 +314,10 @@ record_of() { # record_of [REPO]: of the checkout's repo, else of REPO
   jq -c --argjson held "${held:-null}" --arg err "$(cat "$state/${notify:-list}.approvals-err")" '{repo, ok: (.present == true and (.error | not)),
     entries: (.entries // []), holds: $held, error: (.error != null or .file == null),
     why: (if .error then "cannot read \(.file) (\(.error))" elif .file then "no approval record at \(.file)" else $err end)}' <<<"$out"
+}
+
+live_names() { # the mailboxes of the sessions whose published process lives, as a JSON array
+  live_states "${XDG_STATE_HOME:-$HOME/.local/state}/pibbi" | jq -Rsc '[split("\n")[] | fromjson? | .name? | strings | select(. != "")] | unique'
 }
 
 proposal_file() { local name=${1,,}; echo "$state/${name//\//_}.proposal.json"; } # proposal_file REPO: named as its approval record
@@ -365,6 +383,7 @@ start_list() { # the approved and what waits for a yes, in the checkout's repo
   [ -n "$decisions" ] || decisions=${sessions%.sessions.json}.decisions.json
   [ ! -e "$decisions" ] || dec=$(jq -c . "$decisions") || return 1
   out=$(herdr agent list 2>/dev/null) && live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$out" 2>/dev/null) || live='[]'
+  live=$(jq -c --argjson published "$(live_names)" '. + $published' <<<"$live") || return 1
   prs=$(cd "$checkout" && "$forge" pr list --state all --limit 200 --json number,headRefName,state,closedAt) || return 1
   record=$(record_of) || return 1
   if [ "$(jq -r '.error' <<<"$record")" = true ]; then
@@ -479,12 +498,14 @@ propose() { # in round, on its ses, live, prs, dec, records, board and recent: o
 
 round() {
   local tabs prs dec ses recent marked board n name title label new repo other others dir key id states live out
-  local starts=() pids=() claimed i item candidates rc records mine taken=1 untaken='the sessions could not be read'
+  local published starts=() pids=() claimed i item candidates rc records mine taken=1 untaken='the sessions could not be read'
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
   # A session being restarted is alive although herdr has no agent of its name, until its mark expires.
   marked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}"/pibbi/restarting/*.json 2>/dev/null |
     jq -sc --argjson now "$now" '[.[] | select(.expires > $now * 1000) | {name}]')
-  agents=$(jq -c --argjson marked "${marked:-[]}" '.result.agents += $marked' <<<"$agents") || return 1
+  # So is one whose published process lives: herdr may list its agent without a name, as after a reboot (#682).
+  published=$(live_names)
+  agents=$(jq -c --argjson marked "${marked:-[]}" --argjson published "${published:-[]}" '.result.agents += $marked + [$published[] | {name: .}]' <<<"$agents") || return 1
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
     local wl
@@ -559,9 +580,12 @@ round() {
       else ([(.title // "") | splits("\\s+") | select(. != "")][:3] | join(" ")) as $short | if $short == "" then "#\($n)" else "#\($n) \($short)" end end;
     # An issue of this repo, or of another one.
     def id: if .repo then "\(.repo)#\(.issue)" else "\(.issue)" end;
-    # A PR closed before the latest approval ($since) was of earlier work.
-    def specpr($n; $repo; $since): [(if $repo then $others[$repo] // [] else $prs end)[] | select(.headRefName | startswith("spec/\($n)-"))
+    # A PR closed before the latest approval ($since) was of earlier work. One an adopted session lists counts only
+    # when there is no other.
+    def specpr($n; $repo; $since): [$dec.adopted[]? | select(.repo == $repo) | .pr] as $theirs
+      | [(if $repo then $others[$repo] // [] else $prs end)[] | select(.headRefName | startswith("spec/\($n)-"))
         | select(.state == "OPEN" or $since == null or (.closedAt // "9999") > $since)]
+      | (map(select(.number | IN($theirs[]) | not)) as $own | if $own == [] then . else $own end)
       | (map(select(.state == "OPEN")) + map(select(.state == "MERGED")) + map(select(.state == "CLOSED")))[0];
     [$agents.result.agents[] | select(.workspace_id == $ws)] as $here
     | ($tabs.result.tabs | map({key: .tab_id, value: (.label | bare)}) | from_entries) as $tab
@@ -671,6 +695,14 @@ round() {
     for other in $(jq -r '.oldtabs[]?' <<<"$item"); do herdr tab close "$other" >/dev/null 2>&1; done
     start "$name" "$ws" "$(jq -r '.label' <<<"$item")" "$(kickoff "$n" "$name" "$repo")" "for ${repo:-}#$n" "$dir" 9>&- &
     pids[i]=$!
+  done
+  # The starts take minutes: dropped work is looked for meanwhile. Polled, as a signal cuts a `wait` short.
+  local pid look=$((SECONDS + dropped_s))
+  for pid in "${pids[@]}"; do
+    while kill -0 "$pid" 2>/dev/null; do
+      sleep 0.2
+      [ "$SECONDS" -lt "$look" ] || { dropped; look=$((SECONDS + dropped_s)); }
+    done
   done
   for i in "${!pids[@]}"; do
     item=${starts[$i]}
@@ -863,12 +895,74 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
   esac
 }
 
+dropped_file=$state/$notify.dropped # {looked: {repo: epoch}, told: [key], pending: [mail]}
+# Mails each session, alive here or on another machine, whose issue or the parent of the closed one was closed as not
+# planned: once per session, issue and closing; a failed send stays in `pending`.
+dropped() {
+  local ses dec out live own list book at repo since mail_of key to earlier still
+  ses=$(jq -c . "$sessions" 2>/dev/null); dec=$(jq -c . "$decisions" 2>/dev/null)
+  out=$(herdr agent list 2>/dev/null) && live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$out" 2>/dev/null) || return 0
+  live=$(jq -c --argjson published "$(live_names)" '. + $published' <<<"$live") || return 0
+  own=$(jq -rn --argjson s "${ses:-null}" --argjson d "${dec:-null}" '$s.repo // $d.repo // empty')
+  [ -n "$own" ] || own=$(repo_now) || return 0
+  list=$(jq -cn --argjson s "${ses:-null}" --argjson d "${dec:-null}" --argjson live "$live" --arg own "$own" '
+    [(($s.kids // [])[] | select(.role == "implementation")), ($d.adopted // [])[]]
+    | map(select(.issue and (.machine or (.name | IN($live[])))) | {name, to: (.inbox // .name), issue, repo: (.repo // $own)})') || return 0
+  book=$(jq -c . "$dropped_file" 2>/dev/null)
+  [ -n "$book" ] || book='{}'
+  earlier=$(jq -c '[(.pending // [])[].key]' <<<"$book")
+  at=${DISPATCH_NOW:-$(date +%s)}
+  for repo in $(jq -r '[.[].repo] | unique[]' <<<"$list"); do
+    [[ $repo != */*/* ]] || continue # a Gitea repo keeps no close reason
+    since=$(date -u -d "@$(jq -r --arg r "$repo" --argjson at "$at" '[.looked[$r] // $at, $at - 3600] | min' <<<"$book")" +%FT%TZ)
+    out=$(cd / && "$forge" api "repos/$repo/issues?state=closed&since=$since&per_page=100" --paginate 2>"$state/$notify.dropped-err") ||
+      { say "could not read the closed issues of $repo: $(cat "$state/$notify.dropped-err")"; continue; }
+    book=$(jq -c --arg r "$repo" --argjson at "$at" --arg since "$since" --arg own "$own" --arg notify "$notify" --argjson list "$list" \
+      --slurpfile pages <(printf '%s' "$out") '
+      def ref($n): if ($r | ascii_downcase) == ($own | ascii_downcase) then "#\($n)" else "\($r)#\($n)" end;
+      [$pages[][] | select((.pull_request | not) and .state_reason == "not_planned" and .closed_at >= $since)] as $items
+      | .looked[$r] = $at
+      | reduce ($list[] | select(.repo == $r) as $k | $items[] as $i
+          | select($i.number == $k.issue or (($i.parent_issue_url // "") | ascii_downcase | endswith("/repos/\($r)/issues/\($k.issue)" | ascii_downcase)))
+          | ref($i.number) as $what
+          | {key: "\($k.name) \($r)#\($i.number) \($i.closed_at)", name: $k.name, to: $k.to, repo: $r, issue: $i.number, closed_at: $i.closed_at,
+             text: ("from dispatcher: urgent: withdraw all: \($what) was closed as not planned\ninstruction: stop all work on \($what), because it was closed as not planned: run no further step of it, stop its subagents and background jobs, leave its branch and PR as they are, and mail \($notify) done: \($what) dropped: <what had already run on a live system, else nothing>"
+               + (if $i.number == $k.issue then "" else ". Then go on with the rest of \(ref($k.issue)), and of the questions this withdrew ask again only those about that rest" end))}) as $m
+        (.; if any((.told // [])[]; . == $m.key) or any((.pending // [])[]; .key == $m.key) then . else .pending += [$m] end)' <<<"$book") || return 0
+  done
+  while IFS= read -r mail_of; do
+    still=''
+    key=$(jq -r '.key' <<<"$mail_of") to=$(jq -r '.to' <<<"$mail_of")
+    # A mail from an earlier look: its issue may have been reopened since.
+    if jq -e --arg k "$key" 'index($k)' <<<"$earlier" >/dev/null; then
+      out=$(read_issue "$(jq -r '.repo' <<<"$mail_of")" "$(jq -r '.issue' <<<"$mail_of")" 2>"$state/$notify.dropped-err") &&
+        still=$(jq -er --arg at "$(jq -r '.closed_at' <<<"$mail_of")" \
+          'if .state then .state == "closed" and .state_reason == "not_planned" and .closed_at == $at else empty end' <<<"$out" 2>>"$state/$notify.dropped-err")
+      # jq -e exits 1 on false, which is an answer: only no answer at all leaves it pending.
+      case $still in
+        true) ;;
+        false) book=$(jq -c --arg k "$key" '.pending |= map(select(.key != $k))' <<<"$book"); continue ;;
+        *) say "could not read the issue of $to's stop mail, not sent yet: $(cat "$state/$notify.dropped-err")"; continue ;;
+      esac
+    fi
+    if MAIL_FROM_CODE=1 "$mail" send "$to" "$(jq -r '.text' <<<"$mail_of")" </dev/null >/dev/null 2>&1; then
+      book=$(jq -c --arg k "$key" '.told += [$k] | .pending |= map(select(.key != $k))' <<<"$book")
+    else
+      say "could not mail $to that its work is dropped"
+    fi
+  done < <(jq -c --argjson list "$list" '(.pending // [])[] | select(.name as $n | any($list[]; .name == $n))' <<<"$book")
+  [ "$book" = "$(jq -c . "$dropped_file" 2>/dev/null)" ] ||
+    { printf '%s\n' "$book" >"$dropped_file.tmp.$$" && mv "$dropped_file.tmp.$$" "$dropped_file"; } || say "could not write $dropped_file"
+}
+
 unread_logged='' # what log_unread last logged
-cycle() { # one round, then the board and the card, which the round never depends on
+cycle() { # one round, then the board and the card, which the round never depends on; dropped work before and after
   local rc swept
   agents='' ws='' free='' ordered='' order_failed=0 now=${DISPATCH_NOW:-$(date +%s)}
+  dropped
   round
   rc=$?
+  dropped
   if swept=$(sweep); then
     log_unread "$swept"
     add_to_board "$swept"
@@ -884,9 +978,15 @@ if [ "$once" = 1 ]; then
 fi
 while :; do
   cycle
-  [ "$stop" = 1 ] && exit 0
-  sleep "$interval" & sleeper=$!
-  wait "$sleeper"
-  [ "$stop" = 1 ] && exit 0
-  sleeper=''
+  next=$((SECONDS + interval))
+  while :; do
+    [ "$stop" = 1 ] && exit 0
+    left=$((next - SECONDS))
+    [ "$left" -gt 0 ] || break
+    sleep "$((left < dropped_s ? left : dropped_s))" & sleeper=$!
+    wait "$sleeper"
+    [ "$stop" = 1 ] && exit 0
+    sleeper=''
+    [ "$SECONDS" -ge "$next" ] || dropped
+  done
 done

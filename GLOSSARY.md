@@ -36,6 +36,10 @@ _Avoid_: Weight, class
 The size a command states for itself because part of its work cannot be measured. Its earlier runs may raise it, never lower it.
 _Avoid_: Minimum, override
 
+**Largest size**:
+The most a command lets its job count for, whatever its earlier runs say. For a job known to be light.
+_Avoid_: Maximum, override
+
 **Room**:
 The cores and memory all heavy jobs of a machine may use together. It is a fixed number, not what happens to be free.
 _Avoid_: Capacity, headroom, budget
@@ -66,6 +70,10 @@ _Avoid_: Pin, bump
 That an issue's change has been carried out on a live system, in staging or prod, and recorded. A merged or closed issue is not applied by that.
 _Avoid_: Deployed, rolled out
 
+**Runaway command**:
+A session's command that fills the temp directory (from 80%) or its session's folder (from 50 GB) and still writes. Its session is warned and it is stopped; the session never is. A session folder of 50 GB or more is warned about also when no command writes in it.
+_Avoid_: Rogue process, leak
+
 **Lock**:
 A named right to change something alone, such as a live system. One spec holds it until its pull request is merged or closed.
 _Avoid_: Reservation, freeze
@@ -81,12 +89,20 @@ A mail from herr-nilsson that tells a session to do, stop or wait with something
 _Avoid_: Order (that is the calculated sequence of all waiting work), directive
 
 **Withdraw**:
-To take back a question before it is answered, with a reason. A withdrawn question has no answer: neither a yes nor a no.
+To take back a question before it is answered, or an instruction, with a reason. A withdrawn question has no answer: neither a yes nor a no. Work closed as not planned withdraws all of its session's questions at once. A withdrawn instruction no longer applies.
 _Avoid_: Decline, cancel
 
 **Waiting item**:
 A thing that waits on David: a question, a wizard or a check that herr-nilsson lists for him, or that tingfinn finds itself. The board marks it `▶` on a line, numbered while something is open for him to act on.
 _Avoid_: Waiting row, todo, blocker
+
+**Quiet hours**:
+The daily window, set by the user, in which the board pings only about a production incident. Cards and the board go on as ever.
+_Avoid_: Do not disturb, night mode, mute
+
+**Production incident**:
+Production is down, losing data or leaking it, or is about to, and the user must act. herr-nilsson marks the waiting item as one, and only such an item pings in quiet hours.
+_Avoid_: Incident (the board's: a problem herr-nilsson has not solved after three mails)
 
 **Wizard**:
 A plan a session runs by itself, asking the user only for what only they can do or should sign off.
@@ -102,6 +118,10 @@ _Avoid_: Risky, plan approval
 **Footprint**:
 The estimate of what a spec will touch: features, GUI areas, configuration, infrastructure and likely files. It is an estimate, not a promise.
 _Avoid_: Expected areas, scope
+
+**Session folder**:
+A session's own temp folder on disk, its `TMPDIR`, which its commands and subagents use. It records the session and the process that own it.
+_Avoid_: Scratch dir, sandbox, temp directory (that is whatever `TMPDIR` names)
 
 **Full check**:
 The command that must pass before a PR opens. It runs what the repo's CI runs, as far as a local machine can.

@@ -130,7 +130,7 @@ test("from herr-nilsson to a session, anything but his kinds is refused with the
 	for (const text of ["from herr-nilsson: stop for now", "stop for now", "from herr-nilsson: urgent: hold on", "from herr-nilsson: decide: A?", "from herr-nilsson: instruction i3: go, because x", "from herr-nilsson: withdraw: never mind"]) {
 		const r = o.send(HN, "spec1-owner", text);
 		assert.equal(r.status, 4, text);
-		assert.match(r.stderr, /not sent.*instruction:.*decided.*ask the user.*user asks:.*withdraw q<n>:/s);
+		assert.match(r.stderr, /not sent.*instruction:.*decided.*ask the user.*user asks:.*withdraw q<n>:.*withdraw i<n>:/s);
 		assert.equal(r.stdout, "");
 	}
 	assert.equal(o.send(HN, "grill-a", "carry on").status, 4);
@@ -332,19 +332,20 @@ test("a mail the inbox extension is handing over is not unread: not printed, not
 	assert.deepEqual(fs.readdirSync(dir), [seen]);
 });
 
-test("a withdrawal without a question's id or a reason is refused and nothing is delivered", () => {
+test("a withdrawal without an id or a reason is refused and nothing is delivered", () => {
 	const o = org();
 	for (const [pane, to, text] of [
 		[OWNER, "herr-nilsson-x", "from spec1-owner: withdraw q1"],
 		[OWNER, "herr-nilsson-x", "from spec1-owner: withdraw q1:"],
 		[OWNER, "herr-nilsson-x", "from spec1-owner: withdraw: never mind"],
-		[OWNER, "herr-nilsson-x", "urgent: withdraw i3: not needed"],
+		[OWNER, "herr-nilsson-x", "urgent: withdraw i3"],
+		[HN, "spec1-owner", "from herr-nilsson: withdraw i3:"],
 		[HN, "spec1-owner", "from herr-nilsson: withdraw q1: ."],
 		[HN, "spec1-owner", "from herr-nilsson: decided q2: A, because x\nwithdraw q1:"],
 	]) {
 		const r = o.send(pane, to, text);
 		assert.equal(r.status, 4, text);
-		assert.match(r.stderr, /withdraw q<n>: <reason>/, text);
+		assert.match(r.stderr, /withdraw q<n>: <reason> or withdraw i<n>: <reason>/, text);
 		assert.equal(o.take(to), "");
 	}
 });
@@ -475,6 +476,69 @@ test("a question is recorded before it is delivered, so a quick answer or withdr
 	assert.equal(fs.readFileSync(path.join(o.T, "seen"), "utf8"), "q1\tspec1-owner\tgrill-a\tdecide\n");
 });
 
+test("only who sent an instruction may withdraw it", () => {
+	const o = org();
+	const other = "w1:p3";
+	o.run(other, ["claim", "spec2-owner"]);
+	o.send(HN, "spec1-owner", "from herr-nilsson: instruction: stop, because x"); // i1
+	o.take("spec1-owner");
+	for (const [pane, to, text, why] of [
+		[HN, "spec1-owner", "from herr-nilsson: withdraw i11: mistyped", /no instruction i11 was sent/],
+		[other, "spec1-owner", "from spec2-owner: withdraw i1: not needed", /i1 is not yours to withdraw: you neither sent it nor passed it on/],
+		[OWNER, "herr-nilsson-x", "from spec1-owner: withdraw i1: it was only sent to me", /i1 is not yours/],
+	] as const) {
+		const r = o.send(pane, to, text);
+		assert.equal(r.status, 4, `${text}: ${r.stderr}`);
+		assert.match(r.stderr, why, text);
+		assert.equal(o.take(to), "", text);
+	}
+});
+
+test("a herr-nilsson may not withdraw an instruction that was only sent to him", () => {
+	const o = org();
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: instruction: stop, because x"); // i1
+	const r = o.send(HN, "spec1-owner", "from herr-nilsson: withdraw i1: not needed");
+	assert.equal(r.status, 4, r.stderr);
+	assert.match(r.stderr, /i1 is not yours to withdraw: you neither sent it nor passed it on/);
+	assert.equal(o.take("herr-nilsson-x"), "from spec1-owner: instruction i1: stop, because x");
+	assert.equal(o.take("spec1-owner"), "");
+	assert.equal(fs.existsSync(path.join(o.T, "herr-nilsson/mail-ids/withdrawn")), false);
+});
+
+test("an unread instruction that is withdrawn never reaches the receiver, its batch's other items do", () => {
+	const o = org();
+	o.send(HN, "spec1-owner", "from herr-nilsson: instruction: stop, because y");
+	const r = o.send(HN, "spec1-owner", "from herr-nilsson: urgent: withdraw i1: y is gone");
+	assert.equal(r.status, 0, r.stderr);
+	assert.match(r.stderr, /i1 withdrawn: removed .*unread mail, so nothing was sent/);
+	assert.equal(o.take("spec1-owner"), "");
+	o.send(HN, "spec1-owner", "from herr-nilsson: urgent: instruction: stop,\nbecause y\ndecided q8: yes, because x\ninstruction: go, because z");
+	assert.equal(o.send(HN, "spec1-owner", "from herr-nilsson: withdraw i2: y is gone").status, 0);
+	assert.equal(o.take("spec1-owner"), "from herr-nilsson: urgent: decided q8: yes, because x\ninstruction i3: go, because z");
+});
+
+test("a receiver that has read the instruction gets the withdrawal, and it is not sent again", () => {
+	const o = org();
+	o.send(HN, "spec1-owner", "from herr-nilsson: instruction: stop, because y");
+	o.take("spec1-owner");
+	assert.equal(o.send(HN, "spec1-owner", "from herr-nilsson: withdraw i1: y is gone").status, 0);
+	assert.equal(o.take("spec1-owner"), "from herr-nilsson: withdraw i1: y is gone");
+	const r = o.send(HN, "spec1-owner", "instruction i1: stop, because y", { MAIL_FROM_CODE: "1" });
+	assert.equal(r.status, 4, r.stderr);
+	assert.match(r.stderr, /i1 was withdrawn by herr-nilsson-x: y is gone/);
+	assert.equal(o.take("spec1-owner"), "");
+});
+
+test("an instruction read once and sent again loses its unread copy, and the receiver is still told", () => {
+	const o = org();
+	o.run("w1:p3", ["claim", "herr-nilsson-y"]);
+	o.send(HN, "herr-nilsson-y", "from herr-nilsson-x: instruction: wait, because y");
+	o.take("herr-nilsson-y");
+	o.send(HN, "herr-nilsson-y", "from herr-nilsson-x: instruction i1: wait, because y");
+	assert.equal(o.send(HN, "herr-nilsson-y", "from herr-nilsson-x: withdraw i1: done").status, 0);
+	assert.equal(o.take("herr-nilsson-y"), "from herr-nilsson-x: withdraw i1: done");
+});
+
 /** A machine that has made no id yet, and the id of its first question, unread by `spec1-owner`'s herr-nilsson. */
 function machine(host: string) {
 	const o = org(host);
@@ -543,4 +607,92 @@ test("unread mail holds back a mail that asks in any item, code's excepted", () 
 	}
 	o.send("", "spec1-owner", "one");
 	assert.equal(o.send(OWNER, "herr-nilsson-x", "done: x\ndecide: merge?", { MAIL_FROM_CODE: "1" }).stdout, "q1\n");
+});
+
+const DROPPED = "from dispatcher: urgent: withdraw all: #565 was closed as not planned\ninstruction: stop all work on #565, because it was closed as not planned";
+const CODE = { MAIL_FROM_CODE: "1" };
+const withdrawnIn = (o: ReturnType<typeof org>) => {
+	const file = path.join(o.T, "herr-nilsson/mail-ids/withdrawn");
+	return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+};
+
+test("withdraw all is code's alone and says why", () => {
+	const o = org();
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: A or B?");
+	for (const [pane, text, more] of [
+		[HN, "from herr-nilsson: withdraw all: #565 is closed", undefined],
+		[OWNER, "withdraw all: #565 is closed", undefined],
+		["", "from dispatcher: withdraw all:", CODE],
+		["", "from dispatcher: withdraw all", CODE],
+		["", "from dispatcher: progress: on it\nwithdraw all:  ", CODE],
+	] as const) {
+		const r = o.send(pane, "spec1-owner", text, more);
+		assert.equal(r.status, 4, `${text}: ${r.stderr}`);
+	}
+	assert.equal(withdrawnIn(o), "");
+	assert.equal(o.take("spec1-owner"), "");
+});
+
+test("withdraw all takes back every question open with the receiver, cuts them from unread mail and is delivered", () => {
+	const o = org();
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: A or B?"); // q1
+	assert.equal(o.take("herr-nilsson-x"), "from spec1-owner: decide q1: A or B?");
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: waiting: a card in my tab"); // q2
+	o.send(HN, "spec1-owner", "from herr-nilsson: ask the user: merge #4?"); // q3
+	o.send("", "herr-nilsson-x", "from ask-a: decide: C?"); // q4, another's
+	o.send(HN, "spec1-owner", "from herr-nilsson: instruction: wait, because #3 comes first"); // i5
+	const r = o.send("", "spec1-owner", DROPPED, CODE);
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(withdrawnIn(o), ["q1", "q2", "q3"].map((q) => `${q}\tdispatcher\t#565 was closed as not planned\n`).join(""));
+	assert.equal(o.take("herr-nilsson-x"), "from ask-a: decide q4: C?");
+	assert.equal(o.take("spec1-owner"), `from herr-nilsson: instruction i5: wait, because #3 comes first\n\n${DROPPED.replace("instruction:", "instruction i6:")}`);
+	const answer = o.send(HN, "spec1-owner", "from herr-nilsson: decided q3: merge, because green");
+	assert.equal(answer.status, 4);
+	assert.match(answer.stderr, /q3 was withdrawn by dispatcher: #565/);
+	// a second time records nothing twice, and is delivered all the same
+	assert.equal(o.send("", "spec1-owner", DROPPED, CODE).status, 0);
+	assert.equal(withdrawnIn(o).split("\n").length, 4);
+});
+
+test("a withdraw all forwarded from another machine is delivered", () => {
+	const o = org();
+	const r = o.send("", "spec1-owner", DROPPED.replace("instruction:", "instruction i900007:"), { PIBBI_MAIL_FORWARDED: "1" });
+	assert.equal(r.status, 0, r.stderr);
+	assert.match(o.take("spec1-owner"), /withdraw all: #565/);
+});
+
+test("a withdraw all that is not delivered takes nothing back", () => {
+	const o = org();
+	o.send("", "herr-nilsson-x", "from gone-a: decide: A?");
+	o.send("", "herr-nilsson-x", "from gone-a: waiting: a card in my tab");
+	fs.writeFileSync(path.join(o.T, "bin/herdr"), "#!/bin/sh\n[ \"$2\" = prompt ] && exit 1\nexit 0\n", { mode: 0o755 });
+	assert.notEqual(o.send("", "gone-a", DROPPED, CODE).status, 0);
+	assert.notEqual(o.send(HN, "gone-a", "from herr-nilsson: withdraw q1: dropped").status, 0);
+	assert.equal(withdrawnIn(o), "");
+	assert.equal(o.take("herr-nilsson-x"), "from gone-a: decide q1: A?\n\nfrom gone-a: waiting q2: a card in my tab");
+});
+
+test("withdraw all leaves a question already answered, whose answer can still be corrected (#565)", () => {
+	const o = org();
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: A or B?"); // q1
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: C or D?"); // q2
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: E or F?"); // q3, never answered
+	o.send(HN, "spec1-owner", "from herr-nilsson: ask the user: merge #4?"); // q4
+	assert.equal(o.send(HN, "spec1-owner", "from herr-nilsson: decided q1: A, because x; decided q2: C, because y").status, 0);
+	assert.equal(o.send(HN, "spec1-owner", "from herr-nilsson: user asks: how far?\ndecided q4: merge, because green").status, 0);
+	assert.equal(o.send("", "spec1-owner", DROPPED, CODE).status, 0);
+	assert.equal(withdrawnIn(o), "q3\tdispatcher\t#565 was closed as not planned\n");
+	const correction = o.send(HN, "spec1-owner", "from herr-nilsson: decided q1: B after all, because z");
+	assert.equal(correction.status, 0, correction.stderr);
+});
+
+test("an answer that is not delivered leaves its question open (#565)", () => {
+	const o = org();
+	o.send("", "herr-nilsson-x", "from gone-a: decide: A?");
+	const herdr = path.join(o.T, "bin/herdr");
+	fs.writeFileSync(herdr, "#!/bin/sh\n[ \"$2\" = prompt ] && exit 1\nexit 0\n", { mode: 0o755 });
+	assert.notEqual(o.send(HN, "gone-a", "from herr-nilsson: decided q1: A, because x").status, 0);
+	fs.writeFileSync(herdr, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	assert.equal(o.send("", "gone-a", DROPPED, CODE).status, 0);
+	assert.match(withdrawnIn(o), /^q1\t/);
 });

@@ -11,7 +11,8 @@
  * (after any `from <name>: `) reaches a working session: it is added to the next tool result, which queues nothing.
  * So does a `withdraw q<n>: <reason>`, urgent or not, when an open ask_user_question card carries that id: every card
  * the mail names closes at once through its answer channel, each result says who withdrew its question and why, and the
- * first also carries the rest of the mail.
+ * first also carries the rest of the mail. A `withdraw all: <reason>` (from code, mail.sh) closes every open card the
+ * same way, with any id or none.
  *
  * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/, read/ (the last two are mail.sh's). A message
  * stays in new/ until the session has received it (send-when-idle.ts) and is then removed: one refused, or in flight
@@ -123,13 +124,13 @@ const REREAD = "Compacted: re-read";
 const URGENT = /^(from [^:\n]+: )?(urgent|incident):/i;
 
 /** The start of an item in a mail (mail.sh's `item`): herr-nilsson batches several into one. */
-const ITEM = /^(?:- )?(?:from ([^:\n]+): *)?(?:(?:urgent|incident): *)?(?:(?:decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi]\d+:|(?:decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)/gim;
+const ITEM = /^(?:- )?(?:from ([^:\n]+): *)?(?:(?:urgent|incident): *)?(?:(?:decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi]\d+:|withdraw all:|(?:decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)/gim;
 
 /** The withdrawals a mail holds, each with its sender and reason, and the whole mail when it says more. */
 function withdrawals(text: string) {
 	const items = [...text.matchAll(ITEM)];
 	return items.flatMap((item, i) => {
-		const id = /withdraw (q\d+):$/i.exec(item[0])?.[1].toLowerCase();
+		const id = /withdraw (q\d+|all):$/i.exec(item[0])?.[1].toLowerCase();
 		if (!id) return [];
 		const by = item[1] ?? /^from ([^:\n]+):/i.exec(text)?.[1] ?? "its sender";
 		const reason = text.slice(item.index + item[0].length, items[i + 1]?.index).trim().replace(/\s+/g, " ");
@@ -238,19 +239,24 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			// Every card it names closes. The first carries the mail and its file, so the rest reaches the session once.
 			let taken = false;
 			for (const { id, withdrawn: { mail: rest, ...who } } of found) {
-				verdict = undefined;
-				const event: AskUserAnswerEventPayload = { id, withdrawn: taken ? who : { ...who, mail: rest }, requestId: mail.file };
-				pi.events.emit(ASK_USER_ANSWER_EVENT, event);
-				const { ok, requestId, toolCallId } = (verdict ?? {}) as Partial<AskUserAnswerResultEventPayload>;
-				if (!ok || requestId !== mail.file) {
-					if (event.note) notes.set(stem(mail.file), event.note);
-					continue;
-				}
-				if (!taken) {
-					carry(toolCallId!, [mail]);
-					recordGuard(pi, "nilsson-mail");
-				}
-				taken = true;
+				// `all` is emitted until refused: each event closes one card.
+				let closed: boolean;
+				do {
+					verdict = undefined;
+					const event: AskUserAnswerEventPayload = { id, withdrawn: taken ? who : { ...who, mail: rest }, requestId: mail.file };
+					pi.events.emit(ASK_USER_ANSWER_EVENT, event);
+					const { ok, requestId, toolCallId } = (verdict ?? {}) as Partial<AskUserAnswerResultEventPayload>;
+					closed = !!ok && requestId === mail.file;
+					if (!closed) {
+						if (event.note) notes.set(stem(mail.file), event.note);
+						break;
+					}
+					if (!taken) {
+						carry(toolCallId!, [mail]);
+						recordGuard(pi, "nilsson-mail");
+					}
+					taken = true;
+				} while (id === "all");
 			}
 			if (!taken) unclaim([mail]);
 		}

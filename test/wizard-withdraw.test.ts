@@ -57,7 +57,7 @@ const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, acto
 /** A session in pane w1:p1 reading mailbox spec1-owner, with the wizard, the inbox and the card; busy until `idle()`. */
 function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> = async () => "o/r") {
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PIBBI_WIZARD_STATE: path.join(state, "wizards"), PI_CODING_AGENT_DIR: path.join(state, "agent") };
-	const mail = (args: string[], pane = "") => execFileSync("bash", [MAIL, ...args], { env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: pane }, encoding: "utf8" });
+	const mail = (args: string[], pane = "", more: Record<string, string> = {}) => execFileSync("bash", [MAIL, ...args], { env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: pane, ...more }, encoding: "utf8" });
 	mail(["claim", "spec1-owner"], "w1:p1");
 	// The tests withdraw ids they never sent: record them as asked, with no asker.
 	fs.mkdirSync(path.join(state, "herr-nilsson/mail-ids"), { recursive: true });
@@ -143,6 +143,8 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 		plan,
 		sent,
 		notes,
+		events,
+		withdrawAll: () => mail(["send", "spec1-owner", ALL], "", { MAIL_FROM_CODE: "1" }),
 		cards: () => cards,
 		todos: () => todoState.tasks.filter((t: any) => t.status !== "deleted").map((t: any) => `${t.subject}: ${t.status}`),
 		withdraw: (id = "q17", reason = "the plan changed") => mail(["send", "spec1-owner", `from herr-nilsson: withdraw ${id}: ${reason}`]),
@@ -168,7 +170,7 @@ const status = (s: { call(n: string, p: object): Promise<string> }, id: string, 
 const REFUSED = /withdrawn by herr-nilsson: the plan changed[\s\S]*new plan[\s\S]*approv/i;
 
 /** Every way of running a step, or of getting one run. */
-async function allRefused(s: ReturnType<typeof session>) {
+async function allRefused(s: ReturnType<typeof session>, refused = REFUSED) {
 	const cards = s.cards();
 	for (const [name, params] of [
 		["wizard_plan", { op: "status", id: "1", status: "running" }],
@@ -181,7 +183,7 @@ async function allRefused(s: ReturnType<typeof session>) {
 		["wizard_run", { id: "1", command: "touch ran" }],
 		["wizard_done", { outcome: "ok" }],
 	] as const)
-		await assert.rejects(() => s.call(name, params), REFUSED, `${name} ${JSON.stringify(params)}`);
+		await assert.rejects(() => s.call(name, params), refused, `${name} ${JSON.stringify(params)}`);
 	assert.equal(s.cards(), cards, "David is asked nothing");
 	assert.ok(!existsSync(path.join(s.state, "ran")));
 }
@@ -524,5 +526,83 @@ test("an apply that ran before a redraft does not count for the redraft's step o
 	assert.equal(s.plan().steps[0].status, "running");
 	assert.ok(!existsSync(path.join(s.state, "ran")));
 	assert.deepEqual(records(s), []);
+	s.stop();
+});
+
+const ALL = "from dispatcher: urgent: withdraw all: #565 was closed as not planned\ninstruction: stop all work on #565, because it was closed as not planned";
+const DROPPED = /withdrawn by dispatcher: #565 was closed as not planned[\s\S]*new plan[\s\S]*approv/i;
+const HELD = { by: "dispatcher", reason: "#565 was closed as not planned" };
+const heldBy = (s: ReturnType<typeof session>) => {
+	const { by, reason } = s.plan().withdrawn ?? {};
+	return { by, reason };
+};
+
+for (const [which, question] of [["with a question id", "q17"], ["without a question id", ""]] as const) {
+	test(`a withdraw all holds a wizard ${which} between steps, and the session gets the mail once`, async () => {
+		const s = await running(undefined, question);
+		s.withdrawAll();
+		await tick();
+		assert.deepEqual(heldBy(s), HELD);
+		await s.idle();
+		await tick();
+		const delivered = s.sent.filter((m) => m.includes("withdraw all"));
+		assert.equal(delivered.length, 1);
+		assert.match(delivered[0], /stop all work on #565[\s\S]*\n\nWizard goal [^\n]*No step of it runs/);
+		await allRefused(s, DROPPED);
+		s.stop();
+	});
+
+	test(`a withdraw all lets the running step of a wizard ${which} finish and refuses the next`, async () => {
+		const s = await running(undefined, question);
+		await status(s, "1", "running");
+		const run = s.call("wizard_run", { id: "1", command: "sleep 0.5; echo through" });
+		await new Promise((r) => setTimeout(r, 100));
+		s.withdrawAll();
+		assert.match(await run, /through[\s\S]*withdrawn by dispatcher/);
+		await assert.rejects(() => status(s, "2", "running"), DROPPED);
+		s.stop();
+	});
+
+	test(`a withdraw all closes the card of a wizard ${which}, which then takes a new plan`, async () => {
+		const s = await running([step("1", { signoff: "production", target: "t", undo: "no" })], question);
+		await status(s, "1", "running");
+		const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
+		s.withdrawAll();
+		await assert.rejects(asked.done, /withdrawn by dispatcher: #565/);
+		assert.deepEqual(heldBy(s), HELD);
+		assert.ok(s.todos().includes("Withdrawn by dispatcher: #565 was closed as not planned: pending"), s.todos().join("\n"));
+		await s.idle();
+		await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+		await s.yes("wizard_plan", { op: "approve" });
+		assert.equal(s.plan().withdrawn, undefined);
+		s.stop();
+	});
+}
+
+test("a new question id lifts the hold of a withdraw all from a redrafted plan", async () => {
+	const s = await running(undefined, "");
+	s.withdrawAll();
+	await tick();
+	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+	await assert.rejects(() => status(s, "1", "running"), DROPPED);
+	// asked after the withdraw all, which took back q17 and q20
+	await s.call("wizard_plan", { op: "question", question: "q21" });
+	assert.equal(s.plan().withdrawn, undefined);
+	await status(s, "1", "running");
+	s.stop();
+});
+
+test("a withdraw all announced again does not hold the plan approved after it", async () => {
+	const s = await running(undefined, "");
+	let announced: unknown;
+	s.events.on("rpiv:ask-user:answer", (e) => void (announced = { ...(e as object) }));
+	s.withdrawAll();
+	await tick();
+	s.mail(["take", "spec1-owner"]);
+	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+	await s.yes("wizard_plan", { op: "approve" });
+	s.events.emit("rpiv:ask-user:answer", announced);
+	assert.equal(s.plan().withdrawn, undefined);
+	await status(s, "1", "running");
 	s.stop();
 });

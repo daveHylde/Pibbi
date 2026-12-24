@@ -42,7 +42,7 @@ const question = (header: string, q = "Merge?") => ({ question: q, header, optio
 function session() {
 	const state = tmpDir("withdraw-card-");
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" };
-	const mail = (args: string[], pane = "") => execFileSync("bash", [MAIL, ...args], { env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: pane }, encoding: "utf8" });
+	const mail = (args: string[], pane = "", more: Record<string, string> = {}) => execFileSync("bash", [MAIL, ...args], { env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: pane, ...more }, encoding: "utf8" });
 	mail(["claim", "spec1-owner"], "w1:p1");
 	// The tests withdraw q17 without sending it: record it as asked, with no asker.
 	fs.mkdirSync(path.join(state, "herr-nilsson/mail-ids"), { recursive: true });
@@ -86,7 +86,7 @@ function session() {
 		open,
 		emit,
 		sent,
-		send: (text: string) => mail(["send", "spec1-owner", text]),
+		send: (text: string, more?: Record<string, string>) => mail(["send", "spec1-owner", text], "", more),
 		unread: () => fs.readdirSync(path.join(state, "herr-nilsson/mail/spec1-owner/new")),
 		/** The session's run ends: whatever mail still waits reaches it now. */
 		idle: async () => {
@@ -291,4 +291,38 @@ test("a withdrawal event without a question id, a sender or a reason is refused"
 	for (const payload of [{ withdrawn }, { id: "q17", withdrawn: null }, { id: "q17", withdrawn: { by: "x" } }, { id: "q17", withdrawn }]) s.events.emit("rpiv:ask-user:answer", payload);
 	s.stop();
 	assert.deepEqual(codes, ["invalid_payload", "invalid_payload", "invalid_payload", "not_found"]);
+});
+
+const ALL = "from dispatcher: urgent: withdraw all: #565 was closed as not planned\ninstruction: stop all work on #565, because it was closed as not planned";
+const CODE = { MAIL_FROM_CODE: "1" };
+const all = (id?: string) =>
+	`The card's question ${id ? `${id} ` : ""}was withdrawn by dispatcher: #565 was closed as not planned\nThe user did not answer it: this is neither a yes nor a no. Record no decision, and do nothing that needed the answer; ask again only what is still relevant.`;
+/** The mail as delivered: its instruction has got its id. */
+const delivered = /^from dispatcher: urgent: withdraw all: #565 was closed as not planned\ninstruction i\d+: stop all work/;
+
+test("given open cards with and without an id, when a withdraw all arrives, then every one closes and the first hands over the mail", async () => {
+	const s = session();
+	const first = await s.open({ questions: [question("Q1")] });
+	const second = await s.open({ id: "q20", questions: [question("Q2", "Deploy?")] }, { call: "call-2" });
+	s.send(ALL, CODE);
+	await tick();
+	const [head, mail] = first.result()!.content[0].text.split("\n\nThe mail that withdrew it, to read like any other:\n");
+	assert.equal(head, all());
+	assert.match(mail, delivered);
+	assert.equal(second.result()?.content[0].text, all("q20"));
+	received(s, "call-1");
+	assert.deepEqual(s.unread(), []);
+	await s.idle();
+	s.stop();
+	assert.deepEqual(s.sent, []);
+});
+
+test("given no open card, a withdraw all reaches the session as ordinary mail", async () => {
+	const s = session();
+	s.send(ALL, CODE);
+	await tick();
+	await s.idle();
+	s.stop();
+	assert.equal(s.sent.length, 1);
+	assert.match(s.sent[0], delivered);
 });

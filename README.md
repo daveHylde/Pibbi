@@ -138,6 +138,9 @@ Every piece is separately switchable, and no switch rewrites another:
   bundled LSP/DAP tools, per [Roles](#roles).
 - `pibbi.coreRules.disabled` — drop individual rule sections while the rest
   keep working, per [Configuring rules](#configuring-rules).
+- `pibbi.tmpClean` — off by default; `true` lets
+  [`tingfinn tmp-clean`](tingfinn/README.md#cleaning-tmp) delete ended sessions'
+  temp folders and old leftovers in `/tmp`.
 - `pi remove git:github.com/daveHylde/Pibbi` — all of it, gone.
 
 ## Request cost (slim)
@@ -230,14 +233,14 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these eleven rules ship. Ten are on by default and stay under 6200 B of
+Exactly these eleven rules ship. Ten are on by default and stay under 6300 B of
 always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
 one line. Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
-| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Where there is a `heavy`, every test run and build goes through it, however small; lint, format and type checks run directly. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume on your word or tingfinn's reset message. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Where there is a `heavy`, every test run and build goes through it, however small; lint, format and type checks run directly. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume, stopped subagents too, on your word, on tingfinn's reset message, or once the session runs again on that provider (after an account swap, say), since the limit is then lifted; if a subagent hits it again, wait for your word or tingfinn's message. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
@@ -573,6 +576,10 @@ but room: cores and memory, by its size.
 - **`--size`.** `heavy --size M <cmd>` states the smallest size the job may get,
   for work that cannot be measured (in a container, say). Its earlier runs may
   raise it, never lower it.
+- **`--max`.** `heavy --max M <cmd>` states the largest size the job may get,
+  for a job known to be light although its records say otherwise (a mostly idle
+  VM, say). `heavy` says both sizes when it caps one. Memory is not limited, so
+  too low a cap can overfill the machine. It is not below `--size`.
 - **Room.** A job starts when its cores and memory both fit beside the running
   ones. Part of the room is for S jobs only, and no larger job counts for more
   than the rest. A later job that fits passes one that does not, until that one
@@ -1059,6 +1066,23 @@ handoff or `RESUME.md` kick-off as its focus.
 Pi's own `/resume` stays as it is: pi matches it before extension commands, so
 Pibbi cannot take that name.
 
+### Session temp folders
+
+Each session has a temp folder of its own on disk, `~/.cache/pibbi/tmp/<name>`
+(under `$XDG_CACHE_HOME` when set), readable by its user alone, as its `TMPDIR`:
+its commands, its subagents and the verify gate's check make their temporary
+files there instead of in `/tmp`, which is often memory. A resumed session gets
+its earlier folder back.
+With `pibbi.tmpClean` set to `true` (off by default),
+[`tingfinn tmp-clean`](tingfinn/README.md#cleaning-tmp) removes the folder a day
+after its session ended, and old leftovers in `/tmp`; an open board then starts
+it when `/tmp` is 80% full, and Pibbi installs no timer for it. Tool caches (Node's
+compile cache, jiti, Nx's native files) are shared by all sessions under
+`~/.cache/pibbi/shared/`. A `TMPDIR` you set yourself is kept. Handoff documents
+are found in every session's folder and in `/tmp`. The paths, the record of who
+owns a folder and what still lands
+in `/tmp` are in [docs/session-temp-folders.md](docs/session-temp-folders.md).
+
 ### Task names
 
 The interactive session names itself after its task. Each prompt you type asks
@@ -1080,6 +1104,20 @@ after a reboot, `extensions/herr-nilsson-board.ts` runs `board-up.sh`, which
 starts [tingfinn](tingfinn/README.md) beside him if it is not running, and with
 it the merge train and the dispatcher. A failure comes to his inbox in one line.
 Headless sessions are left alone.
+
+### Quiet hours
+
+tingfinn pings you, through herdr, about what waits on you. To have no ping at
+night, set the hours in `~/.pi/agent/settings.json`:
+
+```json
+{ "pibbi": { "quietHours": "23:00-08:00" } }
+```
+
+The board holds its pings, popup and sound, between those two local times, and
+sends one for all that still waits when they end; cards open as ever. Only an item
+herr-nilsson marked as a production incident pings meanwhile. Without the
+setting nothing is held. See [Pings](tingfinn/README.md#pings).
 
 ### One herr-nilsson per repo
 
@@ -1127,7 +1165,8 @@ train, tingfinn) and other sessions send to it with `mail.sh send`, which gives
 each question (`decide:`, `stuck:`, `waiting:`, `ask the user:`) and instruction
 an id the answer names (`q17`, `i12`), sends from herr-nilsson to a session only
 fixed kinds, takes a question back on `withdraw q<n>: <reason>` (from whoever asked it or passed it on only; removed from unread mail,
-later answers refused), and refuses an instruction without its reason; a
+later answers refused) and an instruction back on `withdraw i<n>: <reason>`
+(from its sender only; removed from unread mail, resending it refused), and refuses an instruction without its reason; a
 `decide:`, `stuck:` or `waiting:` from a session with unread mail is not sent,
 and it is told how to read that mail first
 (`skills/pibbi/herr-nilsson/mail.md`, Ids and kinds). Inside herdr,
@@ -1136,7 +1175,8 @@ pane and hands it to the session as one message once the session is idle. Until
 then it waits in the mailbox (but for urgent mail, added to a tool result, and a
 `withdraw` for the open question card carrying its id, which closes at once with who
 and why; a wizard carrying the withdrawn id runs nothing more until its redrafted plan
-is approved or carries a new question id), so it never lands in your editor: pi puts what it
+is approved or carries a new question id; a `withdraw all`, which only code sends,
+closes every card and holds the open wizard), so it never lands in your editor: pi puts what it
 has queued there when you interrupt a run or press the dequeue key. Mail leaves
 the mailbox only once the session has received it, so one pi refuses, or one in
 flight when the session closes, is delivered later or by the next session. The
@@ -1147,10 +1187,13 @@ target has no inbox falls back to `herdr agent prompt`.
 `mail.sh send` reaches other machines too: a name that is no live agent here and
 is one on an enabled `herdr machine list` machine gets the mail there, from that
 machine's installed `mail.sh` over `ssh`. A name with a mailbox here keeps its
-mail here, live or not, since session names repeat across machines; only a
-`herr-nilsson-*` name, unique among them, is delivered past a mailbox left here.
-An agent live nowhere, as during a restart, and `ci-*` boxes keep theirs here
-too. An unreachable machine is skipped; a remote send that fails exits
+mail here, since session names repeat across machines; only a `herr-nilsson-*`
+name, unique among them, is delivered past a mailbox left here. A mailbox whose
+pane is gone is dead and counts as none: the mail goes to the live session of
+that name, here or there, and `send` exits 6 when there is none. A session's mail
+that passed a dead mailbox ends with a line saying where it went. A restarting
+session's mailbox, `ci-*` boxes, and any mailbox while herdr cannot be asked keep
+their mail. An unreachable machine is skipped; a remote send that fails exits
 non-zero and says so.
 
 No model turn polls: an idle pane is woken only by mail and by the reminder
@@ -1188,8 +1231,9 @@ dispatcher tells each session it starts or restarts to read it first.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for the checks of the PR's
 current head in the background (green only once every check and run on it has
 finished, red as soon as a check fails, and when one was cancelled and no later
-run of its workflow passed) and mails the pane that started it
-`ci #<pr>: green` or `ci #<pr>: red …`; a session this extension does not wake
+run of its workflow passed; a failed forge call, or checks still unsettled after
+30 minutes, reads as unknown, not red) and mails the pane that started it
+`ci #<pr>: green`, `ci #<pr>: red …` or `ci #<pr>: unknown …`; a session this extension does not wake
 (a subagent, another harness) starts it with `HERDR_PANE_ID` unset and checks in
 with `ci-watch.sh --wait <pr>` in calls of at most 5 minutes (exit 3: no result
 for the current head yet; a line on stderr says why a result it found does not
@@ -1293,7 +1337,7 @@ and is lost in the restart: restart such a session yourself.
 
 A session that refuses, is quit by you or does not become safe within an hour waits for the next
 look. One that is quit and does not come back stops the rollout: the drains are
-called off, herr-nilsson's inbox gets one message, tingfinn pings you once, and
+called off, herr-nilsson's inbox gets one message, tingfinn pings you once (after [quiet hours](#quiet-hours)), and
 that commit is not tried again. A tingfinn that does not build counts as that;
 one that holds the restart back (unsent text) is tried at the next look. With no
 running herr-nilsson on the machine, the message goes over `ssh` to one on a
@@ -1535,6 +1579,28 @@ not run: …`). Without a targeted check it says `Checks`.
 
 Set `targetedCheck` only where CI runs the full check on every PR.
 
+### CI's result for HEAD
+
+A repo can name the CI check runs that together are its full check
+(`ciChecks`). Then, right before `verify_gate` would run a full check, it asks
+CI about the pushed commit, and a green answer counts as the full check passed:
+nothing runs locally, the pass is recorded, prove it works follows as after a
+local pass, and the report says `Full check pass (CI passed it on this commit,
+abc1234)`. It counts only when all of this holds:
+
+- nothing is uncommitted: the working tree is HEAD's;
+- the branch changes no file under `.github/workflows/` since its fork point, so
+  it cannot weaken its own check;
+- for every name, `gh api` (`commits/<HEAD>/check-runs?check_name=…`) lists at
+  least one run, all of its runs are in the answer (100 at most), and each is
+  completed with `success` on HEAD.
+
+Anything else (no answer, red, still running, skipped, cancelled, missing) runs
+the check locally. A PR, draft or not, does not matter. A check left to CI on an
+open PR (below) is left there first, without this lookup. `task_done` and
+`/verify` never ask. On Gitea, `forge api` does not cover check runs, so the
+check runs locally there.
+
 ### On an open PR
 
 Once a branch has a recorded full pass and an open PR that is not a draft, a fix
@@ -1543,13 +1609,14 @@ needs only the targeted check and a review of the fix: `verify_gate` then says
 #<n>`. Findings, a missing verdict and everything else that fails closed still
 hold the go ahead back. A [strict branch](#strict-group) is never left to CI,
 also not in the round whose reviewer makes it strict, and neither is a repo with
-an invalid `strictPaths`.
+an invalid `strictPaths`. [Green CI on HEAD](#cis-result-for-head) still counts
+for them.
 
 The gate asks for the PR over REST (`gh api`, `pulls?head=<owner>:<branch>`)
-after the reviewers, right where the full check would run. The full check runs
-when there is no PR, any such PR is a draft, only a fork has a branch of that
-name, or `gh` fails, takes more than 30 seconds or answers unclearly. It also
-runs while the branch's last full check or prove-it-works stage did not pass
+after the reviewers, right where the full check would run. The full check is due
+(run, or taken from [CI's result](#cis-result-for-head)) when there is no PR, any such PR is a draft, only a fork has a branch of that
+name, or `gh` fails, takes more than 30 seconds or answers unclearly. It is also
+due while the branch's last full check or prove-it-works stage did not pass
 (kept per branch in `pibbi-full-owed`, beside the full pass), since CI must not
 be handed a known failure and does not run the proof.
 
@@ -1623,11 +1690,12 @@ heavy did not start the check` with its output, launches no reviewer and counts 
 none of the 3 rounds.
 
 A check that fails because the temp directory is full is no fault in the code:
-when its file system is at 98% or more of inodes or space right after a failed
-check, or the check's output says that no space is left on the device or that the
-disk quota is exceeded (a user quota on `/tmp` fills before the file system), the
-round reports `NOT VERIFIED: /tmp is full` with the used inodes and space, still shows
-the check's output, and counts as none of the 3 rounds. A passed check stays
+when the file system of the session's [temp folder](#session-temp-folders) or of
+`/tmp` is at 98% or more of inodes or space right after a failed check, or the
+check's output says that no space is left on the device or that the disk quota is
+exceeded (a user quota on `/tmp` fills before the file system), the round reports
+`NOT VERIFIED: the temp directory is full` with the directory and its used inodes
+and space, still shows the check's output, and counts as none of the 3 rounds. A passed check stays
 passed however full it is.
 
 Once the check that runs first passes, on
@@ -1786,6 +1854,10 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   paths, never remove one, and they are read like `targetedCheck`. A value that
   is not a list of globs runs the full check in every round, and the report says
   so.
+- `ciChecks`: a list of CI check-run names that together are the full check,
+  e.g. `["test", "lint"]`; green on HEAD, they stand for it
+  ([above](#cis-result-for-head)). Read like `check`. Unset: CI is not asked. A
+  value that is not a non-empty list of names is ignored and the report says so.
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
   follows on `verify_gate` (see above), e.g. one that builds the app, starts
   it and screenshots the changed page. Read when the task starts, like
@@ -2173,7 +2245,8 @@ A test file too slow for one process runs in parts (`test/parts.ts`): the
 so run one whole as `node --experimental-strip-types --test "test/<name>*.test.ts"`.
 
 The verify gate's full check here is `typecheck`, `check:diff` and `smoke`. CI
-(`.github/workflows/smoke.yml`) runs the same, split over jobs:
+(`.github/workflows/smoke.yml`) runs the same, split over jobs, and `ciChecks`
+names `pi 1.7.0` and `load smoke (pi 1.7.0)`:
 
 | Jobs | Run |
 |---|---|
@@ -2195,8 +2268,10 @@ whole suite when a changed code file is tied to none.
 
 `npm test`, `check:diff` and CI's test jobs run through `scripts/own-tmp.ts`: a test that leaves
 something in the temp directory fails the run, which names it. The run's
-directory is removed afterwards, and what a killed run left goes with the next
-run, once none of its processes is alive.
+directory is made inside `$TMPDIR` (in a Pibbi session, its
+[temp folder](#session-temp-folders)) and removed afterwards, and what a killed
+run left there goes with the next run in the same directory, once none of its
+processes is alive.
 
 Under `heavy` both, and the targeted check, run as many test processes at a time as
 the job has cores (`HEAVY_CORES`; 4 under a `heavy` that gives only `HEAVY_SLOT`),
