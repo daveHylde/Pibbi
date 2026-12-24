@@ -230,7 +230,7 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these eleven rules ship. Ten are on by default and stay under 6200 B of
+Exactly these eleven rules ship. Ten are on by default and stay under 6300 B of
 always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
 one line. Your own `AGENTS.md` need hold only personal rules.
 
