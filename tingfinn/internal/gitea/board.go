@@ -54,6 +54,8 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 	if err := c.read(ctx, &labels, "label", "list", "--limit", "1000", "--json", "name"); err != nil {
 		return nil, err
 	}
+	// Oldest first, as a project lists what was added to it.
+	slices.SortFunc(listed, func(a, b boardIssue) int { return a.Number - b.Number })
 	field := slices.ContainsFunc(labels, func(l label) bool { return priorityLabel(l.Name) != "" })
 
 	out := []forge.Issue{} // read, even when empty
