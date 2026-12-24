@@ -37,6 +37,12 @@ describe("forge on Gitea: blockers, sub-issues and Priority", { skip: noDocker }
 	const tickets = (n: number): number[] => view(n, "subIssues").subIssues.nodes.map((i: any) => i.number);
 	const labels = (n: number): string[] => view(n, "labels").labels.map((l: any) => l.name).sort();
 
+	test("an issue URL that names no issue is refused", () => {
+		const n = create("waits");
+		assert.match(fails(["issue", "edit", String(n), "--add-blocked-by", `${gitea.url}/tester/work/issues/999`]), /not an issue of this Gitea/);
+		assert.deepEqual(blockers(n), []);
+	});
+
 	test("blocked-by is set at creation and by an edit, read with closed blockers, and removed", () => {
 		const first = create("first");
 		const second = create("second");

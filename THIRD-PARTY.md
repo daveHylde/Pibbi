@@ -40,9 +40,9 @@ since Pi reads Pibbi's manifest and not a nested package's. The vendored
 `skills/` stays for `/starship`'s settings chat but is not in Pibbi's skill index.
 
 No fork: the upstream repository is untouched, Pibbi tracks a commit, and the
-three patches below are re-applied by a checked-in script.
+four patches below are re-applied by a checked-in script.
 
-### The three local patches
+### The four local patches
 
 All are recorded in `scripts/patch-starship.mjs`, which applies them by
 content — `dist/` filenames are hashed by upstream's build, so a patch cannot
@@ -69,6 +69,10 @@ idempotent, and the CHANGELOG records every patch change.
   drew in the plain module style. The render step also hands the raw statuses
   along, and the first truecolor or 256-colour foreground in a status's raw text
   becomes its style, unless the config styles that key.
+- **P4 — the pull request segment asks `forge`** (`src/runtime/github-pr.ts`,
+  its chunk and the runtime reference). Upstream runs `gh pr view`, which knows
+  GitHub only; `forge pr view` takes the same arguments and answers for a Gitea
+  repository too. Windows cannot run `forge`, a shell script, and keeps `gh.exe`.
 
 Drop a patch as soon as an upstream release carries the same behavior: re-vendor,
 then delete the edits.
@@ -84,7 +88,7 @@ npm pack @narumitw/pi-starship@$V          # → narumitw-pi-starship-$V.tgz
 tar -xzf narumitw-pi-starship-$V.tgz       # → package/
 rm -rf vendor/pi-starship                  # the whole tree, patches included
 mv package vendor/pi-starship             # keep skills/, src/, dist/, notices
-node scripts/patch-starship.mjs            # re-applies P1, P2 and P3, loud when an
+node scripts/patch-starship.mjs            # re-applies P1 to P4, loud when an
                                            # anchor moved — update the script then
 npm install --no-audit --no-fund           # its deps may have moved
 node -e 'const fs=require("fs"),f="package-lock.json";fs.writeFileSync(f,JSON.stringify(JSON.parse(fs.readFileSync(f,"utf8")),null,"\t")+"\n")'

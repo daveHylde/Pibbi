@@ -23,7 +23,7 @@ so `scripts/pibbi-setup --check` reports what a host is still missing and the
 wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
 the local resources it vouches for), an optional `pi-lsp.json` for servers
 outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
-`https://router.requesty.ai`), and a marker so the first-load notice stops. Credentials are
+`https://router.requesty.ai`), a [`forge`](#forge) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
@@ -225,14 +225,14 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these eleven rules ship. Ten are on by default and stay under 6000 B of
+Exactly these eleven rules ship. Ten are on by default and stay under 6200 B of
 always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
 one line. Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
-| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume on your word or tingfinn's reset message. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Where there is a `heavy`, every test run and build goes through it, however small; lint, format and type checks run directly. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume on your word or tingfinn's reset message. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
@@ -547,23 +547,46 @@ a waiting subagent in its row. Esc stops waiting. When the slot command or its
 files cannot be used, the agent works on without a slot and says so once.
 `PIBBI_AGENT_SLOTS=off` turns the whole thing off.
 
-Heavy jobs (test runs, builds, run under dotfiles' `heavy`) take no slot number
-but a share of the machine file's `room` in cores and GB. Each has a size from S
-to XXL, taken from its earlier runs, starts when that fits beside the running
-ones and is held to its cores. A later job that fits passes one that does not,
-until that one has waited 10 minutes; part of the room is for S jobs only.
-`scripts/slots.ts status --json` gives the room taken and each running or
-waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
-number of jobs at once.
-
 Not counted: a subagent run with `isolated: true` or `extensions: false`, one
 whose definition's `extensions:` list leaves out `agent-slots`, and any pi
 started with `--no-extensions`.
 
+### Heavy jobs
+
+On a machine with dotfiles' `heavy`, every test run and build goes through it,
+however small, in every repo (the `process-waits` [core rule](#core-rules));
+lint, formatting and type checks run directly. A heavy job takes no slot number
+but room: cores and memory, by its size.
+
+| Size | S | M | L | XL | XXL |
+| --- | --- | --- | --- | --- | --- |
+| Cores | 2 | 4 | 8 | 12 | 16 |
+| Memory (GB) | 2 | 4 | 8 | 16 | 32 |
+
+- **Size.** From the earlier runs of the same command in the repo, else of the
+  same kind of command, else L. `heavy` says which and why.
+- **`--size`.** `heavy --size M <cmd>` states the smallest size the job may get,
+  for work that cannot be measured (in a container, say). Its earlier runs may
+  raise it, never lower it.
+- **Room.** A job starts when its cores and memory both fit beside the running
+  ones. Part of the room is for S jobs only, and no larger job counts for more
+  than the rest. A later job that fits passes one that does not, until that one
+  has waited 10 minutes.
+- **Running.** The job is held to its cores and reads their number in
+  `HEAVY_CORES`; memory is not limited. A `heavy` inside it runs in the same
+  job.
+- **A machine's numbers** are `room` in `~/.config/slots/<hostname>.json`
+  (dotfiles' `slots/.config/slots/`): `cores`, `memoryGb`, and `small`, the part
+  for S. The sizes are `SIZES` in `scripts/heavy-size.ts`.
+
+`scripts/slots.ts status --json` gives the room taken and each running or
+waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
+number of jobs at once.
+
 ## Heavy jobs on another machine
 
 A heavy job that waits for room here can run on a second machine instead. Set
-`"away": "<ssh host>"` in the machine file (`~/.config/slots/machine.json`, or
+`"away": "<ssh host>"` in the machine file (`~/.config/slots/<hostname>.json`, or
 `SLOTS_MACHINE_FILE`); without it nothing changes. It also needs the `heavy`
 script that calls `scripts/heavy-away.ts`, and Pibbi installed on the other
 machine.
@@ -784,7 +807,9 @@ asserted by `npm test` and the smoke):
 - **a status keeps its extension's colour** — upstream strips the escape codes
   from every status, so the context budget gauge drew yellow and red as plain
   text; the first foreground colour in a status now becomes its style, unless
-  `[extension_status.styles]` styles that key.
+  `[extension_status.styles]` styles that key;
+- **the pull request segment asks [`forge`](#forge)**, so it shows a Gitea
+  repository's PR too (not on Windows, where it still runs `gh`).
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
 requirement as the [status icons](#status-icons). Without one the glyphs render
@@ -1441,14 +1466,14 @@ go in the report, with the path of a log file holding the rest; a passing check
 adds nothing but its status line.
 
 On a machine with a `heavy` command on `PATH` (an executable that runs its
-arguments once one of the machine's heavy-job slots is free), the gate runs the
-check through it, so checks of several sessions do not run side by side beyond
-those slots. A check takes a slot, a quick `task_done` one too. The wait in line
-has no cap, and the check's cap starts when the slot is granted. A `heavy` call
-inside the check runs in the same slot. Without `heavy` the check runs directly
-and its cap counts from the start.
+arguments once the machine can take them: [heavy jobs](#heavy-jobs)), the gate
+runs the check through it, so checks of several sessions do not overload the
+machine. Every check is a heavy job, a quick `task_done` one too, and waits for
+its own room, so a session holds none for the gate. The wait in line has no cap, and the check's cap starts
+when `heavy` starts it. A `heavy` call inside the check runs in the same job.
+Without `heavy` the check runs directly and its cap counts from the start.
 
-A `heavy` may run a command that queues by itself at once, without a slot (this
+A `heavy` may run a command that queues by itself at once, without waiting (this
 machine's does so for, e.g., Jobbi's `check:fast`, which calls `heavy` further
 in). The cap then counts from the check's start, its own wait included, so such a
 check needs a `checkTimeoutMinutes` that covers that wait.
@@ -1609,7 +1634,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   files (deleted files and docs left out) as its arguments, `"$@"`; it may
   ignore them. It runs before any reviewer unless `targetedCheck` is set. Capped
   at 20 minutes (`checkTimeoutMinutes` changes it), not counting the gate's wait
-  for a `heavy` slot (above); past that its whole process group is killed and the
+  for `heavy` (above); past that its whole process group is killed and the
   round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
   change it; `verify_gate` reads it as committed at the branch's fork point
@@ -1634,7 +1659,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   `check`. Unset or empty: no prove-it-works stage.
 - `checkTimeoutMinutes`: the cap for each check and the prove-it-works agent, in
   minutes (default 20), e.g. `30` for a slow full test suite. The gate's wait for
-  a `heavy` slot does not count; a wait inside the check does, as for one that
+  `heavy` does not count; a wait inside the check does, as for one that
   queues by itself (above). Read with `check`. A value that is not a positive number up to 35791
   (Node's timer limit, about 24 days) keeps 20 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.
 - `rereviewLines`: how many changed lines of non-test code since the branch's
@@ -1659,8 +1684,14 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 `forge` does what `gh` does, on the forge the repo lives on
 ([why it speaks `gh`'s language](docs/adr/0005-forge-speaks-gh.md)). A session
-has it on its `PATH`; a script outside one calls it by path,
-`<Pibbi>/scripts/bin/forge`. Pibbi's other tools still call `gh`.
+has it on its `PATH`. A script outside one finds it through a link in
+`~/.local/bin`, which `scripts/pibbi-setup` offers to make and never puts over a
+`forge` it did not make; on a machine already set up, with `<Pibbi>` the
+directory pi installed the package in:
+
+```bash
+ln -s <Pibbi>/scripts/bin/forge ~/.local/bin/forge
+```
 
 The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
 else the git remote (`upstream`, then `github`, then `origin`):
@@ -1676,6 +1707,13 @@ else the git remote (`upstream`, then `github`, then `origin`):
 - **Any other host** is an error. Add the login with
   `tea login add --url https://<host>`; the token stays in tea's own file.
 
+A repo on Gitea needs:
+
+- [`tea`](https://gitea.com/gitea/tea) on the `PATH`, and a login for the
+  repo's host (above). The login's token needs `write:repository`,
+  `write:issue`, `read:organization` and `read:user`.
+- `jq` for `--jq`, and `unzip` for `run download`.
+
 On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
 `issue create`, `view`, `list`, `edit`, `comment`, `close` and `reopen`, and
 `label create` and `list`; blocked-by and sub-issues through `gh`'s options
@@ -1685,25 +1723,52 @@ On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
 
 For pull requests it covers `pr create`, `view`, `list`, `edit`, `ready`,
 `close`, `reopen`, `comment`, `diff`, `checks`, `merge` and `update-branch`,
-`repo view`, and `api zen` as the reachability call. Anything else, a command,
-an option or a `--json` field, fails and names itself.
+`repo view`, `auth status` for this repository's host, and `--version`. Anything
+else, a command, an option or a `--json` field, fails and names itself.
 
-CI on Gitea is its Actions: `run list` (`--commit`, `--branch`), `run view`
-(`--log-failed`), `run rerun` (`--failed`), `run cancel`, `pr checks --watch`
-(`--fail-fast`, `--interval`) and the one `api` path for a branch's tip,
-`repos/{owner}/{repo}/git/ref/heads/<branch>`. `ci-watch.sh` and the merge
-train's `ci-green.sh` call `forge`, so both work there.
+CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
+`--event`, `--status`), `run view` (`--log`, `--log-failed`, `--attempt`),
+`run download` (`--name`, `--dir`; it needs `unzip`), `run rerun` (`--failed`),
+`run cancel`, `workflow run` (`-f key=value`, `--ref`), `pr checks --watch`
+(`--fail-fast`, `--interval`) and `pr view --json statusCheckRollup`.
 
-Four commands are `forge`'s own, on both forges. GitHub offers three only
+`api` answers these and no other path, with `--jq`:
+
+- `zen`, the reachability call.
+- `repos/{owner}/{repo}`, of which only `allow_auto_merge`, always true on
+  Gitea, and `repos/{owner}/{repo}/pulls/<n>/files` (`--paginate`,
+  `per_page`). For these two the repository may be named, `repos/<owner>/<repo>`.
+- `repos/{owner}/{repo}/pulls?head=<owner>:<branch>` (`state`), the pull
+  requests of one of the repository's own branches.
+- `repos/{owner}/{repo}/git/ref/heads/<branch>`, a branch's tip.
+- `repos/{owner}/{repo}/git/matching-refs/heads/<prefix>`, the branches under a
+  prefix.
+- `repos/{owner}/{repo}/actions/runs/<id>`, and its `/jobs` or
+  `/attempts/<n>/jobs`.
+- `repos/{owner}/{repo}/commits/<sha>/statuses` (`--paginate`, `--slurp`,
+  `per_page`).
+
+A pull request is named by number, URL or branch, a fork's as `owner:branch`.
+
+`ci-watch.sh`, the merge train (its ready gate, train order and train), the
+verify gate, the wizard, the prompt's pull request segment and `/implement-spec`
+call `forge`, so they work there.
+
+Five commands are `forge`'s own, on both forges. GitHub offers four only
 through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
-for every one), `pr reply <id> --body` and `pr resolve <id>`. The fourth, `pr
+for every one), `pr reply <id> --body`, `pr resolve <id>` and `pr work-issues <number>
+<branch>...` (for each pull request the issues it works on, as the merge train
+and the dispatcher match them to a session). The fifth, `pr
 squash-message <number>`, prints the message a squash merge gets: the title,
 and the commits' messages without what skips CI. It differs from `gh` where Gitea does:
 
 - A commit's `run list` also has each check that is only a commit status, with
   no run behind it, as a run with `databaseId` 0, which cannot be rerun.
-- `run view --log-failed` prints a failed job's whole log: Gitea's is not cut
-  into steps.
+- `run view --log` and `--log-failed` print a job's whole log: Gitea's is not
+  cut into steps, so the step column is `UNKNOWN STEP`.
+- `run download` finds only artifacts uploaded as `upload-artifact` v4 does.
+- `workflow run` refuses an unknown or missing input and a value outside a
+  `choice`'s options, as GitHub does and Gitea does not.
 - A label that does not exist is an error, and nothing is changed.
 - `close` takes no `--reason` but `completed`: Gitea keeps none.
 - `issue list --search` takes words and `in:title`; `pr list --search` also
@@ -1711,6 +1776,12 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
 - A draft is a `WIP:` title, which `forge` hides; a draft's `mergeable` is
   `UNKNOWN`. A thread is one review's comments on a line, and its `isOutdated`
   is `null`.
+- `mergeStateStatus` is `BLOCKED` when the base branch's protection wants a
+  status check or an approval the pull request does not have, or blocks on a
+  rejecting review or an official review request that stands on it. Only an
+  admin of the repository may read the last two rules: for any other login such
+  a review or request reads `BLOCKED`. An outdated branch is `BEHIND`; Gitea's
+  other protection rules do not show there.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
 - A merge closes the issues the pull request closes, dependencies first. Where
@@ -1723,6 +1794,19 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
 
 The verify gate reads the branch's spec and tickets through `forge`, and
 `/setup-matt-pocock-skills` offers Gitea for a remote with a tea login.
+
+The work order, slots, slot line and named locks (`scripts/slots.ts`) work on
+both forges, and share the machine's slots and locks between them. There a
+GitHub repo is `owner/name`, and a Gitea repo `host[:port]/owner/name` with the
+login's web host, so two of one owner and name stay apart: give `--repo` that
+form for a Gitea repo, since a bare `owner/name` is GitHub's. Its standing
+orders are `herr-nilsson/<the same, with _ for />.orders.md`, its merge mode
+is in `.decisions.json` beside them and its merge train's state in a directory of
+that name.
+
+What does not work on Gitea yet, as it still calls `gh`: herr-nilsson (its
+dispatcher and board), tingfinn and the retro. On Windows the prompt's pull
+request segment shows only GitHub's.
 
 ## Skills
 
@@ -1933,7 +2017,8 @@ a manual `/pibbi doctor` refreshes it, so a problem you fixed stops warning.
 
 ## For contributors
 
-Pibbi's own checks need Node 22+ and a `pi` on `PATH`, and Docker for the Gitea tests:
+Pibbi's own checks need Node 22+ and a `pi` on `PATH`, and Docker for the Gitea tests.
+Where there is a `heavy`, run every test run below through it (`heavy npm test`):
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own

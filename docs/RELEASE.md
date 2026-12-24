@@ -40,6 +40,8 @@ describe a version that was never written.
 
 ## Tagging
 
+Where there is a `heavy`, every test run here goes through it (`heavy npm test`).
+
 ```bash
 git switch main && git pull --ff-only
 npm test && npm run test:go && npm run smoke

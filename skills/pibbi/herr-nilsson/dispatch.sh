@@ -294,7 +294,7 @@ record_of() { # record_of [REPO]: of the checkout's repo, else of REPO
     why: (if .error then "cannot read \(.file) (\(.error))" elif .file then "no approval record at \(.file)" else $err end)}' <<<"$out"
 }
 
-proposal_file() { local name=${1,,}; echo "$state/${name/\//_}.proposal.json"; } # proposal_file REPO: named as its approval record
+proposal_file() { local name=${1,,}; echo "$state/${name//\//_}.proposal.json"; } # proposal_file REPO: named as its approval record
 
 repo_now() { (cd "$checkout" && "$approvals" read) | jq -er '.repo'; }
 

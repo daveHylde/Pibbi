@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Merge train for a GitHub repo whose main requires branches up to date and has no merge queue.
+# Merge train for a repo, on GitHub or Gitea, whose main requires branches up to date and has no merge queue.
 # Lands the open PRs that have auto-merge on, one at a time: brings the oldest BEHIND one level with
 # main only while no other queued PR has CI running, so each merges on its own green run.
 #   merge-train.sh [--notify <herdr agent>] [--interval <s>] [--hours <h>] [--once]
 # Run from the repo's checkout. Writes one log line per round to stdout.
 # A PR is pulled from the train (auto-merge off) and reported when it:
 #   - fails a check twice on one head commit level with main (the first failure reruns the failed jobs once);
-#   - conflicts with main (DIRTY);
+#   - conflicts with main (DIRTY; on Gitea, which also says so while it is still checking, DIRTY two rounds in a row
+#     on one head);
 #   - stays BLOCKED with no check failing or running for 3 rounds (review or threads open);
 #   - is labelled needs-human: a human verifies it in a verify wizard first, then the label comes off.
 # Reports (pulled #N, merged #N) go to the PR's owner, read from the board files in
-# ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json: the sessions file's
+# ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json (<owner_repo> is what `forge repo key` prints: a Gitea repo's
+# has its host before it): the sessions file's
 # owners entry (one naming herr-nilsson only after the sessions below), then its kid with that pr or the PR's head
 # branch, then the decisions file's adopted session with that pr (a kid's or adopted session's inbox when it has claimed one, else its agent name); on none, the first
 # spec<n>-owner that has claimed its inbox, <n> being the number in the PR's branch (`<n>-…`), that issue's parent, an
@@ -49,8 +51,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub repo checkout" >&2; exit 2; }
-state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
+repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
+key=$("$forge" repo key "$repo") && [ -n "$key" ] || { echo "cannot work out what $repo's files are named by" >&2; exit 2; }
+state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/$key"
+gitea=0
+[ "$key" = "${repo//\//_}" ] || gitea=1
 mkdir -p "$state"
 exec 9>"$state/lock"
 flock -n 9 || { echo "a train already runs for $repo" >&2; exit 3; }
@@ -91,10 +96,10 @@ trap 'write_status false' EXIT
 write_status true
 
 nilsson="herr-nilsson-${repo#*/}" nilsson=${nilsson,,}
-board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
+board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$key"
 mailroot="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 # owner_session N [BRANCH]: the session that owns PR N (head BRANCH) on the board; empty for none. Returns 1 when none is
-# found and GitHub could not be asked.
+# found and the forge could not be asked.
 owner_session() {
   local who name box asked=0
   # An owners entry naming a session wins, with that kid's inbox; one naming herr-nilsson yields to a session holding the PR.
@@ -109,7 +114,7 @@ owner_session() {
   # Its inbox when it has claimed one, else its agent name (mail.sh then prompts the agent), as tingfinn's tellerAt.
   [ -n "${box:-}" ] && [ -f "$mailroot/$box/pane" ] && name=$box
   # On no board: the implementation session of an issue the PR works on, the first that claimed its inbox (it lives and
-  # reads mail). The branch's own number first; GitHub is asked only when that one has none.
+  # reads mail). The branch's own number first; the forge is asked only when that one has none.
   if [ -z "$name" ]; then
     local issues='' n
     [[ ${2:-} =~ (^|/)([0-9]+)- ]] && issues=${BASH_REMATCH[2]}
@@ -242,7 +247,7 @@ run_gates() {
       continue
     fi
     [ $(($(date +%s) - since)) -ge $green_for ] || continue
-    who=$(owner_session "$n" "$branch") || continue # GitHub could not say whose it is: ask again
+    who=$(owner_session "$n" "$branch") || continue # the forge could not say whose it is: ask again
     if [ -z "$who" ]; then
       echo "$sha unowned" >"$f"
       [ -e "$state/unowned-$n" ] || tell "$nilsson" "#$n is green and not queued, and no session owns it: run the ready gate on it, or leave it."
@@ -274,7 +279,7 @@ run_gates() {
 
 pull() { # pull N REASON [UNTIL]: UNTIL ends the report's "queue it again once …" (default: fixed)
   "$forge" pr merge "$1" --disable-auto >/dev/null 2>&1
-  rm -f "$state/green-blocked-$1"
+  rm -f "$state/green-blocked-$1" "$state/dirty-$1"
   pulled[$1]=1
   jq -r --argjson n "$1" '.[] | select(.number == $n) | "\(.headRefOid) pulled"' <<<"$prs" >"$state/gated-$1"
   last_pulled=$(jq -nc --argjson pr "$1" --arg at "$(now)" --arg reason "$2" '{pr: $pr, at: $at, reason: $reason}')
@@ -291,7 +296,7 @@ check_waits() {
     n=${f##*/waiting-} st="" branch=""
     ! grep -qx "$n" "$state/tracked" || continue # just off the train, and not looked at yet: next round
     { read -r st; read -r branch; } < <("$forge" pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
-    [ -n "$st" ] || continue # gh failed: keep the note
+    [ -n "$st" ] || continue # forge failed: keep the note
     if [ "$st" = OPEN ]; then
       if ! left=$(MERGE_TRAIN_REPO=$repo bash "$here/order.sh" --first "$n" 2>"$state/order.err"); then
         error=$(paste -sd ' ' "$state/order.err")
@@ -358,7 +363,7 @@ while :; do
     [ -z "$n" ] && continue
     grep -q "^$n " <<<"$queued" && continue
     { read -r st; read -r branch; read -r sha; } < <("$forge" pr view "$n" --json state,headRefName,headRefOid -q '.state, (.headRefName // ""), (.headRefOid // "")' 2>/dev/null)
-    [ -n "${st:-}" ] || continue # gh failed: ask again next round
+    [ -n "${st:-}" ] || continue # forge failed: ask again next round
     if [ "$st" = MERGED ]; then
       report "$n" "merged #$n." "${branch:-}"
       last_merged=$(jq -nc --argjson pr "$n" --arg at "$(now)" '{pr: $pr, at: $at}')
@@ -369,6 +374,7 @@ while :; do
       # pulled it or the gate has run since.
       echo "$sha dequeued" >"$state/gated-$n"
     fi
+    rm -f "$state/dirty-$n"
     sed -i "/^$n\$/d" "$state/tracked"
   done <"$state/tracked"
 
@@ -376,9 +382,14 @@ while :; do
   while read -r n mss sha; do
     [ -z "$n" ] && continue
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
+    [ "$mss" = DIRTY ] || rm -f "$state/dirty-$n"
     if grep -qx "$n" <<<"$held"; then pull "$n" "it is labelled needs-human: a human verifies it first" "approved"; continue; fi
     if [ -n "${unread[$n]:-}" ]; then in_flight=1; continue; fi
-    if [ "$mss" = DIRTY ]; then pull "$n" "it conflicts with main"; continue; fi
+    if [ "$mss" = DIRTY ]; then
+      if [ $gitea = 0 ] || [ "$(cat "$state/dirty-$n" 2>/dev/null)" = "$sha" ]; then pull "$n" "it conflicts with main"
+      else echo "$sha" >"$state/dirty-$n"; log "#$n: a conflict, or Gitea still checking: pulled if the next round says so too"; fi
+      continue
+    fi
     # A BEHIND PR cannot merge: its checks are levelling's business, so they neither block nor count.
     if [ "$mss" = BEHIND ]; then behind+="$n"$'\n'; continue; fi
     # Checks that cannot be read say nothing about the PR: it counts as in flight, and is asked again next round.
