@@ -1,0 +1,54 @@
+merge mode: all
+
+Waiting on you
+1. Run the database login wizard · urgency red · tab [3] wizard: #2969 prod PG roles · task #2969 · unblocks production release and everything that waits for it · from mail: spec2969-owner · in full: Run the wizard for the production database logins, about 10 minutes
+2. Sign in to staging, one yes/no · urgency yellow · tab [2] kid-a · task #3317 · unblocks closing the staging checks
+3. Answer 3 questions · urgency grey · tab ws2 [2] wizard:collect-david-s-decisi · task #2379
+4. approve the privacy text and its legal basis, which is a long old entry that only has a what and must be cut on a narrow pane · urgency not set · tab [2] kid-a · task #3286
+– Unknown urgency · NOT READY: it is herr-nilsson's own tab: the question opens in the tab of the session that owns the work · urgency not set · tab [1] herr-nilsson-r
+– close #44? · NOT READY: it names no tab · urgency not set · tab no tab · task PR #44
+
+Incidents · 1
+! stopped spec3317-owner
+session logs on Remote: ssh refused
+
+Rollout · 2 sessions on old code
+rollout of abcdef0 stopped: grill-search: it did not come back
+  grill-search    it did not come back
+  spec3317-owner  a subagent runs
+
+Priority board                session
+Urgent · 1
+▶ #2969 Production PG roles     3 r     wizard: #2969 prod PG roles [3] · with you: Run the database login wizard
+High · 1
+▶ #3317 Close staging checks  ? no tab  spec3317-owner no tab · with you: Sign in to staging, one yes/no
+Low · 1
+  #3400 Untouched
+
+Off board · 3      PR  tab
+● kid-a            —  [2]
+? Search grilling  —  no tab  grill-search · spec: Search grilling
+? Old work         —  no tab  old-owner
+
+Current activity
+● [2] kid-a · working
+  [3] wizard: #2969 prod PG roles
+? spec3317-owner (no tab) · #3317 Staging checks · working · parked: waits for Monday
+? grill-search (no tab) · spec session · Search grilling · grilling
+? old-owner (no tab) · Old work · done
+
+
+Parked · 2
+  spec3317-owner
+    waits for Monday
+  gone-long-ago on laptop
+    after the release
+
+Open PRs
+no open PRs
+
+Merge train
+no merge train has run for this repo
+
+Needs triage · herr-nilsson puts these to you
+  #9 Untriaged thing

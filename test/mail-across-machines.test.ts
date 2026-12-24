@@ -55,13 +55,18 @@ function machines(t: { after(fn: () => void): void }, agents: Record<string, str
 		fs.symlinkSync(MAIL, path.join(dir, "mail.sh"));
 		fs.writeFileSync(path.join(home(label), "agents"), live.map((n) => `${n}\n`).join(""));
 	}
+	// mail.sh asks the other machine for the mail.sh at its own place, so it is sent with from a plain folder: run
+	// from this checkout, the place asked for would depend on where the checkout sits and what it is called.
+	const checkout = path.join(T, "checkout");
+	fs.mkdirSync(checkout);
+	fs.symlinkSync(MAIL, path.join(checkout, "mail.sh"));
 	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: T, HOME: home("here"), XDG_STATE_HOME: path.join(home("here"), "state"), HERDR_PANE_ID: "w1:p1", PIBBI_MAIL_FORWARDED: "" };
 	const box = (label: string, name: string) => path.join(home(label), "state/herr-nilsson/mail", name);
 	const read = (file: string) => (fs.existsSync(path.join(T, file)) ? fs.readFileSync(path.join(T, file), "utf8") : "");
 	return {
 		T,
 		read,
-		send: (to: string, text: string, script = MAIL) => spawnSync("bash", [script, "send", to, text], { env, encoding: "utf8" }),
+		send: (to: string, text: string, script = path.join(checkout, "mail.sh")) => spawnSync("bash", [script, "send", to, text], { env, encoding: "utf8" }),
 		claim: (label: string, name: string) => {
 			for (const d of ["tmp", "new", "cur"]) fs.mkdirSync(path.join(box(label, name), d), { recursive: true });
 			fs.writeFileSync(path.join(box(label, name), "pane"), "w9:p9\n");

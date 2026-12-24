@@ -11,9 +11,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/muesli/termenv"
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
@@ -68,107 +66,23 @@ func waitTest(t *testing.T, w int, noOthers bool) (*Model, *waitTestHerdr) {
 	return m, h
 }
 
-// waitRows is the screen's waiting rows, colours kept.
-func waitRows(m *Model) []string {
-	var out []string
+// itemDetails is every waiting line's item as i tells it.
+func itemDetails(m *Model) string {
+	var b strings.Builder
 	for _, r := range m.rows {
 		if r.wait != nil {
-			out = append(out, r.lines...)
-		}
-	}
-	return out
-}
-
-func TestWaitingTable(t *testing.T) {
-	m, _ := waitTest(t, 250, false)
-	s := screenText(m)
-	for _, want := range []string{
-		"▶ Waiting on you · 4",
-		"● Run the database login wizard ", " [3] wizard: #2969 prod PG roles",
-		"● Sign in to staging, one yes/no ", " [2] kid-a #3317", // no ticket in the tab's name: the item's follows it
-		"● Answer 3 questions ", " ws2 [2] wizard:collect-david-s-decisi #2379", // another workspace's tab is live
-		"○ Unknown urgency ", "  approve the privacy text", " [2] kid-a #3286",
-		"not ready: no live tab", "○ close #44?", " no tab",
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %q:\n%s", want, s)
-		}
-	}
-	for _, not := range []string{"no live tab: ", "roles #2969", "unblocks", "production release", "unranked", "1  Run"} {
-		if strings.Contains(s, not) {
-			t.Errorf("has %q:\n%s", not, s)
-		}
-	}
-}
-
-// One line per item at every width, in the pane, both columns on it.
-func TestWaitingTableNeverWraps(t *testing.T) {
-	for _, w := range []int{12, 20, 40, 60, 90, 120, 160, 250} {
-		m, _ := waitTest(t, w, false)
-		rows := 0
-		for _, r := range m.rows {
-			if r.wait == nil {
-				continue
-			}
-			rows++
-			if len(r.lines) != 1 || ansi.StringWidth(r.lines[0]) > max(10, w-2) {
-				t.Errorf("width %d: row %q", w, r.lines)
+			for _, d := range m.waitDetail(r) {
+				b.WriteString(d[0] + ": " + d[1] + "\n")
 			}
 		}
-		if rows != 6 {
-			t.Errorf("width %d: %d rows, want 6", w, rows)
-		}
-		if s := ansi.Strip(strings.Join(waitRows(m), "\n")); w >= 40 && (!strings.Contains(s, "[3] wizard") || !strings.Contains(s, "Run the")) {
-			t.Errorf("width %d lost the action or the tab:\n%s", w, s)
-		}
 	}
-}
-
-func TestWaitWidths(t *testing.T) {
-	for _, c := range []struct{ r, a, t, wa, wt int }{
-		{100, 30, 20, 30, 20},  // both fit
-		{50, 30, 40, 28, 20},   // the tab first, down to two fifths
-		{60, 30, 40, 30, 28},   // the tab takes what the action leaves
-		{100, 100, 20, 78, 20}, // a short tab stays whole
-		{100, 100, 90, 58, 40}, // both too long
-	} {
-		if a, tb := waitWidths(c.r, c.a, c.t); a != c.wa || tb != c.wt {
-			t.Errorf("waitWidths(%d, %d, %d) = %d %d, want %d %d", c.r, c.a, c.t, a, tb, c.wa, c.wt)
-		}
-	}
-}
-
-// The mark carries the urgency's colour, on the selected row too; a missing or
-// unknown urgency has no mark and no colour.
-func TestWaitingUrgencyColours(t *testing.T) {
-	was := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.ANSI)
-	defer lipgloss.SetColorProfile(was)
-	m, _ := waitTest(t, 120, false)
-	rows := waitRows(m)
-	for i, want := range []string{"\x1b[31m●", "\x1b[33m●", "\x1b[90m●"} {
-		if !strings.HasPrefix(rows[i], want) {
-			t.Errorf("row %d = %q, want it to start %q", i+1, rows[i], want)
-		}
-	}
-	for _, r := range rows[3:] {
-		if strings.Contains(r, "○") {
-			continue // not ready
-		}
-		if strings.Contains(r, "●") || strings.Contains(r, "\x1b[31m") {
-			t.Errorf("row without a known urgency has a colour: %q", r)
-		}
-	}
-	selectRow(t, m, "Run the database")
-	if v := m.View(); !strings.Contains(v, "\x1b[31m●\x1b[0m\x1b[7m") {
-		t.Errorf("the selected row lost its red mark:\n%q", v)
-	}
+	return b.String()
 }
 
 // A tab whose workspaces could not be read is not called gone.
 func TestWaitingTabUnknownIsNotGone(t *testing.T) {
 	m, _ := waitTest(t, 160, true)
-	if s := screenText(m); strings.Contains(s, "no live tab: ") || !strings.Contains(s, "wizard:collect-david-s-decisi") {
+	if s := itemDetails(m); strings.Contains(s, "no live tab: ") || !strings.Contains(s, "wizard:collect-david-s-decisi") {
 		t.Errorf("tab wrongly gone, or its name lost:\n%s", s)
 	}
 }
@@ -182,11 +96,11 @@ func TestWaitingNewItemIsNotGoneYet(t *testing.T) {
 	}
 	m.ovFiles(true)
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "new one") || strings.Contains(s, "no live tab") {
+	if s := itemDetails(m); !strings.Contains(s, "new one") || strings.Contains(s, "no live tab") {
 		t.Errorf("before the tabs are read again:\n%s", s)
 	}
 	drive(t, m, m.ovLoad(true, false))
-	if s := screenText(m); !strings.Contains(s, "no live tab: wizard: new") {
+	if s := itemDetails(m); !strings.Contains(s, "no live tab: wizard: new") {
 		t.Errorf("after:\n%s", s)
 	}
 }
@@ -200,11 +114,11 @@ func TestWaitingLoadUnderAChangeSettlesNothing(t *testing.T) {
 	}
 	m.ovFiles(true)
 	drive(t, m, load)
-	if s := screenText(m); !strings.Contains(s, "new one") || strings.Contains(s, "no live tab") {
+	if s := itemDetails(m); !strings.Contains(s, "new one") || strings.Contains(s, "no live tab") {
 		t.Errorf("after the older load:\n%s", s)
 	}
 	drive(t, m, m.ovLoad(true, false))
-	if s := screenText(m); !strings.Contains(s, "no live tab: wizard: new") {
+	if s := itemDetails(m); !strings.Contains(s, "no live tab: wizard: new") {
 		t.Errorf("after a new one:\n%s", s)
 	}
 }
@@ -310,7 +224,7 @@ func TestWaitingTabOnOtherMachine(t *testing.T) {
 	place := func(want ...string) {
 		t.Helper()
 		m.ovRebuild()
-		s := screenText(m)
+		s := itemDetails(m)
 		for _, w := range want {
 			if !strings.Contains(s, w) {
 				t.Errorf("missing %q:\n%s", w, s)
@@ -421,10 +335,13 @@ func (p *promptTest) model(t *testing.T) (*Model, *waitTestHerdr) {
 func TestWaitingReadyOnlyWithAnOpenPrompt(t *testing.T) {
 	p := &promptTest{screen: "thinking…", wchan: "do_wait", status: "working"}
 	m, _ := p.model(t)
-	s := screenText(m)
-	at := func(x string) int { return strings.Index(s, x) }
-	if at("○ Unknown urgency") < 0 || at("not ready:") < 0 || at("○ Run the database") < at("not ready:") || at("○ Sign in") < 0 || at("○ Answer 3") < 0 {
-		t.Fatalf("nothing is open, yet:\n%s", s)
+	mark := func(title string) string {
+		return strings.Fields(ansi.Strip(boardRowOf(t, m, title).lines[0]))[0]
+	}
+	for _, title := range []string{"Run the database", "Sign in", "Answer 3", "Unknown urgency"} {
+		if got := mark(title); got != "▶" {
+			t.Errorf("nothing is open, yet %s is marked %q:\n%s", title, got, screenText(m))
+		}
 	}
 	selectRow(t, m, "Sign in to staging")
 	key(t, m, "i")
@@ -442,10 +359,9 @@ func TestWaitingReadyOnlyWithAnOpenPrompt(t *testing.T) {
 	p.screen = " → OK\n   Abort\n\n ↑↓ navigate  enter select  escape/ctrl+c cancel\n\n────\n opus\n"
 	p.wchan, p.status = "wait_woken", "blocked"
 	drive(t, m, m.ovLoad(true, false))
-	s = screenText(m)
-	for _, want := range []string{"▶ Waiting on you · 4", "● Run the database", "● Sign in", "● Answer 3", "○ Unknown urgency"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %q:\n%s", want, s)
+	for title, want := range map[string]string{"Run the database": "▶1", "Sign in": "▶2", "Answer 3": "▶3", "Unknown urgency": "▶"} {
+		if got := mark(title); got != want {
+			t.Errorf("%s is marked %q, want %q:\n%s", title, got, want, screenText(m))
 		}
 	}
 }

@@ -20,6 +20,7 @@
  * unfinished specs (spec-slots.ts) new work waits, unless it is Urgent or unblocks a started spec. Each printed item
  * says whether David approved it (approvals.ts), read fresh also with --cached; under a record it cannot read nobody is
  * approved and `approvals` says why. The dispatcher starts only approved items.
+ * With --json each waiting item also has `blocked`: an open issue blocks it.
  *
  * An issue's Priority is its issue field named Priority, else the Priority field of its item on the board: the repo's
  * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none. On Gitea
@@ -85,6 +86,8 @@ export type Item = {
 	/** When it was marked next. */
 	next: string | null;
 	createdAt: string;
+	/** Waiting only: an open issue blocks it, here or in another repo. */
+	blocked?: boolean;
 	/** In line: why it stands there. Waiting: what it waits for. */
 	reason: string;
 	/** David approved its start; set on what is printed. */
@@ -219,7 +222,7 @@ export function orderWork(input: WorkInput): WorkOrder {
 			if (!helps) why.push(limitText(unfinished));
 		}
 		if (why.length) {
-			waiting.push({ ...item, reason: why.join("; ") });
+			waiting.push({ ...item, blocked: issue.blockedBy.length > 0, reason: why.join("; ") });
 			continue;
 		}
 

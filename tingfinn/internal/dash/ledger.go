@@ -43,8 +43,9 @@ type problem struct {
 	First time.Time `json:"first"` // when first
 	Last  time.Time `json:"last"`  // and last
 
-	Closed *try `json:"closed,omitempty"` // the close of its done tab
-	Held   int  `json:"held,omitempty"`   // an open PR its done session held, to look up once none is
+	Closed *try   `json:"closed,omitempty"` // the close of its done tab
+	Held   int    `json:"held,omitempty"`   // an open PR its done session held, to look up once none is
+	About  *about `json:"about,omitempty"`  // what it concerns: where the board marks it
 }
 
 // due reports whether herr-nilsson must hear of p at now.
@@ -256,19 +257,14 @@ func (m *Model) mail(r *round) tea.Cmd {
 	}
 }
 
-// incidentRows lists the problems herr-nilsson was told of incidentAfter times
-// and that still stand, and the machines whose session logs cannot be read.
-func (m *Model) incidentRows(b *ovBuilder) {
-	m.loadWatch()
-	w := &m.watch
+// incidents is the keys of the problems herr-nilsson was told of incidentAfter
+// times and that still stand, oldest first.
+func (w *watch) incidents() []string {
 	var keys []string
 	for key, p := range w.problems {
 		if p.Told >= incidentAfter {
 			keys = append(keys, key)
 		}
-	}
-	if len(keys) == 0 && len(w.noLogs) == 0 {
-		return
 	}
 	slices.SortFunc(keys, func(a, b string) int {
 		if c := w.problems[a].Since.Compare(w.problems[b].Since); c != 0 {
@@ -276,20 +272,32 @@ func (m *Model) incidentRows(b *ovBuilder) {
 		}
 		return strings.Compare(a, b)
 	})
+	return keys
+}
+
+// noLogsText says that the session logs of machine mc cannot be read, and why.
+func noLogsText(mc, why string) string {
+	on := "this machine"
+	if mc != "" {
+		on = mc
+	}
+	return "session logs on " + on + ": " + oneLine(why)
+}
+
+// incidentRows is the snapshot's Incidents: the incidents and the machines
+// whose session logs cannot be read. The screen marks them on the board.
+func (m *Model) incidentRows(b *ovBuilder) {
+	m.loadWatch()
+	w := &m.watch
+	keys := w.incidents()
+	if len(keys) == 0 && len(w.noLogs) == 0 {
+		return
+	}
 	b.headSt(fmt.Sprintf("Incidents · %d", len(keys)), errSt)
 	for _, key := range keys {
 		b.line("incident:"+key, "! "+w.problems[key].Text, errSt)
 	}
-	var down []string
-	for mc := range w.noLogs {
-		down = append(down, mc)
-	}
-	slices.Sort(down)
-	for _, mc := range down {
-		on := "this machine"
-		if mc != "" {
-			on = mc
-		}
-		b.line("no-logs:"+mc, "session logs on "+on+": "+oneLine(w.noLogs[mc]), errSt)
+	for _, mc := range slices.Sorted(maps.Keys(w.noLogs)) {
+		b.line("no-logs:"+mc, noLogsText(mc, w.noLogs[mc]), errSt)
 	}
 }
