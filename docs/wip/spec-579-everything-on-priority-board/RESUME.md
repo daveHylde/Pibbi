@@ -9,7 +9,7 @@
 - Tickets run only their targeted test files, through `heavy`, never a placeholder; the full check runs once, in `verify_gate` (no slot) before ship, and in CI (i731127)
 - Offline copies of the spec and tickets beside this file (GitHub has the original): spec-579.md, ticket-582.md, ticket-583.md
 - Resumed 24 Dec 02:33 (i731627): #598 and #599 of #589 wait for this spec. Until 05:15 on 24 Dec no L, XL or XXL heavy job and no `verify_gate` (i731614). Changelog entries are fragments (`changelog.d/<ticket>-<slug>.md`), never `CHANGELOG.md`
-- All tickets landed. Left: `verify_gate` (after 05:15 on 24 Dec), CI, ready gate
+- All tickets landed, and faults seen on live data fixed (parked sessions, titles, repeated number). Left: CI, `verify_gate` (after 05:15 on 24 Dec; a timer mails spec579-owner), PR body, ready gate
 - Open decisions: none
 
 ## State
