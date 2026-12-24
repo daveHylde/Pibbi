@@ -1766,14 +1766,16 @@ for (const [now, issue] of [
 	test(`dispatch.sh drops a failed stop mail whose issue is ${now} (#565)`, () => {
 		const o = building();
 		fs.writeFileSync(path.join(o.T, "prompt-fail"), "");
-		o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+		const asClosed = { state: "closed", state_reason: "not_planned", closed_at: "2026-12-22T07:30:00Z" };
+		o.closed({ number: 565, closed_at: asClosed.closed_at });
+		o.issueIs(565, asClosed);
 		o.once();
 		o.claim();
 		o.closed();
 		o.issueIs(565, issue);
 		o.once();
 		// gone for good: not sent either when the issue reads as before
-		o.issueIs(565, { state: "closed", state_reason: "not_planned", closed_at: "2026-12-22T07:30:00Z" });
+		o.issueIs(565, asClosed);
 		o.once();
 		assert.deepEqual(o.got(), []);
 	});
@@ -1782,10 +1784,10 @@ test("dispatch.sh keeps a failed stop mail, unsent, while its issue cannot be re
 	const o = building();
 	fs.writeFileSync(path.join(o.T, "prompt-fail"), "");
 	o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+	o.issueIs(565, { state: "closed", state_reason: "not_planned", closed_at: "2026-12-22T07:30:00Z" });
 	o.once();
 	o.claim();
 	o.closed();
-	o.issueIs(565, { state: "closed", state_reason: "not_planned", closed_at: "2026-12-22T07:30:00Z" });
 	fs.writeFileSync(path.join(o.T, "issue-fail"), "");
 	o.run();
 	assert.deepEqual(o.got(), []);
