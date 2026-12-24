@@ -1414,14 +1414,16 @@ test("a step that applies to prod asks before each run but a verify, a step of t
 	const s = await running({}, [step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
 	const shown: string[] = [];
 	const ran = join(s.wdir, "ran");
+	// as above: a short command, however long the temp directory is
+	writeFileSync(join(s.wdir, "cwd"), `${s.wdir}\n`);
 	const run = async (params: object, reply: Reply) => (await s.call("wizard_run", { id: "1", ...params }, s.ctx((card) => (shown.push(card.question), reply)))).content[0].text as string;
 	await s.set("1", "running");
-	assert.match(await run({ command: `touch ${ran}` }, { said: "no" }), /^Nothing ran/);
+	assert.match(await run({ command: `touch ran` }, { said: "no" }), /^Nothing ran/);
 	assert.ok(!existsSync(ran));
-	assert.deepEqual(shown, [`We need step 1.\n\n1. Do it\n\nThis changes production: Step 1.\n\ntouch ${ran}`]);
+	assert.deepEqual(shown, [`We need step 1.\n\n1. Do it\n\nThis changes production: Step 1.\n\ntouch ran`]);
 	assert.match(await run({ command: "true", verify: true }, { said: "no" }), /^exit 0/);
 	assert.equal(shown.length, 1, "its verify asks nothing");
-	assert.match(await run({ command: `touch ${ran}` }, "Go"), /^exit 0/);
+	assert.match(await run({ command: `touch ran` }, "Go"), /^exit 0/);
 	assert.equal(shown.length, 2);
 });
 
