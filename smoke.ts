@@ -1068,6 +1068,8 @@ async function runSmoke(): Promise<void> {
 		await checkSubagentPayload(root, plainCwd);
 		await checkBareSkill(root, plainCwd);
 		await checkUpdatePath(pi, root);
+		const slots = await fs.stat(path.join(root, "state", "slots", "slots.json")).catch(() => undefined);
+		check("the smoke's agents take their places in a store of their own", Boolean(slots));
 	} finally {
 		await stub.close();
 		// Detached helpers a session started can still write into an agent dir here (ENOTEMPTY): retry.
