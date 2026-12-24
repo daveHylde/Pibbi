@@ -25,11 +25,11 @@
 # Ids and kinds. A mail's kind is its first words, after any `from <name>: ` and `urgent: ` or `incident: `.
 # `decide:`, `stuck:`, `waiting:` and `ask the user:` get a question id (q<n>), `instruction:` an instruction id (i<n>),
 # from one counter per machine: the receiver reads `decide q17: …` and the sender gets `q17` on stdout. A mail naming an
-# id (`decided q17:`, `ask the user q17:`, `waiting q17:`, `withdraw q17:`) is sent as written. An instruction without
+# id (`decided q17:`, `ask the user q17:`, `waiting q17:`, `withdraw q17:`, `instruction i17:`) is sent as written. An instruction without
 # `because <reason>` is refused, also one that already names its id. herr-nilsson batches several items into one mail,
 # each starting a line: each gets its own id (printed one per line, in order) and needs its own reason, and one without
 # refuses the whole mail. From a herr-nilsson (his pane reads a herr-nilsson-<repo> mailbox) to a session, only
-# `instruction:`, `decided`, `ask the user`, `user asks:` and `withdraw q<n>:` are sent, and an item of any other kind
+# `instruction:`, `decided`, `ask the user`, `user asks:`, `withdraw q<n>:` and `withdraw i<n>:` are sent, and an item of any other kind
 # refuses the whole mail; mail from code (MAIL_FROM_CODE=1), to a herr-nilsson or to his own pane is not held to these.
 # Mail crosses machines, so their counters are apart: without `last`, a counter starts at a multiple of 1000 (100000 to
 # 999000) hashed from /etc/machine-id and the hostname (q417001), so two machines' ids differ in practice, not by proof.
@@ -37,23 +37,22 @@
 # `<id>\t<sender>\t<receiver>\t<kind>` for each id delivered. A line is written before its mail is delivered, so a quick
 # answer finds it, and dropped again when delivery fails.
 #
-# Withdrawing. `withdraw q<n>: <reason>` takes a question back, both ways; without the id or the reason it is refused, and
-# so is an id never issued and a question the sender neither asked nor passed on (a herr-nilsson may also withdraw one sent
-# to him; a question with no recorded asker, anyone; another machine's forwarded mail was checked there). The
-# question's items are cut out of the unread mail in the receiver's mailbox and in the sender's own (a question passed on
-# may lie in either), once the withdrawal is delivered: one that fails cuts nothing. A receiver that had not seen any of
-# it gets nothing; any other gets the withdrawal. A later mail
-# answering or passing on q<n> is refused with the reason. An item starts a line (`decided q8: …`); one sharing its line
-# with another is left where it is.
+# Withdrawing. `withdraw q<n>: <reason>` takes a question back, both ways; `withdraw i<n>: <reason>` takes an instruction
+# back, its sender only. Without the id or the reason it is refused, and so is an id never issued, a question the sender
+# neither asked nor passed on (a herr-nilsson may also withdraw one sent to him) and an instruction the sender neither sent
+# nor passed on; either with no recorded sender, anyone; another machine's forwarded mail was checked there. The items with
+# the id are cut out of the unread mail in the receiver's mailbox and in the sender's own (a question passed on may lie in
+# either), once the withdrawal is delivered: one that fails cuts nothing. A receiver that had not seen any of it gets
+# nothing; any other gets the withdrawal. A later mail answering or passing on q<n>, or resending i<n>, is refused with the
+# reason. An item starts a line (`decided q8: …`); one sharing its line with another is left where it is.
 #
 # `withdraw all: <reason>`, from code alone (MAIL_FROM_CODE=1, or forwarded), takes back every question open with the
 # receiver at once: each it asked or was sent as `ask the user` that no `decided q<n>:` has answered since, recorded and
 # cut from unread mail as above. The mail itself is always delivered. An answer the user gives on a card passes no mail,
 # so it is not seen here.
 #
-# Also in mail-ids/: `passed`, lines as in `issued` for each later mail about a
-# question (each question a batch holds; an answer has the kind `decided`), and `withdrawn`, one line
-# `<id>\t<who>\t<reason>`.
+# Also in mail-ids/: `passed`, lines as in `issued` for each later mail that passes an id on (each one a batch holds; an
+# answer has the kind `decided`), and `withdrawn`, one line `<id>\t<who>\t<reason>`.
 #
 # Unread mail. A mail with a `decide:`, `stuck:` or `waiting:` item (with or without an id) is not sent while a mailbox
 # the sender's pane reads holds mail (exit 5). That mail stays unread, so output that is cut off loses none: the last
@@ -141,25 +140,27 @@ counter_start() { # this machine's counter before its first id
   echo $(((hash % 900 + 100) * 1000))
 }
 
-may_withdraw() { # may_withdraw ID: refuse to withdraw an id never issued, or a question the sender neither asked nor passed on
+may_withdraw() { # may_withdraw ID: refuse to withdraw an id never issued, or one the sender neither sent nor passed on
   # Forwarded mail was checked against the records of the machine it was sent from, whose ids are not this one's.
   [ -z "${PIBBI_MAIL_FORWARDED:-}" ] || return 0
-  # herr-nilsson also withdraws what was sent to him; anyone what has no recorded asker.
+  # herr-nilsson also withdraws a question sent to him; anyone what has no recorded sender.
   NAMES=$(printf '%s\n' "$from" $mine) ID=$1 NILSSON=$nilsson awk -F'\t' '
     BEGIN { split(ENVIRON["NAMES"], names, "\n"); for (i in names) if (names[i] != "") me[names[i]] }
     $1 != ENVIRON["ID"] || $4 == "decided" { next }
     { known = 1 }
-    ($2 in me) || (ENVIRON["NILSSON"] != "" && ($3 in me)) || (FILENAME == ARGV[1] && $2 == "") { ok = 1 }
+    ($2 in me) || (ENVIRON["NILSSON"] != "" && ($3 in me) && $1 ~ /^q/) || (FILENAME == ARGV[1] && $2 == "") { ok = 1 }
     END { exit !known ? 3 : !ok ? 4 : 0 }' <(cat "$ids/issued" 2>/dev/null) <(cat "$ids/passed" 2>/dev/null)
   case $? in
     0) ;;
-    3) refuse "no question $1 was asked here: check the id" ;;
-    4) refuse "$1 is not yours to withdraw: you neither asked it nor passed it on" ;;
-    *) refuse "cannot read who asked $1 in $ids" ;;
+    3) [[ $1 == i* ]] && refuse "no instruction $1 was sent from here: check the id"
+      refuse "no question $1 was asked here: check the id" ;;
+    4) [[ $1 == i* ]] && refuse "$1 is not yours to withdraw: you neither sent it nor passed it on"
+      refuse "$1 is not yours to withdraw: you neither asked it nor passed it on" ;;
+    *) refuse "cannot read who sent $1 in $ids" ;;
   esac
 }
 
-check_withdrawn() { # check_withdrawn TEXT BODY: refuse a withdrawal without id or reason, or of another's question, and an answer to a withdrawn one
+check_withdrawn() { # check_withdrawn TEXT BODY: refuse a withdrawal without id or reason, or of another's id, and an answer to or resend of a withdrawn one
   local part asked="" id line who reason
   split_items "$1"
   for part in "$2" "${items[@]}"; do
@@ -168,9 +169,9 @@ check_withdrawn() { # check_withdrawn TEXT BODY: refuse a withdrawal without id 
       [ -n "${MAIL_FROM_CODE:-}${PIBBI_MAIL_FORWARDED:-}" ] || refuse "only code withdraws all: name the question, withdraw q<n>: <reason>"
       [[ $part =~ ^withdraw\ all:.*[[:alnum:]] ]] || refuse "a withdrawal of all says why: withdraw all: <reason>"
     elif [[ $part =~ ^withdraw([[:space:]]+[qi][0-9]+|[[:space:]]*(:|$)) ]]; then
-      [[ $part =~ ^withdraw\ (q[0-9]+):.*[[:alnum:]] ]] || refuse "a withdrawal names its question and says why: withdraw q<n>: <reason>"
+      [[ $part =~ ^withdraw\ ([qi][0-9]+):.*[[:alnum:]] ]] || refuse "a withdrawal names what it takes back and says why: withdraw q<n>: <reason> or withdraw i<n>: <reason>"
       may_withdraw "${BASH_REMATCH[1],,}"
-    elif [[ $part =~ ^(decide|stuck|waiting|ask\ the\ user|decided)\ (q[0-9]+): ]]; then
+    elif [[ $part =~ ^(decide|stuck|waiting|ask\ the\ user|decided|instruction)\ ([qi][0-9]+): ]]; then
       asked+=" ${BASH_REMATCH[2]}"
     fi
   done
@@ -183,7 +184,7 @@ check_withdrawn() { # check_withdrawn TEXT BODY: refuse a withdrawal without id 
   done
 }
 
-without() { # without ID TEXT: print TEXT without its items asking question ID; status 1 when there is none to cut
+without() { # without ID TEXT: print TEXT without its items asking question ID or giving instruction ID; status 1 when there is none to cut
   local part marker head="" kept="" cut="" n=0
   shopt -s nocasematch
   split_items "$2"
@@ -191,7 +192,7 @@ without() { # without ID TEXT: print TEXT without its items asking question ID; 
   for part in "${items[@]}"; do
     if [[ $part =~ $item ]]; then
       marker=${BASH_REMATCH[6]}
-      if [[ $marker =~ ^(decide|stuck|waiting|ask\ the\ user)\ $1:$ ]] && ! [[ ${part#*"$marker"} =~ $inline ]]; then
+      if [[ $marker =~ ^(decide|stuck|waiting|ask\ the\ user|instruction)\ $1:$ ]] && ! [[ ${part#*"$marker"} =~ $inline ]]; then
         cut=1
         n=$((n + 1))
         continue
@@ -206,7 +207,7 @@ without() { # without ID TEXT: print TEXT without its items asking question ID; 
   [[ $kept =~ ^(from\ [^:]+:)?[[:space:]]*((urgent|incident):)?[[:space:]]*$ ]] || printf '%s' "$kept"
 }
 
-cut_file() { # cut_file FILE ID: cut question ID out of the unread mail FILE; status 0 when it held it
+cut_file() { # cut_file FILE ID: cut ID's items out of the unread mail FILE; status 0 when it held it
   local f=$1 claimed="${1%/new/*}/tmp/${1##*/}" text rc=1
   [ -f "$f" ] || return 1
   mv "$f" "$claimed" 2>/dev/null || return 1 # a reader took it: seen (the inbox extension renames it to .seen)
@@ -221,7 +222,7 @@ cut_file() { # cut_file FILE ID: cut question ID out of the unread mail FILE; st
 
 cuts=() # "<id><tab><file>": the unread mail to cut once the withdrawal is delivered
 
-cut_later() { # cut_later BOX ID: cut question ID, once delivered, out of the mail unread in BOX now
+cut_later() { # cut_later BOX ID: cut ID's items, once delivered, out of the mail unread in BOX now
   local f
   for f in "$root/$1/new"/*.msg; do
     [ ! -f "$f" ] || cuts+=("$2"$'\t'"$f")
@@ -284,11 +285,11 @@ withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and note wha
       done
       continue
     fi
-    [[ $part =~ ^withdraw\ (q[0-9]+):[[:space:]]*(.*) ]] || continue
+    [[ $part =~ ^withdraw\ ([qi][0-9]+):[[:space:]]*(.*) ]] || continue
     id=${BASH_REMATCH[1],,} reason=${BASH_REMATCH[2]%$'\n(mail.sh: this went to '*} # not the sender's: `past`, added on the way here
     reason=${reason//[$'\t\n']/ }
     record withdrawn "$id"$'\t'"$1"$'\t'"$reason"
-    # TO has seen nothing of it when it asked nothing and every mail sent to it about it is still unread.
+    # TO has seen nothing of it when it sent none of it and every mail sent to it about it is still unread.
     sent=$(cat "$ids/issued" "$ids/passed" 2>/dev/null | ID=$id TO=$2 awk -F'\t' '$1 == ENVIRON["ID"] && $2 == ENVIRON["TO"] && $4 != "decided" { asked = 1 }
       $1 == ENVIRON["ID"] && $3 == ENVIRON["TO"] { n++ } END { print asked ? -1 : n + 0 }')
     held=0
@@ -371,7 +372,7 @@ case "$cmd" in
     text="$*"
     opening=$'^((from [^:\n]+: *)?((urgent|incident): *)?)(.*)$'
     asks='^(decide|stuck|waiting|ask the user):'
-    nilssons='^(instruction:|decided( q[0-9]+)?:|ask the user( q[0-9]+)?:|user asks:|withdraw q[0-9]+:)'
+    nilssons='^(instruction:|decided( q[0-9]+)?:|ask the user( q[0-9]+)?:|user asks:|withdraw [qi][0-9]+:)'
     reason='(^|[^[:alnum:]])because[[:space:]]+.*[[:alnum:]]'
     shopt -s nocasematch
     [[ $text =~ $opening ]]
@@ -383,7 +384,7 @@ case "$cmd" in
       ! grep -qxF "$to" <<<"$mine"; then
       limited=1
     fi
-    kinds_only="from herr-nilsson to a session go only instruction: <what>, because <reason> | decided q<n>: … | ask the user: … | user asks: … | withdraw q<n>: <reason> (each may start urgent: or incident:)"
+    kinds_only="from herr-nilsson to a session go only instruction: <what>, because <reason> | decided q<n>: … | ask the user: … | user asks: … | withdraw q<n>: <reason> | withdraw i<n>: <reason> (each may start urgent: or incident:)"
     [[ -z $limited || $body =~ $nilssons ]] || refuse "$kinds_only"
     # Every item, the first and each later one that starts a line: what it is, and whether it gets an id.
     split_items "$text"
@@ -432,7 +433,7 @@ case "$cmd" in
     split_items "$text"
     for part in "${items[@]}"; do
       [[ $part =~ $item ]] && part=${part#"${BASH_REMATCH[1]}${BASH_REMATCH[2]}"}
-      [[ $part =~ ^(decide|stuck|waiting|ask\ the\ user)\ (q[0-9]+): ]] || continue
+      [[ $part =~ ^(decide|stuck|waiting|ask\ the\ user|instruction)\ ([qi][0-9]+): ]] || continue
       [[ " ${made[*]} " == *" ${BASH_REMATCH[2],,} "* ]] || record passed "${BASH_REMATCH[2],,}"$'\t'"$from"$'\t'"$to"$'\t'"${BASH_REMATCH[1],,}"
     done
     # The answers, a batch on one line among them: an answered question is no longer open.

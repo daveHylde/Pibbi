@@ -89,7 +89,7 @@ A mail from herr-nilsson that tells a session to do, stop or wait with something
 _Avoid_: Order (that is the calculated sequence of all waiting work), directive
 
 **Withdraw**:
-To take back a question before it is answered, with a reason. A withdrawn question has no answer: neither a yes nor a no. Work closed as not planned withdraws all of its session's questions at once.
+To take back a question before it is answered, or an instruction, with a reason. A withdrawn question has no answer: neither a yes nor a no. Work closed as not planned withdraws all of its session's questions at once. A withdrawn instruction no longer applies.
 _Avoid_: Decline, cancel
 
 **Waiting item**:
