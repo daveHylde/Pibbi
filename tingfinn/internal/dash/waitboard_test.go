@@ -531,3 +531,31 @@ func TestBoardBlockedSessionOnATriageIssue(t *testing.T) {
 		}
 	}
 }
+
+// enter goes to no session tab of another machine than the item's: it says
+// where the item is, or does nothing when the item is on this one.
+func TestBoardItemOnAnotherMachineThanItsLine(t *testing.T) {
+	for _, c := range []struct{ item, session, status string }{
+		{item: "box", status: "on box: tab nowhere"},
+		{session: "box"},
+	} {
+		m, h := boardWaitTest(t, 160)
+		if err := os.WriteFile(m.ov.sessions, []byte(`{"version":1,"repo":"o/r","kids":[{"name":"kid-a","tab":"[2] kid-a","issue":3317,"state":"working","machine":"`+c.session+`"}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		decide(t, m, `{"action":"Sign in","issue":3317,"tab":"nowhere","machine":"`+c.item+`"}`)
+		if c.session != "" {
+			m.ovSetTabs(c.session, []nilsson.Tab{{ID: "w:t2", Pos: 2, Label: "kid-a", Status: "working", Agents: []string{"kid-a"}, Machine: c.session}}, nil)
+			m.ovSetTabs("", nil, nil)
+		}
+		if r := boardRowOf(t, m, "#3317"); r.tab == nil || r.tab.Machine != c.session || r.wait == nil {
+			t.Fatalf("item %q: row = %+v\n%s", c.item, r, screenText(m))
+		}
+		m.status = ""
+		selectRow(t, m, "#3317")
+		key(t, m, "enter")
+		if m.status != c.status || h.has("tab focus w:t2") {
+			t.Errorf("item %q, session %q: status = %q, calls = %v", c.item, c.session, m.status, h.calls)
+		}
+	}
+}

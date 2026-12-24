@@ -471,7 +471,6 @@ func TestDashRemoteWaitAndRepoAgent(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.ov.doc.Waiting[0].Machine = "box"
 	m.ov.doc.Repo = "o/other"
-	m.ov.tabs[""] = nil // no session tab of this machine for the line to keep
 	m.ovRebuild()
 	if got := m.nilssonAgent(); got != "herr-nilsson-other" {
 		t.Errorf("nilssonAgent = %q, want the JSON's repo", got)
