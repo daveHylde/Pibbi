@@ -110,3 +110,36 @@ test("given two sessions working at the same time, when the report runs, then it
 	assert.deepEqual(time.model, { sum: { current: 4, previous: 1 }, union: { current: 3, previous: 1 } });
 	assert.deepEqual(time.total, { sum: { current: 4, previous: 1 }, union: { current: 3, previous: 1 } });
 });
+
+test("given each kind of tool call, when the report runs, then its hours land in one category", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const day = ago(1);
+	const at = (from: number, to: number) => [day + from * HOUR, day + to * HOUR] as const;
+	f.session("a", cwd, [
+		...ran("ask_user_question", { questions: [] }, ...at(0, 1)),
+		...ran("verify_gate", { path: cwd }, ...at(1, 3)),
+		...bash("gh pr checks 12 --watch", ...at(3, 6)),
+		...bash("while ! gh api repos/me/app/commits/abc/check-runs | grep -q completed; do sleep 60; done", ...at(6, 7)),
+		...bash("bash ~/skills/merge-train/merge-train.sh 12", ...at(7, 11)),
+		...bash("cd /tmp && FOO=1 timeout 600 heavy node --test test/a.test.ts 2>&1 | tail -5", ...at(11, 16)),
+		...bash("bun run typecheck", ...at(16, 16.5)),
+		...bash('grep -rn "bun test" docs && sleep 1', ...at(17, 18)),
+		...ran("mcp__custom-tools__bash", { command: "ls" }, ...at(18, 19)),
+		// Not a command and not a question: in no category.
+		...ran("Agent", { prompt: "go" }, ...at(19, 23)),
+	]);
+	// Said "no" by the gate at the end of a turn: the gate ran from the turn's end to the verdict.
+	f.session("b", cwd, [model(ago(2, 3), ago(2, 2))]);
+	f.stats([{ at: ago(2, 0.5), session: "b", kind: "verdict", name: "passed" }]);
+	// A queued job: 0.25 h in line before it ran, inside the typecheck call.
+	f.heavy([{ start: day + 16.25 * HOUR, run: 900, waited: 900, cwd, cmd: ["bun", "run", "typecheck"] }]);
+
+	const { time } = f.report();
+
+	const current = (name: string) => time[name].sum.current;
+	assert.deepEqual(
+		Object.fromEntries(["questions", "gate", "ci", "mergeTrain", "checks", "heavyQueue", "other"].map((name) => [name, current(name)])),
+		{ questions: 1, gate: 3.5, ci: 4, mergeTrain: 4, checks: 5.25, heavyQueue: 0.25, other: 2 },
+	);
+});
