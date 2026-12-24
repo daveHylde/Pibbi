@@ -35,7 +35,7 @@ Every card of a step has one shape, made from these fields:
 - `clicks`: what the user does, one to four lines, unnumbered. Required on a step of the user's.
 - `url`: optional, on a step of the user's: the http or https page they act on.
 
-A sign-off's card adds a line the code writes, `This changes production: <target>.` or `This cannot be undone.`; a sign-off and a touch show the exact command, or offer "Show the script" when it does not fit. No card shows `verify` or `undo`. The options are `Go` and `Later`: A Go with a note, own words or a closed card runs and opens nothing, and `Later` stops the wizard, to be resumed.
+A sign-off's card adds a line the code writes, `This changes production: <target>.` or `This cannot be undone.`, and both for an `irreversible` step that applies to `prod`; a sign-off and a touch show the exact command, or offer "Show the script" when it does not fit. No card shows `verify` or `undo`. The options are `Go` and `Later`: A Go with a note, own words or a closed card runs and opens nothing, and `Later` stops the wizard, to be resumed.
 
 A longer field is refused: `title` 80 characters, `intro` 240 in at most three sentences, each of at most four `clicks` 80, `added` and `reason` 200, `target` and `undo` 120, `verify` 300; the `goal` 120, a pane's `tell` 200 and a `secret`'s name 80. Background goes in the chat.
 

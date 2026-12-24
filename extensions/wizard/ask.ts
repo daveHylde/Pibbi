@@ -6,7 +6,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { ASK_USER_OPEN_EVENT, RPC_PREVIEW_CHARS, type AskUserOpenRequest } from "../../vendor/rpiv-ask-user-question/open-request.ts";
 import { CLOSED_MESSAGE } from "../../vendor/rpiv-ask-user-question/tool/response-envelope.ts";
 import type { Step } from "./plan.ts";
-import { needsSignoff } from "./plan.ts";
+import { appliesToProd, needsSignoff } from "./plan.ts";
 
 interface Option {
 	label: string;
@@ -67,7 +67,9 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 export function cardText(step: Step): string {
 	const parts = [step.intro ?? [sentence(step.title), step.why].filter(Boolean).join(" ")];
 	if (step.clicks?.length) parts.push(step.clicks.map((click, i) => `${i + 1}. ${click}`).join("\n"));
-	if (needsSignoff(step)) parts.push(step.signoff === "irreversible" ? "This cannot be undone." : `This changes production: ${sentence(step.target ?? step.title)}`);
+	const irreversible = step.signoff === "irreversible";
+	if (needsSignoff(step) && (!irreversible || appliesToProd(step))) parts.push(`This changes production: ${sentence(step.target ?? step.title)}`);
+	if (irreversible) parts.push("This cannot be undone.");
 	return parts.join("\n\n");
 }
 
