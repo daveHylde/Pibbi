@@ -6,6 +6,7 @@
  *
  * prints `<size> <command|kind|stated|none>`: the runs of the same command in the repo decide, else those of the same
  * kind of command (runner plus subcommand or script), else the job is L. `--min` is the size the command states.
+ * A largest size the command states (`heavy --max`) is not asked about here: `heavy` caps the answer itself.
  */
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
@@ -87,7 +88,7 @@ const WRAPPERS: Record<string, { values: string[]; operands: number }> = {
 	nice: { values: ["-n"], operands: 0 },
 	taskset: { values: ["-c", "--cpu-list"], operands: 0 },
 	env: { values: ["-u", "-C"], operands: 0 },
-	heavy: { values: ["--size"], operands: 0 },
+	heavy: { values: ["--size", "--max"], operands: 0 },
 	nohup: { values: [], operands: 0 },
 	time: { values: [], operands: 0 },
 };

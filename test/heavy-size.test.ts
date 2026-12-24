@@ -64,6 +64,11 @@ test("the smallest size that holds the highest cores and memory of the last 10 s
 	assert.equal(size([older, ...ten.slice(1)], job), "XL command");
 });
 
+test("heavy and its options are no part of a command", () => {
+	for (const nested of ["heavy --size S bun run check", "heavy --max S bun run check", "heavy --max M --size S timeout 60 bun run check"])
+		assert.equal(size([{ cmd: job, mem: 3 }], ["bash", "-c", nested]), "M command", nested);
+});
+
 test("only memory makes a job XXL", () => {
 	assert.equal(size([{ cmd: job, cores: 15 }], job), "XL command");
 	assert.equal(size([{ cmd: job, mem: 17 }], job), "XXL command");
