@@ -4,12 +4,14 @@ package dash
 // made-up temp directory.
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -230,4 +232,115 @@ func TestTmpCleanKeepsAFileLockedByAProcessThatCannotBeLookedInto(t *testing.T) 
 	o.run()
 	o.there(entry, true)
 	o.there(cached, true)
+}
+
+// listenThenRename binds under one name and moves the socket to another, as Qt
+// does: the kernel goes on naming the first.
+func (o *cleanOrg) listenThenRename(bind, to string) *net.UnixListener {
+	o.t.Helper()
+	for _, p := range []string{bind, to} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			o.t.Fatal(err)
+		}
+	}
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: bind, Net: "unix"})
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	o.t.Cleanup(func() { l.Close() })
+	if err := os.Rename(bind, to); err != nil {
+		o.t.Fatal(err)
+	}
+	return l
+}
+
+func TestTmpCleanKeepsARenamedSocket(t *testing.T) {
+	o := newCleanOrg(t)
+	// in the temp directory itself, as KeePassXC's
+	o.listenThenRename(o.entry(".q", "s"), o.entry("app.sock"))
+	// into another directory
+	o.listenThenRename(o.entry("from", "s"), o.entry("to", "s"))
+	stale := o.listenThenRename(o.entry(".r", "s"), o.entry("stale.sock"))
+	stale.SetUnlinkOnClose(false)
+	stale.Close()
+
+	o.run()
+	for _, p := range []string{o.entry("app.sock"), o.entry("to", "s")} {
+		o.there(p, true)
+	}
+	for _, p := range []string{o.entry("app.sock"), o.entry("to")} {
+		if l := line(o.run("-n"), p); !strings.Contains(l, "in use: a socket") {
+			t.Errorf("%s: %q", p, l)
+		}
+	}
+	o.there(o.entry("stale.sock"), false)
+}
+
+func TestTmpCleanKeepsSocketFilesWhenTheyCannotBeListed(t *testing.T) {
+	o := newCleanOrg(t)
+	o.ahead = 8 * 24 * time.Hour
+	o.c.boundSockets = func() (map[uint32]bool, error) { return nil, errors.New("no sock_diag") }
+	cached := o.cached("pibbi", "shared", "nx", "s")
+	for _, p := range []string{o.entry("stale", "s"), cached} {
+		l := o.listenThenRename(p+".bind", p)
+		l.SetUnlinkOnClose(false)
+		l.Close()
+	}
+	o.file(o.entry("free", "f"), "x")
+
+	o.run()
+	o.there(o.entry("stale", "s"), true)
+	o.there(cached, true)
+	o.there(o.entry("free"), false)
+	if l := line(o.run("-n"), o.entry("stale")); !strings.Contains(l, "cannot be checked: no sock_diag") {
+		t.Errorf("%q", l)
+	}
+}
+
+// diagReply is one netlink message of a sock_diag answer.
+func diagReply(kind, flags uint16, data ...uint32) []byte {
+	b := make([]byte, unix.SizeofNlMsghdr+4*len(data))
+	binary.NativeEndian.PutUint32(b, uint32(len(b)))
+	binary.NativeEndian.PutUint16(b[4:], kind)
+	binary.NativeEndian.PutUint16(b[6:], flags)
+	for i, v := range data {
+		binary.NativeEndian.PutUint32(b[unix.SizeofNlMsghdr+4*i:], v)
+	}
+	return b
+}
+
+func TestReadBoundSocketsRefusesAnAnswerCutShort(t *testing.T) {
+	// unix_diag_msg (4 words) and its UNIX_DIAG_VFS attribute: inode, device
+	one := diagReply(unix.SOCK_DIAG_BY_FAMILY, unix.NLM_F_MULTI, 1, 2, 0, 0, 12|1<<16, 77, 5)
+	done := diagReply(unix.NLMSG_DONE, unix.NLM_F_MULTI, 0)
+	read := func(flags int, answers ...[]byte) (map[uint32]bool, error) {
+		return readBound(func(b []byte) (int, int, error) {
+			if len(answers) == 0 {
+				return 0, 0, unix.EAGAIN
+			}
+			n := copy(b, answers[0])
+			answers = answers[1:]
+			return n, flags, nil
+		})
+	}
+	if got, err := read(0, one, done); err != nil || len(got) != 1 || !got[77] {
+		t.Errorf("a whole answer: %v, %v", got, err)
+	}
+	errno := -int32(unix.ENOENT)
+	for name, c := range map[string]struct {
+		flags   int
+		answers [][]byte
+	}{
+		"no end":                 {0, [][]byte{one}},
+		"a datagram cut":         {unix.MSG_TRUNC, [][]byte{one, done}},
+		"a message cut":          {0, [][]byte{one[:len(one)-4], done}},
+		"a dump interrupted":     {0, [][]byte{diagReply(unix.SOCK_DIAG_BY_FAMILY, unix.NLM_F_DUMP_INTR, 1, 2, 0, 0), done}},
+		"an error":               {0, [][]byte{diagReply(unix.NLMSG_ERROR, 0, uint32(errno))}},
+		"an end with an error":   {0, [][]byte{one, diagReply(unix.NLMSG_DONE, 0, uint32(errno))}},
+		"an attribute cut short": {0, [][]byte{diagReply(unix.SOCK_DIAG_BY_FAMILY, 0, 1, 2, 0, 0, 12|1<<16, 77), done}},
+	} {
+		if got, err := read(c.flags, c.answers...); err == nil {
+			t.Errorf("%s: %v and no error", name, got)
+		}
+	}
 }
