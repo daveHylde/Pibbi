@@ -75,7 +75,6 @@ const sameChange = (a: { repo: string; issue: number; title: string }) => (b: { 
 /** Marks a change's result comment, so a crash before the state is saved cannot post it twice. */
 const measuredMark = (title: string) => `<!-- retro-measured:${createHash("sha256").update(title).digest("hex").slice(0, 8)} -->`;
 const MAX_PROBLEMS = 10;
-/** A prompt is one argument, at most 128 KB. */
 const MAX_NOTES = 20;
 const MAX_NOTE = 4000;
 const RUN_TIMEOUT = 15 * 60_000;
@@ -382,7 +381,7 @@ function output(cmd: string, r: SpawnSyncReturns<string>): string {
 	if (r.status !== 0) throw new Error(clean((r.stderr || r.error?.message || `${cmd} exited ${r.status}`).trim()).slice(-300));
 	return r.stdout.trim();
 }
-function command(cmd: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {}): string {
+function command(cmd: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; timeout?: number } = {}): string {
 	return output(cmd, spawnSync(cmd, args, { encoding: "utf8", input: "", maxBuffer: 16 * 1024 * 1024, timeout: 60_000, ...options }));
 }
 /** `forge` on the repository the arguments or `repo` name, from `/` (forge-run.ts): this checkout's remote picks none. */
@@ -522,8 +521,9 @@ function ask(model: string, prompt: string, checkout: string): Record<string, un
 	delete env.HERDR_PANE_ID; // a model run is no session of the dispatcher's tab
 	// its session log is what the setup report counts the retro's own tokens and hours from
 	const sessions = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions", RETRO_SESSIONS);
-	const args = [...(provider ? ["--provider", provider] : []), "--model", model, "--session-dir", sessions, "--tools", "read,grep,find,ls", "-p", prompt];
-	const out = command("pi", args, { cwd: checkout, env, timeout: RUN_TIMEOUT });
+	const args = [...(provider ? ["--provider", provider] : []), "--model", model, "--session-dir", sessions, "--tools", "read,grep,find,ls", "-p"];
+	// on stdin: one argument holds at most 128 KB, and the prompt can be more
+	const out = command("pi", args, { cwd: checkout, env, input: prompt, timeout: RUN_TIMEOUT });
 	return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
 }
 

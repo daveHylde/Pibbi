@@ -63,6 +63,7 @@ describe("retro on Gitea", { skip: noDocker }, () => {
 			`#!/usr/bin/env bash
 n=$(ls "${dir}"/call-* 2>/dev/null | wc -l); n=$((n + 1))
 printf '%s\\0' "$@" >"${dir}/call-$n"
+cat >>"${dir}/call-$n"
 [ -f "${dir}/reply-$n" ] || { echo "usage limit" >&2; exit 1; }
 cat "${dir}/reply-$n"
 `,

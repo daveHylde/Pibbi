@@ -42,6 +42,7 @@ export function box() {
 		`#!/usr/bin/env bash
 n=$(ls "${T}"/call-* 2>/dev/null | wc -l); n=$((n + 1))
 printf '%s\\0' "$@" >"${T}/call-$n"
+[ -t 0 ] || cat >"${T}/stdin-\$n"
 echo "\${HERDR_PANE_ID:-none}" >"${T}/pane-$n"
 [ -f "${T}/during" ] && . "${T}/during"
 [ -f "${replies}/$n" ] || { echo "usage limit" >&2; exit 1; }
@@ -146,7 +147,8 @@ esac
 			.readdirSync(T)
 			.filter((f) => f.startsWith("call-"))
 			.sort()
-			.map((f) => fs.readFileSync(path.join(T, f), "utf8").split("\0").slice(0, -1));
+			// the arguments, and last the prompt from stdin
+			.map((f) => [...fs.readFileSync(path.join(T, f), "utf8").split("\0").slice(0, -1), fs.readFileSync(path.join(T, f.replace("call", "stdin")), "utf8")]);
 	const gh = () => (fs.existsSync(path.join(T, "gh.log")) ? fs.readFileSync(path.join(T, "gh.log"), "utf8") : "");
 	// what the first check saves, without a process for it: the high-water mark
 	fs.writeFileSync(state, JSON.stringify({ since: Date.parse(START), handled: {}, history: [] }));
