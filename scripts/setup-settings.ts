@@ -81,7 +81,9 @@ function piDefaults(pi: string | undefined): Map<string, unknown> {
 /** The global settings, and each repo's own as `<repo>:<name>`. */
 export function settings(repos: string[]): Setting[] {
 	const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
-	const files = [["", join(agentDir, "settings.json")], ...repos.map((repo) => [`${basename(repo)}:`, join(repo, ".pi", "settings.json")])];
+	// The installed copy of a repo has the same name as its checkout, and comes after it.
+	const byName = new Map([...repos].sort((a, b) => Number(a.includes("/.pi/agent/git/")) - Number(b.includes("/.pi/agent/git/"))).reverse().map((repo) => [basename(repo), repo]));
+	const files = [["", join(agentDir, "settings.json")], ...[...byName].map(([name, repo]) => [`${name}:`, join(repo, ".pi", "settings.json")])];
 	const pi = piDir();
 	const pibbiCode = code(["extensions", "scripts", "skills", "vendor"].map((dir) => join(ROOT, dir)));
 	const otherCode = `${code([...(pi ? [join(pi, "dist")] : []), join(agentDir, "npm", "node_modules")])}\n${pibbiCode}`;

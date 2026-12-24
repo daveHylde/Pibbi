@@ -1376,12 +1376,12 @@ or rewrites anything.
 
 ## Setup report
 
-`scripts/setup-report.ts` prints where the time of agent work goes and what each
-check catches, for the last seven days beside the seven before (in brackets). It
+`scripts/setup-report.ts` prints where the time of agent work goes, what each
+check catches and what each [part](#parts-of-the-setup) of the setup costs, for the last seven days beside the seven before (in brackets). It
 counts from logs already on the machine, calls no model, and changes nothing.
 
 ```bash
-node --experimental-strip-types <pibbi>/scripts/setup-report.ts [--json] [--repo <name|owner/name>]...
+node --experimental-strip-types <pibbi>/scripts/setup-report.ts [--json] [--sort cost|use] [--repo <name|owner/name>]...
 ```
 
 `--json` prints every number as `{current, previous}`, with every check (the text
@@ -1444,6 +1444,38 @@ only mentions: `bun|npm|pnpm|yarn` scripts starting `test`, `check`, `lint`,
 
 **Pull requests**: how many were merged in the week, and the median hours from
 opened to merged.
+
+### Parts of the setup
+
+Every tool, skill, rule, guard, prompt, agent type, extension, setting and MD
+file, with its size, the sessions that had it, the tokens it sent (cached and
+new apart), its uses and when it was last used. The text shows the most
+expensive unused parts first, then the parts sorted by cost (a cached token
+counted as a tenth of a new one) or, with `--sort use`, by use; `--json` has all.
+"Last used" comes from all session logs on the machine.
+
+Unlike [`/pibbi stats`](#usage-stats), which counts main sessions only, the
+report counts subagents' sessions too.
+
+| Part | A use is |
+| --- | --- |
+| tool | a call |
+| skill | its file read, its command run, or a script of it run |
+| prompt, agent type | a start |
+| MD file | read, or loaded into context by the harness |
+| guard | that it fired |
+| extension | a use of one of its tools, commands or guards |
+
+A part whose use leaves no trace is `not measured`, never unused: prompt sections
+(the rules), a guard with no record of firing, and an extension that acts through
+events alone. MD files are those tracked by git in the repos the report covers,
+and the global `AGENTS.md` files. A settings value is printed only when it cannot
+be a secret (flags, numbers and a few choices such as the theme), beside its
+default and whether any code reads it.
+
+Tokens are estimated as one per four characters of what was logged. The report
+shows that estimate beside the input the provider reported, and the gap: the
+logs do not hold what a bridge or provider adds to a request.
 
 ## Verify gate
 
