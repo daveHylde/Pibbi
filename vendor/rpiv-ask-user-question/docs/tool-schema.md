@@ -193,7 +193,10 @@ Indexes are 0-based into the prompt's `questions` and each question's `options`.
 A withdrawal names the card by the question `id` it was opened with, and needs no
 `toolCallId`: `{ id: "q17", withdrawn: { by, reason, mail? } }` (`mail`: the whole message
 when it says more, added to the result). The verdict carries the closed card's `toolCallId`.
-Pibbi's `nilsson-inbox` sends it for a `withdraw q<n>: <reason>` mail.
+The id `all` closes one open card,
+with any id or none, per event: emit it until the verdict refuses it.
+Pibbi's `nilsson-inbox` sends it for a `withdraw q<n>: <reason>` mail, and `all` for a
+`withdraw all:` one.
 
 - **When:** from the moment the prompt event is emitted — answering straight from the
   prompt listener works, and no dialog is shown — until the questionnaire closes.
