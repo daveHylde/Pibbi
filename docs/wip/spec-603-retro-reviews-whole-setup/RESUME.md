@@ -4,7 +4,7 @@
 - Worktree: /home/david/repos/Pibbi.spec-603-retro-reviews-whole-setup
 - Owner: spec603-owner, reports to herr-nilsson-pibbi
 - Last local check: green, typecheck and the tickets' own test files (aa47104). Draft PR CI: running.
-- Next step: build #605, then #607, then #608 and #611 beside #609, last #610.
+- Next step: build #607, then #608 and #611 beside #609, last #610.
 - Open decisions: none.
 - Order i731796 (24 Dec): no ticket runs `scripts/targeted-check.ts`; typecheck bare, then only the test files it touches, in one `heavy`. A job above size M, `verify_gate` included, waits for herr-nilsson's turn mail.
 - Retro note to file: the targeted check fell back to the whole suite for #604 and ran it outside `heavy`, so nine test Giteas queued for 8 cores each.
@@ -13,8 +13,8 @@
 
 - Done: #604 (merged; report 23-25 s on real logs, 506 MB peak)
 - Done: #606 (merged)
-- In progress: #605
-- Waiting: #607 (#605)
+- Done: #605 (merged; 39 s, 778 MB on real logs)
+- In progress: #607
 - Waiting: #608 (#607)
 - Waiting: #609 (#606, #607)
 - Waiting: #610 (#608, #609)
