@@ -177,14 +177,19 @@ export async function signIn(exec: Exec, dir: string, signin: Signin, seconds: n
 		const attached = [...probe, "--cdp", cdpUrl as string];
 		const opened = Date.now();
 		const deadline = opened + seconds * 1000;
+		/** A look has answered: the first one sees the page as it opened, however long it took. */
+		let looked = false;
 		for (;;) {
 			why = halted();
 			if (why) return why;
 			// a page that is loading answers nothing
-			if (await signed(exec, attached, signin).catch(() => false)) {
-				if (signin.address && Date.now() - opened < AT_ONCE_MS) return (why = UNPROVEN);
+			const asked = Date.now();
+			const seen = await signed(exec, attached, signin).catch(() => undefined);
+			if (seen) {
+				if (signin.address && (!looked || asked - opened < AT_ONCE_MS)) return (why = UNPROVEN);
 				break;
 			}
+			looked ||= seen === false;
 			why = !chromeOf(dir) ? "the window was closed" : Date.now() >= deadline ? `the sign of a sign-in was not seen within ${seconds}s` : undefined;
 			if (why) return why;
 			await sleep(500);
