@@ -4,7 +4,7 @@
  * session cookie over a relaunch, only a saved state does, and a command after the window was closed opens it again.
  */
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,8 @@ interface Opts {
 	noCli?: boolean;
 	/** The window cannot open the page. */
 	refused?: boolean;
+	/** What the shell of a pane has in its environment, as herdr starts it with its own. */
+	paneShell?: Record<string, string>;
 }
 
 interface Browser {
@@ -169,6 +171,9 @@ function load(opts: Opts = {}) {
 				return browser.run(args);
 			}
 			if (command === "sh") pages.push(args.at(-1)!);
+			// a pane's command runs to its end at once, without a terminal
+			if (command === "herdr" && args[1] === "split") return { code: 0, stdout: JSON.stringify({ result: { pane: { pane_id: "w1:p1" } } }), stderr: "" };
+			if (command === "herdr" && args[1] === "run") spawnSync("bash", ["-c", args[3]], { env: { ...process.env, ...opts.paneShell }, stdio: "ignore" });
 			return { code: 0, stdout: "", stderr: "" };
 		},
 	};
@@ -284,6 +289,15 @@ test("no call of the browser CLI sees a browser setting the session inherited: i
 	await s.call("wizard_plan", { op: "stop" });
 	assert.ok(s.cli.some((args) => args[0] === "--version") && s.cli.length > 3);
 	assert.deepEqual(s.inherited, []);
+});
+
+test("a pane drives the hidden browser, whatever browser settings its shell has of its own", async () => {
+	const s = await running({ paneShell: { AGENT_BROWSER_CDP: "9222", AGENT_BROWSER_PROVIDER: "remote" } });
+	await s.run();
+	const seen = join(tmpDir("signin-pane-"), "env");
+	await s.call("wizard_run", { id: "1", interactive: `env | grep '^AGENT_BROWSER_' | cut -d= -f1 | LC_ALL=C sort >'${seen}'`, tell: "Look" });
+	assert.deepEqual(readFileSync(seen, "utf8").trim().split("\n"), ["AGENT_BROWSER_CONFIG", "AGENT_BROWSER_HEADED", "AGENT_BROWSER_IDLE_TIMEOUT_MS", "AGENT_BROWSER_NAMESPACE", "AGENT_BROWSER_PROFILE", "AGENT_BROWSER_SESSION"]);
+	await s.call("wizard_plan", { op: "stop" });
 });
 
 test("only a plain Go opens a window", async () => {
