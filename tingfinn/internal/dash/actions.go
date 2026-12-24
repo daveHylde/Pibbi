@@ -40,10 +40,10 @@ type confirmAct struct {
 const mergeModeCurrent = " (current)"
 
 var actions = []action{
-	{key: "n", hint: "next", label: "Put the item first in the order (next)",
+	{key: "f", hint: "next", label: "Put the item first in the order (next)",
 		when: func(r ovRow) bool { return r.placed && !r.next },
 		run:  func(m *Model, r ovRow) tea.Cmd { return m.markNext("next", r.issue) }},
-	{key: "n", hint: "unnext", label: "Take the next mark off",
+	{key: "f", hint: "unnext", label: "Take the next mark off",
 		when: func(r ovRow) bool { return r.placed && r.next },
 		run:  func(m *Model, r ovRow) tea.Cmd { return m.markNext("unnext", r.issue) }},
 	{key: "e", hint: "enqueue", label: "Enqueue the PR: run the ready gate with your yes (--yes)",
@@ -294,11 +294,14 @@ func (helpModal) update(m *Model, msg tea.Msg) tea.Cmd {
 func (helpModal) view(*Model) string {
 	lines := []string{titleSt.Render("Keys"), "",
 		"j/k ↑↓  move · g/G  top/bottom · ctrl+d/u  page · tab  to ▶1, then the next number",
+		"n  to the next line that waits on you, down the screen and round",
 		"enter/l  focus the row's tab in herdr; nothing on a row with no tab",
 		"r  reload now · q  quit (stops the merge train this dashboard runs) · ctrl+c  quit without asking",
 		"w  write to herr-nilsson in the field: enter sends (about the selected row), tab drops the row, esc leaves", "",
 		errSt.Render("▶1") + " " + warnSt.Render("▶2") + " " + greySt.Render("▶3") + " ▶4  waits on you, in the order to do them: red holds up the release or",
 		"  running work, yellow something, grey nothing, no colour urgency not set",
+		"  Its whole line is light yellow, stronger when selected; there ▶ is dark red, brown, grey or black",
+		"  (16 colours: red, magenta, blue, black)",
 		dim.Render("▶") + "  listed for you, but nothing is open for you to act on yet",
 		blockedMark + "  blocked by another issue, or waits for a merge or apply; where the place in the order stands",
 		pendingMark + "  pending: a date, a gate, a hold, a lock, a free slot, a missing Priority or the limit",
