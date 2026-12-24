@@ -7,13 +7,14 @@ import { basename, dirname, resolve } from "node:path";
 
 import { chars, contextTokens } from "./context-report.ts";
 import { body, inventory, markdownFiles, mdName, read } from "./setup-inventory.ts";
+import { settings } from "./setup-settings.ts";
 
 export type Week = "current" | "previous";
 export type Weeks<T> = { current: T; previous: T };
 export type Pair = { current: number | null; previous: number | null };
 export const AREAS = ["workflow", "rules and system prompts", "MD files", "skills", "tools", "settings"] as const;
 type Area = (typeof AREAS)[number];
-type Kind = "tool" | "rule" | "guard" | "skill" | "prompt" | "agent" | "extension" | "md";
+type Kind = "tool" | "rule" | "guard" | "skill" | "prompt" | "agent" | "extension" | "md" | "setting";
 const AREA: Record<Kind, Area> = {
 	tool: "tools",
 	rule: "rules and system prompts",
@@ -23,6 +24,7 @@ const AREA: Record<Kind, Area> = {
 	md: "MD files",
 	guard: "workflow",
 	extension: "workflow",
+	setting: "settings",
 };
 
 export type Part = {
@@ -38,7 +40,14 @@ export type Part = {
 	/** Null when not measured. */
 	uses: Pair | null;
 	lastUsed: string | null;
+	/** A setting's value and default, and whether any code reads it (null: not known). */
+	value?: boolean | number | string | null;
+	default?: unknown;
+	read?: boolean | null;
 };
+
+/** The requests' estimated input beside what the provider reported, of which `cached` came from the cache. */
+export type Tokens = { estimated: Pair; reported: Pair; cached: Pair; new: Pair; gapPercent: Pair };
 
 type Counts = {
 	size: number;
@@ -64,6 +73,8 @@ export type Entry = {
 	timestamp?: string;
 	cwd?: string;
 	systemMessage?: System;
+	summary?: string;
+	content?: unknown;
 	message?: System & {
 		role?: string;
 		content?: unknown;
@@ -111,6 +122,8 @@ export function createParts(weekOf: (at: number) => Week | undefined) {
 	/** Statistics lines, kept until it is known which sessions are out of scope. */
 	const events: Array<{ id: string; session: string; at: number; kind: string }> = [];
 	let sessions = 0;
+	const none = () => ({ current: 0, previous: 0 });
+	const requests = { estimated: none(), reported: none(), cached: none(), new: none() };
 
 	/** Every prompt and agent type there is; a repo's own are added in `finish`, from their files. */
 	const global = inventory([]);
@@ -223,6 +236,8 @@ export function createParts(weekOf: (at: number) => Week | undefined) {
 			let carried: Array<{ id: string; length: number; sent: boolean }> = [];
 			/** The tool calls that read a file that is a part. */
 			const reads = new Map<string, string>();
+			/** The characters of the conversation so far. */
+			let history = 0;
 			const loadedOnce = new Set<string>();
 			const load = (system: System, at: number) => {
 				for (const [name, value] of Object.entries(system.sections ?? {})) {
@@ -250,8 +265,10 @@ export function createParts(weekOf: (at: number) => Week | undefined) {
 				/** `counted` is false for an entry a fork or handoff copied from a session already read. */
 				entry(entry: Entry, counted: boolean) {
 					const at = Date.parse(entry.timestamp ?? "");
+					if (entry.type === "custom_message") history += chars(entry.content);
 					if (entry.type === "compaction") {
 						carried = [];
+						history = entry.summary?.length ?? 0;
 						if (!entry.systemMessage) return;
 						sections.clear();
 						tools.clear();
@@ -259,6 +276,7 @@ export function createParts(weekOf: (at: number) => Week | undefined) {
 					}
 					const message = entry.message;
 					if (!message) return;
+					if (message.role === "user" || message.role === "toolResult") history += chars(message.content);
 					if (message.role === "system") load(message, at);
 					else if (message.role === "user") {
 						const value = text(message.content);
@@ -272,11 +290,21 @@ export function createParts(weekOf: (at: number) => Week | undefined) {
 					}
 					if (message.role !== "assistant") return;
 					calls(entry, at, counted, cwd(), reads);
+					// The answer is in every later request, so it joins the history after this one is measured.
+					const answered = (Array.isArray(message.content) ? (message.content as Block[]) : []).reduce((sum, block) => sum + (block.text?.length ?? 0) + (block.thinking?.length ?? 0) + (block.arguments ? JSON.stringify(block.arguments).length : 0), 0);
+					const sent = history;
+					history += answered;
 					const week = weekOf(at);
 					if (!counted || !week) return;
 					const context = message.usage ? contextTokens(message.usage) : 0;
 					// The system prompt and the tools come first in a request, so the cache covers them first.
 					const prefix = current.reduce((sum, [, length]) => sum + length, 0) / 4;
+					if (context) {
+						requests.estimated[week] += prefix + sent / 4;
+						requests.reported[week] += context;
+						requests.cached[week] += message.usage?.cacheRead ?? 0;
+						requests.new[week] += context - (message.usage?.cacheRead ?? 0);
+					}
 					const cached = prefix ? Math.min(1, (message.usage?.cacheRead ?? 0) / prefix) : 0;
 					for (const [id, length] of current) {
 						const counts = part(id);
@@ -299,6 +327,13 @@ export function createParts(weekOf: (at: number) => Week | undefined) {
 					}
 				},
 			};
+		},
+
+		/** How far the estimate from logged size is from the usage the provider reported. */
+		tokens(pair: <T>(source: Source, both: Weeks<T>, read: (week: T) => number) => Pair): Tokens {
+			const whole = (both: Weeks<number>) => pair("sessions", both, (count) => Math.round(count));
+			const gap = (week: Week) => (requests.reported[week] ? Math.round((requests.estimated[week] / requests.reported[week] - 1) * 100) : null);
+			return { estimated: whole(requests.estimated), reported: whole(requests.reported), cached: whole(requests.cached), new: whole(requests.new), gapPercent: { current: gap("current"), previous: gap("previous") } };
 		},
 
 		finish({ skipped, repos, pair }: { skipped: Set<string>; repos: string[]; pair: <T>(source: Source, both: Weeks<T>, read: (week: T) => number) => Pair }): Part[] {
@@ -390,7 +425,7 @@ export function createParts(weekOf: (at: number) => Week | undefined) {
 				measured.set(`extension:${name}`, extension.traced || counts.lastUsed > 0);
 			}
 
-			return [...parts].map(([id, counts]) => {
+			const listed = [...parts].map(([id, counts]): Part => {
 				const kind = id.slice(0, id.indexOf(":")) as Kind;
 				const name = id.slice(kind.length + 1);
 				const known = kind === "rule" ? false : kind === "guard" ? fired.has(id) : kind === "extension" ? (measured.get(id) ?? false) : true;
@@ -409,6 +444,11 @@ export function createParts(weekOf: (at: number) => Week | undefined) {
 					lastUsed: counts.lastUsed ? new Date(counts.lastUsed).toISOString() : null,
 				};
 			});
+			const unsized = () => ({ current: null, previous: null });
+			for (const { id, name, value, default: preset, read } of settings(repos)) {
+				listed.push({ id, area: "settings", kind: "setting", name, size: null, sessions: unsized(), tokens: { cached: unsized(), new: unsized() }, measured: false, uses: null, lastUsed: null, value, default: preset, read });
+			}
+			return listed;
 		},
 	};
 }

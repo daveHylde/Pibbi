@@ -505,7 +505,7 @@ test("given settings with secrets in them, when the report runs, then it lists e
 		const { area, value, default: preset, read, uses } = part(report, id) ?? {};
 		return { area, value, default: preset, read, uses };
 	};
-	assert.deepEqual(setting("setting:theme"), { area: "settings", value: "dark", default: null, read: true, uses: null });
+	assert.deepEqual(setting("setting:theme"), { area: "settings", value: "dark", default: "system", read: true, uses: null });
 	assert.deepEqual(setting("setting:compaction.enabled"), { area: "settings", value: false, default: true, read: true, uses: null });
 	assert.deepEqual(setting("setting:pibbi.retroNotes"), { area: "settings", value: true, default: false, read: true, uses: null });
 	assert.equal(part(report, "setting:pibbi.nobodyReadsThis").read, false);
