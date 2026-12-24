@@ -79,6 +79,9 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // `pibbi-full-pass` in the worktree's git dir (missing or unreadable: none); where a targeted check is named, task_done
 // and verify_gate run no check on exactly that state again. A full check that fails there (not a timeout or a full temp
 // directory) drops the record.
+// Before it runs a full check, verify_gate (never task_done or /verify) asks CI through `forge` (`ciPassed`), where
+// `pibbi.verifyGate.ciChecks` names the check runs that together are the full check: all of them green on HEAD, with
+// nothing uncommitted and no workflow file changed on the branch, counts as a full pass and runs nothing.
 // On an open PR verify_gate leaves that last full check to CI (`openPr`, looked up after the reviewers): only with a
 // recorded full pass on the branch, not on a strict one (this round's reviewers included), and not while its last full check or proof did not pass (`pibbi-full-owed`). A failing
 // check, targeted or full, goes straight back to the agent, nothing launched after it, and cannot be dismissed (an unchanged call runs it again, below); only its tail goes in the
@@ -88,7 +91,7 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // are all deletions runs it with no arguments). With an executable `heavy` on PATH the check runs through it, waiting
 // in line for one of the machine's slots; the wait has no cap, and the check's cap starts when the slot is granted
 // (at once for a command `heavy` runs without a slot because it queues by itself: its own wait counts). A check that
-// fails on a full temp directory (`fullTmp`) is not verified either: the report says `NOT VERIFIED: /tmp is full`, and the round counts neither way. So is a `heavy` that ends
+// fails on a full temp directory (`fullTmp`) is not verified either: the report says `NOT VERIFIED: the temp directory is full`, and the round counts neither way. So is a `heavy` that ends
 // without starting the check: the report says so and shows its output.
 // The check is cancelled by an abort of verify_gate's signal or a session shutdown: not verified the same way; after a
 // shutdown the round posts nothing.
@@ -343,6 +346,30 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			return undefined;
 		}
 	};
+	// The commit CI passed the full check on (`ciChecks`), when it stands for the tree as it is now: HEAD, with nothing
+	// uncommitted and no workflow file changed on the branch, and every run of every name completed with success there.
+	// undefined in doubt.
+	const ciPassed = async (c: Change): Promise<string | undefined> => {
+		const names = c.check.ciChecks;
+		if (!names) return undefined;
+		const head = await git(c.root, ["rev-parse", "HEAD"]);
+		if (!head || (await snap(c.root)) !== c.state || (await git(c.root, ["rev-parse", `${head}^{tree}`])) !== c.state) return undefined;
+		const fork = await forkPoint(c.root);
+		const numstat = fork ? await git(c.root, ["diff", "--numstat", "-z", "--no-renames", fork, head]) : undefined;
+		// a branch must not weaken its own check
+		if (numstat === undefined || touchesWorkflow(diffStat(numstat))) return undefined;
+		for (const name of names) {
+			const out = await forge(c.root, ["api", `repos/{owner}/{repo}/commits/${head}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`]);
+			try {
+				const { total_count, check_runs } = JSON.parse(out ?? "");
+				const green = check_runs.every((r: any) => r.name === name && r.status === "completed" && r.conclusion === "success" && r.head_sha === head);
+				if (!check_runs.length || !(total_count <= check_runs.length) || !green) return undefined;
+			} catch {
+				return undefined;
+			}
+		}
+		return head;
+	};
 	// The spec reviewer's published spec (`publishedSpec`), read through `forge` in the repo.
 	const issueSpec = async (root: string): Promise<string> => {
 		const branch = await branchOf(root);
@@ -464,6 +491,20 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		});
 	}
 
+	// `<dir>: <use>` of the full temp directory a failed check is put down to (`fullTmp`): the check's own, or /tmp,
+	// which a check may name itself. A check whose `output` says so is put down to its own.
+	async function fullTemp(out: string): Promise<string | undefined> {
+		let said: string | undefined;
+		for (const dir of new Set([tmpdir(), "/tmp"])) {
+			const use = await disk(dir).catch(() => undefined);
+			const full = fullTmp(use, "");
+			if (full) return `${dir}: ${full}`;
+			const told = dir === tmpdir() && fullTmp(use, out);
+			if (told) said = `${dir}: ${told}`;
+		}
+		return said;
+	}
+
 	// The code files that changed since `prior`, the default branch's commits since left out; from the branch's fork
 	// point without a usable `prior` (`followUp`). `files`: those still there; `deleted`: whether any is gone.
 	// undefined when git cannot tell.
@@ -507,8 +548,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	// One of the repo's checks, with the changed code files that still exist as its arguments (`"$@"`; none when the code
 	// changes are all deletions). No code changed (docs only): undefined, nothing runs.
 	// None configured: "unconfigured". A broken legacy config fails closed as a failed check.
-	// `signal` cancels it, waiting in line or running.
-	async function runCheck(c: Change, plan: Plan, signal: AbortSignal): Promise<CheckResult> {
+	// `signal` cancels it, waiting in line or running. `ci` (verify_gate): a full check CI passed on HEAD is not run.
+	async function runCheck(c: Change, plan: Plan, signal: AbortSignal, ci: boolean): Promise<CheckResult> {
 		if (!c.code) return undefined;
 		const { error } = c.check;
 		const { kind, why } = plan;
@@ -519,6 +560,15 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		const cap = c.check.timeoutMs ?? CHECK_TIMEOUT_MS;
 		// what a full pass or failure speaks for: the tree now, which a targeted check may have rewritten since `c.state`
 		const tree = kind === "targeted" ? undefined : ((await snap(c.root)) ?? c.state);
+		// a tree that changed since it passed (waiting for its slot, running, or during the CI lookup) is not the one it passed on
+		const recordPass = async (passed: string) => {
+			if ((await snap(c.root)) !== passed) return true;
+			await writeLine(c.root, { tree: passed, fork: await forkPoint(c.root) }, FULL_PASS);
+			if (!(await proofOwed(c.root))) await writeLine(c.root, undefined, FULL_OWED);
+			return false;
+		};
+		const sha = ci && tree ? await ciPassed(c) : undefined;
+		if (sha && !signal.aborted) return { command, ok: true, code: 0, output: "", moved: await recordPass(c.state), kind, why: `CI passed it on this commit, ${sha.slice(0, 7)}` };
 		const args = [command, "check", ...plan.files];
 		const slots = heavy();
 		const r = slots
@@ -530,7 +580,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		const unstarted = r.started === false;
 		const ok = !r.killed && !unstarted && r.code === 0;
 		// Read right after the check, before the gate writes anything there itself.
-		const tmpFull = ok || unstarted ? undefined : fullTmp(await disk(tmpdir()).catch(() => undefined), out);
+		const tmpFull = ok || unstarted ? undefined : await fullTemp(out);
 		// Failing output past the tail goes to a log file the report names; a passing check's output is never shown.
 		let tail = out;
 		if (!ok && out.length > CHECK_TAIL) {
@@ -544,14 +594,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		let moved = false;
 		if (!tree) {
 			if (ok) targetedPassed.set(c.root, c.state);
-		} else if (ok) {
-			// a tree that changed while the check waited for its slot or ran is not the one it passed on
-			moved = (await snap(c.root)) !== tree;
-			if (!moved) {
-				await writeLine(c.root, { tree, fork: await forkPoint(c.root) }, FULL_PASS);
-				if (!(await proofOwed(c.root))) await writeLine(c.root, undefined, FULL_OWED);
-			}
-		}
+		} else if (ok) moved = await recordPass(tree);
 		// a timeout, a full temp directory or a check `heavy` never started disproves nothing
 		else if (!r.killed && !tmpFull && !unstarted) {
 			if (!(await proofOwed(c.root))) await writeLine(c.root, { tree, fork: "" }, FULL_OWED);
@@ -626,7 +669,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		name: "verify_gate",
 		label: "Verify gate",
 		description:
-			"Run the verify gate on everything the current branch of a repo changed since it forked from the default branch, and wait for the result: the repo's targeted check, reviewers sized by the diff, then, with no finding open, its full check (left to CI when the branch has passed it before and has an open PR that is not a draft; a repo with no targeted check, or a branch in the strict group: the full check, then the reviewers), and its prove-it-works skill if configured. Used by /shippediduda before pushing.",
+			"Run the verify gate on everything the current branch of a repo changed since it forked from the default branch, and wait for the result: the repo's targeted check, reviewers sized by the diff, then, with no finding open, its full check (not run when CI already passed it on HEAD, where pibbi.verifyGate.ciChecks names its checks; left to CI when the branch has passed it before and has an open PR that is not a draft; a repo with no targeted check, or a branch in the strict group: the full check, then the reviewers), and its prove-it-works skill if configured. Used by /shippediduda before pushing.",
 		promptSnippet: "Run the verify gate on a branch and wait for the result (/shippediduda calls it before pushing)",
 		parameters: Type.Object({ path: Type.String({ description: "Any path inside the repo/worktree being shipped" }) }),
 		// pi then runs the whole batch in order: the gate sees edits and commits sent before it, and later ones wait for it.
@@ -755,7 +798,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// task_done round (review waits for the finished ticket or spec): checks only. A spent round with a follow-up
 					// since the review re-reviews that follow-up alone: one reviewer up to the threshold of non-test code, over it as many as its size asks for.
 					const plan = await planCheck(c, fromTask ? "task_done" : manual ? "/verify" : "verify_gate");
-					let check = await runCheck(c, plan, cancel);
+					let check = await runCheck(c, plan, cancel, !!only);
 					if (closing.signal.aborted) return undefined;
 					let ran = typeof check === "object" ? check : undefined;
 					const here = await branchOf(c.root);
@@ -832,7 +875,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 						}
 						if (held === undefined) {
 							targeted = ran;
-							check = await runCheck(c, { kind: "full", why: "no finding is open", files: c.tests }, cancel);
+							check = await runCheck(c, { kind: "full", why: "no finding is open", files: c.tests }, cancel, !!only);
 							if (closing.signal.aborted) return undefined;
 							ran = typeof check === "object" ? check : undefined;
 							if (skill && ran?.ok) proveReport = await prove();
@@ -950,7 +993,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					sentBack.delete(c.root);
 				}
 				const reasons = [
-					...(tmpFull ? [`NOT VERIFIED: /tmp is full (${tmpFull}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round`] : []),
+					...(tmpFull ? [`NOT VERIFIED: the temp directory is full (${tmpFull}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round`] : []),
 					...(unstarted ? ["NOT VERIFIED: heavy did not start the check: its output says why, it says nothing about your code, and this round counts as no fix round"] : []),
 					...(cancelled ? ["NOT VERIFIED: the check was cancelled: it says nothing about your code, and this round counts as no fix round"] : []),
 					...(reports.some((r) => r.stale) ? ["Pibbi was updated under this session; restart pi (an agent type the gate launches is unknown now)"] : []),

@@ -19,8 +19,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, parse, resolve } from "node:path";
+import { basename, dirname, join, parse, resolve } from "node:path";
 import { Type } from "typebox";
+
+import { sessionFolders } from "./session-tmp.ts";
 
 const git = (cwd: string, ...args: string[]) =>
 	execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -80,28 +82,33 @@ function untrackedNote(cwd: string, doc: string): string {
 	return ` ${path} is untracked: ${repo.branch} is the default branch, so the handoff did not commit it. Move it to ${repo.template} on your worktree's branch (slashes in its name as "-") and commit it there; merge it into a note already there, never overwrite it.`;
 }
 
-/** Handoff docs in /tmp, newest first (the handoff skill writes /tmp/handoff-<topic>.md). */
-function handoffDocs(): { path: string; mtime: number }[] {
-	try {
-		return readdirSync("/tmp")
-			.filter((f) => /^handoff.*\.md$/.test(f))
-			.map((f) => ({ path: `/tmp/${f}`, mtime: statSync(`/tmp/${f}`).mtimeMs }))
-			.sort((a, b) => b.mtime - a.mtime);
-	} catch {
-		return [];
-	}
+/**
+ * Handoff docs, newest first. The handoff skills write them to `$TMPDIR`, else `/tmp`: a session's folder, so every
+ * session's folder is looked in, besides this process's temp directory and `/tmp`.
+ */
+function handoffDocs(env: Record<string, string | undefined>, systemTmp: string): { path: string; mtime: number }[] {
+	const docs = [...new Set([systemTmp, env.TMPDIR || systemTmp, ...sessionFolders(env)])].flatMap((dir) => {
+		try {
+			return readdirSync(dir)
+				.filter((f) => /^handoff.*\.md$/.test(f))
+				.map((f) => ({ path: join(dir, f), mtime: statSync(join(dir, f)).mtimeMs }));
+		} catch {
+			return []; // gone meanwhile
+		}
+	});
+	return docs.sort((a, b) => b.mtime - a.mtime);
 }
 
 const kickoff = (doc: string, focus: string, template?: string, note = "") =>
 	`${template ? template.replaceAll("<doc>", doc) : `Read the handoff document at ${doc} and continue the work it describes.`}${note}${focus ? ` Focus: ${focus}` : ""}`;
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI, { env = process.env, systemTmp = "/tmp" }: { env?: Record<string, string | undefined>; systemTmp?: string } = {}) {
 	pi.registerCommand("handoff-to", {
 		description: "Continue in a clean session from a handoff doc: /handoff-to <doc> [focus]",
 		getArgumentCompletions: (prefix) => {
 			if (/\s/.test(prefix.trim())) return null; // past the doc: free-text focus
-			const items = handoffDocs()
-				.filter((d) => d.path.startsWith(prefix.trim()) || d.path.slice(5).startsWith(prefix.trim()))
+			const items = handoffDocs(env, systemTmp)
+				.filter((d) => d.path.startsWith(prefix.trim()) || basename(d.path).startsWith(prefix.trim()))
 				.map((d) => ({
 					value: `${d.path} `,
 					label: d.path,

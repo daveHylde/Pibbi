@@ -1,4 +1,4 @@
-// Part 2 of 3 of ci-watch.test.ts: see parts.ts.
+// Part 2 of 4 of ci-watch.test.ts: see parts.ts.
 import { runPart } from "./parts.ts";
 
 runPart(2);

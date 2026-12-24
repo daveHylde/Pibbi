@@ -70,7 +70,8 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
  * Listen for `rpiv:ask-user:answer` and answer every attempt on `rpiv:ask-user:answer-result`.
  * Open questionnaires are keyed by tool-call id: Pi runs tool calls in parallel, so several
  * can be open at once and the emitter must name the one it answers. Pibbi fork: a payload with
- * `withdrawn` closes the card carrying its question `id` instead; the verdict names its tool call.
+ * `withdrawn` closes the card carrying its question `id` instead; the verdict names its tool call. With the id `all` it
+ * closes one unsettled card a time, with an id or none.
  */
 export function registerAnswerChannel(pi: ExtensionAPI): AnswerChannel {
 	const open = new Map<string, OpenQuestionnaire>();
@@ -98,7 +99,7 @@ export function registerAnswerChannel(pi: ExtensionAPI): AnswerChannel {
 			if (typeof payload.id !== "string" || typeof by !== "string" || typeof reason !== "string") {
 				return reply("invalid_payload", "a withdrawal needs id, withdrawn.by and withdrawn.reason");
 			}
-			const card = [...open.values()].find((q) => q.id === payload.id && !q.settled);
+			const card = [...open.values()].find((q) => (payload.id === "all" || q.id === payload.id) && !q.settled);
 			if (!card) return reply("not_found", `no open questionnaire for question ${payload.id}`);
 			toolCallId = card.toolCallId;
 			if (card.host === "rpc") return reply("unsupported_host", "this host shows the questions in its own dialogs");

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 // Prompt is whether something in a tab is open for the user to answer.
@@ -31,6 +32,82 @@ const dialogFootLines = 8
 // terminal (n_tty_read).
 const ttyWait = "wait_woken"
 
+// A prompt typed at is told by the end of its pane's screen: a helper outside
+// the foreground group, another user's process and the pane's own shell are
+// not the kernel's to show.
+var (
+	// secretPrompt is a line that ends as a prompt for a secret, with nothing
+	// but a mask after its colon: a typed value never matches.
+	secretPrompt = regexp.MustCompile(`(?i)\b(pass(word|phrase|code)|passord|pin(-kode)?|(otp|(one[- ]time|verification)( verification)? code)( code)?)\b` +
+		`( (for|of) ([^:]|:\S)*| again)?\s*(\([^()]*\))?\s*:\s*(\([^()]*\))?\s*[*•]*\s*$`)
+	enterPrompt = regexp.MustCompile(`(?i)\b(press|hit) [<\[]?(enter|return|any key)\b`)
+	pinField    = regexp.MustCompile(`(PIN|Passphrase):? *[_*]`)
+)
+
+// screenLines is how much of a pane's screen is read for a typed prompt.
+const screenLines = "40"
+
+// asksTyped reports whether a pane's screen ends in a prompt for a secret, a
+// "press Enter" or pinentry's box.
+func asksTyped(screen string) bool {
+	lines := strings.Split(strings.TrimRightFunc(screen, unicode.IsSpace), "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	switch {
+	case secretPrompt.MatchString(last):
+		return true
+	case enterPrompt.MatchString(last):
+		// jest's and vite's hints, vim's and less's own waits
+		return !strings.HasPrefix(last, "›") && !strings.HasPrefix(last, "➜") &&
+			!strings.Contains(last, "or type command") && !strings.Contains(last, "(press RETURN)")
+	}
+	return inPinentry(lines)
+}
+
+// inPinentry reports whether lines end in pinentry-curses' dialog: the box's
+// bottom under its OK button, with a field to type in. After Cancel the shell's
+// prompt is drawn over the bottom.
+func inPinentry(lines []string) bool {
+	n := len(lines)
+	if n < 3 || !strings.Contains(lines[n-2], "<OK>") {
+		return false
+	}
+	if b := strings.TrimSpace(lines[n-1]); !strings.HasPrefix(b, "└") && !strings.HasPrefix(b, "+") {
+		return false
+	}
+	for i := n - 3; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(l, "│") && !strings.HasPrefix(l, "|") {
+			break
+		}
+		if pinField.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
+// screenAsks reads the end of pane id's screen. Only the answer leaves here:
+// what the screen says may be secret.
+func (h Herdr) screenAsks(ctx context.Context, machine, id string) Prompt {
+	// Unwrapped: a narrow pane wraps a long prompt.
+	b, err := h.readPane(ctx, machine, id, "--source", "recent-unwrapped", "--lines", screenLines)
+	switch {
+	case err != nil:
+		return PromptUnknown
+	case asksTyped(string(b)):
+		return PromptOpen
+	}
+	return PromptNone
+}
+
+func (h Herdr) readPane(ctx context.Context, machine, id string, opts ...string) ([]byte, error) {
+	args := append([]string{"pane", "read", id}, opts...)
+	if machine != "" {
+		args = append([]string{"--machine", machine}, args...)
+	}
+	return h.Run(ctx, args...)
+}
+
 // polls reports a wait for any of several inputs. A line editor at its question
 // (readline, node) sleeps so, and so does a program waiting for the network, so
 // it tells nothing about a prompt.
@@ -38,44 +115,81 @@ func polls(wchan string) bool {
 	return strings.Contains(wchan, "poll") || strings.Contains(wchan, "select")
 }
 
-// ReadPrompts sets Prompt on those of tabs, all on machine ("" = this one),
-// whose id is in want. A tab it cannot read stays PromptUnknown.
-func (h Herdr) ReadPrompts(ctx context.Context, machine string, tabs []Tab, want map[string]bool) {
+// ReadPrompts sets Prompt on those of own and others, all on machine (""
+// = this one), whose id is in want; a tab it cannot read stays PromptUnknown.
+// All of own, the repo's workspace, get Asks: their sessions may have a prompt
+// open beside them.
+func (h Herdr) ReadPrompts(ctx context.Context, machine string, own, others []Tab, want map[string]bool) {
 	var panes map[string][]Pane
-	for i := range tabs {
-		t := &tabs[i]
-		switch {
-		case !want[t.ID]:
-			continue
-		case t.Status == "blocked":
-			t.Prompt = PromptOpen
-			continue
-		}
-		if panes == nil {
+	listed := false
+	list := func(tab string) []Pane { // one "pane list" for all of them
+		if !listed {
+			listed = true
 			var pl struct {
 				Result struct {
 					Panes []Pane `json:"panes"`
 				} `json:"result"`
 			}
-			if h.run(ctx, machine, &pl, "pane", "list") != nil {
-				return
-			}
-			panes = map[string][]Pane{}
-			for _, p := range pl.Result.Panes {
-				panes[p.TabID] = append(panes[p.TabID], p)
+			if h.run(ctx, machine, &pl, "pane", "list") == nil {
+				panes = map[string][]Pane{}
+				for _, p := range pl.Result.Panes {
+					panes[p.TabID] = append(panes[p.TabID], p)
+				}
 			}
 		}
-		if len(panes[t.ID]) == 0 {
-			continue
+		return panes[tab]
+	}
+	full := func(t *Tab) {
+		if t.Status == "blocked" {
+			t.Prompt = PromptOpen
+			return
+		}
+		ps := list(t.ID)
+		if len(ps) == 0 {
+			return
 		}
 		t.Prompt = PromptNone
-		for _, p := range panes[t.ID] {
+		for _, p := range ps {
 			if s := h.panePrompt(ctx, machine, p); s == PromptOpen {
 				t.Prompt = s
-				break
+				return
 			} else if s == PromptUnknown {
 				t.Prompt = s
 			}
+		}
+	}
+	beside := func(t *Tab) Prompt {
+		if t.Status == "blocked" || len(t.Agents)+len(t.Panes) == 0 {
+			return PromptNone
+		}
+		ps := list(t.ID)
+		if panes == nil {
+			return PromptUnknown
+		}
+		out := PromptNone
+		for _, p := range ps {
+			if p.Agent != "" {
+				continue
+			}
+			if s := h.screenAsks(ctx, machine, p.ID); s == PromptOpen {
+				return s
+			} else if s == PromptUnknown {
+				out = s
+			}
+		}
+		return out
+	}
+	for i := range own {
+		if t := &own[i]; want[t.ID] {
+			full(t)
+			t.Asks = PromptNone // its row goes by Prompt
+		} else {
+			t.Asks = beside(t)
+		}
+	}
+	for i := range others {
+		if t := &others[i]; want[t.ID] {
+			full(t)
 		}
 	}
 }
@@ -113,15 +227,14 @@ func (h Herdr) panePrompt(ctx context.Context, machine string, p Pane) Prompt {
 		return PromptOpen
 	}
 	if p.Agent != "" {
-		args := []string{"pane", "read", p.ID, "--source", "visible"}
-		if machine != "" {
-			args = append([]string{"--machine", machine}, args...)
-		}
-		b, err := h.Run(ctx, args...)
+		b, err := h.readPane(ctx, machine, p.ID, "--source", "visible")
 		if err != nil {
 			return PromptUnknown
 		}
 		return screenPrompt(string(b))
+	}
+	if h.screenAsks(ctx, machine, p.ID) == PromptOpen {
+		return PromptOpen
 	}
 	var pi struct {
 		Result struct {

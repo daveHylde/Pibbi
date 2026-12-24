@@ -419,12 +419,14 @@ test("a risky step asks the user before each run, its verify not: what, the targ
 	const shown: string[] = [];
 	const answer = (yes: boolean) => s.ctx((card) => (shown.push(card.question), yes ? "Go" : { said: "no" }));
 	const ran = join(s.wdir, "ran");
-	const run = (ctx: any, command = `touch ${ran}`, id = "1") => s.call("wizard_run", { id, command }, ctx);
+	// Run in the wizard's folder, so the command stays short enough to be shown, however long the temp directory is.
+	writeFileSync(join(s.wdir, "cwd"), `${s.wdir}\n`);
+	const run = (ctx: any, command = "touch ran", id = "1") => s.call("wizard_run", { id, command }, ctx);
 	await s.set("1", "running", answer(false));
 	assert.deepEqual(shown, [], "setting it running asks nothing yet");
 	assert.match((await run(answer(false))).content[0].text, /^Nothing ran\. The user answered: "no"/);
 	assert.ok(!existsSync(ran));
-	assert.equal(shown[0], `${riskyCard}\n\ntouch ${ran}`);
+	assert.equal(shown[0], `${riskyCard}\n\ntouch ran`);
 	assert.match((await run(answer(true))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(ran));
 	assert.match((await s.call("wizard_run", { id: "1", command: "true", verify: true }, answer(false))).content[0].text, /^exit 0/);
@@ -1416,14 +1418,16 @@ test("a step that applies to prod asks before each run but a verify, a step of t
 	const s = await running({}, [step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
 	const shown: string[] = [];
 	const ran = join(s.wdir, "ran");
+	// as above: a short command, however long the temp directory is
+	writeFileSync(join(s.wdir, "cwd"), `${s.wdir}\n`);
 	const run = async (params: object, reply: Reply) => (await s.call("wizard_run", { id: "1", ...params }, s.ctx((card) => (shown.push(card.question), reply)))).content[0].text as string;
 	await s.set("1", "running");
-	assert.match(await run({ command: `touch ${ran}` }, { said: "no" }), /^Nothing ran/);
+	assert.match(await run({ command: `touch ran` }, { said: "no" }), /^Nothing ran/);
 	assert.ok(!existsSync(ran));
-	assert.deepEqual(shown, [`We need step 1.\n\n1. Do it\n\nThis changes production: Step 1.\n\ntouch ${ran}`]);
+	assert.deepEqual(shown, [`We need step 1.\n\n1. Do it\n\nThis changes production: Step 1.\n\ntouch ran`]);
 	assert.match(await run({ command: "true", verify: true }, { said: "no" }), /^exit 0/);
 	assert.equal(shown.length, 1, "its verify asks nothing");
-	assert.match(await run({ command: `touch ${ran}` }, "Go"), /^exit 0/);
+	assert.match(await run({ command: `touch ran` }, "Go"), /^exit 0/);
 	assert.equal(shown.length, 2);
 });
 
