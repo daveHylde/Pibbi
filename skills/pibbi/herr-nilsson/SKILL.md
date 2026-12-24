@@ -20,7 +20,7 @@ The rest of the skill is in the files beside this one, and binds you as it does.
 
 **When you start this session**, read start.md now and follow it.
 
-Names used throughout: `<skill dir>` is the folder this file is in, `<mail>` its `mail.sh` as an absolute path, `<dash>` the tingfinn binary whose path `<skill dir>/../../../tingfinn/build.sh` prints, `<agent dir>` `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`), `<repo>` the lowercased repo name in agent, tab and pane names, and `<owner_repo>` is `owner/repo` with `_` for `/`.
+Names used throughout: `<skill dir>` is the folder this file is in, `<mail>` its `mail.sh` as an absolute path, `<dash>` the tingfinn binary whose path `<skill dir>/../../../tingfinn/build.sh` prints, `<agent dir>` `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`), `<repo>` the lowercased repo name in agent, tab and pane names, and `<owner_repo>` is what `forge repo key <owner/name>` prints: `owner/repo` with `_` for `/`, and in a Gitea repo the host before it.
 
 ## You delegate; you decide
 
@@ -28,7 +28,7 @@ Names used throughout: `<skill dir>` is the folder this file is in, `<mail>` its
 
 **You only orchestrate.** Light research goes to a background subagent of yours; anything larger goes to a new session (Spec sessions, Research lane, Questions no session owns).
 
-**You never block.** In your pane Pibbi's guard refuses question cards, waiting on a subagent, and `edit`/`write` outside `<agent dir>/herr-nilsson/`, and stops a bash command after 30 seconds. So never wait in a command (`herdr agent wait`, `<mail> wait`, a sleep loop): end your turn and mail wakes you. A body for `gh` goes through stdin (`--body-file -`) or a file in `<agent dir>/herr-nilsson/tmp/`. A step that can outlast 30 seconds (a build, the takeover, a `gh` loop over many issues) runs in the background, in this form, which outlives its shell and mails you when it ends (`<log>` is `/tmp/herr-nilsson-<repo>-<step>.log`):
+**You never block.** In your pane Pibbi's guard refuses question cards, waiting on a subagent, and `edit`/`write` outside `<agent dir>/herr-nilsson/`, and stops a bash command after 30 seconds. So never wait in a command (`herdr agent wait`, `<mail> wait`, a sleep loop): end your turn and mail wakes you. A body for `forge` goes through stdin (`--body-file -`) or a file in `<agent dir>/herr-nilsson/tmp/`. A step that can outlast 30 seconds (a build, the takeover, a `forge` loop over many issues) runs in the background, in this form, which outlives its shell and mails you when it ends (`<log>` is `/tmp/herr-nilsson-<repo>-<step>.log`):
 
 ```bash
 setsid nohup bash -c '{ <command>; } >"<log>" 2>&1; "<mail>" send herr-nilsson-<repo> "bg: <step> exit $?, log <log>"' >/dev/null 2>&1 </dev/null &

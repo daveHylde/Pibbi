@@ -58,6 +58,7 @@ function setup(panes: Pane[]) {
 	const bin = path.join(T, "bin");
 	for (const d of [skill, checkout, bin, path.join(T, "pibbi/tingfinn")]) fs.mkdirSync(d, { recursive: true });
 	fs.copyFileSync(path.join(SKILL, "board-up.sh"), path.join(skill, "board-up.sh"));
+	fs.symlinkSync(path.join(SKILL, "../../../scripts"), path.join(T, "pibbi/scripts"));
 	fs.writeFileSync(path.join(T, "pibbi/tingfinn/build.sh"), `[ -f "${T}/no-go" ] && { echo "tingfinn: Go is not installed" >&2; exit 1; }\necho "${T}/tingfinn"\n`);
 	fs.writeFileSync(path.join(bin, "herdr"), FAKE_HERDR, { mode: 0o755 });
 	fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\n[ -f "${T}/gh-down" ] && exit 1\necho o/r\n`, { mode: 0o755 });
