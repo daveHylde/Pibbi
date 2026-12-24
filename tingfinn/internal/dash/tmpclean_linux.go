@@ -485,7 +485,8 @@ func (t *tree) walk(dirfd int, name string) error {
 			t.used("a socket")
 		}
 	case unix.S_IFREG:
-		if name == "pid" || strings.HasSuffix(name, ".pid") {
+		// a lock file names its holder too, as an X server's /tmp/.X0-lock
+		if name == "pid" || strings.HasSuffix(name, ".pid") || strings.HasSuffix(name, "lock") {
 			runs, err := pidRuns(dirfd, name)
 			if err != nil {
 				return err // coverage-ignore: a directory or file that was just read
