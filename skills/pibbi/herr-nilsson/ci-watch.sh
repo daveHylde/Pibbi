@@ -15,19 +15,22 @@
 #
 # The result is for the PR's current head (its branch's, which forge's PR view can lag): it waits up to 3 minutes for
 # the PR to show that head with a workflow run on it, then `forge pr checks <pr> --watch --fail-fast`, retrying its
-# "no checks reported" for about a minute (checks register a little after their run). Green also needs, 10 s later,
-# every check passed and every run on the head completed; a head that moved starts over. A cancelled check is
-# red once no run is unfinished, unless the latest run of each workflow passed (ci-green.sh). A failed check ends it at
-# once; a head whose checks have not settled after 30 minutes is red (exit 124). Every other forge call is cut off after
-# 60 s. A failed head lookup is retried for about a minute, then red with its error. `forge` is `gh` in a GitHub repo and
+# failures that print no table, such as "no checks reported" (checks register a little after their run), for about a
+# minute. Green also needs, 10 s later, every check passed and every run on the head completed; a head that moved starts
+# over. A cancelled check is red once no run is unfinished, unless the latest run of each workflow passed (ci-green.sh).
+# A failed check ends it at once. Every other forge call is cut off after 60 s. `forge` is `gh` in a GitHub repo and
 # answers in the same words for a Gitea one.
 #
+# The result is green (exit 0), red (1: a check failed or was cancelled) or unknown: 75 when a forge call failed (the head
+# lookup, retried for about a minute; the watch, after its retries; a later look, until the time is up), 124 when the
+# head's checks had not settled after 30 minutes.
+#
 # When it ends, forge's errors land in $CI_WATCH_DIR/ci-<pr>.err, the head the result is for in ci-<pr>.head and then
-# the exit code in ci-<pr>.exit (0 is green). The newest watch of a PR (ci-<pr>.pid, its PID and mailbox) owns these
+# the exit code in ci-<pr>.exit. The newest watch of a PR (ci-<pr>.pid, its PID and mailbox) owns these
 # files: an older one writes none of them, and still mails its own result unless both mail the same box.
 # Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane with the sibling mail.sh and
-# sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus `: <last error>` when forge wrote one,
-# which Pibbi's nilsson-inbox extension delivers as a user message.
+# sends it one line: `ci #<pr>: green`, `ci #<pr>: red (exit 1)` or `ci #<pr>: unknown (exit <rc>)`, the last two plus
+# `: <last error>` when there is one, which Pibbi's nilsson-inbox extension delivers as a user message.
 # CI_WATCH_DIR defaults to /tmp.
 set -u
 
@@ -88,7 +91,7 @@ if [ "${1:-}" = --wait ]; then
   try=$(mktemp "$dir/ci-$pr.XXXXXX") || exit 2
   trap 'rm -f "$try"' EXIT
   # A result for an older head is a leftover: the watch for the one just pushed has yet to replace it. Without a head
-  # only a red one counts. The files are read after the lookup, which gives a watch just started time to clear them;
+  # only one that is not green counts. The files are read after the lookup, which gives a watch just started time to clear them;
   # it clears the exit file first, so that one still there means the head read is its own.
   finished() {
     local head
@@ -144,59 +147,68 @@ blame() { awk -F '\t' '$2 == "fail" || $2 == "cancel" {printf "%s%s: %s", sep, (
 # not at all on GitHub, but a later run may have replaced them.
 only_cancelled() { awk -F '\t' '$2 == "fail" {f = 1} $2 == "cancel" {c = 1} END {exit !(c && !f)}'; }
 
-# Each head gets 30 minutes of rounds: waiting for it to show up, or a look at checks still unfinished. It stays red
-# (124) until the current head's checks settle or one fails.
+# Each head gets 30 minutes of rounds: waiting for it to show up, or a look at checks still unfinished. It ends unknown
+# if the current head's checks neither settle nor fail: 75 if a failed call (failed) kept the last round from it, else 124.
 late="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
 watch() {
-  local deadline left running looked cancelled unlisted="" why=$late j waited
+  local deadline left running looked cancelled failed why=$late j waited
   rc=124
-  lookup || return 1
+  lookup || return 75
   while :; do
     [ "$tip" = "$head" ] || { head=$tip waited=0 deadline=$(($(now) + 1800)); }
     [ "$(now)" -lt "$deadline" ] || break
+    unset failed
     # Up to 3 minutes for the PR to show the head and a run to register on it, else forge reads an older head's checks.
     if [ "$waited" -lt 18 ] &&
       ! { current && [ -n "$(forge run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>"$err")" ]; }; then
       waited=$((waited + 1))
       sleep 10
-      lookup || return 1
+      lookup || return 75
       continue
     fi
     for j in $(seq 7); do
       left=$((deadline - $(now)))
       [ "$left" -gt 0 ] || { rc=124 why=$late; break 2; }
-      timeout "$left" "$forge_bin" pr checks "$pr" --watch --fail-fast --interval 30 >/dev/null 2>"$try"
+      looked=$(timeout "$left" "$forge_bin" pr checks "$pr" --watch --fail-fast --interval 30 2>"$try")
       rc=$?
-      grep -q 'no checks reported' "$try" && [ "$j" -lt 7 ] || break
+      # Without a table on stdout, a failure is the call's, not a check's.
+      [ "$rc" != 0 ] && [ "$rc" != 124 ] && [ -z "$looked" ] && [ "$j" -lt 7 ] || break
+      failed=$(cat "$try")
       sleep 10
     done
+    unset failed
     why=$(cat "$try")
-    [ "$rc" != 124 ] || why=$late
-    if [ "$rc" = 1 ] && [ -z "$why" ]; then
-      # No failed check in the table: cancelled ones, perhaps replaced since. The second look below judges them.
-      looked=$(forge pr checks "$pr" 2>/dev/null)
-      if grep -q $'\tfail\t' <<<"$looked"; then why=$(blame <<<"$looked"); else rc=0; fi
+    if [ "$rc" = 124 ]; then
+      why=$late
+    elif [ "$rc" != 0 ] && [ -z "$looked" ]; then
+      rc=75
+    elif [ "$rc" = 1 ]; then
+      # Cancelled checks only may have been replaced since: the second look below judges them.
+      if only_cancelled <<<"$looked"; then rc=0; else why=$(blame <<<"$looked"); fi
     fi
-    lookup || return 1
+    lookup || return 75
     if current; then
       [ "$rc" = 0 ] || break
       # Checks and runs that register after the first ones passed show up here.
       sleep 10
       looked=$(forge pr checks "$pr" 2>"$try")
       rc=$?
-      why=$(cat "$try")
-      if [ "$rc" = 1 ] && [ -z "$why" ]; then
+      why=""
+      # Failed or cut off: round again.
+      if [ "$rc" = 124 ] || { [ "$rc" != 0 ] && [ -z "$looked" ]; }; then
+        failed=$(cat "$try") rc=124
+      elif [ "$rc" = 1 ]; then
         if only_cancelled <<<"$looked"; then rc=0; else why=$(blame <<<"$looked"); fi
       fi
       cancelled=$(awk -F '\t' '$2 == "cancel" {printf "%s%s", sep, $1; sep = ", "}' <<<"$looked")
-      running=$(forge run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") &&
-        unlisted="" || unlisted=$(cat "$try")
+      running=$(forge run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") ||
+        failed=$(cat "$try")
       # gh passes a cancelled check, but it proved nothing, unless a later run of its workflow replaced it.
-      if [ "$rc" = 0 ] && [ -n "$cancelled" ] && [ -z "$unlisted" ] && [ "$running" = 0 ]; then
+      if [ "$rc" = 0 ] && [ -n "$cancelled" ] && [ "$running" = 0 ]; then
         timeout 60 "$green" --look "$head" "$pr" >/dev/null 2>"$try"
-        case $? in 0) ;; 1) rc=1 why="cancelled: $cancelled" ;; *) unlisted=$(cat "$try") running="" ;; esac
+        case $? in 0) ;; 1) rc=1 why="cancelled: $cancelled" ;; *) failed=$(cat "$try") running="" ;; esac
       fi
-      lookup || return 1
+      lookup || return 75
       if current; then
         # 8: still pending; 124: the look timed out.
         [ "$rc" = 0 ] || [ "$rc" = 8 ] || [ "$rc" = 124 ] || break
@@ -206,8 +218,12 @@ watch() {
     rc=124 why=$late
     sleep 10
   done
-  [ "$rc" != 124 ] || [ -z "$unlisted" ] || printf '%s\n' "$unlisted" >>"$err"
   [ -z "$why" ] || printf '%s\n' "$why" >>"$err"
+  # After $why, so the mail has forge's error.
+  if [ "$rc" = 124 ] && [ -n "${failed+x}" ]; then
+    rc=75
+    printf '%s\n' "$failed" >>"$err"
+  fi
   return "$rc"
 }
 
@@ -218,7 +234,9 @@ if [ "$rc" = 0 ]; then
   msg="ci #$pr: green"
 else
   last=$(grep -v '^[[:space:]]*$' "$err" | tail -n 1)
-  msg="ci #$pr: red (exit $rc)${last:+: $last}"
+  verdict=unknown
+  [ "$rc" != 1 ] || verdict=red
+  msg="ci #$pr: $verdict (exit $rc)${last:+: $last}"
 fi
 
 # Each file lands whole, the exit file last.

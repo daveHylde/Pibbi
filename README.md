@@ -1188,8 +1188,9 @@ dispatcher tells each session it starts or restarts to read it first.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for the checks of the PR's
 current head in the background (green only once every check and run on it has
 finished, red as soon as a check fails, and when one was cancelled and no later
-run of its workflow passed) and mails the pane that started it
-`ci #<pr>: green` or `ci #<pr>: red …`; a session this extension does not wake
+run of its workflow passed; a failed forge call, or checks still unsettled after
+30 minutes, reads as unknown, not red) and mails the pane that started it
+`ci #<pr>: green`, `ci #<pr>: red …` or `ci #<pr>: unknown …`; a session this extension does not wake
 (a subagent, another harness) starts it with `HERDR_PANE_ID` unset and checks in
 with `ci-watch.sh --wait <pr>` in calls of at most 5 minutes (exit 3: no result
 for the current head yet; a line on stderr says why a result it found does not

@@ -500,13 +500,13 @@ test("ci-watch.sh is green when a later run of its workflow replaced the cancell
 });
 
 test("ci-watch.sh on Gitea waits for the run that replaces a cancelled one", () => {
-	const r = run("cancel ok", undefined, { gitea: true, snapshot: "cancel cancel ok", running: "1 0" });
+	const r = run("cancel ok", undefined, { gitea: true, snapshot: "cancel ok", running: "1 0" });
 	assert.deepEqual([r.exit, r.err], ["0", ""]);
 	const replaced = run("cancel", undefined, { gitea: true, snapshot: "cancel", files: { latest: "success" } });
 	assert.deepEqual([replaced.exit, replaced.err], ["0", ""]);
 });
 
-test("ci-watch.sh on Gitea looks on when the cancelled check was replaced before its table was read", () => {
+test("ci-watch.sh on Gitea looks on when the cancelled check was replaced right after the watch", () => {
 	const r = run("cancel ok", undefined, { gitea: true, snapshot: "ok" });
 	assert.deepEqual([r.exit, r.err], ["0", ""]);
 });
@@ -521,7 +521,7 @@ test("ci-watch.sh on Gitea names a cancelled check nothing replaced, also one th
 test("ci-watch.sh is not green while the latest run of a cancelled check cannot be read", () => {
 	const r = run("ok", undefined, { snapshot: "cancel", files: { latest: "unreadable" } });
 	assert.equal(r.exit, "75");
-	assert.match(r.err, /HTTP 502\n$/);
+	assert.match(r.err, /HTTP 502\ncannot list runs for abc123\n$/);
 });
 
 test("ci-watch.sh names the failed and cancelled checks of a red watch", () => {
