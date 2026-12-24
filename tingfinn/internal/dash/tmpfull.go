@@ -323,11 +323,7 @@ func folderList(entries []entryUse, set sessionSet) string {
 		s := e.name + " " + size(e.bytes)
 		for _, f := range set.folders {
 			if filepath.Base(f.Path) == e.name && f.Session != "" {
-				who := set.label(f.PID, f.Started)
-				if strings.HasPrefix(who, "pid ") {
-					who = f.Session
-				}
-				s += " (session " + who + ")"
+				s += " (session " + set.label(f.PID, f.Started) + ")"
 			}
 		}
 		out = append(out, s)
