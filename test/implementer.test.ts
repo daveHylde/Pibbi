@@ -119,7 +119,8 @@ test("filling the tier and refusing a dispatch each record the guard once; a cal
 
 test("the tier a workflow's spawn gets, or is refused, records the guard too", async () => {
 	// jiti, as Pi loads extensions: pi-subagents is TypeScript under node_modules, which node does not load
-	const jiti = createJiti(import.meta.url);
+	// no cache: it would stay in this run's temp directory
+	const jiti = createJiti(import.meta.url, { fsCache: false });
 	await jiti.import("../extensions/subagents.ts");
 	const { AgentManager } = await jiti.import<{ AgentManager: { prototype: { spawn: Function } } }>("../node_modules/@tintinweb/pi-subagents/src/agent-manager.ts");
 	const start = (model: string) => {

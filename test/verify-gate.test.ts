@@ -3011,6 +3011,8 @@ test("a report that is not a pass records the guard, content-free; a passed one 
 	await h.verify("");
 	expect(guards()).toEqual([]);
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	// the passed round closed the task: without a new one, /verify takes its base from the tree as written here
+	await h.newTask();
 	await h.write("a.ts", "3\n");
 	await h.verify("");
 	expect(guards()).toEqual([{ kind: "guard", name: "verify-gate" }]);
