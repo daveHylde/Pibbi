@@ -225,14 +225,14 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these eleven rules ship. Ten are on by default and stay under 6000 B of
+Exactly these eleven rules ship. Ten are on by default and stay under 6200 B of
 always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
 one line. Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
-| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume on your word or tingfinn's reset message. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Where there is a `heavy`, every test run and build goes through it, however small; lint, format and type checks run directly. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume on your word or tingfinn's reset message. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
@@ -547,23 +547,46 @@ a waiting subagent in its row. Esc stops waiting. When the slot command or its
 files cannot be used, the agent works on without a slot and says so once.
 `PIBBI_AGENT_SLOTS=off` turns the whole thing off.
 
-Heavy jobs (test runs, builds, run under dotfiles' `heavy`) take no slot number
-but a share of the machine file's `room` in cores and GB. Each has a size from S
-to XXL, taken from its earlier runs, starts when that fits beside the running
-ones and is held to its cores. A later job that fits passes one that does not,
-until that one has waited 10 minutes; part of the room is for S jobs only.
-`scripts/slots.ts status --json` gives the room taken and each running or
-waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
-number of jobs at once.
-
 Not counted: a subagent run with `isolated: true` or `extensions: false`, one
 whose definition's `extensions:` list leaves out `agent-slots`, and any pi
 started with `--no-extensions`.
 
+### Heavy jobs
+
+On a machine with dotfiles' `heavy`, every test run and build goes through it,
+however small, in every repo (the `process-waits` [core rule](#core-rules));
+lint, formatting and type checks run directly. A heavy job takes no slot number
+but room: cores and memory, by its size.
+
+| Size | S | M | L | XL | XXL |
+| --- | --- | --- | --- | --- | --- |
+| Cores | 2 | 4 | 8 | 12 | 16 |
+| Memory (GB) | 2 | 4 | 8 | 16 | 32 |
+
+- **Size.** From the earlier runs of the same command in the repo, else of the
+  same kind of command, else L. `heavy` says which and why.
+- **`--size`.** `heavy --size M <cmd>` states the smallest size the job may get,
+  for work that cannot be measured (in a container, say). Its earlier runs may
+  raise it, never lower it.
+- **Room.** A job starts when its cores and memory both fit beside the running
+  ones. Part of the room is for S jobs only, and no larger job counts for more
+  than the rest. A later job that fits passes one that does not, until that one
+  has waited 10 minutes.
+- **Running.** The job is held to its cores and reads their number in
+  `HEAVY_CORES`; memory is not limited. A `heavy` inside it runs in the same
+  job.
+- **A machine's numbers** are `room` in `~/.config/slots/<hostname>.json`
+  (dotfiles' `slots/.config/slots/`): `cores`, `memoryGb`, and `small`, the part
+  for S. The sizes are `SIZES` in `scripts/heavy-size.ts`.
+
+`scripts/slots.ts status --json` gives the room taken and each running or
+waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
+number of jobs at once.
+
 ## Heavy jobs on another machine
 
 A heavy job that waits for room here can run on a second machine instead. Set
-`"away": "<ssh host>"` in the machine file (`~/.config/slots/machine.json`, or
+`"away": "<ssh host>"` in the machine file (`~/.config/slots/<hostname>.json`, or
 `SLOTS_MACHINE_FILE`); without it nothing changes. It also needs the `heavy`
 script that calls `scripts/heavy-away.ts`, and Pibbi installed on the other
 machine.
@@ -1443,14 +1466,14 @@ go in the report, with the path of a log file holding the rest; a passing check
 adds nothing but its status line.
 
 On a machine with a `heavy` command on `PATH` (an executable that runs its
-arguments once one of the machine's heavy-job slots is free), the gate runs the
-check through it, so checks of several sessions do not run side by side beyond
-those slots. A check takes a slot, a quick `task_done` one too. The wait in line
-has no cap, and the check's cap starts when the slot is granted. A `heavy` call
-inside the check runs in the same slot. Without `heavy` the check runs directly
-and its cap counts from the start.
+arguments once the machine can take them: [heavy jobs](#heavy-jobs)), the gate
+runs the check through it, so checks of several sessions do not overload the
+machine. Every check is a heavy job, a quick `task_done` one too, and waits for
+its own room, so a session holds none for the gate. The wait in line has no cap, and the check's cap starts
+when `heavy` starts it. A `heavy` call inside the check runs in the same job.
+Without `heavy` the check runs directly and its cap counts from the start.
 
-A `heavy` may run a command that queues by itself at once, without a slot (this
+A `heavy` may run a command that queues by itself at once, without waiting (this
 machine's does so for, e.g., Jobbi's `check:fast`, which calls `heavy` further
 in). The cap then counts from the check's start, its own wait included, so such a
 check needs a `checkTimeoutMinutes` that covers that wait.
@@ -1611,7 +1634,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   files (deleted files and docs left out) as its arguments, `"$@"`; it may
   ignore them. It runs before any reviewer unless `targetedCheck` is set. Capped
   at 20 minutes (`checkTimeoutMinutes` changes it), not counting the gate's wait
-  for a `heavy` slot (above); past that its whole process group is killed and the
+  for `heavy` (above); past that its whole process group is killed and the
   round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
   change it; `verify_gate` reads it as committed at the branch's fork point
@@ -1636,7 +1659,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   `check`. Unset or empty: no prove-it-works stage.
 - `checkTimeoutMinutes`: the cap for each check and the prove-it-works agent, in
   minutes (default 20), e.g. `30` for a slow full test suite. The gate's wait for
-  a `heavy` slot does not count; a wait inside the check does, as for one that
+  `heavy` does not count; a wait inside the check does, as for one that
   queues by itself (above). Read with `check`. A value that is not a positive number up to 35791
   (Node's timer limit, about 24 days) keeps 20 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.
 - `rereviewLines`: how many changed lines of non-test code since the branch's
@@ -1985,7 +2008,8 @@ a manual `/pibbi doctor` refreshes it, so a problem you fixed stops warning.
 
 ## For contributors
 
-Pibbi's own checks need Node 22+ and a `pi` on `PATH`, and Docker for the Gitea tests:
+Pibbi's own checks need Node 22+ and a `pi` on `PATH`, and Docker for the Gitea tests.
+Where there is a `heavy`, run every test run below through it (`heavy npm test`):
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
