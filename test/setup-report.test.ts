@@ -143,3 +143,41 @@ test("given each kind of tool call, when the report runs, then its hours land in
 		{ questions: 1, gate: 3.5, ci: 4, mergeTrain: 4, checks: 5.25, heavyQueue: 0.25, other: 2 },
 	);
 });
+
+test("given a check that passed and ran again, when the report runs, then the repeat and what it caught are counted", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const at = (hours: number) => ago(1) + hours * HOUR;
+	const unit = "heavy node --test test/a.test.ts";
+	f.session("main", cwd, [
+		...bash(unit, at(0), at(1), true),
+		...bash(unit, at(2), at(3)),
+		// Another file is another run of the check, not a repeat of this one.
+		...bash("heavy node --test test/b.test.ts", at(3), at(4)),
+		// The pipe hides the exit code from the call; the heavy log has it.
+		...bash(`${unit} | tail -3`, at(9), at(10)),
+		...ran("verify_gate", { path: cwd }, at(11), at(12)),
+		...ran("verify_gate", { path: cwd }, at(13), at(14)),
+	]);
+	// The subagent repeats it after the main session's pass, in the same checkout.
+	f.session("sub", cwd, [...bash(unit, at(5), at(6), true)], "main.jsonl");
+	// Run in the background: in no call, so only the heavy log knows it.
+	f.heavy([
+		{ start: at(9), run: 3600, exit: 1, cwd, cmd: ["node", "--test", "test/a.test.ts"] },
+		{ start: at(20), run: 1800, cwd, cmd: ["bun", "run", "typecheck"] },
+	]);
+	f.stats([
+		{ at: at(12), session: "main", kind: "verdict", name: "passed" },
+		{ at: at(14), session: "main", kind: "verdict", name: "problems found" },
+		{ at: at(14), session: "main", kind: "findings", name: "app", findings: [{ reviewer: "Bugs", text: "x" }, { reviewer: "Bugs", text: "y" }] },
+		{ at: ago(9), session: "old", kind: "findings", name: "app", findings: [{ reviewer: "Spec", text: "z" }] },
+	]);
+
+	const { checks, reviewers } = f.report();
+
+	const current = (name: string) => Object.fromEntries(Object.entries(checks[name]).map(([key, value]: [string, any]) => [key, value.current]));
+	assert.deepEqual(current("node --test"), { runs: 5, hours: 5, failures: 3, repeats: 2, caught: 2 });
+	assert.deepEqual(current("bun run typecheck"), { runs: 1, hours: 0.5, failures: 0, repeats: 0, caught: 0 });
+	assert.deepEqual(current("gate"), { runs: 2, hours: 2, failures: 1, repeats: 1, caught: 1 });
+	assert.deepEqual(reviewers, { Bugs: { current: 2, previous: 0 }, Spec: { current: 0, previous: 1 } });
+});
