@@ -192,7 +192,8 @@ func (m *Model) tmpCmd() tea.Cmd {
 		if err == nil {
 			t.inodes, t.space = u.shares()
 			t.qinodes, t.qspace = u.quota.shares()
-			t.usedBytes, t.usedFiles = (u.blocks-u.bfree)*u.bsize+u.quota.space, u.files-u.ffree+u.quota.inodes
+			// the user's quota is their share of these, not more on top
+			t.usedBytes, t.usedFiles = (u.blocks-u.bfree)*u.bsize, u.files-u.ffree
 		}
 		t.failed = err != nil || u.files == 0 && u.blocks == 0
 		if root != "" {

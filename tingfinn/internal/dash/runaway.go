@@ -223,8 +223,9 @@ func (m *Model) tmpLookCmd() tea.Cmd {
 }
 
 // folderLookCmd walks the session folders that were last seen at folderLimit.
+// Until they were walked once, what is kept of them stays.
 func (m *Model) folderLookCmd() tea.Cmd {
-	if m.lookingFolders {
+	if m.lookingFolders || !m.folders.read {
 		return nil
 	}
 	var folders []string
@@ -508,7 +509,10 @@ func (m *Model) judgePlace(pl fillPlace, s *spot, l look, all map[int]proc) tea.
 			if due && len(s.samples) > 1 {
 				delete(m.runs.Warned, pl.key)
 			}
-		case (pl.full || due) && clear:
+		case (pl.full || due) && !clear:
+			return m.tellOnce(pl, l, fmt.Sprintf("since `%s` (session %s) was warned it is not clear which command fills it, so nothing is stopped",
+				w.Cmd, l.set.label(w.Session, w.SessionStart)))
+		case pl.full || due:
 			why := "the space was still growing two minutes after the warning"
 			if pl.full {
 				why = fmt.Sprintf("%s reached %d%%", pl.dir, tmpRed)
@@ -535,6 +539,7 @@ func (m *Model) judgePlace(pl fillPlace, s *spot, l look, all map[int]proc) tea.
 		return m.stop(pl, h, w, fmt.Sprintf("%s reached %d%%", pl.dir, tmpRed))
 	}
 	m.runs.Warned[pl.key] = w
+	delete(m.runs.Told, pl.key) // unclear again is news again
 	at := now.Add(warnFor).Format("15:04:05")
 	what := m.filling(pl, h.names)
 	limit := ""
