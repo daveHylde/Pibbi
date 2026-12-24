@@ -12,6 +12,12 @@
 - In progress: #577 (worktree `../Pibbi.577-runaway-command`; closing the gaps below)
 - In progress: #576 (timer live in dotfiles, still on the old rule until Pibbi is installed; left: read the dry run before the merge, `~/.cache/573-dry/list.txt`, and the first real run after the install)
 
+## Stopped 24 December 2026, 02:03 (usage limit, resets 03:40)
+
+- **Blocks the merge:** the dry run listed `/tmp/.X0-lock`, the lock of David's running desktop. The red test is committed on this branch (`TestTmpCleanKeepsWhatAProcessUses`); the fix is to read `*lock` files as pid files in `tmpclean_linux.go`, and to say so in `tingfinn/README.md`. Then read a new dry run.
+- #577: gaps fixed on its branch up to `f3434ad`, the last commit is unrun; left: its Go tests, the walk through the criteria, the search of the docs.
+- Instruction i731597: no L, XL or XXL heavy job and no `verify_gate` between 03:15 and 04:30, none put in line after 02:55.
+
 ## Open decisions
 
 None.
