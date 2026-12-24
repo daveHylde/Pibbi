@@ -94,7 +94,7 @@ test("at most two urgent fixes a day, and one tried before is not tried again wi
 });
 
 /** A session in a covered repo that made the same call with the same result `times`, a minute apart at most. */
-function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", transcript = false) {
+function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", transcript = false, command = "curl -s localhost/ready") {
 	// a subagent that keeps no session has only its transcript, under the temp directory
 	const dir = transcript ? path.join(b.T, "tmp", `pi-subagents-${process.getuid!()}`, "x", "parent1", "tasks") : path.join(b.T, "agent", "sessions", "--x--");
 	fs.mkdirSync(dir, { recursive: true });
@@ -102,7 +102,7 @@ function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", tran
 	const cwd = path.join(b.T, "home", "repos", "x.1-gone");
 	const lines = [JSON.stringify(transcript ? { type: "user", agentId: id, cwd, message: { role: "user", content: "go" } } : { type: "session", id, cwd })];
 	for (let i = 0; i < times; i++) {
-		lines.push(line(i * 30, { role: "assistant", content: [{ type: "toolCall", id: `c${i}`, name: "bash", arguments: { command: "curl -s localhost/ready", reasoning: `try ${i}` } }] }));
+		lines.push(line(i * 30, { role: "assistant", content: [{ type: "toolCall", id: `c${i}`, name: "bash", arguments: { command, reasoning: `try ${i}` } }] }));
 		lines.push(line(i * 30 + 1, { role: "toolResult", toolCallId: `c${i}`, content: [{ type: "text", text: "not ready" }] }));
 	}
 	const file = path.join(dir, transcript ? `${id}.output` : `2026-12-22_${id}.jsonl`);
@@ -247,4 +247,71 @@ test("given a subagent that keeps only a transcript, when it loops, then check s
 	b.at(11);
 	looping(b, 20, "sub1", true);
 	assert.equal(b.check(), "run");
+});
+
+test("a loop whose change needs a card takes it when it is free, and waits among the candidates otherwise", () => {
+	const b = ownBox();
+	const run = () => b.run("run", "--state", b.state, "--checkout", b.repo);
+	const card = (title: string) => suggestion({ title, problems: [1] });
+	b.at(11);
+	looping(b, 20);
+	b.reply(card("Stop the first loop"), { agree: true });
+	assert.equal(run().code, 0);
+	assert.equal(b.read().suggestion.title, "Stop the first loop");
+	looping(b, 20, "loop2", false, "curl -s localhost/live");
+	// a torn line, and a log that does not say where it ran
+	const sessions = path.join(b.T, "agent", "sessions", "--x--");
+	fs.appendFileSync(path.join(sessions, "2026-12-22_loop2.jsonl"), '{"toolCall\n');
+	looping(b, 20, "lost", false, "curl -s localhost/lost");
+	const lost = path.join(sessions, "2026-12-22_lost.jsonl");
+	fs.writeFileSync(lost, fs.readFileSync(lost, "utf8").replace(/^.*/, "not json"));
+	for (const file of fs.readdirSync(sessions)) fs.utimesSync(path.join(sessions, file), new Date(later(10)), new Date(later(10)));
+	b.reply(card("Stop the second loop"), { agree: true });
+	const r = run();
+	assert.equal(r.code, 0, r.err);
+	assert.doesNotMatch(b.calls()[2].at(-1)!, /localhost\/lost/);
+	assert.equal(b.read().suggestion.title, "Stop the first loop");
+	assert.deepEqual(b.read().candidates.map((c: { title: string }) => c.title), ["Stop the second loop"]);
+});
+
+test("a second small fix joins the issue no session has started on", () => {
+	const b = ownBox();
+	twice(b);
+	b.at(3);
+	b.reply({ candidates: [smallFix()] }, verdicts("small"));
+	assert.equal(b.retro().code, 0);
+	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", labels: [], body: "The first fix." }));
+	const other = { detail: "npm run typechek", error: "error: Missing script Command exited with code 1" };
+	b.record({ ...other, session: "s3", at: 4 }, { ...other, session: "s4", at: 4 });
+	b.at(5);
+	b.reply({ candidates: [smallFix({ title: "Name the right script", edits: [{ file: "README.md", kind: "name", old: "bun run typechek", new: "bun run typecheck" }] })] }, verdicts("small"));
+	const r = b.retro();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(b.filed(), 1);
+	assert.match(b.body(), /^The first fix\.\n\n---\n\n# Also: Name the right script\n/);
+});
+
+test("given a repo whose approval record cannot be read, then a fix is filed and said to be unapproved", () => {
+	const b = ownBox();
+	twice(b);
+	b.at(3);
+	b.reply({ candidates: [smallFix()] }, verdicts("small"));
+	const record = path.join(b.T, "home", "state", "herr-nilsson", "dispatch", "o_x.approvals.json");
+	fs.writeFileSync(record, "no record");
+	const r = b.retro();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(b.filed(), 1);
+	assert.match(r.err, /#430 of o\/x is not approved: .*is not an approval record/);
+});
+
+test("given a name fix in a checkout whose package.json cannot be read, then it becomes a card", () => {
+	const b = ownBox();
+	fs.writeFileSync(path.join(b.repo, "package.json"), "no json");
+	twice(b);
+	b.at(3);
+	b.reply({ candidates: [smallFix({ edits: [{ file: "README.md", kind: "name", old: "bun run typechek", new: "bun run typecheck" }] })] }, { agree: true });
+	const r = b.retro();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(b.filed(), 0);
+	assert.ok(b.read().suggestion);
 });

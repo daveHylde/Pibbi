@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { problemKey } from "../scripts/retro-check.ts";
-import { BROKEN, DAY, box, suggestion, twice } from "./retro-box.ts";
+import { BROKEN, DAY, box, later, log, suggestion, twice } from "./retro-box.ts";
 
 test("an ordinary failure is no problem: a red test, a search without matches, an aborted command, an edit that did not match", () => {
 	const key = (detail: string, error: string, name = "bash") => problemKey({ kind: "tool_error", name, detail, error });
@@ -360,4 +360,68 @@ test("repo-dir finds the primary checkout of one of the owners' repos, never ano
 	assert.equal(b.run("repo-dir", "--checkout", b.repo, "--repo", "O/Tools").out, b.other);
 	assert.equal(b.run("repo-dir", "--checkout", b.repo, "--repo", "stranger/vendor").code, 1);
 	assert.equal(b.run("nonsense").code, 2);
+});
+
+test("a checkout on a forge this machine does not know is none, and a forge that names no login leaves the checkout's owner", () => {
+	const b = box();
+	const unknown = path.join(path.dirname(b.repo), "z");
+	spawnSync("git", ["init", "-q", unknown]);
+	spawnSync("git", ["-C", unknown, "remote", "add", "origin", "git@forge.invalid:o/z.git"]);
+	fs.writeFileSync(path.join(b.T, "user-fail"), "");
+	const dir = (repo: string) => b.run("repo-dir", "--checkout", b.repo, "--repo", repo);
+	assert.equal(dir("o/tools").out, b.other);
+	assert.equal(dir("o/z").code, 1);
+	assert.equal(dir("stranger/vendor").code, 1);
+});
+
+test("a setup report that cannot be made is said, and the run goes on without it", () => {
+	const b = box();
+	// the report reads the retro's own model runs, and a directory is no log
+	fs.mkdirSync(path.join(b.T, "agent", "sessions", "retro-runs", "broken.jsonl"), { recursive: true });
+	twice(b);
+	b.at(3);
+	b.reply(suggestion(), { agree: true });
+	const r = b.retro();
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.err, /the setup report was not made/);
+	assert.equal(b.read().suggestion.title, "Say that a branch lock is stale");
+	assert.doesNotMatch(b.calls()[0].at(-1)!, /\n<report>\n/);
+});
+
+test("a yes for a card that now names a private repo files nothing", () => {
+	const b = box();
+	twice(b);
+	b.at(3);
+	b.reply(suggestion({ fix: "Do as o/tools does." }), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.ok(b.read().suggestion);
+	fs.writeFileSync(path.join(b.T, "private"), "o/tools\n");
+	const r = b.answer("yes");
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /^nothing filed: it names o\/tools, which is private/);
+	assert.doesNotMatch(b.gh(), /^issue create/m);
+	assert.equal(b.read().history.at(-1).outcome, "dropped");
+});
+
+test("a named repo whose privacy the forge cannot tell counts as private", () => {
+	const b = box();
+	fs.writeFileSync(path.join(b.T, "view-fail"), "");
+	const body = path.join(b.T, "finding.md");
+	fs.writeFileSync(body, "Do as o/tools does.");
+	const r = b.prompted("may-file", { "<repo>": "o/x", "<one line naming the snag>": "A stale lock", "<body file>": body });
+	assert.equal(r.code, 1);
+	assert.match(r.err, /names o\/tools, which is private/);
+});
+
+test("a suggestion that names a report number keeps it, with what it was", () => {
+	const b = box();
+	// a session the report can count tokens in
+	log(b, "used", later(-DAY));
+	twice(b);
+	b.at(3);
+	b.reply(suggestion({ metric: "tokens.new" }), { agree: true });
+	assert.equal(b.retro().code, 0);
+	const s = b.read().suggestion;
+	assert.equal(s.metric.path, "tokens.new");
+	assert.match(s.body, /`tokens\.new` was \d+ on 2026-12-22/);
 });

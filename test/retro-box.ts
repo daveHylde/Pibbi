@@ -55,8 +55,8 @@ printf '%s\\n' "$*" >>"${T}/gh.log"
 case "$1 $2" in
   "issue list") echo '[{"number":7,"title":"An open issue about locks"}]' ;;
   "label create") ;;
-  "repo view") echo "{\\"isPrivate\\":$(grep -qxF "$3" "${T}/private" 2>/dev/null && echo true || echo false)}" ;;
-  "api user") echo o ;;
+  "repo view") [ -f "${T}/view-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo "{\\"isPrivate\\":$(grep -qxF "$3" "${T}/private" 2>/dev/null && echo true || echo false)}" ;;
+  "api user") [ -f "${T}/user-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo o ;;
   "api user/orgs") ;;
   # forge reads an issue of GitHub over REST
   "api repos/{owner}/{repo}/issues/"*) jq -c '{node_id: "I_430", state: (.state | ascii_downcase), labels, body, html_url: "https://github.com/o/x/issues/\\(.number // '"\${2##*/}"')"}' "${T}/view.json" ;;

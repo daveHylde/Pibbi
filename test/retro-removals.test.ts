@@ -194,3 +194,35 @@ test("the card that brings a removed part back comes before the kept candidates,
 	assert.equal(b.check(), "card");
 	assert.deepEqual(state.candidates.map((c: { title: string }) => c.title), ["Ranked"]);
 });
+
+test("a typed command is an attempt to use a removed skill, a failed read of its files is counted, a torn line is not", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(removal("skill:wait-what"), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.answer("yes").code, 0);
+	// before the forge can say what shipped, neither the change nor the removal can be followed
+	b.at(DUE);
+	const failed = b.measure();
+	assert.notEqual(failed.code, 0);
+	assert.match(failed.err, /o\/x#430: [\s\S]*; o\/x#430: /);
+	ship(b, 60);
+	const at = later(70);
+	const entry = (role: string, more: object) => JSON.stringify({ type: "message", timestamp: at, message: { role, ...more } });
+	const file = path.join(b.T, "agent", "sessions", "--parts--", "2026-12-22_harm.jsonl");
+	fs.writeFileSync(file, [
+		JSON.stringify({ type: "session", id: "harm", cwd: b.repo, timestamp: at }),
+		entry("user", { content: "/skill:wait-what now" }),
+		entry("assistant", { content: [{ type: "toolCall", id: "r1", name: "read", arguments: { path: "/s/skills/wait-what/SKILL.md" } }] }),
+		entry("toolResult", { toolCallId: "r1", isError: true, content: [{ type: "text", text: "ENOENT" }] }),
+		'{"torn": "wait-what',
+	].join("\n"));
+	fs.utimesSync(file, new Date(at), new Date(at));
+	b.at(90);
+	const r = b.measure();
+	assert.equal(r.code, 0, r.err);
+	const [watched] = b.read().removals;
+	assert.equal(watched.attempts.length, 2);
+	assert.equal(watched.failedReads, 1);
+});
