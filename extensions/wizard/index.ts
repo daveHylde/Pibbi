@@ -611,7 +611,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		if (why) return byHand(why);
 		return (
 			"The sign was seen, and the window is closed. That alone is no proof of a sign-in: first look at the page in the hidden browser, with wizard_run and `verify: true`. " +
-			"Look narrowly: `agent-browser get url` or `get title`, or an `eval` that prints only true or false; no snapshot until you know the page shows no secret. " +
+			"Look narrowly: `agent-browser get title`, or an `eval` that prints only true or false; no snapshot until you know the page shows no secret. " +
 			"On a step with `applies` or a `check`, this look is not its verify, though exit 0 sets the step passed: still run that verify after the work. " +
 			"Not signed in: call signin again with a `text` that only a signed-in page has. Drive the browser with wizard_run commands that call `agent-browser` with no session, profile or headed option. Never snapshot, screenshot or print a page that shows a secret: a script takes the value straight to its sink."
 		);
@@ -778,7 +778,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			label: "Wizard Run",
 			description:
 				"Run one thing for the open wizard's running step and wait for it. Give exactly one of command, interactive, secret or signin, or only the id of a step of the user's that needs no pane. " +
-				"signin: for work in a browser that needs the user's login, after an API or a command is ruled out: on their Go a window opens at url, closes once the sign is seen, and a hidden browser goes on from there for your `agent-browser` commands. A seen sign is no proof of a sign-in: first look narrowly (address, title or a true/false eval) with verify: true, which is not the step's own verify. Where that does not work, they get the step as a card with clicks. " +
+				"signin: for work in a browser that needs the user's login, after an API or a command is ruled out: on their Go a window opens at url, closes once the sign is seen, and a hidden browser goes on from there for your `agent-browser` commands. A seen sign is no proof of a sign-in: first look narrowly (title or a true/false eval) with verify: true, which is not the step's own verify. Where that does not work, they get the step as a card with clicks. " +
 				"Only the id: the user gets the step's card. With a url, Go opens it in their browser and Done / It is not there / Later follows; without one that second card is the only one. " +
 				"command: a shell command of yours (the step's own, or its verify), run in the background with no input; the full output goes to the stage log and you get the exit code and the log tail. " +
 				"interactive: one small script you write for this one thing, which the user types into or touches a key for (sudo, gh auth login, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
