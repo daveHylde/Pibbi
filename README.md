@@ -2228,6 +2228,9 @@ once; that one is measured too, but suggests nothing further. Every result
 names the other pull requests merged in that repo in the two weeks. When another
 accepted change aimed at the same number shipped within the same week, the result
 says the effect cannot be told apart, and nothing is undone for it.
+The dispatcher measures in the background. One measure runs at a time, no run
+starts beside it, and changes whose week after ends on the same day share one
+setup report. A measure that fails is said by the next round.
 
 Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
 when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by

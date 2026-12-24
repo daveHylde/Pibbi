@@ -85,6 +85,8 @@ const ROUNDS = 2;
 const ASKS_PER_ROUND = 3;
 /** A run that has not ended by then died: its reports, made side by side, every model run, and a margin for the forge. */
 const RUN_STALE = REPORT_TIMEOUT + ROUNDS * ASKS_PER_ROUND * RUN_TIMEOUT + RUN_TIMEOUT;
+/** A measure marks each change it starts, which takes a report and a few calls of the forge; dead when silent longer. */
+const MEASURE_STALE = REPORT_TIMEOUT + RUN_TIMEOUT;
 const REPORT = fileURLToPath(new URL("setup-report.ts", import.meta.url));
 /** All one forge may cost a look for retro notes: `check` runs in the dispatcher's round. */
 const NOTES_TIMEOUT = 15_000;
@@ -158,6 +160,8 @@ interface State extends Ledger {
 	since: number;
 	handled: Record<string, number>;
 	running?: number;
+	/** When a measure last reached its next change; no run starts beside it. */
+	measuring?: number;
 	/** When the last day's first run started. */
 	ran?: number;
 	day?: Day;
@@ -262,6 +266,9 @@ function inScope(lines: Dated[]): Dated[] {
 const worked = (state: State, now: number) =>
 	inScope(within(statsLines(), state.ran ?? state.since, now)).length > 0;
 
+/** A run or a measure has the state. */
+const busy = (s: State, now: number) => (!!s.running && now - s.running < RUN_STALE) || (!!s.measuring && now - s.measuring < MEASURE_STALE);
+
 /** The problems that have become friction since each was last handled. */
 function friction(state: State, now: number): Problem[] {
 	const lines = inScope(within(statsLines(), Math.max(state.since, now - WINDOW), now));
@@ -298,7 +305,7 @@ function friction(state: State, now: number): Problem[] {
 
 /** Whether a run may start now. */
 function due(state: State, now: number): boolean {
-	if (state.suggestion || (state.running && now - state.running < RUN_STALE)) return false;
+	if (state.suggestion || busy(state, now)) return false;
 	const day = today(state, now);
 	if (spent(day)) return false;
 	if (!day.runs) return worked(state, now);
@@ -917,7 +924,7 @@ async function review(file: string, checkout: string, repo: string | undefined, 
 
 async function run(file: string, checkout: string, now: number, notify: string): Promise<void> {
 	const looping = update(file, (s) => {
-		if (s.running && now - s.running < RUN_STALE) return undefined;
+		if (busy(s, now)) return undefined;
 		const problems = newLoops(s, now);
 		if (!problems.length) return undefined;
 		const before = structuredClone(s);
@@ -1262,15 +1269,18 @@ function harmTable(file: string, change: Change, at: number): { table: string; s
 	return { table: `| | 7 days before | 7 days after |\n| --- | --- | --- |\n${rows.join("\n")}${few}`, seen };
 }
 
+/** The setup report over the week that ends at about `end`. */
+type ReportAt = (end: number) => Promise<Report | undefined>;
+
 /** The result of one shipped change: its friction and its number again, what else shipped, and for a removal the harm. */
-async function judge(file: string, change: Change, shipped: { url: string; at: number }) {
+async function judge(file: string, change: Change, shipped: { url: string; at: number }, reportAt: ReportAt) {
 	const friction = change.problems.length ? compare(change, shipped) : undefined;
 	let outcome: Outcome = friction?.outcome ?? "too little data";
 	let reason = friction?.reason ?? "";
 	const extra: string[] = [];
 	let harm: { table: string; seen: boolean } | undefined;
 	if (change.metric) {
-		const report = await setupReport(undefined, shipped.at + WINDOW);
+		const report = await reportAt(shipped.at + WINDOW);
 		if (!report) throw new Error("the number cannot be read without the setup report");
 		const value = metricValue(report, change.metric.path);
 		const numbers = `\`${change.metric.path}\`: ${change.metric.value} when suggested, ${value ?? "not known"} in the week after`;
@@ -1349,7 +1359,7 @@ function watch(file: string, removal: Removal, now: number): void {
 }
 
 /** One due change, one step on: not shipped yet, measured, or its undo put on the card. */
-async function measureOne(file: string, change: Change, now: number): Promise<void> {
+async function measureOne(file: string, change: Change, now: number, reportAt: ReportAt): Promise<void> {
 	const same = sameChange(change);
 	const set = (values: Partial<Change>) => update(file, (s) => Object.assign(s.changes!.find(same)!, values));
 	const settle = (s: State) => {
@@ -1374,7 +1384,7 @@ async function measureOne(file: string, change: Change, now: number): Promise<vo
 			const kept = (s.shipped ?? []).filter((o) => now - o.at <= 3 * WINDOW && !sameChange(change)(o));
 			s.shipped = [...kept, { repo: change.repo, issue: change.issue, title: change.title, at: shipped.at, aims: aims(change) }];
 		});
-		const result = await judge(file, change, shipped);
+		const result = await judge(file, change, shipped, reportAt);
 		const posted = forge(["issue", "view", String(change.issue), "-R", change.repo, "--json", "comments", "--jq", ".comments[].body"]);
 		if (!posted.includes(measuredMark(change.title))) forge(["issue", "comment", String(change.issue), "-R", change.repo, "--body-file", "-"], { input: result.comment });
 		if (!change.undo) failed = result.failed;
@@ -1407,13 +1417,34 @@ async function measureOne(file: string, change: Change, now: number): Promise<vo
 }
 
 async function measure(file: string, now: number): Promise<void> {
-	const state = load(file);
-	if (!state || (state.running && now - state.running < RUN_STALE)) return;
+	if (!load(file)) return;
+	const due = (c: Change) => c.next <= now;
+	const state = update(file, (s) => {
+		if (busy(s, now)) return undefined;
+		// removals alone need no mark: whoever reads a log's lines first counts them
+		if (s.changes?.some(due)) s.measuring = now;
+		return structuredClone(s);
+	});
+	if (!state) return;
+	const started = Date.now();
+	let mark = state.measuring === now ? now : undefined;
+	// changes whose measured week ends on the same day share a report, which ends with that day and so starts after each merge
+	const reports = new Map<number, Promise<Report | undefined>>();
+	const reportAt: ReportAt = (end) => {
+		const at = Math.min(Math.ceil(end / DAY) * DAY, now);
+		if (!reports.has(at)) reports.set(at, setupReport(undefined, at));
+		return reports.get(at)!;
+	};
 	const errors: string[] = [];
 	for (const change of state.changes ?? []) {
 		if (now < change.next || (change.failed && load(file)!.suggestion)) continue;
+		if (mark && due(change)) {
+			const next = now + Date.now() - started;
+			update(file, (s) => void (s.measuring = next));
+			mark = next;
+		}
 		try {
-			await measureOne(file, change, now);
+			await measureOne(file, change, now, reportAt);
 		} catch (error) {
 			errors.push(`${change.repo}#${change.issue}: ${(error as Error).message}`);
 		}
@@ -1424,6 +1455,11 @@ async function measure(file: string, now: number): Promise<void> {
 		} catch (error) {
 			errors.push(`${removal.repo}#${removal.issue}: ${(error as Error).message}`);
 		}
+	}
+	if (mark) {
+		update(file, (s) => {
+			if (s.measuring === mark) delete s.measuring;
+		});
 	}
 	if (errors.length) throw new Error(errors.join("; "));
 }
@@ -1485,7 +1521,7 @@ async function main(argv: string[]): Promise<number> {
 	if (verb === "check") {
 		const card = state.suggestion;
 		if (state.running && now - state.running < RUN_STALE) console.log("none");
-		else if (!first && newLoops(state, now).length) console.log("run");
+		else if (!first && !busy(state, now) && newLoops(state, now).length) console.log("run");
 		else if (card) console.log(card.opened && now - card.opened < DAY ? "none" : "card");
 		else console.log(!first && (due(state, now) || reopened(file, flags.checkout, now)) ? "run" : "none");
 		return 0;
