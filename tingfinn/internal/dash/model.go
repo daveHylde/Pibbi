@@ -38,7 +38,7 @@ const autowrapOff = "\x1b[?7l"
 
 // Model is the root bubbletea model.
 type Model struct {
-	c *gh.Client
+	c GitHub
 	// Forge reads the priority board; New sets it to c, a Gitea backend
 	// can replace it.
 	Forge forge.Board
@@ -90,9 +90,22 @@ type Model struct {
 	now    func() time.Time
 }
 
+// GitHub is what the board reads and writes of a repo, in GitHub's words:
+// gh.Client, or gitea.Client for a repo on Gitea.
+type GitHub interface {
+	forge.Board
+	OpenPRs(ctx context.Context) ([]gh.OpenPR, []time.Time, error)
+	Landed(ctx context.Context, n int) (bool, error)
+	Finished(ctx context.Context, n int) (bool, error)
+	TriageIssues(ctx context.Context) ([]gh.TriageIssue, error)
+	WorkflowRuns(ctx context.Context) ([]gh.Run, error)
+	PRState(ctx context.Context, n int) (string, error)
+	PRDisableAutoMerge(ctx context.Context, n int) error
+}
+
 // New returns the dashboard for repo ("owner/name") reading herr-nilsson's
 // decisions file and the dispatcher's sessions file (kids) at those paths ("" = none).
-func New(c *gh.Client, repo, decisions, kids string) *Model {
+func New(c GitHub, repo, decisions, kids string) *Model {
 	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
 	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1, field: newField(),
 		Remind: DefaultRemind, now: time.Now, slots: Slots, askJudge: askHaiku, statTmp: statFS, listTmp: listDir}
@@ -401,6 +414,8 @@ func (m *Model) key(k string) tea.Cmd {
 		m.cur = m.selectable(len(m.rows)-1, -1)
 	case "tab":
 		m.nextWait()
+	case "n":
+		m.nextReady()
 	case "enter", "l":
 		return m.ovEnter()
 	case "r":
@@ -515,6 +530,10 @@ func (m *Model) lines(w, h int) []string {
 				}
 				p := ansi.Truncate(ansi.Strip(l), w, "…")
 				p += strings.Repeat(" ", max(0, w-ansi.StringWidth(p)))
+				if r.rank > 0 {
+					lines = append(lines, readyLine(r, p, w, true))
+					continue
+				}
 				if rest, ok := strings.CutPrefix(p, r.mark.mark+r.bad); ok && r.mark.mark+r.bad != "" {
 					lines = append(lines, firstMark(r.mark, r.bad)+selFocus.Render(rest))
 					continue
@@ -524,7 +543,13 @@ func (m *Model) lines(w, h int) []string {
 			lines = append(lines, r.notes...)
 			continue
 		}
-		lines = append(append(lines, r.lines...), r.notes...)
+		for _, l := range r.lines {
+			if r.rank > 0 {
+				l = readyLine(r, l, w, false)
+			}
+			lines = append(lines, l)
+		}
+		lines = append(lines, r.notes...)
 	}
 	top := clamp(m.ov.top, 0, max(0, len(lines)-h))
 	if cs < top {
@@ -556,6 +581,9 @@ func (m *Model) statusLine() string {
 	var hints []string
 	for _, a := range m.actions() {
 		hints = append(hints, a.key+" "+a.hint)
+	}
+	if slices.ContainsFunc(m.rows, func(r ovRow) bool { return r.rank > 0 }) {
+		hints = append(hints, "n waiting")
 	}
 	hints = append(hints, "? help", "q quit")
 	if m.field.on {

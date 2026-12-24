@@ -56,6 +56,31 @@ function headBranches(api: Api, repo: string): (run: any) => string {
 	};
 }
 
+/** The newest runs as GitHub's `actions/runs` lists them; one page. */
+export function newestRuns(api: Api, repo: string, count: number): unknown {
+	const workflow = workflowNames(api, repo);
+	const branch = headBranches(api, repo);
+	const { workflow_runs: found, total_count } = api.request("GET", `/repos/${repo}/actions/runs?limit=${count}&page=1`);
+	return {
+		total_count,
+		workflow_runs: (found ?? []).map((run: any) => {
+			const pull = /@refs\/pull\/(\d+)\//.exec(run.path)?.[1];
+			return {
+				id: run.id,
+				name: workflow(run),
+				head_branch: branch(run),
+				status: run.status,
+				conclusion: run.conclusion ?? "",
+				html_url: run.html_url,
+				created_at: run.created_at ?? run.started_at,
+				run_started_at: run.started_at,
+				updated_at: run.completed_at ?? run.started_at,
+				pull_requests: pull ? [{ number: Number(pull) }] : [],
+			};
+		}),
+	};
+}
+
 function shape(api: Api, repo: string): (run: any) => any {
 	const workflow = workflowNames(api, repo);
 	const branch = headBranches(api, repo);

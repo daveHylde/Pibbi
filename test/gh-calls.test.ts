@@ -41,9 +41,10 @@ const EXCEPTIONS: Exception[] = [
 	{ file: "scripts/setup-report.ts", only: "const ASKS_FORGE", why: "recognises the calls in session logs; runs none" },
 	{ file: "scripts/slim-sync", why: "opens PRs on Pibbi's own repo" },
 	{ file: "skills/pibbi/herr-nilsson/rollout.sh", why: "reads the CI of Pibbi's own repo" },
-	{ file: "scripts/retro-check.ts", why: "retro, moved by #589" },
-	{ file: "prompts/retro.md", why: "retro, moved by #589" },
-	{ file: "tingfinn/", why: "moved by #589" },
+	{ file: "tingfinn/internal/gh/gh.go", only: 'exec.CommandContext(ctx, "gh"', why: "the GitHub client's runner; a Gitea repo's client runs forge" },
+	{ file: "tingfinn/internal/gh/gh.go", only: 'fmt.Errorf("gh ', why: "names the GitHub client's call in an error" },
+	{ file: "tingfinn/internal/gh/runs.go", only: 'fmt.Errorf("gh ', why: "names the GitHub client's call in an error" },
+	{ file: "tingfinn/internal/gh/runs.go", only: "gh api fills these in", why: "says why the GitHub client's path has placeholders" },
 ];
 
 /** gh run by name in a shell or an instruction, or named as a program in code. */

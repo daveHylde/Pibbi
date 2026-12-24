@@ -16,8 +16,8 @@ it by hand.
 - `<pibbi>` is this package's folder; `<agent dir>` is `$PI_CODING_AGENT_DIR`, default `~/.pi/agent`.
 - `build.sh` builds the binary into `${XDG_CACHE_HOME:-~/.cache}/tingfinn/` when it is missing, older than the
   source or built from another copy, and prints its path. Needs Go, plus `gh` (signed in) and
-  [herdr](https://herdr.dev) at run time.
-- `--repo owner/name` picks the repo; default is the current directory's. `--decisions` and `--sessions` (the board
+  [herdr](https://herdr.dev) at run time. A repo whose remote is on a Gitea needs no `gh`: see [On Gitea](#on-gitea).
+- `--repo owner/name` (Gitea: `host/owner/name`) picks the repo; default is the current directory's. `--decisions` and `--sessions` (the board
   files, see The board files) are optional: without both the dashboard shows only the live parts; a file not written
   yet reads as empty.
 - `--project <n>` picks the GitHub project that is the Priority board (see What it shows); default is the repo's
@@ -52,6 +52,17 @@ it by hand.
   `scripts/slots.ts` of the Pibbi the binary was built from; `""` shows no card and no order.
 - `--remind <duration>` (default `2h`; `0` turns reminders off): how often the board reminds you about the top
   waiting item; a red one every 15 minutes, or every `--remind` if that is shorter. See Pings.
+
+## On Gitea
+
+The client follows the repo's remote: on a Gitea (a `host/owner/name` repo) tingfinn reads and writes through Pibbi's
+`scripts/bin/forge` with the `tea` login of that host. Open PRs, Actions, `needs-human`, what it watches and warns
+about, the Priority board, turning auto-merge off and pausing the train work as on GitHub. Gitea has no project board:
+every open issue is on the board (`--project` picks nothing), its Priority its `priority:<level>` label, its tickets the
+issues whose body says `Part of #<spec>` and that the spec depends on. A refresh asks once per open issue for those and
+for what blocks it. When Gitea does not answer, the last state stays on screen with the error. A refresh reads a PR
+again only when its `updatedAt` moved; checks and conflicts come with the list, and the review threads of a PR that
+has any are read every time, since resolving one does not move it.
 
 ## Pings
 
@@ -118,8 +129,7 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   failed: <workflow>`, so it is not taken for the train's state. A run is slow past twice the median of its workflow's
   successful runs in view (at least 5m; 30m when none finished); a run queued 5m or more turns yellow. It costs one
   REST call per GitHub refresh (`actions/runs`, the 50 newest runs: on a busy repo that is the last half hour or so)
-  and keeps the last result between refreshes; a failed call shows `✘ error` and why. GitHub only: a Gitea backend
-  would need its own runs call.
+  and keeps the last result between refreshes; a failed call shows `✘ error` and why, with the runs last read under it.
 - **Pull requests**: every open PR, under two lines of status. The heading counts them and shows the merge train
   (`● train` running, `■ train stopped`, `○ no train yet`, `✘ train:` and the error when its state cannot be read) and the merge mode (`all` green, `safe-only` yellow, `none`
   red). While no train runs, lines under the heading say `down since <time>: <why>` and, when this board tries
@@ -149,9 +159,16 @@ has approved it.
 - **What waits on you** (the decisions file's `waiting`, and what tingfinn finds itself: an open `you:` tab, a blocked
   agent no item names): each is a `▶` on the line of the issue it is about, which stays under its Priority, in its place.
   A ready item is `▶<n>`: the numbers follow herr-nilsson's order, most important first, then what tingfinn found. The
-  mark has its urgency's colour, on the selected line too: red = you hold up the release or other running work now,
+  mark has its urgency's colour: red = you hold up the release or other running work now,
   yellow = holds up something, not urgent, grey = holds up nothing; not set or unknown = no colour. The heading counts
-  them (`▶ 3`). `tab` goes to `▶1`, then the next number, and round (in the input field `tab` keeps its meaning).
+  them (`▶ 3`). `n` goes to the next line with a `▶<n>` down the screen, and round; `tab` goes to `▶1`, then the next
+  number, and round (in the input field both keep their meaning).
+
+  The whole line of a ready item is light yellow, from edge to edge of the pane, and a stronger amber with bold text
+  when selected. Its text is near-black and its parts lose their colours, but for `▶` (dark red, dark brown, dark grey,
+  near-black when no urgency is set) and the `!` (dark red). These are fixed colours, not the terminal theme's, but in
+  a 16-colour terminal: black on bright yellow, selected on yellow, the `▶` red, magenta, blue or black. A line with a
+  dimmed `▶`, or that waits on anything else, has no background, and `snapshot` has none.
 
   On a line with `▶` the session cell shows the item's tab, and `enter` goes to it, in any workspace of this machine
   (an item with no live tab leaves the cell with the issue's own session, and `enter` goes there if that session is on
@@ -171,7 +188,7 @@ has approved it.
   `snapshot` lists each item under **Waiting on you**, in full on one line, one that is not ready with why.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
-  through the `forge.Board` interface (`internal/forge`) so a Gitea backend can replace GitHub. Its open issues with
+  through the `forge.Board` interface (`internal/forge`); on a Gitea see [On Gitea](#on-gitea). Its open issues with
   no parent on the board are grouped by their **Priority**, the issue field, else the project's
   single-select field named `Priority`: `Urgent`, `High`, `Medium`, `Low`, any other value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
   under `done`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's `short`
@@ -491,7 +508,8 @@ it waits, and why the rollout stopped. With neither, that section is not there.
 | Key | Does |
 |---|---|
 | `j` `k` / arrows, `ctrl+d` `ctrl+u`, `g` `G` | Move |
-| `n` | On a line the order has whose item has not started: mark it next, so it stands first (`slots.ts next <issue> --repo <repo>`, the command herr-nilsson runs); on a marked one, take the mark off (`unnext`). A mark ends when the item starts |
+| `n` | Go to the next line that waits on you (`▶<n>`) down the screen, and round, each item once; with none, the status line says `nothing waits on you` |
+| `f` | On a line the order has whose item has not started: mark it next, so it stands first (`slots.ts next <issue> --repo <repo>`, the command herr-nilsson runs); on a marked one, take the mark off (`unnext`). A mark ends when the item starts |
 | `tab` | Go to `▶1`, then the next number, and round |
 | `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode, a `- hold:` and a merge order, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
