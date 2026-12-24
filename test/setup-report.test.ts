@@ -328,7 +328,8 @@ test("given pull requests and CI runs on GitHub, when the report runs, then it c
 	});
 	f.gh(answering([pull(ago(3), ago(1)), pull(ago(2), null), pull(ago(10), ago(9))], [ci(ago(3), "success"), ci(ago(2), "failure"), ci(ago(2), "cancelled"), ci(ago(10), "success", "other")]));
 
-	const { pullRequests, checks } = f.report();
+	// A covered repo on Gitea is named with its host, which GitHub is never asked about.
+	const { pullRequests, checks, notes } = f.report("--repo", "app", "--repo", "me/app", "--repo", "git.example.com/me/tool");
 
 	assert.deepEqual(pullRequests, { merged: { current: 1, previous: 1 }, hoursToMerge: { current: 48, previous: 24 } });
 	assert.deepEqual(checks["CI smoke"], {
@@ -339,6 +340,7 @@ test("given pull requests and CI runs on GitHub, when the report runs, then it c
 		caught: { current: 1, previous: 0 },
 	});
 	for (const line of readFileSync(join(f.home, "gh.log"), "utf8").trim().split("\n")) assert.match(line, /^api repos\/me\/app\//);
+	assert.doesNotMatch(notes.join("\n"), /git\.example\.com/);
 });
 
 test("given GitHub down, when the report runs, then only its numbers are left out, and it says so", () => {
