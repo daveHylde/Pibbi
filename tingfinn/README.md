@@ -159,9 +159,16 @@ has approved it.
 - **What waits on you** (the decisions file's `waiting`, and what tingfinn finds itself: an open `you:` tab, a blocked
   agent no item names): each is a `▶` on the line of the issue it is about, which stays under its Priority, in its place.
   A ready item is `▶<n>`: the numbers follow herr-nilsson's order, most important first, then what tingfinn found. The
-  mark has its urgency's colour, on the selected line too: red = you hold up the release or other running work now,
+  mark has its urgency's colour: red = you hold up the release or other running work now,
   yellow = holds up something, not urgent, grey = holds up nothing; not set or unknown = no colour. The heading counts
-  them (`▶ 3`). `tab` goes to `▶1`, then the next number, and round (in the input field `tab` keeps its meaning).
+  them (`▶ 3`). `n` goes to the next line with a `▶<n>` down the screen, and round; `tab` goes to `▶1`, then the next
+  number, and round (in the input field both keep their meaning).
+
+  The whole line of a ready item is light yellow, from edge to edge of the pane, and a stronger amber with bold text
+  when selected. Its text is near-black and its parts lose their colours, but for `▶` (dark red, dark brown, dark grey,
+  near-black when no urgency is set) and the `!` (dark red). These are fixed colours, not the terminal theme's, but in
+  a 16-colour terminal: black on bright yellow, selected on yellow, the `▶` red, magenta, blue or black. A line with a
+  dimmed `▶`, or that waits on anything else, has no background, and `snapshot` has none.
 
   On a line with `▶` the session cell shows the item's tab, and `enter` goes to it, in any workspace of this machine
   (an item with no live tab leaves the cell with the issue's own session, and `enter` goes there if that session is on
@@ -501,7 +508,8 @@ it waits, and why the rollout stopped. With neither, that section is not there.
 | Key | Does |
 |---|---|
 | `j` `k` / arrows, `ctrl+d` `ctrl+u`, `g` `G` | Move |
-| `n` | On a line the order has whose item has not started: mark it next, so it stands first (`slots.ts next <issue> --repo <repo>`, the command herr-nilsson runs); on a marked one, take the mark off (`unnext`). A mark ends when the item starts |
+| `n` | Go to the next line that waits on you (`▶<n>`) down the screen, and round, each item once; with none, the status line says `nothing waits on you` |
+| `f` | On a line the order has whose item has not started: mark it next, so it stands first (`slots.ts next <issue> --repo <repo>`, the command herr-nilsson runs); on a marked one, take the mark off (`unnext`). A mark ends when the item starts |
 | `tab` | Go to `▶1`, then the next number, and round |
 | `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode, a `- hold:` and a merge order, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
