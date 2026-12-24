@@ -20,7 +20,7 @@ The rest of the skill is in the files beside this one, and binds you as it does.
 
 **When you start this session**, read start.md now and follow it.
 
-Names used throughout: `<skill dir>` is the folder this file is in, `<mail>` its `mail.sh` as an absolute path, `<dash>` the tingfinn binary whose path `<skill dir>/../../../tingfinn/build.sh` prints, `<agent dir>` `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`), `<repo>` the lowercased repo name in agent, tab and pane names, and `<owner_repo>` is what `forge repo key <owner/name>` prints.
+Names used throughout: `<skill dir>` is the folder this file is in, `<mail>` its `mail.sh` as an absolute path, `<dash>` the tingfinn binary whose path `<skill dir>/../../../tingfinn/build.sh` prints, `<agent dir>` `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`), `<repo>` the lowercased repo name in agent, tab and pane names, and `<owner_repo>` is what `forge repo key` prints.
 
 ## You delegate; you decide
 
