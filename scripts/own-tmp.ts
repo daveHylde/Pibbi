@@ -1,7 +1,7 @@
 /**
  * Runs a test command with a temp directory of its own (#514, spec #354) and fails when something is left there,
- * so that a leak is caught in the change that makes it. package.json's `test` and `check:diff` run the node and
- * the Go tests through it.
+ * so that a leak is caught in the change that makes it. package.json's scripts that run tests (`test`,
+ * `check:diff`, and `test:shard` and `test:go`, which CI runs) run the node and the Go tests through it.
  *
  *   node --experimental-strip-types scripts/own-tmp.ts <command> [args...]
  *

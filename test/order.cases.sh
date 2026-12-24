@@ -155,7 +155,7 @@ test_exits_2_on_bad_usage_or_outside_a_repo() {
   done
   echo '{"nameWithOwner":""}' >"$T/gh/repo.json"
   run_order 12
-  [ "$CODE" = 2 ] && grep -q 'not a GitHub repo checkout' "$T/err" || fail "no repo: exit $CODE $(cat "$T/err")"
+  [ "$CODE" = 2 ] && grep -q 'not a GitHub or Gitea repo checkout' "$T/err" || fail "no repo: exit $CODE $(cat "$T/err")"
 }
 
 test_exits_2_when_threads_or_issue_labels_cannot_be_read() {

@@ -11,7 +11,7 @@
 #                               <to> that is no live agent here and is one on a `herdr machine list` machine gets it
 #                               there instead, from that machine's mail.sh over ssh (a failed one exits non-zero); a
 #                               mailbox here keeps it here, except a herr-nilsson-* one
-#   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
+#   mail.sh take <name>         print <name>'s waiting messages, oldest first, a blank line between; they are then read
 #   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
 #   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
 #
@@ -40,13 +40,13 @@
 # question (each question a batch holds), and `withdrawn`, one line `<id>\t<who>\t<reason>`.
 #
 # Unread mail. A mail with a `decide:`, `stuck:` or `waiting:` item (with or without an id) is not sent while a mailbox
-# the sender's pane reads holds mail: that is printed on stdout and counts as delivered (exit 5); send again if the
-# question still stands.
+# the sender's pane reads holds mail (exit 5). That mail stays unread, so output that is cut off loses none: the last
+# line names the `take` to run. Send again if the question still stands.
 # Mail from code (MAIL_FROM_CODE=1) is not held back.
 #
 # Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` (the reader's pane ID) and
-# tmp/, new/, cur/: a message is written to tmp/ and renamed into new/. `take` here renames it into cur/ and removes
-# it; the nilsson-inbox extension renames it in new/ from .msg to .seen while it hands it over and removes it once its
+# tmp/, new/, cur/, read/: a message is written to tmp/ and renamed into new/. `take` here renames it into cur/ and,
+# once printed, into read/, which keeps the newest 200; the nilsson-inbox extension renames it in new/ from .msg to .seen while it hands it over and removes it once its
 # session has received it. Only a .msg is unread: `take` and `wait` leave a .seen one to the extension.
 set -uo pipefail
 
@@ -57,18 +57,27 @@ usage() {
   exit 2
 }
 
-take() { # take DIR: print and remove the messages in DIR/new
+has_mail() { compgen -G "$root/$1/new/*.msg" >/dev/null; } # has_mail NAME (no pipe: under pipefail a long listing cut short reads as empty)
+
+take() { # take DIR: print the messages in DIR/new and move them to DIR/read; one that cannot be printed stays unread
   local dir=$1 f base first=1
   [ -d "$dir/new" ] || return 0
+  trap '' PIPE # a reader that closes early fails the print below instead of ending this script halfway
   for f in $(ls "$dir/new" 2>/dev/null | grep '\.msg$' | sort); do
     base=$(basename "$f")
     mv "$dir/new/$base" "$dir/cur/$base" 2>/dev/null || continue # another reader took it
-    [ $first = 1 ] || printf '\n\n'
+    if ! { { [ $first = 1 ] || printf '\n\n'; } && cat "$dir/cur/$base"; } 2>/dev/null; then
+      mv "$dir/cur/$base" "$dir/new/$base"
+      echo "mail.sh: could not print all mail; the rest is still unread" >&2
+      return 1
+    fi
     first=0
-    cat "$dir/cur/$base"
-    rm -f "$dir/cur/$base"
+    { mkdir -p "$dir/read" && mv "$dir/cur/$base" "$dir/read/$base"; } 2>/dev/null ||
+      echo "mail.sh: cannot keep a printed mail in $dir/read; it is in $dir/cur/$base" >&2
   done
-  [ $first = 1 ] || printf '\n'
+  [ $first = 0 ] || return 0
+  printf '\n'
+  ls "$dir/read" 2>/dev/null | sort | head -n -200 | while IFS= read -r base; do rm -f "${dir:?}/read/${base:?}"; done
 }
 
 boxes() { # print the names of the mailboxes this pane reads
@@ -79,15 +88,14 @@ boxes() { # print the names of the mailboxes this pane reads
   done
 }
 
-unread_first() { # a question waits for its sender's unread mail: print that mail instead of sending, exit 5
-  local box got all=""
+unread_first() { # a question waits for its sender's unread mail: say how to read it instead of sending, exit 5
+  local box takes=""
   for box in $mine; do
-    got=$(take "$root/$box")
-    [ -z "$got" ] || all="${all:+$all$'\n\n'}$got"
+    has_mail "$box" && takes+="${takes:+; }$0 take $box"
   done
-  [ -n "$all" ] || return 0
-  printf '%s\n' "$all"
-  echo "mail.sh: not sent: unread mail came first; read it, then send again if the question still stands" >&2
+  [ -n "$takes" ] || return 0
+  # ready-gate.sh reads what follows the last colon and space.
+  echo "mail.sh: not sent: unread mail came first; run this alone and read all it prints, then send again if the question still stands: $takes" >&2
   exit 5
 }
 
@@ -366,7 +374,7 @@ case "$cmd" in
   wait)
     [ $# -eq 1 ] || [ $# -eq 2 ] || usage
     end=$((SECONDS + ${2:-0}))
-    until ls "$root/$1/new" 2>/dev/null | grep -q '\.msg$'; do
+    until has_mail "$1"; do
       [ $# -eq 2 ] && [ "$SECONDS" -ge "$end" ] && exit 0
       sleep 1
     done

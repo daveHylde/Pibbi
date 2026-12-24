@@ -8,24 +8,43 @@ and the `git:` source load the same package.
 ## Every change
 
 1. Land the change on a ticket branch with its tests. The package-load smoke
-   (`npm run smoke`) and the unit suite (`npm test`) must pass against the
-   pinned Pi release and `latest` — CI runs both on every push.
-2. Bump `version` in `package.json`. Pibbi ships `1.0.0`-style versions; the
-   minor number is the feature line, the patch number is the fix.
-3. Add a `## [<version>] - <YYYY-MM-DD>` section at the top of `CHANGELOG.md`,
-   with `### New Features` and/or `### Improvements` as Pi's own changelog does.
-   Write it for a user reading "Extension Updates", not out of commits: what
-   changed in behaviour, what they now have to do (usually nothing), and how it
-   was verified.
+   (`npm run smoke`) and the unit suites (`npm test`, and the Go tests and vet, `npm run test:go`) must pass against the
+   pinned Pi release and `latest`. On a push CI runs the smoke on both and the
+   unit suite on the pinned release only; its daily or hand-started run
+   (`gh workflow run smoke.yml --ref <branch>`) runs the suite on both.
+2. In the same change, write its changelog entry as a fragment,
+   `changelog.d/<issue>-<slug>.md` ([format](../changelog.d/README.md)), not in
+   `CHANGELOG.md`. Write it for a user reading "Extension Updates", not out of
+   commits: what changed in behaviour, what they now have to do (usually
+   nothing), and how it was verified.
 
-Version and changelog go in the same commit as the change, so the changelog can
-never describe a version that was never written.
+## The release commit
+
+1. Bump `version` in `package.json`. Pibbi ships `1.0.0`-style versions; the
+   minor number is the feature line, the patch number is the fix.
+2. Join the entries, from the repo root:
+
+   ```bash
+   node --experimental-strip-types scripts/changelog-join.ts <version> [YYYY-MM-DD]
+   ```
+
+   It moves what `[Unreleased]` holds and every fragment into a new
+   `## [<version>] - <date>` section (the date defaults to today, UTC), grouped by
+   heading, leaves `[Unreleased]` empty and deletes the fragments. It refuses,
+   changing nothing, a malformed version, a malformed or impossible date, a
+   version already there, a malformed fragment, a repeated entry title and a
+   release with nothing in it. Read the section it wrote.
+
+Version and joined changelog go in the same commit, so the changelog can never
+describe a version that was never written.
 
 ## Tagging
 
+Where there is a `heavy`, every test run here goes through it (`heavy npm test`).
+
 ```bash
 git switch main && git pull --ff-only
-npm test && npm run smoke
+npm test && npm run test:go && npm run smoke
 git tag -a v1.0.0 -m "Pibbi v1.0.0"
 git push origin v1.0.0
 ```
@@ -39,7 +58,7 @@ Pushing the tag is the release: the `publish` workflow publishes to npm from
 the tag via trusted publishing — the job exchanges a short-lived OIDC token
 minted from the workflow's identity for a registry session, so nothing is
 stored (no `NPM_TOKEN` secret, no OTP) and each publish gets automatic
-provenance. It runs `npm ci`, `npm test`, refuses a version the registry
+provenance. It runs `npm ci`, `npm test`, `npm run test:go`, refuses a version the registry
 already has, then `npm publish`. The workflow must match the trusted publisher
 configured in the package's settings on npmjs.com (user `daveHylde`, repo
 `daveHylde/Pibbi`, file `publish.yml`); a configuration that never publishes

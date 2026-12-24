@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -41,14 +41,47 @@ test("applyDefaults: writes enableSkillCommands true only into settings that lac
 });
 
 /** Run the setup wizard in a throwaway agent dir, pi-lsp.json pre-made so its ask is skipped. */
-async function runWizard(dir: string, answers: string) {
+async function runWizard(dir: string, answers: string, home = tmpDir("pibbi-home-")) {
 	await writeFile(join(dir, "pi-lsp.json"), "{}\n");
 	return spawnSync(fileURLToPath(new URL("../scripts/pibbi-setup", import.meta.url)), {
 		input: `${answers}\n`,
 		encoding: "utf8",
-		env: { ...process.env, PI_CODING_AGENT_DIR: dir },
+		env: { ...process.env, PI_CODING_AGENT_DIR: dir, HOME: home },
 	});
 }
+
+const FORGE = fileURLToPath(new URL("../scripts/bin/forge", import.meta.url));
+
+test("pibbi-setup: offers the forge link for a plain terminal, and makes it only on a yes", async () => {
+	// Asks in order: host config, jev, skill-commands opt-out, setup marker, forge link.
+	const no = tmpDir("pibbi-home-");
+	const refused = await runWizard(tmpDir("pibbi-wizard-"), "n\nn\nn\nn\nn", no);
+	assert.equal(refused.status, 0, refused.stderr + refused.stdout);
+	assert.equal(existsSync(join(no, ".local/bin/forge")), false);
+
+	const home = tmpDir("pibbi-home-");
+	const dir = tmpDir("pibbi-wizard-");
+	const made = await runWizard(dir, "n\nn\nn\nn\ny", home);
+	assert.equal(made.status, 0, made.stderr + made.stdout);
+	assert.equal(await readlink(join(home, ".local/bin/forge")), FORGE);
+	assert.match(made.stdout, /\.local\/bin is not on your PATH/);
+	const again = await runWizard(dir, "n\nn\nn\nn", home);
+	assert.match(again.stdout, /forge: .* links here already/);
+});
+
+test("pibbi-setup: never replaces a forge it did not make", async () => {
+	for (const make of [(file: string) => writeFile(file, "theirs\n"), (file: string) => symlink("/nowhere/forge", file)]) {
+		const home = tmpDir("pibbi-home-");
+		const file = join(home, ".local/bin/forge");
+		await mkdir(join(home, ".local/bin"), { recursive: true });
+		await make(file);
+		const before = await lstat(file);
+		const run = await runWizard(tmpDir("pibbi-wizard-"), "n\nn\nn\nn\ny", home);
+		assert.equal(run.status, 0, run.stderr + run.stdout);
+		assert.match(run.stdout, /is not Pibbi's; left as it is/);
+		assert.equal((await lstat(file)).ino, before.ino);
+	}
+});
 
 /** A settings.json that is absent reads as an empty object. */
 async function readSettings(dir: string): Promise<Record<string, unknown>> {

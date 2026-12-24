@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInteractive } from "./interactive-launch.ts";
@@ -18,12 +18,13 @@ function alive(pid: number): boolean {
 // Pi under script(1) runs in its own session, so killing script's process group misses it. A Pi left
 // running saves its settings again later, over whatever the caller wrote in the meantime: the smoke's
 // rewound changelog version, so the next launch drew no "Extension Updates" block.
-test("runInteractive returns only once the launched program is gone", async (t) => {
+test("runInteractive returns only once the launched program is gone, and its settings lock with it", async (t) => {
 	const dir = tmpDir("interactive-launch-");
 	const pidFile = join(dir, "pi.pid");
+	const lock = join(dir, "settings.json.lock");
 	// A stand-in Pi that ignores the hangup a closing pty sends, as a Pi saving its settings on the way out outlives it.
 	const fakePi = join(dir, "pi");
-	writeFileSync(fakePi, `#!/bin/sh\ntrap '' HUP TERM\necho $$ > '${pidFile}'\necho ready\nwhile :; do sleep 0.1; done\n`);
+	writeFileSync(fakePi, `#!/bin/sh\ntrap '' HUP TERM\necho $$ > '${pidFile}'\nmkdir '${lock}'\necho ready\nwhile :; do sleep 0.1; done\n`);
 	chmodSync(fakePi, 0o755);
 
 	const result = await runInteractive({
@@ -41,4 +42,5 @@ test("runInteractive returns only once the launched program is gone", async (t) 
 
 	assert.equal(result.seen, true);
 	assert.equal(alive(pid), false, `pid ${pid} still running after runInteractive returned`);
+	assert.equal(existsSync(lock), false, "a lock left behind keeps the next Pi from reading its settings");
 });
