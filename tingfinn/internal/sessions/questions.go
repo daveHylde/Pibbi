@@ -33,13 +33,15 @@ var (
 	opening = regexp.MustCompile(`(?i)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?`)
 	// The start of an item (mail.sh's `item`): a batch holds several, each with
 	// its own id.
-	item     = regexp.MustCompile(`(?im)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?(?:(?:decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi]\d+:|(?:decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)`)
+	item     = regexp.MustCompile(`(?im)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?(?:(?:decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi]\d+:|withdraw all:|(?:decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)`)
 	numbered = regexp.MustCompile(`(?i)^(?:decide|stuck|waiting|ask the user|instruction):`)
 	asksFor  = regexp.MustCompile(`(?im)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?(decide(?: (q\d+))?:(?s:.*))`)
 	takes    = regexp.MustCompile(`(?im)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?withdraw (q\d+):`)
 	// An answer or withdrawal, of the question named or (decided:) of none.
-	closes  = regexp.MustCompile(`(?im)(?:^(?:- )?|\bfrom [^:\n]+: *)(?:(?:urgent|incident): *)?(?:(?:decided|ask the user|withdraw) (q\d+):|decided:)`)
-	printed = regexp.MustCompile(`(?m)^[qi]\d+$`)
+	closes = regexp.MustCompile(`(?im)(?:^(?:- )?|\bfrom [^:\n]+: *)(?:(?:urgent|incident): *)?(?:(?:decided|ask the user|withdraw) (q\d+):|decided:)`)
+	// Every question the session has open is taken back at once.
+	withdrawsAll = regexp.MustCompile(`(?im)(?:^(?:- )?|\bfrom [^:\n]+: *)(?:(?:urgent|incident): *)?withdraw all:`)
+	printed      = regexp.MustCompile(`(?m)^[qi]\d+$`)
 	// The second form is a mail to another machine that failed.
 	notSent = regexp.MustCompile(`(?m)^(?:mail\.sh: (?:\S+ on .+: )?not sent|agent_blocked)`)
 	// What the mail command prints of each mail, in the order they ran: its ids,
@@ -258,6 +260,10 @@ func (l *Log) ask(id, text string, at time.Time) {
 
 // answers closes what s, a mail or a notice, answers or withdraws.
 func (l *Log) answers(s string) {
+	if withdrawsAll.MatchString(s) {
+		l.Asked = nil
+		l.oldest()
+	}
 	for _, m := range closes.FindAllStringSubmatch(s, -1) {
 		l.close(strings.ToLower(m[1]))
 	}

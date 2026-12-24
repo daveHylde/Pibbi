@@ -1174,7 +1174,8 @@ pane and hands it to the session as one message once the session is idle. Until
 then it waits in the mailbox (but for urgent mail, added to a tool result, and a
 `withdraw` for the open question card carrying its id, which closes at once with who
 and why; a wizard carrying the withdrawn id runs nothing more until its redrafted plan
-is approved or carries a new question id), so it never lands in your editor: pi puts what it
+is approved or carries a new question id; a `withdraw all`, which only code sends,
+closes every card and holds the open wizard), so it never lands in your editor: pi puts what it
 has queued there when you interrupt a run or press the dequeue key. Mail leaves
 the mailbox only once the session has received it, so one pi refuses, or one in
 flight when the session closes, is delivered later or by the next session. The

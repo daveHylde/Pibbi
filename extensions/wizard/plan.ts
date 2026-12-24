@@ -27,6 +27,9 @@
  * One thing still runs: the verify of a running step with
  * `applies` (index.ts's `wizard_run`), so that what it changed on a live system can be set done and recorded; a step whose
  * run the user was asked for and that never started (`unrun`) changed nothing, and gets neither.
+ *
+ * A `withdraw all` mail holds the open wizard the same way, with or without a question id; `heard` keeps the mails it was
+ * held by, so that one announced again holds no later plan.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -89,7 +92,8 @@ export interface Plan {
 	/** The id of the mail question that asks for this wizard (`q17`); its cards carry it. */
 	question?: string;
 	/** Set once that question was withdrawn, until the redraft is approved or carries a new question. redrafted: `set` has replaced the plan since. */
-	withdrawn?: { question: string; by: string; reason: string; redrafted?: boolean };
+	withdrawn?: { question?: string; by: string; reason: string; redrafted?: boolean };
+	heard?: string[];
 }
 
 /** What a withdrawn wizard with an applying step running still lets happen; empty without one, and for the step `unrun`, which never started. */
@@ -102,7 +106,7 @@ export function stillVerify(plan: Plan, unrun?: string): string {
 
 /** What every refused run of the withdrawn wizard of `plan` says. */
 export const refusal = (plan: Plan, unrun?: string) =>
-	`The wizard's question ${plan.withdrawn!.question} was withdrawn by ${plan.withdrawn!.by}: ${plan.withdrawn!.reason}. The user did not answer it: this is neither a yes nor a no. ` +
+	`${plan.withdrawn!.question ? `The wizard's question ${plan.withdrawn!.question}` : "The wizard"} was withdrawn by ${plan.withdrawn!.by}: ${plan.withdrawn!.reason}. The user did not answer it: this is neither a yes nor a no. ` +
 	`No step runs until the user approves a new plan (wizard_plan op set, then approve), or the redraft has the id of a new request that asks for it (op question); op stop leaves the wizard unfinished.${stillVerify(plan, unrun)}`;
 
 export const appliesToProd = (step: Step): boolean => !!step.applies?.some((a) => a.stage === "prod");
@@ -129,8 +133,8 @@ export type PlanOp =
 	/** The step's verify passed; `passed: false`: it is run again, so the last pass no longer counts. */
 	| { op: "passed"; id: string; passed?: boolean }
 	| { op: "question"; question: string }
-	/** The plan's question was taken back. */
-	| { op: "withdraw"; by: string; reason: string };
+	/** The plan's question was taken back, or all questions were, by the mail `mail`. */
+	| { op: "withdraw"; by: string; reason: string; mail?: string };
 
 type Env = Record<string, string | undefined>;
 
@@ -430,7 +434,8 @@ export function applyOp(plan: Plan, op: PlanOp, unrun?: string): Plan {
 			return release({ ...plan, question: op.question });
 		case "withdraw": {
 			const { question, ...rest } = plan;
-			return { ...rest, withdrawn: { question: question!, by: op.by, reason: op.reason } };
+			const heard = op.mail ? { heard: [...(plan.heard ?? []), op.mail] } : {};
+			return { ...rest, ...heard, withdrawn: { question: question ?? held?.question, by: op.by, reason: op.reason } };
 		}
 		default:
 			throw new Error(`unknown op "${(op as { op: string }).op}"`);

@@ -477,3 +477,15 @@ func TestTheReadyGatesOutcomeIsKeptPerPR(t *testing.T) {
 		t.Errorf("held after it was queued: %+v", got)
 	}
 }
+
+func TestWithdrawAllClosesEveryQuestion(t *testing.T) {
+	two := read(Log{}, append(ask(0, "a", "from spec1-owner: decide: A or B?", "q1"),
+		ask(2, "b", "from spec1-owner: decide: C or D?", "q2")...)...)
+	mail := "from dispatcher: urgent: withdraw all: #1 was closed as not planned\ninstruction: stop all work on #1"
+	if got := read(two.clone(), piUser(5, mail)); got.Decide != "" || len(got.Asked) != 0 {
+		t.Errorf("after withdraw all: %q, %d open", got.Decide, len(got.Asked))
+	}
+	if got := read(two.clone(), piUser(5, "from herr-nilsson: instruction: never send withdraw all: yourself")); len(got.Asked) != 2 {
+		t.Errorf("a mention closed questions: %d open", len(got.Asked))
+	}
+}

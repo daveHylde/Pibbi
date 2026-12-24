@@ -72,6 +72,13 @@
 #     round asks it, without a model, what is due (new friction or an open retro note). `run` starts it in the background with a free agent slot and no
 #     pause; `card` starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
 #     the script measure each accepted change whose PR merged seven days ago (`measure`).
+#   - Before and after each round, and every 60 s (DISPATCH_DROPPED_S) between rounds and while a round waits for its
+#     session starts (not while it starts a proposal or a card), work closed as not planned is looked for (REST, the
+#     closed issues of each session's GitHub repo since an hour ago or the last successful look; Gitea keeps no close
+#     reason): each live implementation or
+#     adopted session whose issue, or the parent of the closed one, it is gets `withdraw all:` and an `instruction:` to
+#     stop, once per closing, kept in <notify>.dropped in the dispatcher's state folder. A failed send is retried, after
+#     reading that one issue (REST): no longer closed as that closing left it, the mail is dropped; unreadable, it waits.
 # It is the only writer of the sessions file (schema: tingfinn/README.md, The board files), rewritten whole (a temp
 # file, then mv) only when it changed. It never writes the decisions file.
 #
@@ -104,6 +111,8 @@ approvals=$here/../../../scripts/approvals.ts
 order_script=$here/../../../scripts/work-order.ts
 retro=${DISPATCH_RETRO:-$here/../../../scripts/retro-check.ts}
 retry=${DISPATCH_RETRY_S:-600}
+dropped_s=${DISPATCH_DROPPED_S:-60}
+[[ $dropped_s =~ ^[1-9][0-9]*$ ]] || dropped_s=60
 . "$here/../merge-train/pr-lib.sh"
 . "$here/published.sh"
 
@@ -687,6 +696,14 @@ round() {
     start "$name" "$ws" "$(jq -r '.label' <<<"$item")" "$(kickoff "$n" "$name" "$repo")" "for ${repo:-}#$n" "$dir" 9>&- &
     pids[i]=$!
   done
+  # The starts take minutes: dropped work is looked for meanwhile. Polled, as a signal cuts a `wait` short.
+  local pid look=$((SECONDS + dropped_s))
+  for pid in "${pids[@]}"; do
+    while kill -0 "$pid" 2>/dev/null; do
+      sleep 0.2
+      [ "$SECONDS" -lt "$look" ] || { dropped; look=$((SECONDS + dropped_s)); }
+    done
+  done
   for i in "${!pids[@]}"; do
     item=${starts[$i]}
     n=$(jq -r '.n' <<<"$item") repo=$(jq -r '.repo' <<<"$item")
@@ -878,12 +895,74 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
   esac
 }
 
+dropped_file=$state/$notify.dropped # {looked: {repo: epoch}, told: [key], pending: [mail]}
+# Mails each session, alive here or on another machine, whose issue or the parent of the closed one was closed as not
+# planned: once per session, issue and closing; a failed send stays in `pending`.
+dropped() {
+  local ses dec out live own list book at repo since mail_of key to earlier still
+  ses=$(jq -c . "$sessions" 2>/dev/null); dec=$(jq -c . "$decisions" 2>/dev/null)
+  out=$(herdr agent list 2>/dev/null) && live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$out" 2>/dev/null) || return 0
+  live=$(jq -c --argjson published "$(live_names)" '. + $published' <<<"$live") || return 0
+  own=$(jq -rn --argjson s "${ses:-null}" --argjson d "${dec:-null}" '$s.repo // $d.repo // empty')
+  [ -n "$own" ] || own=$(repo_now) || return 0
+  list=$(jq -cn --argjson s "${ses:-null}" --argjson d "${dec:-null}" --argjson live "$live" --arg own "$own" '
+    [(($s.kids // [])[] | select(.role == "implementation")), ($d.adopted // [])[]]
+    | map(select(.issue and (.machine or (.name | IN($live[])))) | {name, to: (.inbox // .name), issue, repo: (.repo // $own)})') || return 0
+  book=$(jq -c . "$dropped_file" 2>/dev/null)
+  [ -n "$book" ] || book='{}'
+  earlier=$(jq -c '[(.pending // [])[].key]' <<<"$book")
+  at=${DISPATCH_NOW:-$(date +%s)}
+  for repo in $(jq -r '[.[].repo] | unique[]' <<<"$list"); do
+    [[ $repo != */*/* ]] || continue # a Gitea repo keeps no close reason
+    since=$(date -u -d "@$(jq -r --arg r "$repo" --argjson at "$at" '[.looked[$r] // $at, $at - 3600] | min' <<<"$book")" +%FT%TZ)
+    out=$(cd / && "$forge" api "repos/$repo/issues?state=closed&since=$since&per_page=100" --paginate 2>"$state/$notify.dropped-err") ||
+      { say "could not read the closed issues of $repo: $(cat "$state/$notify.dropped-err")"; continue; }
+    book=$(jq -c --arg r "$repo" --argjson at "$at" --arg since "$since" --arg own "$own" --arg notify "$notify" --argjson list "$list" \
+      --slurpfile pages <(printf '%s' "$out") '
+      def ref($n): if ($r | ascii_downcase) == ($own | ascii_downcase) then "#\($n)" else "\($r)#\($n)" end;
+      [$pages[][] | select((.pull_request | not) and .state_reason == "not_planned" and .closed_at >= $since)] as $items
+      | .looked[$r] = $at
+      | reduce ($list[] | select(.repo == $r) as $k | $items[] as $i
+          | select($i.number == $k.issue or (($i.parent_issue_url // "") | ascii_downcase | endswith("/repos/\($r)/issues/\($k.issue)" | ascii_downcase)))
+          | ref($i.number) as $what
+          | {key: "\($k.name) \($r)#\($i.number) \($i.closed_at)", name: $k.name, to: $k.to, repo: $r, issue: $i.number, closed_at: $i.closed_at,
+             text: ("from dispatcher: urgent: withdraw all: \($what) was closed as not planned\ninstruction: stop all work on \($what), because it was closed as not planned: run no further step of it, stop its subagents and background jobs, leave its branch and PR as they are, and mail \($notify) done: \($what) dropped: <what had already run on a live system, else nothing>"
+               + (if $i.number == $k.issue then "" else ". Then go on with the rest of \(ref($k.issue)), and of the questions this withdrew ask again only those about that rest" end))}) as $m
+        (.; if any((.told // [])[]; . == $m.key) or any((.pending // [])[]; .key == $m.key) then . else .pending += [$m] end)' <<<"$book") || return 0
+  done
+  while IFS= read -r mail_of; do
+    still=''
+    key=$(jq -r '.key' <<<"$mail_of") to=$(jq -r '.to' <<<"$mail_of")
+    # A mail from an earlier look: its issue may have been reopened since.
+    if jq -e --arg k "$key" 'index($k)' <<<"$earlier" >/dev/null; then
+      out=$(read_issue "$(jq -r '.repo' <<<"$mail_of")" "$(jq -r '.issue' <<<"$mail_of")" 2>"$state/$notify.dropped-err") &&
+        still=$(jq -er --arg at "$(jq -r '.closed_at' <<<"$mail_of")" \
+          'if .state then .state == "closed" and .state_reason == "not_planned" and .closed_at == $at else empty end' <<<"$out" 2>>"$state/$notify.dropped-err")
+      # jq -e exits 1 on false, which is an answer: only no answer at all leaves it pending.
+      case $still in
+        true) ;;
+        false) book=$(jq -c --arg k "$key" '.pending |= map(select(.key != $k))' <<<"$book"); continue ;;
+        *) say "could not read the issue of $to's stop mail, not sent yet: $(cat "$state/$notify.dropped-err")"; continue ;;
+      esac
+    fi
+    if MAIL_FROM_CODE=1 "$mail" send "$to" "$(jq -r '.text' <<<"$mail_of")" </dev/null >/dev/null 2>&1; then
+      book=$(jq -c --arg k "$key" '.told += [$k] | .pending |= map(select(.key != $k))' <<<"$book")
+    else
+      say "could not mail $to that its work is dropped"
+    fi
+  done < <(jq -c --argjson list "$list" '(.pending // [])[] | select(.name as $n | any($list[]; .name == $n))' <<<"$book")
+  [ "$book" = "$(jq -c . "$dropped_file" 2>/dev/null)" ] ||
+    { printf '%s\n' "$book" >"$dropped_file.tmp.$$" && mv "$dropped_file.tmp.$$" "$dropped_file"; } || say "could not write $dropped_file"
+}
+
 unread_logged='' # what log_unread last logged
-cycle() { # one round, then the board and the card, which the round never depends on
+cycle() { # one round, then the board and the card, which the round never depends on; dropped work before and after
   local rc swept
   agents='' ws='' free='' ordered='' order_failed=0 now=${DISPATCH_NOW:-$(date +%s)}
+  dropped
   round
   rc=$?
+  dropped
   if swept=$(sweep); then
     log_unread "$swept"
     add_to_board "$swept"
@@ -899,9 +978,15 @@ if [ "$once" = 1 ]; then
 fi
 while :; do
   cycle
-  [ "$stop" = 1 ] && exit 0
-  sleep "$interval" & sleeper=$!
-  wait "$sleeper"
-  [ "$stop" = 1 ] && exit 0
-  sleeper=''
+  next=$((SECONDS + interval))
+  while :; do
+    [ "$stop" = 1 ] && exit 0
+    left=$((next - SECONDS))
+    [ "$left" -gt 0 ] || break
+    sleep "$((left < dropped_s ? left : dropped_s))" & sleeper=$!
+    wait "$sleeper"
+    [ "$stop" = 1 ] && exit 0
+    sleeper=''
+    [ "$SECONDS" -ge "$next" ] || dropped
+  done
 done
