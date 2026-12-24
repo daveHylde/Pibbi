@@ -121,6 +121,15 @@ export function urgentBarred(ledger: Ledger, title: string, keys: string[], now:
 
 type Forge = (args: string[], options?: { input?: string }) => string;
 
+/** A label that is already there is fine. */
+export function createLabel(forge: Forge, repo: string, label: string): void {
+	try {
+		forge(["label", "create", label, "-R", repo]);
+	} catch {
+		// it exists; a real failure shows at the label's use
+	}
+}
+
 /** Lets the dispatcher start it: the user's decision approves these fixes. A repo with no approval record gets none. */
 function approve(repo: string, issue: number): void {
 	try {
@@ -151,6 +160,7 @@ export function fileOwn(ledger: Ledger, change: { title: string; repo: string; b
 		return { issue: open.issue, url: `#${open.issue} of ${repo}`, created: false };
 	}
 	const title = own.kind === "small" ? SMALL_TITLE : change.title;
+	createLabel(forge, repo, "ready-for-agent");
 	const url = forge(["issue", "create", "-R", repo, "--title", title, "--label", "ready-for-agent", "--body-file", "-"], { input: `${change.body}\n\n${BOUNDS}` });
 	const issue = Number(url.split("/").pop());
 	approve(repo, issue);

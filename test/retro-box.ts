@@ -52,6 +52,10 @@ cat "${replies}/$n"
 		path.join(bin, "gh"),
 		`#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${T}/gh.log"
+# like GitHub, only a label that was created can be put on an issue
+repo= label= prev=
+for a in "$@"; do case "$prev" in -R) repo=$a ;; --label|--add-label) label=$a ;; esac; prev=$a; done
+[ -z "$label" ] || [ "$1" != issue ] || [ "$2" = list ] || grep -qxF "label create $label -R $repo" "${T}/gh.log" || { echo "could not add label: '$label' not found" >&2; exit 1; }
 case "$1 $2" in
   "issue list") echo '[{"number":7,"title":"An open issue about locks"}]' ;;
   "label create") ;;

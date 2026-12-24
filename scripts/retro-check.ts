@@ -55,7 +55,7 @@ import { type Area, areaTexts, nextArea } from "./retro-areas.ts";
 import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type RemovalStep, spent, stillThere, today, unanswered } from "./retro-candidates.ts";
 import { loops } from "./retro-loops.ts";
 import { editSection } from "./retro-edits.ts";
-import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred } from "./retro-own.ts";
+import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred, createLabel } from "./retro-own.ts";
 import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, freeRemoval, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
@@ -382,15 +382,6 @@ function forge(args: string[], options: { input?: string; repo?: string; timeout
 	const { input = "", repo = "", timeout = 60_000 } = options;
 	return output("forge", runForge(args, { input, timeout, env: { ...process.env, GH_REPO: repo } }));
 }
-/** A label that is already there is fine. */
-function createLabel(repo: string, label: string): void {
-	try {
-		forge(["label", "create", label, "-R", repo]);
-	} catch {
-		// it exists; a real failure shows at the label's use
-	}
-}
-
 /**
  * The primary checkouts of the user's own repos, on every forge: those of `checkout`'s owner, and of the user and the
  * orgs of that forge's login.
@@ -1056,7 +1047,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 		console.log(`nothing filed: ${refused}`);
 		return;
 	}
-	createLabel(s.repo, "ready-for-agent");
+	createLabel(forge, s.repo, "ready-for-agent");
 	const url = note ? note.url : forge(["issue", "create", "-R", s.repo, "--title", s.title, "--label", "ready-for-agent", "--body-file", "-"], { input: s.body });
 	if (note && !note.done) {
 		// A retry finds the body this command wrote: the note's text is what follows the heading.
@@ -1073,7 +1064,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 	if (option) {
 		try {
 			if (onGitea(s.repo)) {
-				createLabel(s.repo, option.id);
+				createLabel(forge, s.repo, option.id);
 				forge(["issue", "edit", n, "-R", s.repo, "--add-label", option.id]);
 			} else {
 				const id = JSON.parse(forge(["issue", "view", n, "-R", s.repo, "--json", "id"])).id;
