@@ -785,24 +785,27 @@ func (m *Model) sessionIssues(items []waitItem, d *nilsson.Doc, ps *prSet, act [
 	}
 }
 
-// withTriage adds to board the issues that need triage and are not on it, and
-// returns the numbers of all that need triage.
+// withTriage is a copy of board with the issues that need triage and are not on
+// it added, and the triage list's labels on those that are (a ticket off the
+// project comes without any); and the numbers of all that need triage.
 func (m *Model) withTriage(board []forge.Issue) ([]forge.Issue, map[int]bool) {
-	triage, has := map[int]bool{}, map[int]bool{}
-	for _, i := range board {
-		has[i.Number] = true
+	triage, at := map[int]bool{}, map[int]int{}
+	for k, i := range board {
+		at[i.Number] = k
 	}
-	out := slices.Clip(board)
+	out := slices.Clone(board)
 	for _, x := range m.ov.triage {
 		triage[x.Number] = true
-		if has[x.Number] {
-			continue
+		k, ok := at[x.Number]
+		if !ok {
+			k = len(out)
+			out = append(out, forge.Issue{Number: x.Number, Title: x.Title, Open: true, OffBoard: true})
 		}
-		i := forge.Issue{Number: x.Number, Title: x.Title, Open: true, OffBoard: true}
 		for _, l := range x.Labels {
-			i.Labels = append(i.Labels, l.Name)
+			if !slices.Contains(out[k].Labels, l.Name) {
+				out[k].Labels = append(slices.Clip(out[k].Labels), l.Name)
+			}
 		}
-		out = append(out, i)
 	}
 	return out, triage
 }

@@ -234,7 +234,7 @@ has approved it.
   on a line focuses its session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR. With Pibbi's `designer` role
   (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which `/role` sets; re-read every second)
   the screen's board keeps only the issues labelled `design` or with a `▶` or `!` (any case; a sub-issue's labels are read only when it is on
-  the project itself, and an issue's first 100 labels), headed `Priority board · design only`: a design sub-issue whose
+  the project itself or needs triage, and an issue's first 100 labels), headed `Priority board · design only`: a design sub-issue whose
   parent lacks the label stands as its own line under its Priority, and No issue keeps only its `▶`, `!` and message lines. With none, the section
   says `no open design issues on the board`. `snapshot`, herr-nilsson's view, keeps the whole board.
 
@@ -242,7 +242,7 @@ has approved it.
   place in the order shows its number): under its Priority when it is on the project, else under **No priority** after
   the others; a sub-issue whose parent has a line is only in that line's `i`. An issue is listed once. A dimmed last line
   says when there may be more than GitHub returned. In the designer role only those labelled `design` show. A parked
-  session ([Parked sessions](#parked-sessions)) has `⏸` instead of its status mark and its reason in `i`. With no tab it is
+  session ([Parked sessions](#parked-sessions)) has `⏸` instead of its status mark and its reason in `i`, also on the line of a tab where it is not the agent shown. With no tab it is
   `no tab ⏸` on its issue's line (a ticket's: its spec's), and another session of that line keeps the cell, with `⏸` after
   it; one whose issue is unknown or has no line is a No issue line.
 
