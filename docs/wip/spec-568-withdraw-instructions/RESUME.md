@@ -3,11 +3,11 @@
 - Ticket (also the spec): https://github.com/daveHylde/Pibbi/issues/568
 - Integration: `spec/568-withdraw-instructions`, worktree `~/repos/Pibbi.spec-568-withdraw-instructions`. No PR yet.
 - Ticket branch: `568-withdraw-instructions`, worktree `~/repos/Pibbi.568-withdraw-instructions`.
-- Paused by herr-nilsson (instruction i731258): start nothing until he mails.
+- Resumed 24 Dec 02:30 (dispatcher). Standing order: no verify_gate or L+ heavy job started 02:55-05:15.
 
 ## State
 
-- In progress: #568 (failing tests committed, 224545d; no implementation or docs yet)
+- In progress: #568 (Implementer building on the ticket branch)
 
 ## Next
 
