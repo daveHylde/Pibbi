@@ -34,7 +34,7 @@ after(() => {
 function copyVendor(): string {
 	const root = mkdtempSync(path.join(os.tmpdir(), "pibbi-starship-"));
 	temporaries.push(root);
-	for (const dir of ["src", "dist/chunks", "dist/index.ts"]) {
+	for (const dir of ["src", "dist/chunks", "dist/index.ts", "skills"]) {
 		cpSync(path.join(VENDOR_ROOT, dir), path.join(root, dir), { recursive: true });
 	}
 	return root;

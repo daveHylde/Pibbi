@@ -3,8 +3,8 @@ name: merge-train
 description: "Land several PRs in one repo one at a time when main requires up-to-date branches and has no merge queue. Use when queueing, levelling or overseeing PRs to auto-merge."
 ---
 
-The **train** is `merge-train.sh` beside this file: a script, no model, that lands a repo's open PRs with auto-merge
-on, one at a time. Each round (every 60 s) it brings the oldest BEHIND PR level with main, but only while no other
+The **train** is `merge-train.sh` beside this file: a script, no model, that lands the open PRs of a GitHub or Gitea
+repo that have auto-merge on, one at a time. Each round (every 60 s) it brings the oldest BEHIND PR level with main, but only while no other
 queued PR has CI running, so every PR merges on its own green run instead of racing the others back behind main.
 It wakes you only when a PR needs a decision. A queued PR labelled `needs-human` (agents implemented it; a human verifies it before it merges) is pulled at once
 and reported: queue it again once the human approves and the label is off.
@@ -25,7 +25,7 @@ forge pr merge <N> --squash --auto --match-head-commit "$head" --subject "${mess
 ```
 
 A message that cannot be read or is empty: stop and report it, never merge with the default. (Not squash: the repo's merge method, without the message.) The branch is now the train's;
-nobody else pushes to it or runs `gh pr update-branch` on it.
+nobody else pushes to it or runs `forge pr update-branch` on it.
 
 ### The ready gate
 
@@ -35,12 +35,12 @@ it with `--yes`, the user's override of the mode, of a hold and of a merge order
 mode's question but never passes a hold or a merge order, and the gate keeps it, so a later plain run needs no second yes, also after
 a pull from the train. It covers only that change: after new work on the PR the gate puts `needs-human` back and says `verify`, whatever the mode. Merging the base branch in keeps it, unless that touched the
 lines around the PR's own. It reads the mode from `merge_mode.mode` in the decisions file,
-`<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`). It prints one line whose
+`<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`; `<owner_repo>`, here and below, is what `forge repo key <owner/name>` prints: a Gitea repo's has its host before it). It prints one line whose
 first word is the outcome, and exits with that outcome's code:
 
 | Exit | Stdout | When | Then |
 |---|---|---|---|
-| 0 | `queued #N: …` | the PR is ready (below) and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes` or an approval) | it ran `gh pr merge <N> --squash --auto`, matching the head whose CI it read, with a message of its own, without `[skip ci]` or its other spellings, which would skip CI on the base branch, and told the train, which reports the merge even when it lands before the next poll; with auto-merge off in the repo that merged the PR at once, and the line says so |
+| 0 | `queued #N: …` | the PR is ready (below) and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes` or an approval) | it ran `forge pr merge <N> --squash --auto`, matching the head whose CI it read, with a message of its own, without `[skip ci]` or its other spellings, which would skip CI on the base branch, and told the train, which reports the merge even when it lands before the next poll; with auto-merge off in the repo that merged the PR at once, and the line says so |
 | 1 | `not-ready #N: CI: …; <k> unresolved review threads; …` | the PR is not ready (below): every reason is listed, but a branch rule's block only when it is the only one, `--yes` or an approval included | fix what it names, run the gate again |
 | 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide q<n>: merge #N? …`; wait for the yes |
 | 4 | `verify #N: … on change <change>…` | `needs-human` on the PR, on an issue it closes (read in its own repo; one elsewhere is named `issue owner/repo#n`) or on its spec issue (branch `spec/<n>-…`, looked up in the PR's repo when no closed issue has that number), or the PR is no longer the change the user approved, whatever the mode, `--yes` included | run your verify round, keeping `<change>` for `--approved`; nothing is queued |
@@ -51,11 +51,11 @@ first word is the outcome, and exits with that outcome's code:
 
 A PR is ready when `ci-green.sh` exits 0 (else each failing, running or missing run is named), no review thread is
 open, it does not conflict with its base branch (merge the base in, resolve, wait for green CI) and it is not a draft
-(`gh pr ready <N>`; the gate does not mark it ready itself). With auto-merge off in the repo (`allow_auto_merge` false;
+(`forge pr ready <N>`; the gate does not mark it ready itself). With auto-merge off in the repo (`allow_auto_merge` false;
 unseen by the token counts as on) it must also be able to merge at once, `mergeStateStatus` `CLEAN`, `HAS_HOOKS` or
 `UNSTABLE`: a PR behind its base or blocked by a branch rule cannot wait in the train there, so merge the base in or
 get what the rule wants; for any other state run the gate again. With auto-merge on, those PRs queue for the train. A
-mergeability GitHub has not worked out yet (`UNKNOWN`) is read up to 3 more times, 2 s apart.
+mergeability the forge has not worked out yet (`UNKNOWN`) is read up to 3 more times, 2 s apart.
 
 Readiness is checked first, so `verify`, `held`, `waiting` and `decide` come only for a ready PR, in that order; `unread` comes in place of `decide`. `safe-only`'s risky paths are built in,
 with no per-repo override: migrations (`*migrat*`), CI config (`.github/`, `.gitlab-ci.yml`, `.circleci/`,
@@ -132,7 +132,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 ```
 
 - `queue`: open PRs with auto-merge on, in landing order: not BEHIND first, then BEHIND, each by number.
-- `merge_state`: GitHub's `mergeStateStatus`.
+- `merge_state`: the PR's `mergeStateStatus`, in GitHub's words on both forges.
 - `ci`: `running`, `passing`, `failing`, or `""` when not checked (BEHIND).
 - `notify`: the train's `--notify`; absent without one.
 - `next`: the first car; `0` when the queue is empty.
@@ -143,20 +143,20 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning session (the sessions file's `owners`,
 one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then the first
 `spec<n>-owner` that has claimed its inbox, `<n>` being the number in the PR's branch (`<n>-…`), that issue's parent, an issue the PR closes or that one's
-parent (this repo's issues only); GitHub is asked for the last three only when the branch's own number names no such session), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
+parent (this repo's issues only); the forge is asked for the last three only when the branch's own number names no such session), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
 - **your turn #N** (a PR the gate left `waiting`; at the end of each round the train runs `order.sh` for every note,
   stopping at its first blocker, and drops the note of a merged or closed PR): nothing is left to wait for, so its owner
   runs the gate again. Told once, and only when the train does not run the gate on it itself (A green PR nobody queued). A check that fails is logged in the train's log, once per error; a note not checked
   for 15 minutes is no longer a wait to tingfinn.
 - **#N is green but not queued: <outcome>**: the train ran the gate for you. Do what the outcome's row above says.
-- **#N could not be read for 5 rounds**: a queued PR GitHub does not answer for holds up those behind it. The train keeps trying; look at the error it quotes.
+- **#N could not be read for 5 rounds**: a queued PR the forge does not answer for holds up those behind it. The train keeps trying; look at the error it quotes.
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
   A spec session's PR for one of its tickets ends only that ticket: remove its worktree; the session goes on.
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the
   reason, who owns the branch again until they report it ready and you queue it again (step 1). The reasons:
   - a check failed twice on one head commit level with main (the train already reran the failed jobs once, so a
     flake does not get here): the author fixes it;
-  - it conflicts with main: the author merges main and resolves;
+  - it conflicts with main (on Gitea, seen in two rounds in a row, as it says the same while still checking): the author merges main and resolves;
   - blocked with no check failing or running for 3 rounds: a required review or an unresolved thread. Look before
     handing back; a missing approval may be yours or the user's to give.

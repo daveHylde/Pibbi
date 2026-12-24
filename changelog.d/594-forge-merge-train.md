@@ -1,0 +1,3 @@
+### Added
+
+- **The merge train lands PRs in a Gitea repo (#594, spec #588).** The ready gate, the train order and the train call `forge`, so they work on both forges, also with a protected main that requires up-to-date branches and named checks. On Gitea a PR that lacks a required check or approval, or is held by a rejecting review or an official review request that the branch rule blocks on, now reads as `BLOCKED`, so the train takes it off after three rounds instead of waiting for it. `forge pr merge` there waits out Gitea's "try again later" also when turning auto-merge on, and turning it on again replaces the merge message. In a GitHub repo nothing changes. Verified by `test/forge-merge-train.test.ts` and `test/forge-pr.test.ts`.

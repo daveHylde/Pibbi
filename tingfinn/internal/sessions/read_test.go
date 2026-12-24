@@ -348,3 +348,127 @@ func TestASessionsRootIsScannedOnceForAllItsSessions(t *testing.T) {
 		t.Errorf("the root was scanned %d times: %q", n, b)
 	}
 }
+
+// A spec's session stands on its integration branch while its commits land on
+// ticket branches that other worktrees hold: those are its movement too.
+func TestHeadIsTheNewestCommitOfTheBranchAndItsTicketBranches(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	dir := filepath.Join(home, "r")
+	git := func(dir string, sec int, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=x", "-c", "user.email=x@example.com"}, args...)...)
+		cmd.Env = append(os.Environ(), fmt.Sprintf("GIT_COMMITTER_DATE=@%d +0000", 1798000000+sec))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(dir string, sec int) string {
+		t.Helper()
+		git(dir, sec, "commit", "-q", "--allow-empty", "-m", fmt.Sprint(sec))
+		return git(dir, sec, "rev-parse", "HEAD")
+	}
+	os.MkdirAll(dir, 0o755)
+	git(dir, 0, "init", "-q", "-b", "main")
+	git(dir, 0, "remote", "add", "origin", "git@github.com:o/r.git")
+	base := commit(dir, 0)
+	git(dir, 0, "update-ref", "refs/remotes/origin/main", base)
+	git(dir, 0, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+	head := func(branch string) string {
+		t.Helper()
+		h := herd{agents: map[string]string{"": agent("a", "p1", "idle", "", "", dir)}}
+		r := Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: func(ctx context.Context, _, script, in string) ([]byte, error) { return Shell(ctx, "", script, in) }}
+		round := r.Read(context.Background(), "o/r", []nilsson.Kid{{Name: "a", Branch: branch}}, nil)
+		if len(round.Sessions) != 1 || len(round.NoLogs) != 0 {
+			t.Fatalf("round = %+v", round)
+		}
+		return round.Sessions[0].Head
+	}
+	is := func(branch, want, what string) {
+		t.Helper()
+		if got := head(branch); got != want {
+			t.Errorf("%s: head = %q, want %q", what, got, want)
+		}
+	}
+
+	git(dir, 0, "switch", "-q", "-c", "spec/1")
+	first := commit(dir, 10)
+	is("", first, "the branch alone")
+
+	git(dir, 0, "branch", "other", "main")
+	git(dir, 0, "worktree", "add", "-q", filepath.Join(home, "r.other"), "other")
+	commit(filepath.Join(home, "r.other"), 500)
+	is("", first, "an unrelated newer branch")
+
+	git(dir, 0, "branch", "2-done")
+	is("", first, "a merged ticket branch created")
+	git(dir, 0, "branch", "-q", "-d", "2-done")
+	is("", first, "a merged ticket branch deleted")
+
+	ticket := filepath.Join(home, "r.3-ticket")
+	git(dir, 0, "worktree", "add", "-q", "-b", "3-ticket", ticket)
+	work := commit(ticket, 20)
+	is("", work, "a commit on a ticket branch")
+	is("spec/1", work, "the board names the branch")
+
+	own := commit(dir, 30)
+	is("", own, "a newer commit on the branch itself")
+	work = commit(ticket, 40)
+	is("", work, "the ticket branch moves again")
+	git(dir, 50, "merge", "-q", "--no-ff", "-m", "merge", "3-ticket")
+	merged := git(dir, 0, "rev-parse", "HEAD")
+	git(dir, 0, "worktree", "remove", ticket)
+	git(dir, 0, "branch", "-q", "-d", "3-ticket")
+	is("", merged, "the merged ticket branch removed")
+
+	// The fallbacks: the branch's own tip.
+	is("spec/gone", "", "a missing branch")
+	git(dir, 0, "branch", "spec/fresh", "main")
+	git(dir, 0, "branch", "fresh-child", "other")
+	is("spec/fresh", base, "no own commit")
+	git(dir, 0, "switch", "-q", "main")
+	unpushed := commit(dir, 60)
+	git(dir, 0, "switch", "-q", "-c", "off-main")
+	commit(dir, 600)
+	is("main", unpushed, "the default branch")
+	git(dir, 0, "switch", "-q", "spec/1")
+	git(dir, 0, "branch", "4-ticket")
+	git(dir, 0, "switch", "-q", "4-ticket")
+	commit(dir, 70)
+	git(dir, 0, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/nowhere")
+	is("spec/1", merged, "a git error")
+	git(dir, 0, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+	is("spec/1", merged, "no origin/HEAD")
+
+	// Only a spec branch looks past its own tip, and at no other spec.
+	git(dir, 0, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	git(dir, 0, "switch", "-q", "-c", "5-ticket", "spec/1")
+	mine := commit(dir, 80)
+	git(dir, 0, "switch", "-q", "spec/1")
+	tip := commit(dir, 90)
+	git(dir, 0, "switch", "-q", "4-ticket")
+	sibling := commit(dir, 95)
+	is("5-ticket", mine, "a ticket branch beside its spec and a sibling")
+	git(dir, 0, "switch", "-q", "-c", "spec/2", "spec/1")
+	commit(dir, 100)
+	is("spec/1", sibling, "another spec stacked on this one")
+
+	// for-each-ref alone failing, or saying nothing, leaves the branch's own tip.
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for what, status := range map[string]int{"for-each-ref failing": 1, "for-each-ref printing nothing": 0} {
+		wrapper := fmt.Sprintf("#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = for-each-ref ] && exit %d; done\nexec '%s' \"$@\"\n", status, real)
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		is("spec/1", tip, what)
+	}
+}
