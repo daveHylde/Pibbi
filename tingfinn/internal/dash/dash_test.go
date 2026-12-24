@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1185,5 +1186,30 @@ func TestDashMergeModeTellFails(t *testing.T) {
 	key(t, m, "y")
 	if !m.statusErr || !strings.Contains(m.status, "merge mode none set, but telling herr-nilsson-r failed: herdr down") {
 		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
+	}
+}
+
+// GitHub is read every 5 minutes, not more often: the boards share its hourly
+// GraphQL quota with every session (#688). Other machines are read within
+// tabGrace, or the watch would judge their tabs on a read older than it.
+func TestRefreshCadence(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.ticks = 0
+	var github, remote []time.Duration
+	for at := ovTick; at <= 10*time.Minute; at += ovTick {
+		m.ov.busyGH, m.ov.busyRemote = false, false
+		m.ovOnTick()
+		if m.ov.busyGH {
+			github = append(github, at)
+		}
+		if m.ov.busyRemote {
+			remote = append(remote, at)
+		}
+	}
+	if want := []time.Duration{5 * time.Minute, 10 * time.Minute}; !slices.Equal(github, want) {
+		t.Errorf("GitHub read at %v, want %v", github, want)
+	}
+	if want := []time.Duration{tabGrace, 2 * tabGrace, 3 * tabGrace, 4 * tabGrace, 5 * tabGrace}; !slices.Equal(remote, want) {
+		t.Errorf("other machines read at %v, want %v", remote, want)
 	}
 }

@@ -21,11 +21,11 @@ import (
 const (
 	statusJSON = `{"spec":{"used":3,"total":8},"agent":{"used":12,"total":24},"heavy":{"used":2,"total":2},"unfinishedSpecs":{"limit":20}}`
 	orderJSON  = `{"repo":"o/r","order":[
-		{"number":4200,"title":"Unsorted","priority":null,"next":"2026-12-22T09:00:00.000Z","reason":"next · opened 1 day ago"},
-		{"number":3117,"title":"Keycloak admin apply","priority":"Urgent","next":null,"reason":"Urgent · opened 3 days ago"},
-		{"number":2481,"title":"Secrets spec","priority":"High","next":null,"started":true,"reason":"High · started · unblocks 2 · opened 9 days ago"},
-		{"number":3999,"title":"Untouched sub","priority":"High","next":null,"reason":"High (from #2481) · opened 2 days ago"},
-		{"number":7777,"title":"Not on the project","priority":"Low","next":null,"reason":"Low · opened 1 day ago"}],
+		{"number":4200,"title":"Unsorted","priority":null,"next":"2026-12-22T09:00:00.000Z","approved":true,"reason":"next · opened 1 day ago"},
+		{"number":3117,"title":"Keycloak admin apply","priority":"Urgent","next":null,"approved":true,"reason":"Urgent · opened 3 days ago"},
+		{"number":2481,"title":"Secrets spec","priority":"High","next":null,"started":true,"approved":true,"reason":"High · started · unblocks 2 · opened 9 days ago"},
+		{"number":3999,"title":"Untouched sub","priority":"High","next":null,"approved":true,"reason":"High (from #2481) · opened 2 days ago"},
+		{"number":7777,"title":"Not on the project","priority":"Low","next":null,"approved":true,"reason":"Low · opened 1 day ago"}],
 	"waiting":[
 		{"number":3068,"title":"Sops key","priority":"Medium","next":null,"reason":"lock db held by o/r#2481"},
 		{"number":4000,"title":"Stray fix","priority":"Low","next":null,"reason":"blocked by #3117; labelled on-hold"},
@@ -304,6 +304,79 @@ func TestSlotsCardAtTheLimit(t *testing.T) {
 	}
 }
 
+// roomStatus is a status with a room, 3 running jobs (one the CI runner's) and
+// as many waiting ones as given.
+func roomStatus(waiting ...string) string {
+	jobs := []string{
+		`{"state":"running","size":"L","cores":8,"memoryGb":8,"command":"bun run check","repo":"o/Pibbi","pid":1,"ci":false}`,
+		`{"state":"running","size":"M","cores":4,"memoryGb":4,"command":"/usr/local/lib/ci-runner/hold c o/Jobbi 1 test","repo":null,"pid":2,"ci":true}`,
+		`{"state":"running","size":"S","cores":2,"memoryGb":2,"command":null,"repo":null,"pid":null,"ci":null}`,
+	}
+	for _, size := range waiting {
+		jobs = append(jobs, `{"state":"waiting","size":"`+size+`","cores":4,"memoryGb":4,"command":"dotnet test\nJobbi.sln","repo":"o/Jobbi","pid":3,"ci":false}`)
+	}
+	return strings.TrimSuffix(statusJSON, "}") + `,"room":{"cores":{"used":14,"total":16,"small":4},"memoryGb":{"used":14,"total":32,"small":4}},"jobs":[` + strings.Join(jobs, ",") + `]}`
+}
+
+// With a room the card and the snapshot give cores and memory, not a count of
+// heavy slots, and each job's size; past 6 jobs
+// the rest are counted, with their sizes.
+func TestSlotsCardShowsTheRoomAndTheJobs(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	withSlots(t, m, &fakeSlots{status: roomStatus("XL", "XXL", "M", "S", "L"), order: `{}`})
+	got := ansi.Strip(strings.Join(m.slotsCard(), "\n"))
+	want := strings.Join([]string{
+		"SLOTS",
+		"specs  ███░░░░ 3/8",
+		"agents ████░░░ 12/24",
+		"cores  ██████░ 14/16",
+		"memory ███░░░░ 14/32G",
+		"S only 4 cores 4G",
+		"unfinished limit 20",
+		"● L   Pibbi bun run check",
+		"● M   CI",
+		"● S   ?",
+		"◌ XL  Jobbi dotnet test Jobbi.sln",
+		"◌ XXL Jobbi dotnet test Jobbi.sln",
+		"◌ M   Jobbi dotnet test Jobbi.sln",
+		"+2 more: S L",
+	}, "\n")
+	if got != want {
+		t.Errorf("card:\n%s\nwant:\n%s", got, want)
+	}
+	b := &ovBuilder{w: 1000}
+	m.slotsRows(b)
+	var snap []string
+	for _, r := range b.rows {
+		snap = append(snap, r.lines...)
+	}
+	line := "slots: specs 3/8 · agents 12/24 · cores 14/16 · memory 14/32G · S only 4 cores 4G · running L M S · waiting XL XXL M S L · unfinished specs: limit 20"
+	if s := ansi.Strip(strings.Join(snap, "\n")); !strings.Contains(s, line) {
+		t.Errorf("snapshot:\n%s\nwant:\n%s", s, line)
+	}
+}
+
+// A status without a room, from a machine file without one or from an older
+// slot command, shows the count of heavy slots; a full room is yellow.
+func TestSlotsCardWithoutARoom(t *testing.T) {
+	old := lipgloss.ColorProfile()
+	defer lipgloss.SetColorProfile(old)
+	lipgloss.SetColorProfile(termenv.ANSI)
+	m, _, _ := overviewTest(t)
+	unknown := strings.TrimSuffix(statusJSON, "}") + `,"room":{"cores":{"used":4,"total":null,"small":null},"memoryGb":{"used":4,"total":null,"small":null}},"jobs":[{"state":"running","size":"M"}]}`
+	for _, status := range []string{statusJSON, unknown} {
+		withSlots(t, m, &fakeSlots{status: status, order: `{}`})
+		card := ansi.Strip(strings.Join(m.slotsCard(), "\n"))
+		if !strings.Contains(card, "heavy  ███████ 2/2") || strings.Contains(card, "cores") || strings.Contains(card, "●") {
+			t.Errorf("card without a room:\n%s", card)
+		}
+	}
+	withSlots(t, m, &fakeSlots{status: strings.Replace(roomStatus(), `"used":14,"total":16`, `"used":16,"total":16`, 1), order: `{}`})
+	if card := strings.Join(m.slotsCard(), "\n"); !strings.Contains(card, warnSt.Render("16/16")) {
+		t.Errorf("a full room:\n%q", card)
+	}
+}
+
 // The snapshot says what failed, and nothing of slots it has not read.
 func TestSnapshotSlotsErrors(t *testing.T) {
 	m := boardModel(t)
@@ -356,7 +429,7 @@ func TestOrderReasonAfterWhatWaitsOnYou(t *testing.T) {
 // (it has tickets) needs a spec slot, a ticket of its own only an agent slot.
 func TestPlaceSaysWhichSlotIsMissing(t *testing.T) {
 	m := boardModel(t)
-	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"reason":"Urgent"},{"number":11,"tickets":0,"reason":"Urgent"},{"number":12,"tickets":2,"started":true,"reason":"Urgent"}],"waiting":[{"number":13,"tickets":2,"reason":"labelled on-hold"}]}`}
+	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"approved":true,"reason":"Urgent"},{"number":11,"tickets":0,"approved":true,"reason":"Urgent"},{"number":12,"tickets":2,"started":true,"approved":true,"reason":"Urgent"}],"waiting":[{"number":13,"tickets":2,"reason":"labelled on-hold"}]}`}
 	for _, c := range []struct {
 		status       string
 		spec, ticket string
@@ -380,7 +453,7 @@ func TestPlaceSaysWhichSlotIsMissing(t *testing.T) {
 // back specs, not tickets of their own.
 func TestReadyToStartNeedsOnlyTheSlotsEachItemNeeds(t *testing.T) {
 	m := boardModel(t)
-	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"reason":"Urgent"},{"number":11,"tickets":0,"reason":"Urgent"},{"number":12,"tickets":0,"started":true,"reason":"Urgent"}]}`}
+	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"approved":true,"reason":"Urgent"},{"number":11,"tickets":0,"approved":true,"reason":"Urgent"},{"number":12,"tickets":0,"started":true,"approved":true,"reason":"Urgent"}]}`}
 	for status, want := range map[string]int{
 		`{"spec":{"used":2,"total":8},"agent":{"used":3,"total":12}}`:  2,
 		`{"spec":{"used":8,"total":8},"agent":{"used":3,"total":12}}`:  1,
@@ -420,7 +493,7 @@ func TestReadyItemWaitingForASlotHasNoPlaceNumber(t *testing.T) {
 // is not ready to start.
 func TestItemWithALiveSessionWaitsForNoSlot(t *testing.T) {
 	m := boardModel(t)
-	f := &fakeSlots{order: `{"order":[{"number":3174,"tickets":2,"reason":"Urgent"},{"number":3117,"tickets":0,"reason":"Urgent"},{"number":3068,"tickets":0,"reason":"Urgent"},{"number":4200,"tickets":2,"reason":"Urgent"}]}`}
+	f := &fakeSlots{order: `{"order":[{"number":3174,"tickets":2,"approved":true,"reason":"Urgent"},{"number":3117,"tickets":0,"approved":true,"reason":"Urgent"},{"number":3068,"tickets":0,"approved":true,"reason":"Urgent"},{"number":4200,"tickets":2,"approved":true,"reason":"Urgent"}]}`}
 	f.status = `{"spec":{"used":8,"total":8},"agent":{"used":12,"total":12}}`
 	withSlots(t, m, f)
 	p := m.places()
@@ -447,7 +520,7 @@ func TestLiveSessionNeedsAnAgentOrAnotherMachine(t *testing.T) {
 	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec4300-owner", Machine: "far", Role: "implementation", Issue: 4300})
 	f := &fakeSlots{
 		status: `{"spec":{"used":2,"total":8},"agent":{"used":3,"total":12}}`,
-		order:  `{"order":[{"number":3174,"tickets":2,"reason":"Urgent"},{"number":4300,"tickets":2,"reason":"Urgent"}]}`,
+		order:  `{"order":[{"number":3174,"tickets":2,"approved":true,"reason":"Urgent"},{"number":4300,"tickets":2,"approved":true,"reason":"Urgent"}]}`,
 	}
 	withSlots(t, m, f)
 	if live := m.liveIssues(); !live[3174] || !live[4300] {

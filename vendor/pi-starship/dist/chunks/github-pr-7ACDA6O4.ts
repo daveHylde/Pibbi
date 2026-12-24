@@ -26,7 +26,7 @@ var GH_PR_FIELDS = [
 ];
 function ghPrViewInvocation(platform = process.platform) {
   return {
-    command: platform === "win32" ? "gh.exe" : "gh",
+    command: platform === "win32" ? "gh.exe" : "forge",
     args: ["pr", "view", "--json", GH_PR_FIELDS.join(",")]
   };
 }

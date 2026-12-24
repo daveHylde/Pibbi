@@ -49,6 +49,8 @@ type slotStatus struct {
 		Used  *int // nil while the command does not count them
 		Limit int
 	}
+	Room *struct{ Cores, MemoryGb roomUse } // nil from an older command
+	Jobs []heavyJob
 }
 
 type orderItem struct {
@@ -57,6 +59,7 @@ type orderItem struct {
 	Priority *string
 	Next     *string // when it was marked next
 	Started  bool    // a started item takes no next mark
+	Approved bool    // David said yes to its start
 	Tickets  int     // open tickets; more than none makes it a spec
 	Reason   string  // why it stands there, or what it waits for
 }
@@ -142,7 +145,7 @@ func (m *Model) noFreeSlot(it orderItem, live map[int]bool) string {
 	return out
 }
 
-// readyToStart counts the order's unstarted items without a live session that
+// readyToStart counts the order's approved, unstarted items without a live session that
 // have the slots they need free; known is false while the slots or the order are not read.
 func (m *Model) readyToStart() (n int, known bool) {
 	s, o := m.ov.slots, m.ov.order
@@ -151,7 +154,7 @@ func (m *Model) readyToStart() (n int, known bool) {
 	}
 	live, aside := m.liveIssues(), m.parkedWork()
 	for _, it := range o.Order {
-		if !it.Started && !aside[it.Number] && !live[it.Number] && m.noFreeSlot(it, live) == "" {
+		if it.Approved && !it.Started && !aside[it.Number] && !live[it.Number] && m.noFreeSlot(it, live) == "" {
 			n++
 		}
 	}
@@ -269,7 +272,8 @@ func (m *Model) markNext(command string, n int) tea.Cmd {
 	}})
 }
 
-// slotsCard shows the used and total slots; nil without --slots.
+// slotsCard shows the used and total slots, and the room and jobs of heavy
+// jobs; nil without --slots.
 func (m *Model) slotsCard() []string {
 	if m.SlotsScript == "" {
 		return nil
@@ -293,25 +297,36 @@ func (m *Model) slotsCard() []string {
 	if s == nil {
 		return lines
 	}
-	for _, c := range []struct {
-		name string
-		slotUse
-	}{{"specs", s.Spec}, {"agents", s.Agent}, {"heavy", s.Heavy}} {
+	use := func(name string, used, total int, unit string) {
 		st := okSt
-		if c.Used >= c.Total {
+		if used >= total {
 			st = warnSt
 		}
-		lines = append(lines, meter(c.name, float64(c.Used)/float64(max(1, c.Total)), st, fmt.Sprintf("%d/%d", c.Used, c.Total)))
+		lines = append(lines, meter(name, float64(used)/float64(max(1, total)), st, fmt.Sprintf("%d/%d%s", used, total, unit)))
 	}
-	u := s.UnfinishedSpecs
-	if u.Used == nil {
-		return append(lines, fmt.Sprintf("unfinished limit %d", u.Limit))
+	use("specs", s.Spec.Used, s.Spec.Total, "")
+	use("agents", s.Agent.Used, s.Agent.Total, "")
+	cores, memory, room := s.room()
+	if room {
+		use("cores", cores.Used, *cores.Total, "")
+		use("memory", memory.Used, *memory.Total, "G")
+		lines = append(lines, smallPart(cores, memory))
+	} else {
+		use("heavy", s.Heavy.Used, s.Heavy.Total, "")
 	}
-	st := okSt
-	if *u.Used >= u.Limit {
-		st = warnSt
+	if u := s.UnfinishedSpecs; u.Used == nil {
+		lines = append(lines, fmt.Sprintf("unfinished limit %d", u.Limit))
+	} else {
+		st := okSt
+		if *u.Used >= u.Limit {
+			st = warnSt
+		}
+		lines = append(lines, "unfinished "+st.Render(fmt.Sprintf("%d/%d", *u.Used, u.Limit)))
 	}
-	return append(lines, "unfinished "+st.Render(fmt.Sprintf("%d/%d", *u.Used, u.Limit)))
+	if room {
+		lines = append(lines, jobLines(s.Jobs)...)
+	}
+	return lines
 }
 
 // slotsRows puts the slots in one line in the snapshot; the screen has the card.
@@ -334,6 +349,11 @@ func (m *Model) slotsRows(b *ovBuilder) {
 	if u := s.UnfinishedSpecs.Used; u != nil {
 		unfinished = fmt.Sprintf("%d/%d", *u, s.UnfinishedSpecs.Limit)
 	}
-	b.line("slots", fmt.Sprintf("slots: specs %d/%d · agents %d/%d · heavy %d/%d · unfinished specs: %s",
-		s.Spec.Used, s.Spec.Total, s.Agent.Used, s.Agent.Total, s.Heavy.Used, s.Heavy.Total, unfinished), dim)
+	heavy, jobs := fmt.Sprintf("heavy %d/%d", s.Heavy.Used, s.Heavy.Total), ""
+	if cores, memory, room := s.room(); room {
+		heavy = fmt.Sprintf("cores %d/%d · memory %d/%dG · %s", cores.Used, *cores.Total, memory.Used, *memory.Total, smallPart(cores, memory))
+		jobs = jobSizes(s.Jobs)
+	}
+	b.line("slots", fmt.Sprintf("slots: specs %d/%d · agents %d/%d · %s%s · unfinished specs: %s",
+		s.Spec.Used, s.Spec.Total, s.Agent.Used, s.Agent.Total, heavy, jobs, unfinished), dim)
 }

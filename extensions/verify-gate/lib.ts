@@ -539,7 +539,7 @@ export function branchIssue(branch: string | undefined): number | undefined {
 	return m ? Number(m[1]) : undefined;
 }
 
-// Whether the issue (`gh issue view --json title` output) is the one the branch's `<n>-<slug>` names, not an unrelated
+// Whether the issue (`forge issue view --json title` output) is the one the branch's `<n>-<slug>` names, not an unrelated
 // issue n of a branch like `2-column-layout`: the slug is ≤5 words of the issue's title, possibly abridged, so at least
 // half its words must start (first 4 letters, or the whole shorter word) like a word of the title.
 export function issueFits(branch: string, raw: string): boolean {
@@ -556,7 +556,7 @@ export function issueFits(branch: string, raw: string): boolean {
 
 const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
-// Issues as the spec reviewer reads them, from `gh issue view --json number,title,body,comments` output: title, body,
+// Issues as the spec reviewer reads them, from `forge issue view --json number,title,body,comments` output: title, body,
 // then the comments oldest first. Each issue fits `perIssue` characters (body cut to half, then the newest comments
 // that fit), all of them `total`; issues past it, and output that is not such JSON, are dropped.
 export function issuesText(raw: string[], perIssue = 3000, total = 20000): string {
@@ -586,6 +586,20 @@ export function issuesText(raw: string[], perIssue = 3000, total = 20000): strin
 		size += text.length + 2;
 	}
 	return out.join("\n\n");
+}
+
+// The published spec of a `<n>-<slug>` or `spec/<n>-<slug>` branch: issue n of the repo's origin and its sub-issues,
+// with their comments. `forge` runs the command in the repo and gives its output, undefined when it fails. Empty on any
+// other branch, when issue n's title does not fit the branch's slug (`issueFits`), or when the read fails.
+export async function publishedSpec(branch: string, forge: (args: string[]) => Promise<string | undefined>): Promise<string> {
+	const n = branchIssue(branch);
+	if (n === undefined) return "";
+	const view = (i: number) => forge(["issue", "view", String(i), "--json", "number,title,body,comments"]);
+	const spec = await view(n);
+	if (spec === undefined || !issueFits(branch, spec)) return "";
+	const subs = ((await forge(["issue", "view", String(n), "--json", "subIssues", "--jq", ".subIssues.nodes[].number"])) ?? "").split("\n").filter((s) => /^\d+$/.test(s));
+	const tickets = await Promise.all(subs.map((s) => view(Number(s))));
+	return issuesText([spec, ...tickets.filter((t) => t !== undefined)]);
 }
 
 // Id of the entry before the latest user message: where the current task's requests start.

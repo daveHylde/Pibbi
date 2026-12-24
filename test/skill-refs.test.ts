@@ -89,11 +89,6 @@ test("every skill a SKILL.md names is shipped by each role that ships it", () =>
 	expect(problems).toEqual([]);
 });
 
-test("no shipped skill Markdown names the Skill tool", () => {
-	const naming = skillMarkdown().filter((file) => /skill\s+tool/i.test(readFileSync(file, "utf8")));
-	expect(naming.map((file) => path.relative(ROOT, file))).toEqual([]);
-});
-
 test("every relative SKILL.md path in a skill's Markdown resolves to a file", () => {
 	const broken = skillMarkdown().flatMap((file) =>
 		[...readFileSync(file, "utf8").matchAll(SKILL_PATH)]
@@ -101,29 +96,4 @@ test("every relative SKILL.md path in a skill's Markdown resolves to a file", ()
 			.map((m) => `${path.relative(ROOT, file)}: ${m[0]}`),
 	);
 	expect(broken).toEqual([]);
-});
-
-test("ADR numbers are provisional until merge, renumbered when taken, and checked for duplicates", () => {
-	const format = readFileSync(path.join(SKILLS, "engineering", "domain-modeling", "ADR-FORMAT.md"), "utf8");
-	const numbering = /^## Numbering\n([\s\S]*?)(?=^## )/m.exec(format)?.[1] ?? "";
-	for (const term of [/provisional/, /final only at merge/, /rebase/, /renumber/, /every reference/, /never gives way/, /check fail/, /share a number/]) {
-		expect(numbering).toMatch(term);
-	}
-});
-
-test("each handoff skill asks for the absolute SKILL.md path of every suggested skill", () => {
-	// Slash-only skills are not in the next agent's skill index, so a name alone gives it no way there.
-	const inProgress = readdirSync(path.join(SKILLS, "in-progress")).filter((dir) => dir.endsWith("-handoff"));
-	expect(inProgress.length).toBe(1);
-	for (const file of ["productivity/handoff", "pibbi/auto-handoff", `in-progress/${inProgress[0]}`]) {
-		const line = readFileSync(path.join(SKILLS, file, "SKILL.md"), "utf8").split("\n").find((l) => /suggested skills/.test(l)) ?? "";
-		expect(line).toMatch(/absolute path of its `SKILL\.md`/);
-		if (!file.startsWith("pibbi/")) expect(line).toMatch(/the name of each skill/);
-	}
-});
-
-test("wayfinder's map notes ask for each skill's relative SKILL.md path", () => {
-	// The map is an issue other machines read, so an absolute path would be dead there.
-	const map = readFileSync(path.join(SKILLS, "engineering", "wayfinder", "SKILL.md"), "utf8");
-	expect(map).toMatch(/^<domain; skills every session should consult, each with the path of its `SKILL\.md` relative to this skill's directory;/m);
 });

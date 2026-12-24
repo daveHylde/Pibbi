@@ -1,0 +1,3 @@
+### Added
+
+- **Shipping works in a Gitea repo (#592, spec #588).** `forge` has `pr create` to `pr merge` there, with draft, reviews, reviewers, checks, auto-merge that can be turned off and refuses a moved head, `update-branch`, and `repo view`; a merge closes the issues it names, their dependencies first, also when auto-merge does it (but for a rebase, which `forge` then refuses). `pr threads`, `pr reply` and `pr resolve` are named commands on both forges, so the ship and spec-branch texts call `forge` with no raw GraphQL, and the review push guard blocks a reply or resolve through `forge` as through `gh`. Verified by `test/forge-pr.test.ts`, `test/forge-pr-gh.test.ts` and `test/review-push-guard.test.ts`.

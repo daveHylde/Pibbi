@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/targeted-check.ts", import.meta.url));
 
@@ -24,6 +25,9 @@ const FILES: Record<string, string> = {
 	"extensions/gadget/index.ts": "export {};",
 	"extensions/widget/index.ts": "export {};",
 	"extensions/untested.ts": "export {};",
+	"extensions/parted.ts": "export {};",
+	"test/parted.test.ts": 'import "../extensions/parted.ts";',
+	"test/parted.part2.test.ts": 'await import("./parted.test.ts");',
 	"skills/suite/sprocket/SKILL.md": "",
 	"skills/suite/cog/SKILL.md": "",
 	"agents/flange.md": "",
@@ -70,7 +74,7 @@ function run(args: string[], env: Record<string, string> = {}) {
 	const calls = join(root, "calls");
 	writeFileSync(calls, "");
 	const inherited = { ...process.env };
-	for (const name of ["HEAVY_SLOT", "TEST_CONCURRENCY"]) delete inherited[name];
+	for (const name of ["HEAVY_SLOT", "HEAVY_CORES", "TEST_CONCURRENCY"]) delete inherited[name];
 	const r = spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], {
 		cwd: repo,
 		env: { ...inherited, PATH: `${root}${delimiter}${process.env.PATH}`, CALLS: calls, ...env },
@@ -100,12 +104,18 @@ for (const [name, args, expected] of [
 	["a changed skill text runs the tests that name it, also with its folder in a constant", ["skills/suite/sprocket/SKILL.md"], tied("sprocket", "sprocket-folder")],
 	["a changed agent file also runs the test that reads its whole directory", ["agents/flange.md"], tied("agents", "flange")],
 	["several files run the tests of each", ["extensions/alpha.ts", "extensions/beta.ts"], tied("alpha", "beta")],
+	["a file only a parted test names runs each of its parts", ["extensions/parted.ts"], tied("parted", "parted.part2")],
 ] as const) {
 	test(`given ${name}`, () => assert.deepEqual(ran([...args]), expected));
 }
 
 test("given a changed Go file, the Go tests of its package run", () => {
 	assert.deepEqual(ran(["tingfinn/internal/tested/a.go"]), { ...tied(), go: ["./internal/tested"] });
+});
+
+test("the Go tests run with all of go vet", () => {
+	run([]);
+	assert.match(readFileSync(join(root, "calls"), "utf8"), /^go tingfinn test -vet=all \.\/\.\.\.$/m);
 });
 
 test("given a changed go.mod, every Go test runs", () => {
@@ -126,6 +136,7 @@ for (const [name, args] of [
 for (const [name, env, expected] of [
 	["no limit outside heavy", {}, ["", ""]],
 	["4 inside a heavy slot", { HEAVY_SLOT: "1" }, ["--test-concurrency=4", "-p=4 -parallel=4"]],
+	["the job's cores under heavy", { HEAVY_SLOT: "1", HEAVY_CORES: "12" }, ["--test-concurrency=12", "-p=12 -parallel=12"]],
 	["TEST_CONCURRENCY wins over heavy", { TEST_CONCURRENCY: "6", HEAVY_SLOT: "1" }, ["--test-concurrency=6", "-p=6 -parallel=6"]],
 ] as const) {
 	test(`the test processes: ${name}`, () => assert.deepEqual(run([], env).limits, expected));
@@ -150,9 +161,24 @@ test("Pibbi's gate settings name the targeted check: the type check, then the te
 	assert.equal(pibbi.verifyGate.targetedCheck, 'bun run typecheck && node --experimental-strip-types scripts/targeted-check.ts "$@"');
 });
 
-test("the full check and CI run the same: the type check, check:diff and the load smoke", () => {
-	const { pibbi } = JSON.parse(readFileSync(new URL("../.pi/settings.json", import.meta.url), "utf8"));
-	const ci = readFileSync(new URL("../.github/workflows/smoke.yml", import.meta.url), "utf8");
-	const scripts = (text: string) => [...text.matchAll(/(?:bun|npm) run ([\w:]+)/g)].map((m) => m[1]);
-	assert.deepEqual({ full: scripts(pibbi.verifyGate.check), ci: scripts(ci) }, { full: ["typecheck", "check:diff", "smoke"], ci: ["typecheck", "check:diff", "smoke"] });
+// CI splits the full check over several jobs, so compare what both run in the end, through package.json's scripts.
+test("the full check and CI run the same: the type check, every node test, the Go tests, diff coverage, Verified by and the load smoke", () => {
+	const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+	const { scripts } = JSON.parse(read("../package.json"));
+	const expand = (command: string): string => command + [...command.matchAll(/(?:bun|npm) run ([\w:]+)/g)].map((m) => `\n${expand(scripts[m[1]])}`).join("");
+	const parts = {
+		"type check": /\btsc --noEmit/,
+		"node test runner": /\bnode --experimental-strip-types --test /,
+		"every node test": /"test\/\*\.test\.ts"/,
+		"Go tests": /\bgo test\b.* \.\/\.\.\./,
+		"diff coverage": /scripts\/diff-coverage\.ts/,
+		"Verified by": /scripts\/changelog-verified\.ts/,
+		"load smoke": /\bsmoke\.ts/,
+	};
+	const runsIn = (commands: string) => Object.entries(parts).flatMap(([name, part]) => (part.test(expand(commands)) ? [name] : []));
+	const ci = Object.values(parse(read("../.github/workflows/smoke.yml")).jobs as Record<string, { steps: { run?: string }[] }>)
+		.flatMap((job) => job.steps.map((step) => step.run ?? ""))
+		.join("\n");
+	const full = JSON.parse(read("../.pi/settings.json")).pibbi.verifyGate.check;
+	assert.deepEqual({ full: runsIn(full), ci: runsIn(ci) }, { full: Object.keys(parts), ci: Object.keys(parts) });
 });

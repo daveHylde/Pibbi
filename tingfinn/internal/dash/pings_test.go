@@ -345,3 +345,27 @@ func TestPingUnreadMachineIsKept(t *testing.T) {
 	b.after(3 * time.Minute)
 	b.want()
 }
+
+// The open card of a proposed spec is its own ping (herdr's): tingfinn adds none (#686).
+func TestPingNotAboutAProposal(t *testing.T) {
+	b := newPingBoard(t)
+	kid := func(extra string) {
+		b.t.Helper()
+		body := `{"version":1,"repo":"o/r","kids":[{"name":"kid-a","role":"implementation","issue":5,"state":"working","tab":"kid-a"` + extra + `}]}`
+		if err := os.WriteFile(b.m.ov.sessions, []byte(body), 0o644); err != nil {
+			b.t.Fatal(err)
+		}
+		b.list(nilsson.Waiting{Tab: "kid-a", What: "build #5?", Issue: 5})
+	}
+	kid(`,"proposal":true`)
+	b.after(0)
+	b.after(3 * time.Minute)
+	b.after(3 * time.Hour)
+	b.want()
+	kid("")
+	b.after(3 * time.Minute)
+	b.after(3 * time.Hour)
+	if len(b.notes()) == 0 {
+		t.Error("an ordinary session's wait is not pinged")
+	}
+}

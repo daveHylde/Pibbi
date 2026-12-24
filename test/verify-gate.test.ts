@@ -3,15 +3,18 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { expect } from "./expect.ts";
+import { inParts } from "./parts.ts";
 import verifyGate, { findHeavy } from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
 import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart, STRICT_GLOBS, strictPath } from "../extensions/verify-gate/lib.ts";
+
+const test = inParts(7); // also run by verify-gate.part*.test.ts
 
 const tempDirs: string[] = [];
 async function tempDir(prefix: string, base = tmpdir()) {
@@ -647,7 +650,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 	const refused = new Set<string>(); // agent types pi-subagents no longer knows, as after a package update
 	let gitFails = (_args: string[]) => false; // git calls that exit 128
 	const execs: { command: string; args: string[]; timeout?: number }[] = [];
-	// `gh` never reaches the network: each call is recorded and answered by `host.gh` (default: fails, as without auth).
+	// `forge` never reaches the network: each call is recorded and answered by `host.gh` (default: fails, as without auth).
 	const ghCalls: string[][] = [];
 	let gh: (args: string[]) => { code: number; stdout: string } = () => ({ code: 1, stdout: "" });
 	const order: string[] = []; // checks and reviewer spawns, in the order they started
@@ -700,7 +703,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 		},
 		exec: async (command: string, args: string[], opts: { cwd?: string; timeout?: number }) => {
 			live();
-			if (command === "gh") {
+			if (command === "forge") {
 				ghCalls.push(args);
 				return { ...gh(args), stderr: "", killed: false };
 			}
@@ -909,13 +912,13 @@ test("the reviewers' prompts: Standards skips what tooling enforces, Spec quotes
 	}
 });
 
-// gh's answers for spec #12 ("Foo the bar", fitting a `12-foo` branch) with ticket #13, each with a decision posted as a comment.
+// forge's answers for spec #12 ("Foo the bar", fitting a `12-foo` branch) with ticket #13, each with a decision posted as a comment.
 const ghSpec = (args: string[]) => {
 	const view = (number: number, body: string, comment: string) => ({
 		code: 0,
 		stdout: JSON.stringify({ number, title: number === 12 ? "Foo the bar" : `Issue ${number}`, body, comments: [{ author: { login: "owner" }, body: comment }] }),
 	});
-	if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/issues/12/sub_issues") return { code: 0, stdout: "13\n" };
+	if (args.join(" ") === "issue view 12 --json subIssues --jq .subIssues.nodes[].number") return { code: 0, stdout: "13\n" };
 	if (args.slice(0, 3).join(" ") === "issue view 12") return view(12, "SPEC-BODY", "SPEC-DECISION");
 	if (args.slice(0, 3).join(" ") === "issue view 13") return view(13, "TICKET-BODY", "TICKET-DECISION");
 	return { code: 1, stdout: "" };
@@ -958,11 +961,11 @@ test("an issue whose title does not fit the branch's slug leaves the spec block 
 	expect(h.messages.at(-1)).toContain("passed");
 });
 
-test("a failing or missing gh leaves the spec block unchanged and the gate still runs", async () => {
+test("a failing or missing forge leaves the spec block unchanged and the gate still runs", async () => {
 	const failures: [string, (args: string[]) => { code: number; stdout: string }][] = [
 		["fails", () => ({ code: 1, stdout: "" })],
 		["missing", () => {
-			throw new Error("spawn gh ENOENT");
+			throw new Error("spawn forge ENOENT");
 		}],
 		["garbage", () => ({ code: 0, stdout: "not json" })],
 	];

@@ -56,6 +56,20 @@ test("reviewWriteAt finds GraphQL resolve and reply mutations and the REST reply
 	expect(reviewWriteAt(`git push\n${REPLY}`)).not.toBe(-1);
 });
 
+test("reviewWriteAt blocks the same moves through forge as through gh, and forge's named commands", () => {
+	for (const command of [
+		RESOLVE.replace("gh", "forge"),
+		REPLY.replace("gh", "forge"),
+		"forge pr resolve 12-345",
+		"forge pr reply PRRT_1 --body done",
+		'"$HOME/pibbi/scripts/bin/forge" pr resolve PRRT_1',
+		"git push && ~/pibbi/scripts/bin/forge pr reply 12-345 -b ok",
+	])
+		expect(reviewWriteAt(command)).not.toBe(-1);
+	for (const command of ["forge pr threads 12", "forge pr view 12 --json comments", "forge pr comment 12 --body hi", `git commit -m "say forge pr resolve"`, "forge pr ready 12"])
+		expect(reviewWriteAt(command)).toBe(-1);
+});
+
 test("reviewDir follows the last cd before the review write", () => {
 	const command = `cd /a && git push; cd b && ${REPLY}; cd /z`;
 	expect(reviewDir(command, reviewWriteAt(command), "/s")).toBe("/a/b");
