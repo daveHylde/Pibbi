@@ -237,8 +237,12 @@ func rowRef(r ovRow) string {
 	default:
 		return ""
 	}
-	if r.machine != "" {
-		what += " on " + r.machine
+	machine := r.machine // the session's; a line with an item is about the item
+	if r.wait != nil {
+		machine = r.wait.Machine
+	}
+	if machine != "" {
+		what += " on " + machine
 	}
 	shown := strings.Join(r.lines, " ")
 	if r.from > 0 {
