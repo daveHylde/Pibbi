@@ -296,6 +296,9 @@ func (helpModal) view(*Model) string {
 		errSt.Render("▶1") + " " + warnSt.Render("▶2") + " " + greySt.Render("▶3") + " ▶4  waits on you, in the order to do them: red holds up the release or",
 		"  running work, yellow something, grey nothing, no colour urgency not set",
 		dim.Render("▶") + "  listed for you, but nothing is open for you to act on yet",
+		blockedMark + "  blocked by another issue, or waits for a merge or apply; where the place in the order stands",
+		pendingMark + "  pending: a date, a gate, a hold, a lock, a free slot, a missing Priority or the limit",
+		"   on unfinished specs",
 		errSt.Render("!") + "  needs attention: an incident, a tab without an owner, a stopped rollout; i says what",
 		warnSt.Render("↻") + "  the session runs old code and waits or restarts; " + errSt.Render("↻") + " the rollout stopped there", ""}
 	for _, a := range actions {

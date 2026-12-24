@@ -28,7 +28,7 @@ const (
 		{"number":7777,"title":"Not on the project","priority":"Low","next":null,"approved":true,"reason":"Low · opened 1 day ago"}],
 	"waiting":[
 		{"number":3068,"title":"Sops key","priority":"Medium","next":null,"reason":"lock db held by o/r#2481"},
-		{"number":4000,"title":"Stray fix","priority":"Low","next":null,"reason":"blocked by #3117; labelled on-hold"},
+		{"number":4000,"title":"Stray fix","priority":"Low","next":null,"blocked":true,"reason":"blocked by #3117; labelled on-hold"},
 		{"number":4100,"title":"Odd level","priority":null,"next":null,"reason":"no Priority"}],
 	"circles":[]}`
 )
@@ -148,11 +148,11 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 		{"3  #2481 Secrets spec", 2481, "High · started · unblocks 2 · opened 9 days ago"},
 		{"└─ #3097 rw keys", 0, ""},
 		{"Medium · 1", 0, ""},
-		{"–  #3068 Sops key", 3068, "lock db held by o/r#2481"},
+		{"◷  #3068 Sops key", 3068, "lock db held by o/r#2481"},
 		{"Low · 2", 0, ""},
 		{"5  #7777 Not on the project", 7777, "Low · opened 1 day ago"},
-		{"–  #4000 Stray fix", 4000, "blocked by #3117; labelled on-hold"},
-		{"–  #4100 Odd level", 4100, "no Priority"},
+		{"⊘  #4000 Stray fix", 4000, "blocked by #3117; labelled on-hold"},
+		{"◷  #4100 Odd level", 4100, "no Priority"},
 	} {
 		i := slices.IndexFunc(got[at:], func(l string) bool { return strings.Contains(l, line.start) })
 		if i < 0 {
@@ -467,7 +467,7 @@ func TestReadyToStartNeedsOnlyTheSlotsEachItemNeeds(t *testing.T) {
 	}
 }
 
-// A ready item that waits for a slot shows – for its place; those after it
+// A ready item that waits for a slot shows ◷ for its place; those after it
 // keep the number the order gives them.
 func TestReadyItemWaitingForASlotHasNoPlaceNumber(t *testing.T) {
 	m := boardModel(t)
@@ -482,7 +482,7 @@ func TestReadyItemWaitingForASlotHasNoPlaceNumber(t *testing.T) {
 	}
 	m.ovRebuild()
 	for _, r := range section(m.ovRows(160, false), "Priority board") {
-		if strings.Contains(r, "#4200") && !strings.HasPrefix(strings.TrimLeft(r, " ▶"), "–") {
+		if strings.Contains(r, "#4200") && !strings.HasPrefix(strings.TrimLeft(r, " ▶"), "◷") {
 			t.Errorf("waiting for a slot: %q", r)
 		}
 	}

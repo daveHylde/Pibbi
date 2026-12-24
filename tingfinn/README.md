@@ -198,8 +198,8 @@ calculated order, each once David has approved it.
   ready, `parked: <reason>`, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not
   in Waiting on you` or `unaccounted: no owner` (Watch); for a spec whose sub-issues are all done while its PR is still
   open, `left:` and the stages outstanding: `review` (draft, changes requested, a review required or open threads), `CI`
-  (draft or not passed) and `merge` (always), e.g. `left: review, merge`; and its `upcoming` item's gate and afters,
-  else `← <waits_for>` (not once its last `after` is over).
+  (draft or not passed) and `merge` (always), e.g. `left: review, merge`; and each of its `upcoming` items' gate and
+  afters, else `← <waits_for>` (not once its last `after` is over; `snapshot` has the first item's only).
 
   The screen has specs, not their tickets: a sub-issue has no line. Its sessions, PRs, `▶` items and messages are on the
   line of its nearest ancestor that has one, and `i` there names the ticket. A sub-issue with sub-issues of its own, one
@@ -211,7 +211,8 @@ calculated order, each once David has approved it.
   herr-nilsson.
 
   **The order** (with the slots) is on the same lines, so nothing is listed twice. A first column has each issue's
-  place, `1` first, or `–` when it waits (for a full slot too; the others keep their numbers), and `i` and `snapshot`
+  place, `1` first; a waiting one has an icon there instead (below; a full slot too; the others keep their numbers), and
+  `–` in `snapshot`. `i` and `snapshot`
   give `slots.ts`'s own reason: why it stands there, or what it waits for (a slot, a lock and its holder, a blocker, a
   hold, a missing Priority or the limit on unfinished specs, as far as the command says them; an item in line that is
   not started, and has no live session of its own, also says `no free spec slot (8/8)`, for a spec only, or `no free
@@ -235,10 +236,21 @@ calculated order, each once David has approved it.
   the project itself, and an issue's first 100 labels), headed `Priority board · design only`: a design sub-issue whose
   parent lacks the label stands as its own line under its Priority, and No issue keeps only its `▶` and `!` lines. With none, the section
   says `no open design issues on the board`. `snapshot`, herr-nilsson's view, keeps the whole board.
+
+  **Blocked and pending.** On the screen, work that cannot start says why where its number would stand (a number goes
+  first): `⊘`, blocked by another issue (the order says so, `blocked` in its JSON, also for one in another repo) or an
+  `upcoming` item waiting for a merge or an apply that is not over; `◷`, pending on anything else: a gate, a date, a
+  hold, a lock, no free slot, a missing Priority, the limit on unfinished specs. With both it is `⊘`. `i` adds `place:`
+  and what the icon stands for, beside every reason. Where an issue has more than one `upcoming` item, `i` gives each
+  one's wait. When an issue's last `after` is over and nothing else is recorded to wait on, `i` says `what it waited for
+  is over`; an item that never recorded a wait gives `no wait recorded`. A ticket's own wait is only in its spec's `i`. `snapshot` has no
+  icons.
 - **No issue** (above **Next** and the levels, headed `No issue · <n>`, absent when empty), in the board's columns: the
   `!` lines, the
   `▶` items with no line of an issue's, then the sessions tied to no board issue (adopted sessions, spec grills), each
-  with its ticket and title, session cell and PR icon; finished ones are dimmed last. A tab or session herdr could not
+  with its ticket and title, session cell and PR icon; then, on the screen only, a `◷` line with its short title for each
+  `upcoming` item with no issue or whose issue has no line, its wait in `i`, until the item is dropped or moved to
+  `waiting`; finished sessions are dimmed last. A tab or session herdr could not
   tell of is named in red under the heading. In `snapshot` those sessions are under **Off board** instead (dim heading),
   after the board, then the open PRs nothing above shows, in columns under a `PR` and `tab` heading: its agent's herdr state as a
   coloured mark, in herdr's colours (`●` working yellow, `▲` blocked red, `✔` done cyan, `○` idle green, `?` unknown
@@ -587,9 +599,10 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
     that raised it, so a stale item can be traced.
 - `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in
   `snapshot`'s **Upcoming** section, its count in the heading, one line per item that is cut to the pane, never
-  wrapped (on the screen, an item's `short` shows on its issue's Priority board line, its gate and afters in `i` on that line): the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
+  wrapped (on the screen, an item is on its issue's Priority board line: `short` is the line's title, its wait is in `i` and the place has `⊘` or `◷`, see Blocked and pending; a ticket's item is only in its spec's `i`; without such a line it is a `◷` line under **No issue**): the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
   ready. `what` (required) and `waits_for` are text; the rest is optional:
-  - `issue`: its ticket, shown as `#<issue>` (else a leading `#n` in `what`). `also`: more tickets it
+  - `issue`: its ticket, shown as `#<issue>` (without it, a leading `#n` in `what` names it, except on a `snapshot`
+    board line). `also`: more tickets it
     covers, shown as `+#53`. `short`: 1-3 words shown after the ticket in place of `what`.
   - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" | "apply:staging" }`. A wait that is over
     is gone from the screen and `snapshot`, the file unchanged: `merge` once the issue is closed or a PR that closes it

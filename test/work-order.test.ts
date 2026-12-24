@@ -213,6 +213,22 @@ test("at the limit on unfinished specs only Urgent work and work that unblocks a
 	assert.ok(order(issues).order.some((i) => i.number === 2), "a count nobody knows holds nothing back");
 });
 
+test("each waiting item says whether an issue blocks it; the items in line do not", () => {
+	const issues = [
+		issue(1, { priority: "Low" }),
+		issue(2, { priority: "Low", blockedBy: by(1), labels: ["ready-for-agent", "on-hold"] }),
+		issue(3, { priority: "Low", blockedBy: [{ repo: "o/other", number: 9 }] }),
+		issue(4, { priority: "Low", labels: ["ready-for-agent", "on-hold"] }),
+		issue(5),
+		// A ticket's blocker is its own wait, not the spec's.
+		issue(6, { priority: "Low", labels: ["ready-for-agent", "on-hold"] }),
+		issue(7, { parent: under(6), blockedBy: by(1) }),
+	];
+	const result = order(issues);
+	assert.deepEqual(result.waiting.map((i) => [i.number, i.blocked]).sort((a, b) => Number(a[0]) - Number(b[0])), [[2, true], [3, true], [4, false], [5, false], [6, false]]);
+	assert.ok(result.order.length > 0 && result.order.every((i) => !("blocked" in i)));
+});
+
 // The command: `gh` faked on PATH, answering in the shape GitHub does; marks and standing orders in a temp home.
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../scripts/work-order.ts");
 
@@ -300,10 +316,10 @@ test("the command reads GitHub and prints the order with each reason, also with 
 	const result = JSON.parse(json.out);
 	assert.equal(result.repo, "O/R");
 	assert.deepEqual(result.order.map((i: { number: number }) => i.number), [2, 7, 9]);
-	assert.deepEqual(result.waiting.map((i: { number: number; reason: string }) => [i.number, i.reason]), [
-		[3, "blocked by #2"],
-		[1, "held by the standing orders: waits for David"],
-		[6, "labelled on-hold"],
+	assert.deepEqual(result.waiting.map((i: { number: number; reason: string; blocked: boolean }) => [i.number, i.reason, i.blocked]), [
+		[3, "blocked by #2", true],
+		[1, "held by the standing orders: waits for David", false],
+		[6, "labelled on-hold", false],
 	]);
 	const text = run("order", "--repo", "O/R");
 	assert.equal(text.code, 0, text.err);

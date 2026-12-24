@@ -9,19 +9,12 @@
 - Tickets run only their targeted test files, through `heavy`, never a placeholder; the full check runs once, in `verify_gate` (no slot) before ship, and in CI (i731127)
 - Offline copies of the spec and tickets beside this file (GitHub has the original): spec-579.md, ticket-582.md, ticket-583.md
 - Resumed 24 Dec 02:33 (i731627): #598 and #599 of #589 wait for this spec. Until 05:15 on 24 Dec no L, XL or XXL heavy job and no `verify_gate` (i731614). Changelog entries are fragments (`changelog.d/<ticket>-<slug>.md`), never `CHANGELOG.md`
-- #582 is in /home/david/repos/Pibbi.582-blocked-and-pending-icons, all committed (6102bc8), no subagent running; branch pushed to origin only as a backup: delete it there when #582 lands. Icons, the order's `blocked` field, `◷` lines, `?` help and first README and CHANGELOG text are built
-- Next for #582, by a fresh `Implementer` (model claude-bridge/claude-sonnet-5-6) in its worktree:
-  - Two new tests fail on purpose: `TestAPlanNamingItsIssueInItsTextIsOnThatLine` (`#10 …` in `what` with no `issue` lands under No issue) and `TestHelpSaysWhatThePlaceIconsMean` (help must say "the limit on unfinished specs")
-  - Planned fix: resolve the leading `#n` on the screen only, in `title`, `hint`, the planned map and No issue, using all of an issue's items (any item's merge or apply wait gives `⊘`); `snapshot` stays unchanged
-  - Docs: tingfinn/README.md (blank line before "Blocked and pending"; the `upcoming` schema bullet; `i` wording for a finished wait), `board.md` line 23 ("draws the items as a tree" is `snapshot` only), comments on `boardRows` and `noIssue`
-  - Not run yet: `test/work-order.test.ts`, typecheck, `go vet`, added-line coverage. The dash tests passed before the two new ones
-  - `TestPriorityBoardSessionCell` passed every run (20 alone, 30 with the board tests, 5 shuffled); probably an old log from before the expectations changed, not flaky
-- Then merge #582 here, build #583, `verify_gate`, CI, ready gate
+- Then #583, in its own worktree 583-triage-parked-messages; then `verify_gate` (after 05:15), CI, ready gate
 - Open decisions: none
 
 ## State
 
 - Done: #580
 - Done: #581
-- In progress: #582 (two failing tests to make pass)
-- Not started: #583
+- Done: #582
+- In progress: #583

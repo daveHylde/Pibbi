@@ -50,3 +50,17 @@ func TestSnapshotHasItsSectionsAndNoMarks(t *testing.T) {
 		t.Errorf("snapshot =\n%s\nwant\n%s", got, want)
 	}
 }
+
+// The screen's place icons leave the snapshot alone: it keeps its – and what
+// each line waits on.
+func TestSnapshotKeepsItsPlaces(t *testing.T) {
+	m := pendingModel(t, 160)
+	got := snapshotText(m)
+	want, err := os.ReadFile("testdata/snapshot-places.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("snapshot =\n%s\nwant\n%s", got, want)
+	}
+}

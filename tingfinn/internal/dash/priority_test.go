@@ -53,14 +53,15 @@ func TestPriorityBoard(t *testing.T) {
 	m.rows = rows
 	wantBoard(t, m,
 		"Priority board · ! 2 done session PR",
-		"No issue · 2",
+		"No issue · 3",
 		"! grill wizard-sessions [5] ○",
 		"Search no tab ?",
+		"◷ #2967 GH secrets", // planned, not on the board
 		"Urgent · 1",
 		"#3117 Keycloak admin apply [4] ○ ✘",
 		"High · 1",
 		"! #2481 Secrets spec 5/12 [1] ✓ ⏸",
-		"└─ #3097 rw keys ✘",
+		"◷ └─ #3097 rw keys ✘",
 		"Medium · 1",
 		"#3068 Sops key [2] ✓",
 		"Low · 1",
@@ -76,10 +77,10 @@ func TestPriorityBoard(t *testing.T) {
 
 	// Each line acts on its issue, its session's tab and its PR.
 	br := sectionRows(rows, "Priority board")
-	if r := br[3]; r.issue != 2481 || r.tab == nil || r.machine != "Remote" || r.pr != 3090 {
+	if r := br[4]; r.issue != 2481 || r.tab == nil || r.machine != "Remote" || r.pr != 3090 {
 		t.Errorf("#2481 row = %+v", r)
 	}
-	if r := br[4]; r.issue != 3097 || r.tab != nil || r.pr != 3098 {
+	if r := br[5]; r.issue != 3097 || r.tab != nil || r.pr != 3098 {
 		t.Errorf("#3097 row = %+v", r)
 	}
 	if r := br[len(br)-1]; r.issue != 4200 || r.pr != 0 {
@@ -90,7 +91,7 @@ func TestPriorityBoard(t *testing.T) {
 	defer lipgloss.SetColorProfile(old)
 	lipgloss.SetColorProfile(termenv.ANSI)
 	br = sectionRows(m.ovRows(130, false), "Priority board")
-	l := br[3].lines[0] + br[4].lines[0]
+	l := br[4].lines[0] + br[5].lines[0]
 	purple := lipgloss.NewStyle().Foreground(lipgloss.Color("#8957e5"))
 	for _, part := range []string{titleSt.Render("#2481"), bold.Render("Secrets spec"), purple.Render("5/12"), dim.Render("└─ ")} {
 		if !strings.Contains(l, part) {
@@ -134,8 +135,8 @@ func TestPriorityBoardWaitingAndNesting(t *testing.T) {
 	m.ov.board = append(m.ov.board, forge.Issue{Number: 2967, Title: "GH secrets", Priority: "Low", Open: true})
 	got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n")
 	for _, want := range []string{
-		"▶1  #4000 Stray fix",
-		"▶2  └─ #3097 rw keys", "0/1",
+		"▶1     #4000 Stray fix",
+		"▶2  ◷  └─ #3097 rw keys", "0/1",
 		"#2967 GH secrets",
 	} {
 		if !strings.Contains(got, want) {
@@ -185,7 +186,7 @@ func TestPriorityBoardSessionMapping(t *testing.T) {
 	m.ov.doc.Kids[3].Branch = "spec/4100-odd-level" // grill-search, no tab, no issue
 	rows := m.ovRows(130, false)
 	board := strings.Join(section(rows, "Priority board"), "\n")
-	for _, want := range []string{"No issue · 2", "#3117 KC admin apply", "#4100 Odd level", "no tab ?"} {
+	for _, want := range []string{"No issue · 3", "#3117 KC admin apply", "#4100 Odd level", "no tab ?"} {
 		if !strings.Contains(board, want) {
 			t.Errorf("board lacks %q:\n%s", want, board)
 		}
@@ -262,7 +263,7 @@ func TestPriorityBoardSessionCell(t *testing.T) {
 	m.ov.tabs["Remote"][0].Status = "idle" // an unaccounted tab not done: red
 	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "you: ask", What: "#4000 merge it?"}}
 	got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n")
-	for _, want := range []string{"[12] ○", " !  #2481", "no tab ?", "▶1  #4000"} {
+	for _, want := range []string{"[12] ○", " !     #2481", "no tab ?", "▶1     #4000"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("board lacks %q:\n%s", want, got)
 		}

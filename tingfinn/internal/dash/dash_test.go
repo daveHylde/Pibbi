@@ -137,9 +137,9 @@ func TestDashSections(t *testing.T) {
 	for _, want := range []string{
 		"ACTIONS  ●1", "● 3m ", " CI #42",
 		"PULL REQUESTS 3  ● train · safe-only", "⇶1  ◐0  ✘1  ⏸0  ✔0 today", "1 #42 Add feature  queued  an update from main", "! #44 Orphan       ready   needs an owner", "  #43 Fix bug      fix     failed CI",
-		"Priority board · ▶ 1  done  session   PR",
-		"No issue · 2",
-		"High · 1", "▶1  #5 Overview tab  1/3   [2] ●     ✘",
+		"Priority board · ▶ 1        done  session   PR",
+		"No issue · 3", "    ◷  wizard: stripe keys",
+		"High · 1", "▶1     #5 Overview tab      1/3   [2] ●     ✘",
 		"Medium · 1", "    #8 Docs pass\n",
 		"No priority · 1", "    #10 Someday",
 		"Needs triage · herr-nilsson puts these to you", "#9 Untriaged thing",
@@ -827,7 +827,7 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 // A missing board file renders as empty, not as an error.
 func TestDashMissingBoardFileIsEmpty(t *testing.T) {
 	for _, c := range []struct{ name, decisions, sessions, want, gone string }{
-		{"no sessions file", decisionsJSON, "", "▶1  approve the schema", "Overview tab"},
+		{"no sessions file", decisionsJSON, "", "▶1     approve the schema", "Overview tab"},
 		{"no decisions file", "", sessionsJSON, "#5 Overview tab", "▶"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

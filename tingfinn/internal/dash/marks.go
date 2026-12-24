@@ -268,7 +268,8 @@ func firstMark(mark glyph, bad string) string {
 	return s
 }
 
-// noIssueGroup orders No issue: !, ▶ by number, dimmed ▶, sessions, finished ones.
+// noIssueGroup orders No issue: !, ▶ by number, dimmed ▶, sessions, upcoming
+// items, finished sessions.
 func noIssueGroup(l boardLine) int {
 	switch {
 	case l.bad:
@@ -277,10 +278,12 @@ func noIssueGroup(l boardLine) int {
 		return 1
 	case l.r.wait != nil:
 		return 2
+	case l.planned:
+		return 4
 	case l.open:
 		return 3
 	}
-	return 4
+	return 5
 }
 
 // headingCounts is the Priority board's heading counts after ▶.

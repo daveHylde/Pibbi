@@ -52,9 +52,41 @@ type boardLine struct {
 	// what its tickets have.
 	ticket  map[*actLine]int
 	tickets [][2]string
-	bad     bool        // it has a !
-	restart glyph       // ↻ when a session of it runs old code
+	bad     bool  // it has a !
+	restart glyph // ↻ when a session of it runs old code
+	// What stands where the order's number would: blockedMark, pendingMark or "".
+	// The screen only; a number goes first.
+	icon    string
+	planned bool        // an upcoming item's own line under No issue
 	marks   [][2]string // what these stand for, for i
+}
+
+// The screen's place icons, for work that cannot start.
+const (
+	blockedMark = "⊘" // another issue blocks it, or a merge or apply it waits for is not over
+	pendingMark = "◷" // it waits for anything else
+)
+
+// iconSays is what i says a place icon stands for.
+var iconSays = map[string]string{blockedMark: "blocked by another issue", pendingMark: "pending"}
+
+// plannedIcon is the icon of what upcoming item u is about.
+func plannedIcon(u nilsson.Upcoming) string {
+	if len(u.After) > 0 {
+		return blockedMark
+	}
+	return pendingMark
+}
+
+// plannedNote is what i says upcoming item u waits on.
+func plannedNote(u nilsson.Upcoming) string {
+	switch note := upcomingNote(u); {
+	case note != "":
+		return note
+	case waitsOver(u):
+		return "what it waited for is over"
+	}
+	return "no wait recorded"
 }
 
 // progress is sub-issue progress as "done/total"; "" without sub-issues.
@@ -106,6 +138,18 @@ type boardData struct {
 	closed map[int]bool           // closed issues of the whole board, filtered or not
 	screen bool                   // tickets have no line: see carrier
 	under  map[int][]*forge.Issue // by the line that has them, the tickets with anything about them
+	// The upcoming items of each issue, by planIssue.
+	plans map[int][]nilsson.Upcoming
+}
+
+// planIssue is the issue upcoming item u is about: its issue, else on the
+// screen the #n its what leads with; 0 when none.
+func (bd *boardData) planIssue(u nilsson.Upcoming) int {
+	if u.Issue == 0 && bd.screen {
+		_, _, n := splitRefs(u.What)
+		return n
+	}
+	return u.Issue
 }
 
 // carrier is the issue whose line on the screen has what is about issue n: n
@@ -228,26 +272,26 @@ func (bd *boardData) prIssues(n int) []int {
 // title is an issue's title on the board: its upcoming item's short, else
 // the forge's.
 func (bd *boardData) title(i *forge.Issue) string {
-	if bd.d != nil {
-		for _, u := range bd.d.Upcoming {
-			if u.Issue == i.Number && strings.TrimSpace(u.Short) != "" {
-				return clean1(u.Short)
-			}
+	for _, u := range bd.plans[i.Number] {
+		if strings.TrimSpace(u.Short) != "" {
+			return clean1(u.Short)
 		}
 	}
 	return clean1(i.Title)
 }
 
-// hint is what issue n waits on, from the decisions file's upcoming item for
-// it: its gate and afters, else its waits_for.
+// hint is what issue n waits on, from the decisions file's upcoming items for
+// it: each one's gate and afters, else its waits_for. The snapshot has the
+// first item's only.
 func (bd *boardData) hint(n int) string {
-	for _, u := range bd.d.Upcoming {
-		if u.Issue != n {
-			continue
+	var notes []string
+	for _, u := range bd.plans[n] {
+		notes = append(notes, upcomingNote(u))
+		if !bd.screen {
+			break
 		}
-		return upcomingNote(u)
 	}
-	return ""
+	return joinNote(notes...)
 }
 
 // upcomingNote is what upcoming item u waits on: its gate and afters, else its
@@ -261,7 +305,7 @@ func upcomingNote(u nilsson.Upcoming) string {
 }
 
 // isActive reports whether issue n, or a sub-issue under it, has a session,
-// a PR, a waiting row or a place in the order: such a sub-issue is drawn nested; the rest only
+// a PR, a waiting row, a place in the order or, on the screen, an upcoming item: such a sub-issue is drawn nested; the rest only
 // count in its parent's progress.
 func (bd *boardData) isActive(n int, seen map[int]bool) bool {
 	if v, ok := bd.active[n]; ok {
@@ -272,7 +316,8 @@ func (bd *boardData) isActive(n int, seen map[int]bool) bool {
 	}
 	seen[n] = true
 	_, v := bd.places[n]
-	v = v || len(bd.sess[n]) > 0 || bd.waits[n] != "" || len(bd.items[n]) > 0 || issuePR(bd.d, bd.ps, n) != 0
+	planned := bd.screen && len(bd.plans[n]) > 0
+	v = v || planned || len(bd.sess[n]) > 0 || bd.waits[n] != "" || len(bd.items[n]) > 0 || issuePR(bd.d, bd.ps, n) != 0
 	for _, s := range bd.by[n].Subs {
 		if _, ok := bd.by[s]; ok {
 			v = bd.isActive(s, seen) || v
@@ -320,8 +365,24 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 			l.hint = joinNote(leftOf(p), l.hint)
 		}
 	}
+	if us := bd.plans[i.Number]; bd.screen && len(us) > 0 {
+		for _, u := range us {
+			if l.icon != blockedMark {
+				l.icon = plannedIcon(u)
+			}
+		}
+		if l.hint == "" {
+			l.hint = plannedNote(us[max(0, slices.IndexFunc(us, waitsOver))])
+		}
+	}
 	if p, ok := bd.places[i.Number]; ok {
 		l.at, l.r.placed, l.r.next = &p, !p.started, p.next
+		switch {
+		case p.blocked:
+			l.icon = blockedMark
+		case p.n == 0 && l.icon == "":
+			l.icon = pendingMark
+		}
 	}
 	if ss := bd.sess[i.Number]; len(ss) > 0 {
 		l.pr = ss[0].pr
@@ -398,10 +459,11 @@ func (bd *boardData) fold(l *boardLine, n int) {
 // board follows: the sessions and open PRs tied to no board issue.
 //
 // The screen has specs, not their tickets: what is about a ticket is on its
-// spec's line (carrier). It marks what waits on the user with ▶ and its number:
+// spec's line (carrier). Work that cannot start has an icon where its place
+// would stand (blockedMark, pendingMark). It marks what waits on the user with ▶ and its number:
 // on that line, further items nested under it. Above the levels stands No issue: the
-// items whose issue has no line, or that have none, and the sessions tied to no
-// board issue.
+// items whose issue has no line, or that have none, the sessions tied to no
+// board issue and the upcoming items with no line of their issue's.
 //
 // With the designer role the screen (not the snapshot, herr-nilsson's view)
 // keeps only the issues labelled design or with a ▶, and of No issue the ▶.
@@ -463,6 +525,12 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	}
 	for i := range board {
 		bd.by[board[i].Number] = &board[i]
+	}
+	bd.plans = map[int][]nilsson.Upcoming{}
+	for _, u := range d.Upcoming {
+		if n := bd.planIssue(u); n != 0 {
+			bd.plans[n] = append(bd.plans[n], u)
+		}
 	}
 	for i := range act {
 		if n := bd.lineIssue(act[i]); n != 0 {
@@ -680,10 +748,11 @@ func designBoard(board []forge.Issue, marked map[int]bool) []forge.Issue {
 }
 
 // noIssue puts No issue above the board's levels: the items with no line of
-// their issue's, then the sessions Off board has, done ones last and dimmed,
-// under what herdr could not tell, and above them all what is marked with a !.
-// It marks every line, the levels' too. The designer's keeps only the items and
-// the lines with a !.
+// their issue's, then the sessions Off board has, then the upcoming items whose
+// issue has no line or that have none (planIssue), done sessions last and
+// dimmed, all under what herdr could not tell. What is marked with a ! stands
+// first. It marks every line, the levels' too.
+// The designer's keeps only the items and the lines with a !.
 func (m *Model) noIssue(w int, bd *boardData, items []waitItem, rank map[*waitItem]int, drawn map[*waitItem]bool,
 	design bool, alerts []alert, lines []boardLine, heads []boardHead) ([]boardLine, []boardHead) {
 	ps := bd.ps
@@ -695,6 +764,16 @@ func (m *Model) noIssue(w int, bd *boardData, items []waitItem, rank map[*waitIt
 	}
 	for _, a := range bd.off {
 		top = append(top, sessionLine(a, ps))
+	}
+	has := map[int]bool{} // the issues with a line on the board
+	for _, l := range lines {
+		has[l.n] = true
+	}
+	for _, u := range bd.d.Upcoming {
+		u.Issue = bd.planIssue(u)
+		if n := bd.lineOf(u.Issue); n == 0 || !has[n] {
+			top = append(top, plannedLine(u))
+		}
 	}
 	var all []*boardLine
 	for i := range lines {
@@ -784,6 +863,28 @@ func sessionLine(a actLine, ps *prSet) boardLine {
 	return boardLine{r: r, title: title, open: !a.done, pr: a.pr, cell: &a}
 }
 
+// plannedLine is the No issue line of an upcoming item whose issue has no line,
+// or that has none: pending, whatever it waits for.
+func plannedLine(u nilsson.Upcoming) boardLine {
+	what := clean1(u.What)
+	if u.Issue != 0 { // named once
+		what = strings.TrimPrefix(what, fmt.Sprintf("#%d ", u.Issue))
+	}
+	title := clean1(u.Short)
+	if title == "" {
+		title = what
+	}
+	if u.Issue != 0 {
+		what = fmt.Sprintf("#%d %s", u.Issue, what)
+	}
+	full := [][2]string{{"task", what}, {"waits", plannedNote(u)}}
+	if also := alsoNote(u.Also); also != "" {
+		full = append(full, [2]string{"also", also})
+	}
+	return boardLine{r: ovRow{key: fmt.Sprintf("upcoming:%d:%s", u.Issue, u.What), issue: u.Issue, full: full},
+		n: u.Issue, title: title, open: true, icon: pendingMark, planned: true}
+}
+
 // maxBoardTitle caps the snapshot's issue column, so its last column keeps
 // room; the screen has none.
 const maxBoardTitle = 46
@@ -807,28 +908,32 @@ type boardHead struct {
 func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boardLine, heads []boardHead, snap bool) {
 	avail := max(4, b.w-2)
 	pad := func(s string, w int) string { return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s))) }
-	// posCell is the line's place in the order: its number in line, – waiting.
+	// posText is the line's place in the order: its number in line, else its
+	// icon; the snapshot has – for a waiting one.
+	posText := func(l boardLine) string {
+		switch {
+		case l.at != nil && l.at.n > 0:
+			return strconv.Itoa(l.at.n)
+		case !snap:
+			return l.icon
+		case l.at != nil:
+			return "–"
+		}
+		return ""
+	}
 	placeW := 0
 	for _, l := range lines {
-		if l.at != nil {
-			placeW = max(placeW, len(strconv.Itoa(l.at.n)))
-		}
+		placeW = max(placeW, ansi.StringWidth(posText(l)))
 	}
 	posCell := func(l boardLine) (string, lipgloss.Style) {
-		switch {
-		case placeW == 0:
+		if placeW == 0 {
 			return "", dim
-		case l.at == nil:
-			return strings.Repeat(" ", placeW+1), dim
 		}
-		st, n := dim, "–"
-		if l.at.next {
+		st := dim
+		if l.at != nil && l.at.next {
 			st = warnSt
 		}
-		if l.at.n > 0 {
-			n = strconv.Itoa(l.at.n)
-		}
-		return n + strings.Repeat(" ", placeW+1-ansi.StringWidth(n)), st
+		return pad(posText(l), placeW+1), st
 	}
 	markW := 0 // the screen's ▶ column
 	for _, l := range lines {
@@ -1034,6 +1139,9 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 			}
 		}
 		l.r.sel, l.r.bad, l.r.marks = true, l.badText(), l.marks
+		if icon := posText(l); !snap && iconSays[icon] != "" {
+			l.r.marks = append(slices.Clip(l.marks), [2]string{"place", icon + " " + iconSays[icon]})
+		}
 		if l.whole != "" { // an issue's line; the others bring their own
 			l.r.full = full
 		}

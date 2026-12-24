@@ -163,14 +163,14 @@ func TestFieldMessageAboutRow(t *testing.T) {
 		t.Errorf("typed into a pane: %v", h.calls)
 	}
 	s := screenText(m)
-	if strings.Count(s, "why red?") != 1 || !strings.Contains(nextLine(t, s, "▶1  #5 Overview tab"), "you: why red? · unanswered") {
+	if strings.Count(s, "why red?") != 1 || !strings.Contains(nextLine(t, s, "▶1     #5 Overview tab"), "you: why red? · unanswered") {
 		t.Errorf("not under its row, unanswered:\n%s", s)
 	}
 	if _, err := reply(t, m, "1", "a flaky test,\nrerunning"); err != nil {
 		t.Fatal(err)
 	}
 	s = screenText(m)
-	rest := after(t, s, "▶1  #5 Overview tab")
+	rest := after(t, s, "▶1     #5 Overview tab")
 	if !strings.Contains(rest, "herr-nilsson: a flaky test, rerunning") || strings.Contains(s, "unanswered") {
 		t.Errorf("reply not under its row:\n%s", s)
 	}

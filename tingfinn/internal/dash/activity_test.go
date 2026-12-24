@@ -111,12 +111,15 @@ func TestCurrentActivity(t *testing.T) {
 	wantBoard(t, m,
 		"Priority board · ! 2 session PR",
 		"loading…",
-		"No issue · 6",
+		"No issue · 9",
 		"! grill wizard-sessions [5] ○",
 		"! spec #2481 drafts PR #3090 [1] ✓ ⏸",
 		"#3174 Gitea apply [3] ● ◌",
 		"#3117 KC admin apply [4] ○ ✘",
 		"Search no tab ?",
+		"◷ #3097 rw keys", // planned, with no line of their issue's
+		"◷ #2970 OS key rotation",
+		"◷ #2967 GH secrets",
 		"#3068 Sops key [2] ✓",
 	)
 
@@ -158,7 +161,7 @@ func TestCurrentActivity(t *testing.T) {
 	if l := act[2].lines[0]; !strings.Contains(l, bold.Render("#3174 Gitea apply")) {
 		t.Errorf("working line not bold: %q", l)
 	}
-	if l := act[5].lines[0]; !strings.Contains(l, dim.Render("#3068 Sops key")) {
+	if l := act[8].lines[0]; !strings.Contains(l, dim.Render("#3068 Sops key")) {
 		t.Errorf("done line not dim: %q", l)
 	}
 }
