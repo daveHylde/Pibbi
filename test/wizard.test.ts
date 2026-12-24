@@ -757,6 +757,16 @@ test("one Go covers one pane that takes several secrets, each to its own sink, a
 	assert.doesNotMatch(JSON.stringify([result, s.calls]), /FAKE-(first|second)/);
 });
 
+test("a secret with a blank name or sink is refused before the user is asked, a further one too", async () => {
+	const s = await running({ pane: () => assert.fail("no pane") });
+	await s.set("1", "running");
+	const no = s.ctx(() => assert.fail("not asked"));
+	const run = (params: object) => s.call("wizard_run", { id: "1", secret: "ONE", to: "cat", tell: "Paste", ...params }, no);
+	for (const bad of [{ secret: "", to: "cat" }, { secret: " ", to: "cat" }]) await assert.rejects(() => run({ more: [bad] }), /secret is a name/);
+	for (const to of ["", " \n"]) await assert.rejects(() => run({ more: [{ secret: "TWO", to }] }), /sink .* blank/);
+	await assert.rejects(() => run({ to: " " }), /sink .* blank/);
+});
+
 test("a saved step with longer text than is allowed now still opens and its card shows it", async () => {
 	const s = await theirs({}, {});
 	const file = join(s.wdir, "plan.json");
