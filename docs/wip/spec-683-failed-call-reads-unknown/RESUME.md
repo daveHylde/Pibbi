@@ -5,8 +5,8 @@ Worktree: ~/repos/Pibbi.spec-683-failed-call-reads-unknown; ticket branch `683-f
 
 ## State
 
-- In progress: #683 (Implementer started)
+- Done: #683 (landed)
 
-Next: merge the ticket branch, merge origin/main, delete this file, verify_gate (only on herr-nilsson's turn), ready gate.
+Next: on herr-nilsson's turn mail: merge origin/main, delete this file, verify_gate, mark ready, ready gate.
 Open decisions: none.
-Local check: none. Draft PR CI: none.
+Local check: ci-watch, changelog and skill tests green at 97dc4f4, typecheck too. Draft PR CI: look at PR #750.
