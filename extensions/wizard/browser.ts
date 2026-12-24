@@ -1,7 +1,7 @@
 /**
  * The wizard's own browser, driven with `agent-browser` on a profile in the wizard's state directory, which only the
  * user can read. {@link signIn} opens it as a window for the user to sign in and, once the sign is seen, relaunches it
- * headless with what the window had; the sign is no proof of a sign-in; the agent's commands reach it through {@link browserEnv}. {@link removeBrowser} ends it with its profile.
+ * headless with the window's cookies; the sign is no proof of a sign-in; the agent's commands reach it through {@link browserEnv}. {@link removeBrowser} ends it with its profile.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
@@ -151,7 +151,7 @@ async function stillSigned(exec: Exec, session: string[], signin: Signin): Promi
 }
 
 /**
- * Opens the sign-in window, waits for the sign and leaves a hidden browser with what the window had. `halted` says why to give up.
+ * Opens the sign-in window, waits for the sign and leaves a hidden browser with the window's cookies. `halted` says why to give up.
  * Returns why it did not work, after which no window is left and the hidden browser is as it was.
  */
 export async function signIn(exec: Exec, dir: string, signin: Signin, seconds: number, halted: () => string | undefined): Promise<string | undefined> {
@@ -209,7 +209,7 @@ export async function signIn(exec: Exec, dir: string, signin: Signin, seconds: n
 		await run(exec, [...window, "state", "save", state]);
 		await end(exec, dir, PROBE);
 		await end(exec, dir, HIDDEN);
-		why = "the sign-in did not survive the change to a hidden browser";
+		why = "the sign was not there in the hidden browser";
 		await restore();
 		await run(exec, [...hidden, "open", seen]);
 		if (signin.address) await sleep(SETTLE_MS);

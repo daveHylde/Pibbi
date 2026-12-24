@@ -401,14 +401,14 @@ test("a sign not seen in time leaves no browser, and the step goes on as a norma
 
 test("a sign-in that does not survive the change to headless is a normal card", async () => {
 	const s = await running({ lost: true });
-	byHand(s, await s.run(), /did not survive/);
+	byHand(s, await s.run(), /sign was not there in the hidden browser/);
 });
 
 for (const [how, lost] of [["a script sends the page back to the login page", { bounce: true }], ["the address shows a login form", { loginForm: true }]] as const)
 	test(`with an address sign, a sign-in is lost headless when ${how}`, async () => {
 		// the user takes longer over it than a page takes to open
 		const s = await running({ ...lost, after: 2500 });
-		byHand(s, await s.run({ signin: signin({ text: undefined, address: "https://app.example.com/dashboard" }) }), /did not survive/);
+		byHand(s, await s.run({ signin: signin({ text: undefined, address: "https://app.example.com/dashboard" }) }), /sign was not there in the hidden browser/);
 	});
 
 test("without the browser CLI no window is offered: a normal card", async () => {
