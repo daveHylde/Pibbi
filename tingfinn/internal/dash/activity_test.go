@@ -367,3 +367,27 @@ func TestCurrentActivityPRError(t *testing.T) {
 		t.Errorf("PR error not shown:\n%s", got)
 	}
 }
+
+// A session's No issue line has its full title, cut only where the columns
+// need it; the snapshot keeps the short one.
+func TestANoIssueSessionLineHasTheFullTitle(t *testing.T) {
+	m := boardModel(t)
+	m.ov.doc.Kids = append(m.ov.doc.Kids,
+		nilsson.Kid{Name: "spec9100-owner", Issue: 9100, Title: "#9100 Retro: an action for the user is not seen", State: "working"},
+		nilsson.Kid{Name: "grill-wakes", Title: "Nothing wakes a session that waits", State: "working"})
+	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t91", Pos: 91, Label: "#9100 Retro: an action", Status: "idle", Agents: []string{"spec9100-owner"}})
+	got := priorityText(m)
+	for _, want := range []string{" #9100 Retro: an action for the user is not seen ", " Nothing wakes a session that waits "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the board lacks %q:\n%s", want, got)
+		}
+	}
+	narrow := strings.Join(section(m.ovRows(40, false), "Priority board"), "\n")
+	if l := linesWith(narrow, "#9100"); !strings.Contains(l, "…") {
+		t.Errorf("not cut in a narrow pane: %q", l)
+	}
+	snap := strings.Join(section(m.ovRows(200, true), "Priority board"), "\n")
+	if strings.Contains(snap, "not seen ·") || !strings.Contains(snap, "#9100 Retro: an action") {
+		t.Errorf("snapshot:\n%s", snap)
+	}
+}
