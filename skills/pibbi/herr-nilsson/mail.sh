@@ -34,16 +34,19 @@
 # so is an id never issued and a question the sender neither asked nor passed on (a herr-nilsson may also withdraw one sent
 # to him; a question with no recorded asker, anyone; another machine's forwarded mail was checked there). The
 # question's items are cut out of the unread mail in the receiver's mailbox and in the sender's own (a question passed on
-# may lie in either). A receiver that had not seen any of it gets nothing; any other gets the withdrawal. A later mail
+# may lie in either), once the withdrawal is delivered: one that fails cuts nothing. A receiver that had not seen any of
+# it gets nothing; any other gets the withdrawal. A later mail
 # answering or passing on q<n> is refused with the reason. An item starts a line (`decided q8: …`); one sharing its line
 # with another is left where it is.
 #
 # `withdraw all: <reason>`, from code alone (MAIL_FROM_CODE=1, or forwarded), takes back every question open with the
-# receiver at once: each it asked or was sent as `ask the user`, recorded and cut from unread mail as above. The mail
-# itself is always delivered.
+# receiver at once: each it asked or was sent as `ask the user` that no `decided q<n>:` has answered since, recorded and
+# cut from unread mail as above. The mail itself is always delivered. An answer the user gives on a card passes no mail,
+# so it is not seen here.
 #
 # Also in mail-ids/: `passed`, lines as in `issued` for each later mail about a
-# question (each question a batch holds), and `withdrawn`, one line `<id>\t<who>\t<reason>`.
+# question (each question a batch holds; an answer has the kind `decided`), and `withdrawn`, one line
+# `<id>\t<who>\t<reason>`.
 #
 # Unread mail. A mail with a `decide:`, `stuck:` or `waiting:` item (with or without an id) is not sent while a mailbox
 # the sender's pane reads holds mail (exit 5). That mail stays unread, so output that is cut off loses none: the last
@@ -137,7 +140,7 @@ may_withdraw() { # may_withdraw ID: refuse to withdraw an id never issued, or a 
   # herr-nilsson also withdraws what was sent to him; anyone what has no recorded asker.
   NAMES=$(printf '%s\n' "$from" $mine) ID=$1 NILSSON=$nilsson awk -F'\t' '
     BEGIN { split(ENVIRON["NAMES"], names, "\n"); for (i in names) if (names[i] != "") me[names[i]] }
-    $1 != ENVIRON["ID"] { next }
+    $1 != ENVIRON["ID"] || $4 == "decided" { next }
     { known = 1 }
     ($2 in me) || (ENVIRON["NILSSON"] != "" && ($3 in me)) || (FILENAME == ARGV[1] && $2 == "") { ok = 1 }
     END { exit !known ? 3 : !ok ? 4 : 0 }' <(cat "$ids/issued" 2>/dev/null) <(cat "$ids/passed" 2>/dev/null)
@@ -196,20 +199,33 @@ without() { # without ID TEXT: print TEXT without its items asking question ID; 
   [[ $kept =~ ^(from\ [^:]+:)?[[:space:]]*((urgent|incident):)?[[:space:]]*$ ]] || printf '%s' "$kept"
 }
 
-cut_unread() { # cut_unread BOX ID: cut question ID out of BOX's unread mail; print how many mails held it
-  local f claimed text n=0
+cut_file() { # cut_file FILE ID: cut question ID out of the unread mail FILE; status 0 when it held it
+  local f=$1 claimed="${1%/new/*}/tmp/${1##*/}" text rc=1
+  [ -f "$f" ] || return 1
+  mv "$f" "$claimed" 2>/dev/null || return 1 # a reader took it: seen (the inbox extension renames it to .seen)
+  if text=$(without "$2" "$(cat "$claimed")"); then
+    rc=0
+    [ -n "$text" ] || { rm -f "$claimed"; return 0; }
+    printf '%s' "$text" >"$claimed"
+  fi
+  mv "$claimed" "$f"
+  return $rc
+}
+
+cuts=() # "<id><tab><file>": the unread mail to cut once the withdrawal is delivered
+
+cut_later() { # cut_later BOX ID: cut question ID, once delivered, out of the mail unread in BOX now
+  local f
   for f in "$root/$1/new"/*.msg; do
-    [ -f "$f" ] || continue
-    claimed="$root/$1/tmp/${f##*/}"
-    mv "$f" "$claimed" 2>/dev/null || continue # a reader took it: seen (the inbox extension renames it to .seen)
-    if text=$(without "$2" "$(cat "$claimed")"); then
-      n=$((n + 1))
-      [ -n "$text" ] || { rm -f "$claimed"; continue; }
-      printf '%s' "$text" >"$claimed"
-    fi
-    mv "$claimed" "$f"
+    [ ! -f "$f" ] || cuts+=("$2"$'\t'"$f")
   done
-  echo "$n"
+}
+
+cut_now() { # the delivery succeeded
+  local c
+  shopt -s nocasematch
+  for c in "${cuts[@]}"; do cut_file "${c#*$'\t'}" "${c%%$'\t'*}"; done
+  shopt -u nocasematch
 }
 
 record() { # record FILE LINE: add LINE to mail-ids/FILE, taken out again if this run ends before unrecord is disarmed
@@ -227,24 +243,24 @@ unrecord() {
   done
 }
 
-open_with() { # open_with NAME: the questions NAME asked, or was sent as `ask the user`, that are not withdrawn
+open_with() { # open_with NAME: the questions NAME asked, or was sent as `ask the user`, neither answered nor withdrawn
   local id
-  for id in $(cat "$ids/issued" "$ids/passed" 2>/dev/null |
-    NAME=$1 awk -F'\t' '$1 ~ /^q/ && ($2 == ENVIRON["NAME"] || ($3 == ENVIRON["NAME"] && $4 == "ask the user")) && !seen[$1]++ { print $1 }'); do
+  for id in $(cat "$ids/issued" "$ids/passed" 2>/dev/null | NAME=$1 awk -F'\t' '
+    $1 !~ /^q/ { next }
+    $4 == "decided" { answered[$1] = 1; next }
+    { delete answered[$1] } # asked again: open again
+    ($2 == ENVIRON["NAME"] || ($3 == ENVIRON["NAME"] && $4 == "ask the user")) && !($1 in mine) { mine[$1]; order[++n] = $1 }
+    END { for (i = 1; i <= n; i++) if (!(order[i] in answered)) print order[i] }'); do
     grep -q "^$id"$'\t' "$ids/withdrawn" 2>/dev/null || echo "$id"
   done
 }
 
-take_back() { # take_back ID WHO REASON TO MINE: record it and cut it from the unread mail of everyone it may lie with
-  local box
-  record withdrawn "$1"$'\t'"$2"$'\t'"$3"
-  for box in $({ printf '%s\n' "$4" $5; cat "$ids/issued" "$ids/passed" 2>/dev/null | ID=$1 awk -F'\t' '$1 == ENVIRON["ID"] { print $2; print $3 }'; } | sort -u); do
-    [[ $box == ci-* ]] || cut_unread "$box" "$1" >/dev/null
-  done
+parties() { # parties ID TO MINE: the mailboxes question ID may lie in
+  { printf '%s\n' "$2" $3; cat "$ids/issued" "$ids/passed" 2>/dev/null | ID=$1 awk -F'\t' '$1 == ENVIRON["ID"] { print $2; print $3 }'; } | sort -u
 }
 
-withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and cut their questions from unread mail; exit 0 when TO never saw them
-  local part id reason box cut sent quiet=""
+withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and note what to cut; exit 0 when TO never saw them
+  local part id reason box f held sent quiet=""
   split_items "$4"
   local parts=("${items[@]}")
   for part in "${parts[@]}"; do
@@ -252,23 +268,39 @@ withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and cut thei
     part=${part#"${BASH_REMATCH[1]}${BASH_REMATCH[2]}"}
     if [[ $part =~ ^withdraw\ all:[[:space:]]*(.*) ]]; then
       reason=${BASH_REMATCH[1]//[$'\t\n']/ }
-      for id in $(open_with "$2"); do take_back "$id" "$1" "$reason" "$2" "$3"; done
+      for id in $(open_with "$2"); do
+        record withdrawn "$id"$'\t'"$1"$'\t'"$reason"
+        for box in $(parties "$id" "$2" "$3"); do
+          [[ $box == ci-* ]] || cut_later "$box" "$id"
+        done
+      done
       continue
     fi
     [[ $part =~ ^withdraw\ (q[0-9]+):[[:space:]]*(.*) ]] || continue
     id=${BASH_REMATCH[1],,} reason=${BASH_REMATCH[2]//[$'\t\n']/ }
     record withdrawn "$id"$'\t'"$1"$'\t'"$reason"
-    cut=$(cut_unread "$2" "$id")
-    for box in $3; do
-      [ "$box" = "$2" ] || [[ $box == ci-* ]] || cut_unread "$box" "$id" >/dev/null
-    done
-    # TO has seen nothing of it when it asked nothing and every mail sent to it about it was still unread.
-    sent=$(cat "$ids/issued" "$ids/passed" 2>/dev/null | ID=$id TO=$2 awk -F'\t' '$1 == ENVIRON["ID"] && $2 == ENVIRON["TO"] { asked = 1 }
+    # TO has seen nothing of it when it asked nothing and every mail sent to it about it is still unread.
+    sent=$(cat "$ids/issued" "$ids/passed" 2>/dev/null | ID=$id TO=$2 awk -F'\t' '$1 == ENVIRON["ID"] && $2 == ENVIRON["TO"] && $4 != "decided" { asked = 1 }
       $1 == ENVIRON["ID"] && $3 == ENVIRON["TO"] { n++ } END { print asked ? -1 : n + 0 }')
-    [ "$cut" -gt 0 ] && [ "$sent" -ge 0 ] && [ "$sent" -le "$cut" ] && [ ${#parts[@]} -eq 1 ] && quiet=$id
+    held=0
+    for f in "$root/$2/new"/*.msg; do
+      [ -f "$f" ] && without "$id" "$(cat "$f")" >/dev/null && held=$((held + 1))
+    done
+    if [ "$held" -gt 0 ] && [ "$sent" -ge 0 ] && [ "$sent" -le "$held" ] && [ ${#parts[@]} -eq 1 ]; then
+      # Nothing is to be delivered, so it is cut at once; a reader that took one meanwhile has seen it after all.
+      held=0
+      for f in "$root/$2/new"/*.msg; do
+        cut_file "$f" "$id" && held=$((held + 1))
+      done
+      [ "$sent" -gt "$held" ] || quiet=$id
+    fi
+    for box in $2 $3; do
+      [[ $box == ci-* && $box != "$2" ]] || cut_later "$box" "$id"
+    done
   done
   [ -n "$quiet" ] || return 0
   trap - EXIT
+  cut_now
   echo "mail.sh: $quiet withdrawn: removed from $2's unread mail, so nothing was sent" >&2
   exit 0
 }
@@ -378,6 +410,14 @@ case "$cmd" in
       [[ $part =~ ^(decide|stuck|waiting|ask\ the\ user)\ (q[0-9]+): ]] || continue
       [[ " ${made[*]} " == *" ${BASH_REMATCH[2],,} "* ]] || record passed "${BASH_REMATCH[2],,}"$'\t'"$from"$'\t'"$to"$'\t'"${BASH_REMATCH[1],,}"
     done
+    # The answers, a batch on one line among them: an answered question is no longer open.
+    answered=""
+    for part in "${items[@]}"; do
+      [[ $part =~ $item ]] && part=${part#"${BASH_REMATCH[1]}${BASH_REMATCH[2]}"}
+      [[ $part =~ ^decided\ (q[0-9]+): ]] && answered+="${BASH_REMATCH[1]}"$'\n'
+    done
+    [[ $body =~ ^decided ]] && answered+=$(grep -oiE 'decided q[0-9]+:' <<<"$text" | grep -oiE 'q[0-9]+')
+    for id in $(sort -u <<<"${answered,,}"); do record passed "$id"$'\t'"$from"$'\t'"$to"$'\t'decided; done
     withdraw "$from" "$to" "$mine" "$text"
     shopt -u nocasematch
     if forward "$to" "$text"; then
@@ -395,6 +435,7 @@ case "$cmd" in
       herdr agent prompt "$to" "$text" || exit $?
     fi
     trap - EXIT
+    cut_now
     [ ${#made[@]} -eq 0 ] || printf '%s\n' "${made[@]}"
     ;;
   take)
