@@ -108,7 +108,8 @@ and Pibbi leaves it alone.
   [status icons](#status-icons). Without one the marks render as plain Unicode,
   which still reads correctly.
 - **Optional, for language servers and debugging:** `gopls`, `dlv`, `debugpy`,
-  `lldb-dap`, `bash-language-server`, plus the servers Pi's bundled LSP profiles
+  `lldb-dap`, `bash-language-server`, `agent-browser` (the wizard's sign-in),
+  plus the servers Pi's bundled LSP profiles
   name (`typescript-language-server`, `rust-analyzer`,
   `lua-language-server`, `pyright-langserver`). `/pibbi doctor` reports which are
   present and installs the missing ones with your consent; nothing else depends
@@ -758,6 +759,28 @@ registration of a tool name and packages load in settings order, so the npm card
 wins and Pibbi's layout never shows. `/pibbi doctor` reports it as a twin and
 prints the `pi remove` line.
 
+## Wizard
+
+A wizard (`/wizard <goal>`) runs, in the session, steps only you can take, one
+at a time. Every card says in at most three sentences what and why, lists at
+most four clicks and offers Go / Later; only a Go runs anything, opens a page in
+your browser or opens a pane, and only then may the focus move to it. A change
+of production or one that cannot be undone says so and shows the command.
+While it is open, one line above the todos shows its goal and, once
+there is a plan, done steps of all steps not skipped
+(`Rotate the Brevo key  2/5`), until it is done or stopped; a long goal is cut
+in a narrow terminal. It is back after a reload and a resume. A client that
+takes only text lines gets it as text.
+
+What can be done in a browser without you, the agent does in a hidden one, with
+[`agent-browser`](https://www.npmjs.com/package/agent-browser). When that needs
+your sign-in, a window opens on your Go with a profile of the wizard's own,
+closes once it sees the sign you are in, and the agent goes on hidden, after
+checking the page, as a seen sign is no proof. The profile is deleted
+when the wizard is done or stopped or its session ends; after a crash the next
+session removes it. Without the CLI, or where the hidden browser does not work,
+you get the step as a card for your own browser.
+
 ## Footer
 
 [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship)
@@ -1108,8 +1131,8 @@ the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message once the session is idle. Until
 then it waits in the mailbox (but for urgent mail, added to a tool result, and a
 `withdraw` for the open question card carrying its id, which closes at once with who
-and why; a wizard carrying the withdrawn id runs nothing more until a new plan is
-approved), so it never lands in your editor: pi puts what it
+and why; a wizard carrying the withdrawn id runs nothing more until its redrafted plan
+is approved or carries a new question id), so it never lands in your editor: pi puts what it
 has queued there when you interrupt a run or press the dequeue key. Mail leaves
 the mailbox only once the session has received it, so one pi refuses, or one in
 flight when the session closes, is delivered later or by the next session. The
@@ -1972,6 +1995,7 @@ of each:
 | `debugpy` | Python debugging (`pi-dap`) | `python3 -m pip install --user debugpy` |
 | `lldb-dap` | C/C++/Rust debugging (`pi-dap`) | the system package manager (`lldb`) |
 | `bash-language-server` | Bash language server (`pi-lsp`) | `npm install -g bash-language-server` |
+| `agent-browser` | Wizard sign-in and hidden browser | `npm install -g agent-browser` |
 
 **Nothing installs unless you say yes.** The command prints the report, names
 every command it would run, and asks once; pick no and nothing runs. Without a

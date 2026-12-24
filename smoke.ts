@@ -2143,7 +2143,7 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	);
 
 	const statuses = doctor.probeDependencies?.({ PATH: stubBin }, { hasModule: () => true }) ?? [];
-	check("the probe reports all five deps", statuses.length === 5, `${statuses.length} reported`);
+	check("the probe reports all six deps", statuses.length === 6, `${statuses.length} reported`);
 	const dlv = statuses.find((status) => status.id === "dlv");
 	check(
 		"a dep on the stubbed PATH is found with its path",
