@@ -496,8 +496,7 @@ round() {
     jq -sc --argjson now "$now" '[.[] | select(.expires > $now * 1000) | {name}]')
   # So is one whose published process lives: herdr may list its agent without a name, as after a reboot (#682).
   published=$(live_names)
-  agents=$(jq -c --argjson marked "${marked:-[]}" --argjson published "${published:-[]}" '[.result.agents[].name // empty] as $named
-    | .result.agents += $marked + [$published[] | select(IN($named[]) | not) | {name: .}]' <<<"$agents") || return 1
+  agents=$(jq -c --argjson marked "${marked:-[]}" --argjson published "${published:-[]}" '.result.agents += $marked + [$published[] | {name: .}]' <<<"$agents") || return 1
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
     local wl
