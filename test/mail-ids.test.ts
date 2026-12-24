@@ -612,12 +612,12 @@ test("withdraw all leaves a question already answered, whose answer can still be
 	const o = org();
 	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: A or B?"); // q1
 	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: C or D?"); // q2
-	o.send(HN, "spec1-owner", "from herr-nilsson: ask the user: merge #4?"); // q3
-	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: E or F?"); // q4, never answered
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: E or F?"); // q3, never answered
+	o.send(HN, "spec1-owner", "from herr-nilsson: ask the user: merge #4?"); // q4
 	assert.equal(o.send(HN, "spec1-owner", "from herr-nilsson: decided q1: A, because x; decided q2: C, because y").status, 0);
-	assert.equal(o.send(HN, "spec1-owner", "from herr-nilsson: user asks: how far?\ndecided q3: merge, because green").status, 0);
+	assert.equal(o.send(HN, "spec1-owner", "from herr-nilsson: user asks: how far?\ndecided q4: merge, because green").status, 0);
 	assert.equal(o.send("", "spec1-owner", DROPPED, CODE).status, 0);
-	assert.equal(withdrawnIn(o), "q4\tdispatcher\t#565 was closed as not planned\n");
+	assert.equal(withdrawnIn(o), "q3\tdispatcher\t#565 was closed as not planned\n");
 	const correction = o.send(HN, "spec1-owner", "from herr-nilsson: decided q1: B after all, because z");
 	assert.equal(correction.status, 0, correction.stderr);
 });
