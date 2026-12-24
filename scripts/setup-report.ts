@@ -297,8 +297,8 @@ function readLog(file: string, visit: (line: string) => void): boolean {
 	return true;
 }
 
-async function main(argv: string[]): void {
-	const now = Date.now();
+async function main(argv: string[]): Promise<void> {
+	const now = process.env.DISPATCH_NOW ? Number(process.env.DISPATCH_NOW) * 1000 : Date.now();
 	const sort = argv.includes("--sort") ? argv[argv.indexOf("--sort") + 1] : "cost";
 	if (sort !== "cost" && sort !== "use") {
 		console.error("usage: setup-report.ts [--json] [--sort cost|use] [--repo <name|owner/name>]...");
@@ -655,7 +655,7 @@ async function main(argv: string[]): void {
 }
 
 type Pair = { current: number | null; previous: number | null };
-type Report = {
+export type Report = {
 	periods: Weeks<Span>;
 	repos: string[] | null;
 	time: Record<string, { sum: Pair; union: Pair }>;
@@ -717,7 +717,7 @@ function beside({ current, previous }: Pair, unit = ""): string {
 	return `${shown(current)} (${shown(previous)})`;
 }
 
-function render({ periods, repos: limit, time, checks, reviewers, pullRequests, tokens, parts, sort, notes }: Report): string {
+export function render({ periods, repos: limit, time, checks, reviewers, pullRequests, tokens, parts, sort, notes }: Report): string {
 	const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 	const rows = Object.entries(checks);
 	// An extension's tokens are its tools', which are listed themselves. Used in another repo this week is used.

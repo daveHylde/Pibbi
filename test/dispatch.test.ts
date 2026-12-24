@@ -105,6 +105,7 @@ echo "$*" >>"${T}/retro.log"
 case $1 in
   check) [ ! -f "${T}/check-err" ] || cat "${T}/check-err" >&2; cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
   measure) [ ! -f "${T}/measure-fail" ] || { echo "o/x#430: HTTP 502" >&2; exit 1; } ;;
+  opened) [ ! -f "${T}/card-taken" ] || exit 1 ;;
   repo-dir) [ -d "${T}/tools" ] && echo "${T}/tools" ;;
 esac
 `, { mode: 0o755 });
@@ -1609,7 +1610,7 @@ const retroCalls = (o: ReturnType<typeof org>, verb: string) => (fs.existsSync(p
 
 test("dispatch.sh runs the retro in the background when the check says run, and not while paused or with no free agent slot", async () => {
 	const o = org();
-	const state = o.decisions.replace(".decisions.json", ".retro.json");
+	const state = path.join(path.dirname(o.decisions), "retro.json");
 	o.run();
 	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state} --checkout ${o.repo}`]);
 	assert.deepEqual(retroCalls(o, "measure"), [`measure --state ${state}`]);
@@ -1648,12 +1649,17 @@ test("dispatch.sh says what a successful retro check wrote to stderr, and its ve
 
 test("dispatch.sh opens one retro card session for an agreed suggestion, and none while it is open", () => {
 	const o = org();
-	const state = o.decisions.replace(".decisions.json", ".retro.json");
+	const state = path.join(path.dirname(o.decisions), "retro.json");
 	fs.writeFileSync(path.join(o.T, "retro-verdict"), "card");
 	o.pause();
 	o.run();
 	assert.deepEqual(o.herdr(), []);
 	fs.rmSync(o.orders);
+	fs.writeFileSync(path.join(o.T, "card-taken"), "");
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), [], "another dispatcher has the card");
+	fs.rmSync(path.join(o.T, "card-taken"));
+	fs.rmSync(path.join(o.T, "retro.log"));
 	assert.equal(o.run().code, 0);
 	const calls = o.herdr();
 	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label ask retro --no-focus`);
