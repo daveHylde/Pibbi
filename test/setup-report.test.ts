@@ -458,6 +458,8 @@ test("given skills, MD files, prompts, agent types and extensions, when the repo
 		...ran("read", { path: mine }, day, day + 1000),
 		...ran("read", { path: `${cwd}.7-gone/docs/GUIDE.md` }, day, day + 1000),
 		...bash("cd docs && head -20 LOGGED.md; bash ~/.agents/skills/scripted/run.sh", day, day + 1000),
+		// Working on a skill is no use of it.
+		...bash("git diff --stat -- skills/other/SKILL.md skills/other/", day, day + 1000),
 		...ran("Agent", { subagent_type: "Helper" }, day, day + 1000),
 	]);
 	f.session("sub", cwd, [loads(day, { preamble: '<active_agent name="Explore"/>\n' }), used(model(day, day + 1000), { input: 10 })], "a.jsonl");

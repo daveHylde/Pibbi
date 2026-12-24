@@ -163,7 +163,8 @@ export function createParts(weekOf: (at: number) => Week | undefined) {
 			if (name !== "bash" || typeof args.command !== "string") continue;
 			const command = args.command;
 			// A skill is also used by running its scripts, and its file read by `cat`.
-			for (const [, path] of command.matchAll(/skills\/([\w./-]+)/g)) for (const segment of path.split("/").slice(0, -1)) use(`skill:${segment}`, at, counted);
+			const run = [...command.matchAll(/skills\/([\w./-]+)\.(?:sh|mts|ts|py|mjs|js)\b/g)].flatMap(([, path]) => path.split("/").slice(0, -1));
+			for (const segment of new Set(run)) use(`skill:${segment}`, at, counted);
 			if (!READERS.test(command)) continue;
 			for (const [path] of command.matchAll(/[^\s'"`;|&<>()=]+\.md\b/g)) {
 				if (basename(path) === "SKILL.md") use(`skill:${basename(dirname(path))}`, at, counted);
