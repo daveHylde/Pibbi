@@ -50,16 +50,8 @@ func main() {
 	remind := fs.Duration("remind", dash.DefaultRemind, "remind the user about the top waiting item this often, a red one every 15m at most; 0 = no reminders")                                             // coverage-ignore: main has no test
 	_ = fs.Parse(args)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	name, err := resolveRepo(ctx, *repo)
-	cancel()
-	if err == nil && name == "" {
-		err = fmt.Errorf("empty repository name")
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub or Gitea repo, or pass --repo owner/name or host/owner/name)\n", err)
-		os.Exit(1)
-	}
+	name := boardRepo(*repo)
+	var err error
 	c := client(name)                // coverage-ignore: main has no test
 	if g, ok := c.(*gh.Client); ok { // coverage-ignore: main has no test
 		g.Project = *project // coverage-ignore: main has no test
@@ -103,6 +95,23 @@ func main() {
 		fmt.Fprintln(os.Stderr, "tingfinn:", err)
 		os.Exit(1)
 	}
+}
+
+var exit = os.Exit
+
+// boardRepo is the repo the board is of; without one it says why and exits.
+func boardRepo(given string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	name, err := resolveRepo(ctx, given)
+	if err == nil && name == "" {
+		err = fmt.Errorf("empty repository name")
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub or Gitea repo, or pass --repo owner/name or host/owner/name)\n", err)
+		exit(1)
+	}
+	return name
 }
 
 // defaultSlots is scripts/slots.ts of the Pibbi this binary was built from (build.sh).
