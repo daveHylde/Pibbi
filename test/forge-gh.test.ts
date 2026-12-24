@@ -217,3 +217,26 @@ test("a session has forge on its PATH, once", async () => {
 	const pkg = JSON.parse(fs.readFileSync(path.join(BIN, "../../package.json"), "utf8"));
 	assert.ok(pkg.pi.extensions.includes("./extensions/forge-path.ts"));
 });
+
+test("forge keeps its stripped sources for the next call, and works without a cache it can use", () => {
+	const cwd = repo({ origin: "https://github.com/o/r.git" });
+	const cache = tmpDir("cache-");
+	const run = (XDG_CACHE_HOME: string) => spawnSync(FORGE, ARGS, { cwd, env: { ...env(`${fake}:${bare}`), XDG_CACHE_HOME }, encoding: "utf8", timeout: 60_000 });
+	const kept = path.join(cache, "pibbi/forge");
+	assert.equal(run(cache).stdout, "out\n\x01");
+	const files = fs.readdirSync(kept);
+	assert.ok(files.length > 5, files.join(" "));
+	assert.deepEqual(files.filter((f) => !/^[0-9a-f]{64}$/.test(f)), []);
+	assert.equal(fs.statSync(kept).mode & 0o777, 0o700);
+
+	// The second call reads what the first one kept.
+	for (const f of files) fs.appendFileSync(path.join(kept, f), `\nprocess.stderr.write("kept ");`);
+	assert.match(run(cache).stderr, /^(kept ){6,}/);
+
+	// A file stands where the directory should be.
+	const blocked = path.join(cache, "blocked");
+	fs.writeFileSync(blocked, "");
+	const done = run(blocked);
+	assert.equal(done.stdout, "out\n\x01");
+	assert.equal(done.stderr, "err\n");
+});
