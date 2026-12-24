@@ -1,30 +1,27 @@
 /**
- * slim's auto-sync, loaded from a throwaway copy of the extensions whose scripts/slim-sync only notes
- * that it was started (and exits as told): a subagent starts none and leaves the drift report alone, every
- * drift set keeps its own cooldown, and a copy that met the held lock (exit 2) does not count.
+ * slim's auto-sync, with the spawn of scripts/slim-sync redirected to a fake that only notes that it was
+ * started (and exits as told): a subagent starts none and leaves the drift report alone, every drift set
+ * keeps its own cooldown, and a run that met the held lock (exit 2) does not count.
  */
 import { test } from "node:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import cp from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "./expect.ts";
 import { tmpDir } from "./sandbox.ts";
 
 const dir = tmpDir("slim-auto-sync-");
-const root = join(dir, "pibbi");
 const agent = join(dir, "agent");
 const started = join(dir, "started");
 const drift = join(agent, "slim-drift.json");
 const attempts = join(agent, "slim-sync-attempt.json");
-mkdirSync(join(root, ".git"), { recursive: true }); // a dev checkout
-mkdirSync(join(root, "scripts"));
 mkdirSync(agent);
-cpSync(fileURLToPath(new URL("../extensions", import.meta.url)), join(root, "extensions"), { recursive: true });
-symlinkSync(fileURLToPath(new URL("../node_modules", import.meta.url)), join(root, "node_modules"));
-writeFileSync(join(root, "package.json"), '{"type":"module"}\n');
 /** What the fake runs before it exits: nothing, so exit 0, unless a test writes it. */
 const then = join(dir, "then");
-writeFileSync(join(root, "scripts", "slim-sync"), `#!/bin/sh\necho start >> "${started}"\n[ ! -f "${then}" ] || . "${then}"\n`, { mode: 0o755 });
+const fake = join(dir, "slim-sync");
+writeFileSync(fake, `#!/bin/sh\necho start >> "${started}"\n[ ! -f "${then}" ] || . "${then}"\n`, { mode: 0o755 });
 writeFileSync(join(dir, "slim-baseline.json"), "{}\n");
 process.env.PI_CODING_AGENT_DIR = agent;
 process.env.XDG_STATE_HOME = join(dir, "state");
@@ -33,7 +30,15 @@ process.env.PI_PIBBI_HOST = join(dir, "pibbi-host.json");
 delete process.env.SLIM_SYNC_RUN;
 delete process.env.SLIM_ACCEPT;
 
-const { default: slim } = await import(join(root, "extensions", "slim.ts"));
+// Before slim.ts is imported: its spawn of scripts/slim-sync starts the fake, and nothing else starts.
+const real = fileURLToPath(new URL("../scripts/slim-sync", import.meta.url));
+const { spawn } = cp;
+cp.spawn = ((command: string, args: string[], options: object) => {
+	if (command !== real) throw new Error(`unexpected spawn: ${command}`);
+	return spawn(fake, args, options);
+}) as typeof cp.spawn;
+syncBuiltinESMExports();
+const { default: slim } = await import("../extensions/slim.ts");
 
 const SUBAGENT_PROMPT = 'Be concise.\n\n<active_agent name="general-purpose"/>';
 
@@ -133,7 +138,7 @@ async function until(done: () => boolean) {
 }
 const entries = () => JSON.parse(readFileSync(attempts, "utf8"));
 
-test("a set whose copy met the held lock starts again in a later session; other sets' entries stay", async () => {
+test("a set whose run met the held lock starts again in a later session; other sets' entries stay", async () => {
 	reset();
 	const other = Date.now();
 	writeFileSync(attempts, JSON.stringify({ "desc:ask_user_question": other }));
@@ -157,7 +162,7 @@ test("an exit 2 leaves the entry another session has since made its own", async 
 	expect(readFileSync(attempts, "utf8")).toBe(newer);
 });
 
-test("/slim-sync says another run is active when its copy met the held lock", async () => {
+test("/slim-sync says another run is active when its run met the held lock", async () => {
 	reset();
 	writeFileSync(then, "exit 2\n");
 	const main = session("own_tool");
