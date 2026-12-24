@@ -179,13 +179,17 @@ Everything personal lives in `pibbi-host.json` in the agent dir (see
 
 **Drift.** Pibbi ships `config/slim-baseline.json`, hashes of the upstream text
 slim shortens. When a Pi or package update changes that text, slim writes
-`slim-drift.json` to the agent dir at session start and — from a dev checkout
+`slim-drift.json` to the agent dir at a session's first prompt and — from a dev checkout
 (Pibbi installed from a local git clone) — fixes it silently in the background:
-a worktree on `slim-sync/<pi version>` off the default branch, a headless fix
+a worktree on `slim-sync/<pi version>` off the default branch (made without
+`wt`'s hooks, so the install never moves), a headless fix
 agent on the session's own model (`PI_PROVIDER`/`PI_MODEL`), the typecheck and
-tests, the accepted baseline, then a push and a PR. It never commits to the
+tests (through `heavy` when it is on `PATH`, at most 30 minutes), the accepted baseline, then a push and a PR. It never commits to the
 default branch, opens nothing while a `slim-sync/*` PR is open, and retries the
-same drift only after a 6-hour cooldown (state in `slim-sync-attempt.json`).
+same drift set only after a 6-hour cooldown, whatever other sets it tried since
+(state in `slim-sync-attempt.json`). A subagent starts none and leaves
+`slim-drift.json` alone. One run at a time: a second one says another is active
+and exits 2 without running, and does not count towards its set's cooldown.
 The fix is automatic, so it stays quiet; slim notifies only when it cannot act:
 from a plain package install (it only reports the drift), when a retry stayed
 dirty after the cooldown (it asks for `/slim-sync`), or when the fix cannot

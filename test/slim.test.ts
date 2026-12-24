@@ -21,6 +21,8 @@ import {
 	matchesAny,
 	resolveLazyGroups,
 	shouldAutoSync,
+	readAttempts,
+	recordAttempt,
 	slimBashContent,
 	stripNoise,
 	writeDrift,
@@ -256,21 +258,22 @@ test("driftKeys sorts changed keys and stale tags into one identity", () => {
 });
 
 test("shouldAutoSync never starts without drift", () => {
-	expect(shouldAutoSync(undefined, undefined, 1e12, 1000)).toBe(false);
+	expect(shouldAutoSync(undefined, {}, 1e12, 1000)).toBe(false);
 });
 
 test("shouldAutoSync starts once per drift set, and again after the cooldown", () => {
 	const drift = { changed: { "desc:Agent": "A" }, stale: [] };
 	const now = 1e12;
-	expect(shouldAutoSync(drift, undefined, now, 1000)).toBe(true);
-	const attempt = { key: driftKeys(drift).join(","), at: now };
-	expect(shouldAutoSync(drift, attempt, now + 999, 1000)).toBe(false);
-	expect(shouldAutoSync(drift, attempt, now + 1001, 1000)).toBe(true);
+	expect(shouldAutoSync(drift, {}, now, 1000)).toBe(true);
+	const attempts = recordAttempt({}, drift, now, 1000);
+	expect(shouldAutoSync(drift, attempts, now + 999, 1000)).toBe(false);
+	expect(shouldAutoSync(drift, attempts, now + 1001, 1000)).toBe(true);
 });
 
-test("shouldAutoSync treats a different drift set as new", () => {
-	const attempt = { key: "desc:Agent", at: 1e12 };
-	expect(shouldAutoSync({ changed: { "rules:bash": [] }, stale: [] }, attempt, 1e12 + 1, 1000)).toBe(true);
+test("readAttempts takes the old one-entry shape, and nothing from junk", () => {
+	expect(readAttempts({ key: "desc:Agent", at: 5 })).toEqual({ "desc:Agent": 5 });
+	expect(readAttempts({ "desc:a": 1, "desc:b": "x" })).toEqual({ "desc:a": 1 });
+	for (const junk of [undefined, null, 3, "x"]) expect(readAttempts(junk)).toEqual({});
 });
 
 const KNOWN_GROUPS = ["chrome", "workflow", "jev", "memory", "lsp", "dbg"];
