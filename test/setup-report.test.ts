@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
 const SCRIPT = join(import.meta.dirname, "..", "scripts", "setup-report.ts");
@@ -82,7 +82,16 @@ function fixture() {
 		const started = String(first?.timestamp ?? iso(NOW));
 		const header = { type: "session", id, timestamp: started, cwd, ...(parentSession && { parentSession }) };
 		const lines = [header, ...entries].map((entry) => (typeof entry === "string" ? entry : JSON.stringify(entry)));
-		writeFileSync(join(dir, `${started.replace(/[:.]/g, "-")}_${id}.jsonl`), lines.join("\n"));
+		const file = join(dir, `${started.replace(/[:.]/g, "-")}_${id}.jsonl`);
+		writeFileSync(file, lines.join("\n"));
+		return file;
+	};
+	/** A file under the home. */
+	const write = (path: string, text: string) => {
+		const file = join(home, path);
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, text);
+		return file;
 	};
 	const stats = (lines: Array<{ at: number; session: string; kind: string; name: string; findings?: unknown[] } | string>) =>
 		writeFileSync(
@@ -110,7 +119,7 @@ function fixture() {
 		return r.stdout;
 	};
 	const report = (...args: string[]) => JSON.parse(run("--json", ...args));
-	return { home, agent, repo, session, stats, heavy, gh, run, report };
+	return { home, agent, write, repo, session, stats, heavy, gh, run, report };
 }
 
 test("given two sessions working at the same time, when the report runs, then it gives summed and overlap-free hours", () => {
@@ -388,7 +397,8 @@ test("given a session and its subagent, when the report runs, then a tool only t
 	f.session("main", cwd, [loads(day, {}, "jev", "todo"), used(model(day, day + 1000), { input: 100, cacheRead: 0 }), used(model(day + 2000, day + 3000), { input: 10, cacheRead: 5000 })]);
 	f.session("sub", cwd, [loads(day, {}, "jev"), ...ran("mcp__custom-tools__jev", {}, day, day + 1000)], "main.jsonl");
 	// Older than both weeks: it only says when the tool was last used.
-	f.session("old", cwd, [...ran("todo", {}, ago(30), ago(30) + 1000)]);
+	const old = f.session("old", cwd, [...ran("todo", {}, ago(30), ago(30) + 1000)]);
+	utimesSync(old, new Date(ago(30)), new Date(ago(30)));
 
 	const report = f.report();
 
@@ -421,4 +431,46 @@ test("given a part whose use leaves no trace, when the report runs, then it says
 	// A guard with no event yet may only never have been recorded.
 	assert.equal(part(report, "guard:drain").uses, null);
 	assert.match(f.run(), /not measured/);
+});
+
+/** A user message with `text`. */
+const says = (at: number, text: string): Entry => ({ type: "message", id: `e${++ids}`, timestamp: iso(at), message: { role: "user", content: [{ type: "text", text }], timestamp: at } });
+
+test("given skills, MD files, prompts, agent types and extensions, when the report runs, then each use is counted its own way", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	for (const name of ["AGENTS.md", "docs/GUIDE.md", "docs/LOGGED.md", "docs/UNREAD.md"]) f.write(`repos/app/${name}`, "word ".repeat(200));
+	execFileSync("git", ["-C", cwd, "add", "-A"]);
+	const mine = f.write(".agents/skills/mine/SKILL.md", "---\nname: mine\n---\nDo it.");
+	f.write(".agents/skills/scripted/SKILL.md", "Run run.sh.");
+	f.write(".agents/skills/other/SKILL.md", "Never read.");
+	f.write(".pi/agent/prompts/ship.md", "---\ndescription: x\n---\nShip the branch that is checked out: $ARGUMENTS\n");
+	f.write(".pi/agent/agents/Helper.md", "---\nname: Helper\n---\nYou help.");
+	f.write(".pi/agent/agents/Idle.md", "You wait.");
+	f.write(".pi/agent/extensions/lonely.ts", 'export default (pi) => pi.registerTool({ name: "lonely_tool" });');
+	f.write(".pi/agent/extensions/hooky.ts", 'export default (pi) => pi.on("input", () => {});');
+	const day = ago(1);
+	const catalog = `<available_skills>\n  <skill>\n    <name>mine</name>\n    <description>${"d".repeat(400)}</description>\n    <location>${mine}</location>\n  </skill>\n</available_skills>`;
+	f.session("a", cwd, [
+		loads(day, { project_context: `<project_instructions path="${cwd}/AGENTS.md">\n${"r".repeat(400)}\n</project_instructions>`, skills: catalog }, "read"),
+		says(day, "Ship the branch that is checked out: now"),
+		...ran("read", { path: mine }, day, day + 1000),
+		...ran("read", { path: `${cwd}.7-gone/docs/GUIDE.md` }, day, day + 1000),
+		...bash("cd docs && head -20 LOGGED.md; bash ~/.agents/skills/scripted/run.sh", day, day + 1000),
+		...ran("Agent", { subagent_type: "Helper" }, day, day + 1000),
+	]);
+	f.session("sub", cwd, [loads(day, { preamble: '<active_agent name="Explore"/>\n' }), used(model(day, day + 1000), { input: 10 })], "a.jsonl");
+	f.stats([{ at: day, session: "a", kind: "command", name: "grill-me" }]);
+
+	const report = f.report();
+
+	const uses = (id: string) => part(report, id)?.uses?.current;
+	assert.deepEqual(
+		Object.fromEntries(["skill:mine", "skill:scripted", "skill:other", "skill:grill-me", "md:app/docs/GUIDE.md", "md:app/docs/LOGGED.md", "md:app/docs/UNREAD.md", "md:app/AGENTS.md", "prompt:ship", "agent:Helper", "agent:Idle", "agent:Explore", "extension:lonely"].map((id) => [id, uses(id)])),
+		{ "skill:mine": 1, "skill:scripted": 1, "skill:other": 0, "skill:grill-me": 1, "md:app/docs/GUIDE.md": 1, "md:app/docs/LOGGED.md": 1, "md:app/docs/UNREAD.md": 0, "md:app/AGENTS.md": 1, "prompt:ship": 1, "agent:Helper": 1, "agent:Idle": 0, "agent:Explore": 1, "extension:lonely": 0 },
+	);
+	assert.equal(part(report, "extension:hooky").measured, false);
+	assert.equal(part(report, "md:app/AGENTS.md").area, "MD files");
+	assert.equal(part(report, "md:app/AGENTS.md").sessions.current, 1);
+	assert.equal(part(report, "skill:mine").tokens.new.current > 100, true);
 });
