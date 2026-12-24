@@ -2094,7 +2094,9 @@ gets a yes: it is then `ready-for-agent` work.
   was refused without new evidence, is left out. A removal, or a change with a
   number of the report to improve, that you confirm there is recorded
   (`scripts/retro-check.ts accept`), so it is watched for harm and measured as a
-  card's is; a protected part is refused. It then turns repeated reviewer findings and failure-memory entries
+  card's is; a removal the automatic retro could not suggest now (protected,
+  used, too little data, refused before) is refused, and the same confirmation
+  recorded again changes nothing. It then turns repeated reviewer findings and failure-memory entries
   since the last flush into notes (the cutoff is per repo and per machine, in
   `<agent dir>/retro-last-flush`, since the stats are), closes what main
   already has, merges duplicates, ranks by expected gain (hours, then tokens;

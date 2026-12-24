@@ -65,7 +65,7 @@ case "$1 $2" in
   "api user") [ -f "${T}/user-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo o ;;
   "api user/orgs") ;;
   # forge reads an issue of GitHub over REST
-  "api repos/{owner}/{repo}/issues/"*) jq -c '{node_id: "I_430", state: (.state | ascii_downcase), labels, body, html_url: "https://github.com/o/x/issues/\\(.number // '"\${2##*/}"')"}' "${T}/view.json" ;;
+  "api repos/{owner}/{repo}/issues/"*) jq -c '{node_id: "I_430", title: (.title // ""), state: (.state | ascii_downcase), labels, body, html_url: "https://github.com/o/x/issues/\\(.number // '"\${2##*/}"')"}' "${T}/view.json" ;;
   "search issues") [ -f "${T}/search-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/notes.json" 2>/dev/null || echo '[]' ;;
   "issue create") [ -f "${T}/create-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat >"${T}/issue-body"; echo "https://github.com/o/x/issues/430" ;;
   "issue view") case "$*" in *"--json comments"*) cat "${T}/comments" 2>/dev/null; exit 0 ;; *state*) cat "${T}/view.json" ;; *) echo '{"id":"I_430"}' ;; esac ;;
