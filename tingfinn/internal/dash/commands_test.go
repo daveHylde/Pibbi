@@ -395,7 +395,7 @@ func TestWaitingProductionIncidentMark(t *testing.T) {
 	if got := marked(); got != "A" {
 		t.Fatalf("marked = %q after taking it off", got)
 	}
-	b.refused("parse error", "waiting", "move", "--action", "A", "--production-incident=maybe")
+	b.refused("invalid boolean value", "waiting", "move", "--action", "A", "--production-incident=maybe")
 	if out, _ := os.ReadFile(b.path); strings.Count(string(out), "production_incident") != 1 {
 		t.Errorf("an unmarked item carries no field:\n%s", out)
 	}
