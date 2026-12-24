@@ -6,6 +6,8 @@
 - Last local check: none. Draft PR CI: none.
 - Next step: build #604 and #606, then #605, #607, then #608 and #611 beside #609, last #610.
 - Open decisions: none.
+- Order i731796 (24 Dec): no ticket runs `scripts/targeted-check.ts`; typecheck bare, then only the test files it touches, in one `heavy`. A job above size M, `verify_gate` included, waits for herr-nilsson's turn mail.
+- Retro note to file: the targeted check fell back to the whole suite for #604 and ran it outside `heavy`, so nine test Giteas queued for 8 cores each.
 
 ## State
 
