@@ -19,7 +19,14 @@ const live = new Set<string>();
 /** Aborted on such an exit: a git still running would write into them again. */
 const exiting = new AbortController();
 const discard = (tmp: string) => {
-	rmSync(tmp, { recursive: true, force: true, maxRetries: 10 });
+	// A git killed inside a write may still finish it. When a file is renamed under it, rmSync can leave the folder
+	// and return without an error, whatever its maxRetries.
+	const until = Date.now() + 5000;
+	do {
+		try {
+			rmSync(tmp, { recursive: true, force: true });
+		} catch {} // tried again
+	} while (existsSync(tmp) && Date.now() < until && Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20));
 	live.delete(tmp);
 };
 process.on("exit", () => {

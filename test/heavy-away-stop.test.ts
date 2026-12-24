@@ -172,6 +172,28 @@ for (const [name, stop] of Object.entries(EARLY))
 		assert.deepEqual(snapshots(tmp), [], "git wrote it anew");
 	});
 
+test("a stop removes the snapshot folder though something still writes into it", { timeout: 60_000 }, async (t) => {
+	const m = machines(t);
+	const tmp = join(m.base, "tmp");
+	mkdirSync(tmp);
+	// The filter outlives the killed git and writes as git does, a temp file renamed, as a git killed late may.
+	write(join(m.base, "writer.cjs"), `const fs = require("fs"); const end = Date.now() + 1000; fs.writeFileSync(process.argv[2], "");
+for (let i = 0; Date.now() < end; i++) try {
+	const dir = process.env.GIT_OBJECT_DIRECTORY + "/" + (i % 256);
+	fs.mkdirSync(dir, { recursive: false });
+	fs.writeFileSync(dir + "/tmp", "");
+	fs.renameSync(dir + "/tmp", dir + "/late");
+} catch {}`);
+	git(m.checkout, "config", "filter.late.clean", `node '${m.base}/writer.cjs' '${m.base}/filtering'; cat`);
+	write(join(m.checkout, ".git", "info", "attributes"), "uncommitted.txt filter=late\n");
+	write(join(m.checkout, "uncommitted.txt"), "uncommitted");
+	const sent = m.send("npm run test", { env: { TMPDIR: tmp } });
+	await sent.until(() => existsSync(join(m.base, "filtering")));
+	sent.child.kill("SIGINT");
+	assert.equal(await sent.ended, 130);
+	assert.deepEqual(snapshots(tmp), []);
+});
+
 test("stopping a moved job exits as soon as it is confirmed gone, not after the 10 s it would wait", { timeout: 60_000 }, async (t) => {
 	const m = machines(t, { unit: 1000 });
 	m.job(`process.stdout.write("up\\n"); setInterval(() => {}, 1000);`);
