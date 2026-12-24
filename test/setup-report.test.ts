@@ -475,3 +475,74 @@ test("given skills, MD files, prompts, agent types and extensions, when the repo
 	assert.equal(part(report, "md:app/AGENTS.md").sessions.current, 1);
 	assert.equal(part(report, "skill:mine").tokens.new.current > 100, true);
 });
+
+test("given settings with secrets in them, when the report runs, then it lists each setting and prints no secret", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(1, 1), ago(1))]);
+	const secrets = ["sk-live-0001", "ghp_0002abcdef", "hunter2-0003", "tok-0004", "swordfish-0005", "pw-0006", "1234567"];
+	f.write(
+		".pi/agent/settings.json",
+		JSON.stringify({
+			theme: "dark",
+			compaction: { enabled: false },
+			apiKey: secrets[0],
+			defaultModel: secrets[1],
+			sessionPin: Number(secrets[6]),
+			packages: [`https://user:${secrets[5]}@host/x`],
+			env: { SOME_TOKEN: secrets[3] },
+			pibbi: { retroNotes: true, nobodyReadsThis: { deeper: { password: secrets[2] } }, [`https://x:${secrets[4]}@h`]: 1 },
+		}),
+	);
+	f.write("repos/app/.pi/settings.json", JSON.stringify({ pibbi: { verifyGate: { check: `curl -H 'X: ${secrets[3]}'`, mode: "off" } } }));
+
+	const json = f.run("--json");
+	const text = f.run();
+
+	for (const secret of secrets) assert.equal(json.includes(secret) || text.includes(secret), false, secret);
+	const report = JSON.parse(json);
+	const setting = (id: string) => {
+		const { area, value, default: preset, read, uses } = part(report, id) ?? {};
+		return { area, value, default: preset, read, uses };
+	};
+	assert.deepEqual(setting("setting:theme"), { area: "settings", value: "dark", default: null, read: true, uses: null });
+	assert.deepEqual(setting("setting:compaction.enabled"), { area: "settings", value: false, default: true, read: true, uses: null });
+	assert.deepEqual(setting("setting:pibbi.retroNotes"), { area: "settings", value: true, default: false, read: true, uses: null });
+	assert.equal(part(report, "setting:pibbi.nobodyReadsThis").read, false);
+	assert.equal(part(report, "setting:app:pibbi.verifyGate.mode").read, true);
+});
+
+test("given the usage the provider reported, when the report runs, then it shows how far its estimate is from it", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [loads(ago(1), { preamble: "p".repeat(4000) }), used(model(ago(1), ago(1) + 1000), { input: 500, cacheRead: 1500 })]);
+
+	const { tokens } = f.report();
+
+	assert.deepEqual(
+		Object.fromEntries(Object.entries(tokens).map(([name, pair]: [string, any]) => [name, pair.current])),
+		{ estimated: 1000, reported: 2000, cached: 1500, new: 500, gapPercent: -50 },
+	);
+});
+
+test("given unused parts, when the report runs, then the text shows the most expensive first and the list sorts by cost or use", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const lib = f.repo("lib");
+	const tool = (name: string, size: number) => ({ name, description: "d".repeat(size), parameters: {} });
+	const load = loads(ago(1), {});
+	(load.message as Entry).toolsAdded = [tool("small_unused", 400), tool("big_unused", 8000), tool("busy", 40), tool("elsewhere", 80_000)];
+	f.session("a", cwd, [load, used(model(ago(1), ago(1) + 1000), { input: 100 }), ...ran("busy", {}, ago(1), ago(1) + 1000)]);
+	f.session("b", lib, [...ran("elsewhere", {}, ago(1), ago(1) + 1000)]);
+
+	const text = f.run("--repo", "app");
+
+	const unused = text.slice(text.indexOf("unused"), text.indexOf("\n\n", text.indexOf("unused")));
+	assert.ok(unused.indexOf("tool:big_unused") < unused.indexOf("tool:small_unused"), unused);
+	// Another repo's session used it this week.
+	assert.doesNotMatch(unused, /tool:elsewhere|tool:busy/);
+	assert.ok(text.indexOf("tool:big_unused") < text.indexOf("tests and checks"));
+	const ids = (...args: string[]) => f.report("--repo", "app", ...args).parts.map((one: any) => one.id).filter((id: string) => /^tool:(busy|big_unused|small_unused)$/.test(id));
+	assert.deepEqual(ids(), ["tool:big_unused", "tool:small_unused", "tool:busy"]);
+	assert.equal(ids("--sort", "use")[0], "tool:busy");
+});
