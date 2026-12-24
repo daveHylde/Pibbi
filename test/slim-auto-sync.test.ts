@@ -33,9 +33,10 @@ delete process.env.SLIM_ACCEPT;
 // Before slim.ts is imported: its spawn of scripts/slim-sync starts the fake, and nothing else starts.
 const real = fileURLToPath(new URL("../scripts/slim-sync", import.meta.url));
 const { spawn } = cp;
+let spawned: ReturnType<typeof spawn>;
 cp.spawn = ((command: string, args: string[], options: object) => {
 	if (command !== real) throw new Error(`unexpected spawn: ${command}`);
-	return spawn(fake, args, options);
+	return (spawned = spawn(fake, args, options));
 }) as typeof cp.spawn;
 syncBuiltinESMExports();
 const { default: slim } = await import("../extensions/slim.ts");
@@ -160,6 +161,18 @@ test("an exit 2 leaves the entry another session has since made its own", async 
 	await untilStarts(1);
 	await new Promise((r) => setTimeout(r, 300));
 	expect(readFileSync(attempts, "utf8")).toBe(newer);
+});
+
+test("an exit 2 with the attempt file deleted or garbled throws nothing and leaves it so", async () => {
+	for (const [damage, left] of [[`rm "${attempts}"`, undefined], [`printf garbled > "${attempts}"`, "garbled"]]) {
+		reset();
+		writeFileSync(then, `${damage}\nexit 2\n`);
+		session("Agent");
+		// The exit code is set in the tick that runs the exit listeners, so they have run once it shows here.
+		await until(() => spawned.exitCode !== null);
+		expect(spawned.exitCode).toBe(2);
+		expect(existsSync(attempts) ? readFileSync(attempts, "utf8") : undefined).toBe(left);
+	}
 });
 
 test("/slim-sync says another run is active when its run met the held lock", async () => {
