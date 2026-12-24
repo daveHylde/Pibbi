@@ -1,6 +1,6 @@
 # herr-nilsson: work
 
-A part of [herr-nilsson's skill](./SKILL.md): read it before you take up an issue, a spec or a research question, set or change a sequence, start or hold work, and before you put a question of your own to the user. A section named in brackets that is not here is in the file the core's table gives.
+A part of [herr-nilsson's skill](./SKILL.md): read it before you take up an issue, a spec or a research question, set or change a sequence, start or hold work, pass on a wait or say what can start, and before you put a question of your own to the user. A section named in brackets that is not here is in the file the core's table gives.
 
 ## Research lane
 
