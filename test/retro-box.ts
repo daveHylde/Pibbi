@@ -43,6 +43,7 @@ export function box() {
 n=$(ls "${T}"/call-* 2>/dev/null | wc -l); n=$((n + 1))
 printf '%s\\0' "$@" >"${T}/call-$n"
 echo "\${HERDR_PANE_ID:-none}" >"${T}/pane-$n"
+[ -f "${T}/during" ] && . "${T}/during"
 [ -f "${replies}/$n" ] || { echo "usage limit" >&2; exit 1; }
 cat "${replies}/$n"
 `,

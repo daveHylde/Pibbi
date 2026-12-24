@@ -435,3 +435,18 @@ test("the first check takes work from before it as history, and starts no run", 
 	assert.equal(b.read().since, Date.parse(later(3)));
 	assert.equal(b.calls().length, 0);
 });
+
+test("a run is taken for dead only after all its reports and model runs could have ended, and clears only its own mark", () => {
+	const b = box();
+	twice(b);
+	// six model runs of 15 minutes and a report of 5
+	fs.writeFileSync(b.state, JSON.stringify({ ...b.read(), running: Date.parse(later(0)) }));
+	b.at(95);
+	assert.equal(b.check(), "none");
+	b.at(200);
+	// a later run has taken over while this one still asks
+	fs.writeFileSync(path.join(b.T, "during"), `jq '.running = 5' "${b.state}" >"${b.state}.new" && mv "${b.state}.new" "${b.state}"\n`);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.read().running, 5);
+});

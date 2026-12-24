@@ -79,9 +79,12 @@ const MAX_PROBLEMS = 10;
 const MAX_NOTES = 20;
 const MAX_NOTE = 4000;
 const RUN_TIMEOUT = 15 * 60_000;
-/** A run that has not ended by then died: longer than its report and four model runs. */
-const RUN_STALE = 70 * 60_000;
 const REPORT_TIMEOUT = 5 * 60_000;
+/** A run proposes at most twice; each round asks to propose, about the fixes without a card, and to challenge. */
+const ROUNDS = 2;
+const ASKS_PER_ROUND = 3;
+/** A run that has not ended by then died: its reports, made side by side, every model run, and a margin for the forge. */
+const RUN_STALE = REPORT_TIMEOUT + ROUNDS * ASKS_PER_ROUND * RUN_TIMEOUT + RUN_TIMEOUT;
 const REPORT = fileURLToPath(new URL("setup-report.ts", import.meta.url));
 /** All one forge may cost a look for retro notes: `check` runs in the dispatcher's round. */
 const NOTES_TIMEOUT = 15_000;
@@ -774,7 +777,7 @@ function urgentRun(file: string, state: State, problems: Problem[], checkout: st
 		});
 	} finally {
 		update(file, (s) => {
-			delete s.running;
+			if (s.running === now) delete s.running;
 			s.history = s.history.slice(-200);
 		});
 	}
@@ -794,7 +797,7 @@ function deliberate(file: string, state: State, sources: Sources, asking: boolea
 	const drop = (gone: Candidate) => {
 		kept = keep((k) => k.filter((c) => c.title !== gone.title));
 	};
-	for (let round = 0; round < 2; round++) {
+	for (let round = 0; round < ROUNDS; round++) {
 		if (round || asking) {
 			const found = propose(state, sources, kept, objections, checkout, now);
 			if (typeof found === "string") why = found;
@@ -988,7 +991,7 @@ async function run(file: string, checkout: string, now: number, notify: string):
 		throw error;
 	} finally {
 		update(file, (s) => {
-			delete s.running;
+			if (s.running === now) delete s.running;
 			s.history = s.history.slice(-200);
 		});
 	}
