@@ -38,4 +38,4 @@ Overlap with #686 (approvals in `scripts/work-order.ts`) and #640 (`scripts/slot
 
 Until David is back (i731413): push and fetch with `git -c url.https://github.com/.insteadOf=git@github.com: push`, no config change.
 i731580 (tonight): small one-off commands (no build, at most 2 cores and 2 GB) go through `heavy --size S`; poll no faster than every 30 s.
-i731599 (24 Dec): no L, XL or XXL heavy job and no verify_gate running or waiting 03:15 to 04:30, subagents included: none in line after 02:55, cancel one still waiting at 03:15. S, M, typecheck and reviews go on.
+i731599, i731615 (24 Dec): no L, XL or XXL heavy job and no verify_gate running or waiting 03:15 to 05:15, subagents included: none in line after 02:55, cancel one still waiting at 03:15. S, M, typecheck and reviews go on.
