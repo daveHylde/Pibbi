@@ -203,7 +203,7 @@ test("with a heavy on PATH, the typecheck and tests go through it", () => {
 	const fx = fixture({ git: true, heavy: true });
 	const result = fx.run();
 	expect(`${result.status} ${result.stderr}`).toBe("0 ");
-	expect(fx.calls()).toMatch(/^heavy bash -c .*npm test/m);
+	expect(fx.calls()).toMatch(/^heavy timeout 1800 bash -c .*npm test/m);
 	expect(fx.calls()).toMatch(/^tests heavy=1$/m);
 	expect(fx.calls()).toMatch(/^test:go$/m);
 });
@@ -215,6 +215,25 @@ test("without heavy, the tests run directly", () => {
 	expect(fx.calls()).toMatch(/^tests heavy=$/m);
 	expect(fx.calls()).not.toMatch(/^heavy /m);
 });
+
+// coreutils timeout, except that the typecheck-and-tests job has run out of time: 124, at once.
+const TIMED_OUT_STUB = `#!/usr/bin/env bash
+echo "timeout $1 $2" >> "$T/calls.log"
+[[ $2 == bash ]] && exit 124
+exec "${execFileSync("sh", ["-c", "command -v timeout"], { encoding: "utf8" }).trim()}" "$@"
+`;
+
+for (const heavy of [true, false])
+	test(`a typecheck and test run past its 30 minutes fails as timed out, ${heavy ? "with" : "without"} heavy`, () => {
+		const fx = fixture({ git: true, heavy });
+		writeFileSync(join(fx.bin, "timeout"), TIMED_OUT_STUB, { mode: 0o755 });
+		const result = fx.run();
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(/typecheck or tests timed out/);
+		expect(fx.log()).toMatch(/^FAIL: typecheck or tests timed out/m);
+		expect(fx.calls()).toMatch(/^timeout 1800 bash$/m);
+		expect(fx.calls()).not.toMatch(/gh pr create/);
+	});
 
 test("the checkout slim-sync runs from does not move, and the worktree gets its dependencies", () => {
 	const fx = fixture({ git: true });
