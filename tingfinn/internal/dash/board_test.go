@@ -150,6 +150,10 @@ func TestActionsCard(t *testing.T) {
 	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  checking…" {
 		t.Errorf("loading card: %q", c)
 	}
+	m.ov.runsErr = "gh: rate limited"
+	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  ✘ error\ngh: rate limited" {
+		t.Errorf("error before any read: %q", c)
+	}
 }
 
 func TestKidDesc(t *testing.T) {
