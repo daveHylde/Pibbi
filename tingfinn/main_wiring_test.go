@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
@@ -27,5 +29,23 @@ func TestResolveRepo(t *testing.T) {
 	t.Setenv("PATH", "")
 	if name, err := resolveRepo(cx, ""); err == nil || name != "" {
 		t.Errorf("nothing to ask: %q %v", name, err)
+	}
+}
+
+// The host decides, not the slashes: GitHub's name with its host is GitHub's, as
+// `--repo` and `close --repo` get it.
+func TestGitHubsNameWithItsHost(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho o/r\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for _, given := range []string{"github.com/o/r", "https://github.com/o/r"} {
+		if name, err := resolveRepo(context.Background(), given); err != nil || name != "o/r" {
+			t.Errorf("--repo %s: %q %v", given, name, err)
+		}
+		if c, ok := client(given).(*gh.Client); !ok || c.Repo != "o/r" {
+			t.Errorf("close --repo %s: %#v", given, client(given))
+		}
 	}
 }

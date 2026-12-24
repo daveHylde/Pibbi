@@ -259,7 +259,8 @@ func TestTheRestGoesThroughForge(t *testing.T) {
 func TestResolve(t *testing.T) {
 	cx := context.Background()
 	f := &fake{out: map[string]string{"repo gitea": repo + "\n"}}
-	for given, want := range map[string]string{"": repo, "git.test/o/x": "git.test/o/x", "o/x": ""} {
+	for given, want := range map[string]string{"": repo, "git.test/o/x": "git.test/o/x", "o/x": "",
+		"github.com/o/x": "", "https://github.com/o/x": "", "ssh://git@ssh.github.com:443/o/x": ""} {
 		if got, err := gitea.Resolve(cx, f, given); got != want || err != nil {
 			t.Errorf("%q: %q %v", given, got, err)
 		}

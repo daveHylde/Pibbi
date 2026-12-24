@@ -126,3 +126,12 @@ func TestTheActionsCardOnScreenShowsAGiteaReposRuns(t *testing.T) {
 		}
 	}
 }
+
+// `close --repo` gets GitHub's name with its host as it was typed.
+func TestForgeNameGoesByTheHost(t *testing.T) {
+	for repo, want := range map[string]string{"github.com/o/r": "GitHub", "https://github.com/o/r": "GitHub", "o/r": "GitHub", giteaRepo: "Gitea"} {
+		if got := forgeName(repo); got != want {
+			t.Errorf("%s: %s", repo, got)
+		}
+	}
+}
