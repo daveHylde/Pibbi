@@ -634,3 +634,46 @@ func TestTheNoOpenPRMailNamesUnreportedWork(t *testing.T) {
 	o.quiet(0, "just idle")
 	o.tells(10*time.Minute, "no open PR, not in Waiting on you; no report from wf_0a1b2c (started 130 min ago)")
 }
+
+func TestADraftUnmovedForADayIsRaisedOnceForEachFullDay(t *testing.T) {
+	const day = 24 * time.Hour
+	o := newOrg(t)
+	at := o.now
+	prs := []gh.OpenPR{
+		{Number: 42, HeadRefName: "feat/7-x", IsDraft: true, Moved: at},
+		{Number: 43, HeadRefName: "feat/999-nobody", IsDraft: true, Moved: at},
+		{Number: 44, HeadRefName: "feat/998-ready", Moved: at},
+	}
+	o.m.ov.prs = prs
+	o.quiet(0, "just moved")
+	o.quiet(day-time.Minute, "not a day yet")
+	got := o.tells(time.Minute,
+		"draft PR #42 (spec7-owner) has not moved for 1 day(s): land it or close it",
+		"draft PR #43 (needs an owner) has not moved for 1 day(s): land it or close it")
+	if strings.Contains(got, "#44") {
+		t.Errorf("a PR that is no draft is raised: %q", got)
+	}
+	o.quiet(time.Hour, "told for this day")
+	o.m.ov.prs = nil
+	o.quiet(time.Minute, "the PRs cannot be read")
+	o.start() // and are not read yet after a restart
+	o.m.ov.prs = nil
+	o.quiet(time.Minute, "the PRs load")
+	o.m.ov.prs = prs
+	o.quiet(time.Minute, "not told twice across an unread list")
+	o.tells(day-63*time.Minute, "#42 (spec7-owner) has not moved for 2 day(s)", "#43")
+	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", IsDraft: true, Moved: o.now}}
+	o.quiet(time.Hour, "it moved")
+	if len(o.m.watch.problems) != 0 {
+		t.Errorf("a solved problem is kept: %v", o.m.watch.problems)
+	}
+}
+
+func TestAParkedSessionsStaleDraftIsRaised(t *testing.T) {
+	o := newOrg(t)
+	o.m.ov.doc.Kids = nil
+	o.m.ov.doc.Parked = []nilsson.Parked{{Name: "spec7-owner", Reason: "waits for the user"}}
+	o.round.Sessions = []sessions.Session{worker("idle", o.now)}
+	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", IsDraft: true, Moved: o.now.Add(-24 * time.Hour)}}
+	o.tells(0, "draft PR #42 (", "has not moved for 1 day(s)")
+}
