@@ -44,23 +44,56 @@ const BOUNDS = `## The retro's own decision
 
 The automatic retro decided this without asking the user (spec #603). It is limited: if the work turns out to need removing or switching off a part, loosening a safety check or changing a protected part, changing what the retro may do, its limits or scope, production, access, secrets, accounts or stored data, or a running cost, stop and ask before doing it.`;
 
+/** Words that mean the same in a path and in a proposal's text, so that the two lists cannot drift apart. */
+const PRODUCTION = "production|prod";
+const SECRETS = "secret|credential|password|passwd|passphrase";
+const ACCOUNTS = "permission|account";
+const STORED = "database";
+const COST = "billing|payment|invoice|subscription";
+
 /** Paths that are on #610's card list by their name. tingfinn is the dispatcher's daemon, a Go program no file names. */
 const NEEDS_YES_FILE = /(^|\/)(\.github|\.gitea|\.env|tingfinn\/)|secret|credential|auth|settings[^/]*\.json$|migrat|deploy|retro|guard|approvals|dispatch\.sh/i;
 /** Check, CI and lint configuration. */
 const CHECK_FILE = /(^|\/)(package(-lock)?\.json|bun\.lockb?|tsconfig[^/]*\.json|biome\.jsonc?|\.?(eslint|prettier)[^/]*|\.editorconfig|\.golangci[^/]*|\.?ruff\.toml|lefthook[^/]*|\.pre-commit-config\.yaml)$/i;
-/** Infrastructure and deployment, databases and stored data, access, and git hooks. Documentation about them is not them. */
-const LIVE_FILE = new RegExp(
-	[
-		String.raw`(?<![a-z])(infra|infrastructure|terraform|tofu|opentofu|docker|dockerfile|compose|k8s|kube|kubernetes|kustomiz\w*|helm|ansible|playbooks?|systemd)(?![a-z])`,
-		String.raw`(?<![a-z])(databases?|backups?|dumps?|storage|firewall|ssh|sshd|gpg|iam|keys?|certs?|certificates?)(?![a-z])`,
-		String.raw`\.(tf|tfvars|hcl|sql|sqlite|service|timer|socket|pem|key|crt|pub)(?![a-z])`,
-		String.raw`(^|\/)(\.?git-?hooks|\.husky|hooks)\/|(^|\/)((pre|post)-(commit|push|merge|receive|checkout|rebase)\b|commit-msg$)`,
-	].join("|"),
-	"i",
-);
+/** Words of a path that are on #610's card list, by its categories. A word also counts in the plural. */
+const LIVE_WORDS = [
+	// the retro and its limits, beside what NEEDS_YES_FILE finds anywhere in a name
+	"approval|budget|limit",
+	// production and deployment
+	`${PRODUCTION}|release|rollout|rollback|publish|staging|env|environment`,
+	// infrastructure
+	"infra|infrastructure|terraform|tofu|opentofu|docker|dockerfile|compose|kube|kubernetes|kustomiz\\w*|helm|ansible|playbook|systemd|server|cluster|nginx|caddy|dns|domain|network|firewall|vpc|vm|provision|host|hosting|proxy",
+	// access
+	"access|ssh|sshd|gpg|iam|acl|rbac|sudo|sudoers|admin|user|member|membership|role|policy|login|session|oauth|sso|saml",
+	// secrets
+	`${SECRETS}|key|apikey|cert|certificate|pem|vault|token|keystore|keyring`,
+	// accounts
+	`${ACCOUNTS}|signup|tenant|customer`,
+	// stored data
+	`${STORED}|db|postgres|postgresql|mysql|mariadb|sqlite|redis|mongo|schema|seed|snapshot|restore|retention|backup|dump|storage|bucket|volume|purge`,
+	// running cost
+	`${COST}|pay|price|pricing|quota|cost|fee|spend`,
+	// git hooks
+	"githook|husky|precommit|prepush",
+	// CI and checks, beside the configuration CHECK_FILE names
+	"ci|workflow|pipeline|check|lint|linter|gate|verify|verification|coverage|typecheck",
+];
+const LIVE_WORD = new RegExp(`^(?:${LIVE_WORDS.join("|")})(?:s|es)?$`);
+/** File types, hook paths and names with a digit in them, which no word of the table finds. */
+const LIVE_PATH = /k8s|\.(tf|tfvars|hcl|sql|sqlite|service|timer|socket|pem|key|crt|pub)(?![a-z])|(^|\/)(\.?git-?hooks|\.husky|hooks)\/|(^|\/)((pre|post)-(commit|push|merge|receive|checkout|rebase)\b|commit-msg$)/i;
+
+/** A path's words: between separators, at camelCase and at the end of a run of capitals, and without their digits. */
+function wordsOf(path: string): string[] {
+	const whole = path.split(/[^A-Za-z0-9]+/);
+	const cased = whole.flatMap((word) => word.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])/));
+	return [...whole, ...cased, ...cased.flatMap((word) => word.split(/[0-9]+/))].map((word) => word.toLowerCase());
+}
+
+/** Production, access, stored data and the rest of the table. Documentation about them is not them. */
+const isLive = (file: string) => LIVE_PATH.test(file) || wordsOf(file).some((word) => LIVE_WORD.test(word) || LIVE_WORD.test(word.replace(/ies$/, "y")));
 /** Test code: tests are checks, and changing one can loosen them. */
 const TEST_FILE = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[^/]*$|_test\.go$|\.cases\.sh$/i;
-const needsYes = (file: string) => NEEDS_YES_FILE.test(file) || CHECK_FILE.test(file) || ((LIVE_FILE.test(file) || TEST_FILE.test(file)) && !/\.md$/i.test(file));
+const needsYes = (file: string) => NEEDS_YES_FILE.test(file) || CHECK_FILE.test(file) || ((isLive(file) || TEST_FILE.test(file)) && !/\.md$/i.test(file));
 /** Where the parts live: a file there that is no part's by its path may be any of theirs. */
 const PARTS_DIR = /(^|\/)(skills|agents|prompts|roles|extensions|vendor)\//i;
 /** Words an urgent fix may not use: in doubt it is a card. */
@@ -70,8 +103,11 @@ const NEEDS_YES_TEXT = new RegExp(
 		String.raw`\b(switch|turn|shut)\w*\b[^.]{0,60}?\boff\b`,
 		String.raw`\b(no longer|stops?|stopped) (check|requir|ask|run|block|refus|verif|review|enforc)\w*`,
 		String.raw`\bwithout (a |an |the |any )?(review|ask|approv|card|confirm|check|test|gate|verif)\w*`,
-		String.raw`\b(paid|pay|pays|billing|subscription|licen[sc]e|running cost|monthly|fee)\b`,
-		String.raw`\b(production|secrets?|token|credentials?|password|permissions?|database|migrat\w*|accounts?|deploy\w*)\b`,
+		String.raw`\b(paid|pay|pays|licen[sc]e|running cost|monthly|fee)\b`,
+		String.raw`\b(${COST})s?\b`,
+		// "tokens" is what a loop burns, so only the singular is read as a secret
+		String.raw`\b(token|migrat\w*|deploy\w*)\b`,
+		String.raw`\b(${PRODUCTION}|${SECRETS}|${ACCOUNTS}|${STORED})s?\b`,
 		String.raw`\b(access|auth|api|bearer|refresh)[ -](tokens?|keys?)\b`,
 	].join("|"),
 	"i",
@@ -172,7 +208,7 @@ function lookAt(repo: string, dir: string): Checkout {
 		// a linked directory or a submodule is the part its path says, as a directory is
 		const path = statSync(join(dir, file), { throwIfNoEntry: false })?.isDirectory() ? `${file}/` : file;
 		const parts = partsOf(repo, path).filter((part) => !part.startsWith("md:"));
-		return parts.some((part) => protectedReason(part) !== undefined) || (needsYes(file) && !/\.md$|(^|\/)test\//i.test(file));
+		return parts.some((part) => protectedReason(part) !== undefined) || (needsYes(file) && !/\.md$/i.test(file) && !TEST_FILE.test(file));
 	});
 	const reach = (file: string) => {
 		if (carried.has(file.toLowerCase())) return;

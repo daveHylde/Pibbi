@@ -392,6 +392,12 @@ test("given a plain script or an ordinary configuration file, then an urgent fix
 	assert.deepEqual(paths.filter((file) => !urgentFor(file)), []);
 });
 
+test("given a word the path list shares, in the proposal's text, then the fix is a card", () => {
+	const fix = (what: string) => ownFix(urgentFix({ what, files: ["scripts/poll.sh"] }), "o/Pibbi", false);
+	for (const word of ["prod", "passwords", "passphrase", "invoices", "payments", "databases", "secrets"]) assert.equal(fix(`The poll reads ${word}.`), undefined, word);
+	assert.ok(fix("The poll burns tokens."));
+});
+
 test("a removable part and a plain document may be changed", () => {
 	const paths = ["extensions/jev.ts", "skills/productivity/teach/SKILL.md", "agents/Researcher.md", "prompts/to-spec.md", "vendor/pi-starship/index.ts", "docs/guide.md", "skills/productivity/README.md"];
 	assert.deepEqual(paths.filter((file) => !urgentFor(file)), []);
@@ -413,6 +419,38 @@ test("given infrastructure, stored data, access or a git hook by its name, then 
 		"server.pem", "ca.crt", "id.pub", "certs/x.conf", "scripts/certificate.sh", ".husky/x", "git-hooks/x", "hooks/x.sh", "scripts/pre-commit", "scripts/post-merge", "commit-msg",
 	];
 	assert.deepEqual(paths.filter(urgentFor), []);
+});
+
+/** Some words of each of #610's categories. */
+const CARD_WORDS = [
+	"approval", "budget", "limit",
+	"prod", "production", "release", "rollout", "rollback", "publish", "staging", "environment",
+	"cluster", "server", "network", "dns", "host", "proxy", "k8s",
+	"access", "user", "member", "role", "permission", "policy", "acl", "sudo", "login", "session", "oauth", "sso", "admin",
+	"password", "passwd", "key", "cert", "pem", "vault", "token", "secret",
+	"account", "tenant", "customer",
+	"database", "db", "postgres", "mysql", "sqlite", "redis", "schema", "seed", "snapshot", "restore", "retention", "bucket",
+	"billing", "payment", "invoice", "subscription", "price", "quota", "cost",
+	"githook", "husky", "precommit",
+	"ci", "workflow", "pipeline", "check", "lint", "gate", "verify", "coverage",
+];
+
+/** `word` in each way a file name writes it; a plural need not be English. */
+function written(word: string): string[] {
+	const [up, cap] = [word.toUpperCase(), word[0].toUpperCase() + word.slice(1)];
+	const plural = word.endsWith("y") && !/[aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : word.endsWith("ss") ? `${word}es` : `${word}s`;
+	return [
+		`zz/poll-${word}.sh`, `zz/${word}_poll.sh`, `zz/poll${cap}.ts`, `zz/${word}Poll.ts`, `zz/${cap}Poll.ts`, `zz/POLL_${up}.ts`, `zz/${up}Poll.ts`,
+		`zz/${word}2.ts`, `zz/${plural}.json`, `zz/poll${cap}s.ts`, `zz/${up}s.txt`, `${word}/poll.sh`,
+	];
+}
+
+test("given a word of #610's categories in a path, however it is written, then the fix is a card", () => {
+	assert.deepEqual(CARD_WORDS.flatMap(written).filter(urgentFor), []);
+	const contained = ["product", "reproduce", "accessory", "keyboard", "monkey", "dbl", "hostile", "userland", "tokenizer", "circle", "checkerboard", "seedling"];
+	const others = contained.flatMap((word) => [`zz/${word}.sh`, `zz/poll-${word}.ts`, `zz/poll${word[0].toUpperCase()}${word.slice(1)}.ts`]);
+	assert.deepEqual(others.filter(urgentFor), others);
+	assert.deepEqual(["zz/prod.md", "docs/userAccounts.md"].filter(urgentFor), ["zz/prod.md", "docs/userAccounts.md"]);
 });
 
 test("given test code, then the fix is a card: tests are checks, and documentation among them is not", () => {
@@ -451,18 +489,22 @@ const linkIntoAgent = (b: ReturnType<typeof ownBox>, name: string, target: strin
 
 test("given a product repo, then only what an unprotected part of it names or imports may be changed", () => {
 	const b = ownBox();
+	// helpers a skill runs, each with a test in one layout
+	const layouts = ["test/poll.sh", "tests/poll.sh", "src/__tests__/poll.ts", "src/poll.test.ts", "src/poll.spec.ts", "pkg/poll_test.go", "gate/poll.cases.sh"];
+	const helpers = layouts.map((_, i) => `scripts/helper-${i}.sh`);
 	const scripts = ["scripts/wait-ready.sh", "scripts/lib/poll.ts", "scripts/lib/pick/index.ts", "scripts/tdd-run.sh", "scripts/both.sh", "scripts/never.sh", "src/app.ts", ".pi/skills/teach/beside.sh"];
 	put(b.repo, {
-		...Object.fromEntries([...scripts, ...LIVE, "config/poll.yaml"].map((file) => [file, "x\n"])),
+		...Object.fromEntries([...scripts, ...helpers, ...LIVE, "config/poll.yaml"].map((file) => [file, "x\n"])),
+		...Object.fromEntries(layouts.map((file, i) => [file, `${helpers[i]}\n`])),
 		"src/app.ts": "// scripts/never.sh\n",
-		".pi/skills/teach/SKILL.md": `Run scripts/wait-ready.sh, then scripts/both.sh. Never ${LIVE.join(" or ")}. See https://example.com/src/app.ts.\n`,
+		".pi/skills/teach/SKILL.md": `Run scripts/wait-ready.sh, then scripts/both.sh. Never ${LIVE.join(" or ")}. See https://example.com/src/app.ts. Then ${helpers.join(" ")}.\n`,
 		".pi/extensions/jev.ts": 'import "../../scripts/lib/poll";\nimport "../../scripts/lib/pick";\n',
 		".pi/skills/tdd/SKILL.md": "Run scripts/tdd-run.sh and scripts/both.sh.\n",
 		// no part, so what it names stays a card
 		"docs/run.md": "Run scripts/never.sh.\n",
 	});
 	linkIntoAgent(b, "above", path.join(b.T, "home", "repos"));
-	assert.deepEqual(passing(b, "o/x", [...scripts, ...LIVE, "config/poll.yaml", "scripts/new.sh"]), ["scripts/wait-ready.sh", "scripts/lib/poll.ts", "scripts/lib/pick/index.ts", ".pi/skills/teach/beside.sh"]);
+	assert.deepEqual(passing(b, "o/x", [...scripts, ...helpers, ...LIVE, "config/poll.yaml", "scripts/new.sh"]), ["scripts/wait-ready.sh", "scripts/lib/poll.ts", "scripts/lib/pick/index.ts", ".pi/skills/teach/beside.sh", ...helpers]);
 });
 
 test("given dotfiles the agent dir is linked into, then only files of the setup may be changed", () => {

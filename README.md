@@ -2196,12 +2196,20 @@ A file that belongs to no part takes a card unless all of these hold:
 - No protected part, check or limit of the retro runs, imports or names it,
   directly or through other files. A linked directory or a submodule they reach
   is read for what it names.
-- Its name is not one of check, CI or lint configuration (workflows,
-  `package.json`, lock files, `tsconfig`, eslint and the like), tingfinn,
-  infrastructure and deployment (terraform and tofu, docker and compose,
-  kubernetes, ansible, systemd units), databases and stored data (SQL, backups,
-  dumps, storage), access (firewall, ssh, gpg, iam, keys, certificates) or git
-  hooks.
+- Its path is not on the by-name lists. A path is split into words (at
+  separators, camelCase, runs of capitals and digits), and a whole word, plural
+  included, counts in these groups: the retro's approvals, budgets and limits;
+  production and deployment (prod, release, rollout, staging, environment);
+  infrastructure (terraform, docker, kubernetes, ansible, systemd, servers, DNS,
+  network); access (ssh, iam, user, member, role, permission, policy, sudo,
+  login, session, oauth); secrets (password, key, certificate, vault, token);
+  accounts (account, tenant, customer); stored data (database, db, SQL engines,
+  schema, seed, snapshot, backup, storage); running cost (billing, payment,
+  invoice, subscription, price, quota); git hooks; CI and checks (workflow,
+  pipeline, check, lint, gate, verify, coverage). Check and lint configuration
+  (`package.json`, lock files, `tsconfig`, eslint and the like), tingfinn, and
+  `auth`, `secret`, `credential`, `migrat`, `deploy`, `retro` and `guard`
+  anywhere in a name are on them too.
 - It does not lie loose in a folder of parts (`skills/`, `extensions/` and so
   on), and it is not reached through a link or a directory.
 
@@ -2213,7 +2221,9 @@ so a name built while running, a module imported without a path, a whole
 directory, what only prose describes and a part kept outside that repo are not
 seen. By the same token it takes too much: a file that any of them merely
 mentions is a card, also when the mention is in a `.gitignore` they name. The
-name lists know these words and endings only. 
+name lists know these words and endings only: two words written together in
+lower case (`dbbackup`) are not split.
+
 A path not written plainly takes a card too. An urgent
 one whose title, what, cause or fix uses a word of those (drop, skip, raise,
 allow, paid and so on) gets a card too. At most two
