@@ -111,25 +111,37 @@ func parkedIs(r ovRow, p nilsson.Parked) bool {
 	return isNamed(r, about{Machine: p.Machine, Session: p.Name})
 }
 
-// foldParked drops the screen's "no tab" line of a parked session that is
-// also an agent in a tab with a line (the sessions file has both agents of the
-// tab): that line is marked.
-func foldParked(d *nilsson.Doc, act []actLine) []actLine {
+// tabMarksParked reports whether l, the "no tab" line of the parked session p,
+// is not needed: a tab's line has p as an agent and is marked. A second agent
+// that works on another issue than its tab's needs the line, on that issue.
+func (bd *boardData) tabMarksParked(l actLine, p nilsson.Parked, act []actLine) bool {
+	n := bd.lineIssue(l)
+	return slices.ContainsFunc(act, func(o actLine) bool {
+		return o.r.tab != nil && parkedIs(o.r, p) &&
+			(n == 0 || strings.EqualFold(o.r.agent, p.Name) || n == bd.lineIssue(o))
+	})
+}
+
+// foldParked drops the screen's "no tab" lines of parked sessions that a tab's
+// line marks (the sessions file has both agents of the tab).
+func (bd *boardData) foldParked(act []actLine) []actLine {
 	return slices.DeleteFunc(act, func(a actLine) bool {
-		return a.r.tab == nil && slices.ContainsFunc(d.Parked, func(p nilsson.Parked) bool {
-			return parkedIs(a.r, p) && slices.ContainsFunc(act, func(o actLine) bool { return o.r.tab != nil && parkedIs(o.r, p) })
+		return a.r.tab == nil && slices.ContainsFunc(bd.d.Parked, func(p nilsson.Parked) bool {
+			return parkedIs(a.r, p) && bd.tabMarksParked(a, p, act)
 		})
 	})
 }
 
-// parkedUnseen is a session line for each parked session that no tab and no
-// board file shows.
-func (m *Model) parkedUnseen(d *nilsson.Doc, act []actLine) []actLine {
+// parkedUnseen is a session line for each parked session that no line of act
+// shows.
+func (bd *boardData) parkedUnseen(act []actLine) []actLine {
 	var out []actLine
-	for _, p := range d.Parked {
-		if !slices.ContainsFunc(act, func(a actLine) bool { return parkedIs(a.r, p) }) {
-			out = append(out, actLine{r: ovRow{key: "parked:" + p.Machine + "/" + p.Name, agent: p.Name, machine: p.Machine},
-				g: parkedGlyph, title: clean1(p.Name + onMachine(p.Machine)), place: "no tab", parked: parkedNote(p)})
+	for _, p := range bd.d.Parked {
+		l := actLine{r: ovRow{key: "parked:" + p.Machine + "/" + p.Name, agent: p.Name, machine: p.Machine},
+			g: parkedGlyph, title: clean1(p.Name + onMachine(p.Machine)), place: "no tab", parked: parkedNote(p)}
+		own := slices.ContainsFunc(act, func(a actLine) bool { return a.r.tab == nil && parkedIs(a.r, p) })
+		if !own && !bd.tabMarksParked(l, p, act) {
+			out = append(out, l)
 		}
 	}
 	return out

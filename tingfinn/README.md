@@ -155,7 +155,7 @@ has approved it.
 
   On a line with `▶` the session cell shows the item's tab, and `enter` goes to it, in any workspace of this machine
   (an item with no live tab leaves the cell with the issue's own session, and `enter` goes there if that session is on
-  the item's machine; if not, `enter` says where an item on another machine is, and does nothing for one on this one);
+  the item's machine or the item names no tab; if not, `enter` says where an item on another machine is, and does nothing for one on this one);
   `a` answers the item, `w` and `M` are about it, and `i` gives the item in full and then the issue's own lines. A
   message about an item shows under its line. A second item on the same issue is a line nested under it, with its action
   as the title and its own tab and number. An item with no issue, or whose issue has no line (closed, in another repo,
@@ -243,7 +243,7 @@ has approved it.
   place in the order shows its number): under its Priority when it is on the project, else under **No priority** after
   the others; a sub-issue whose parent has a line is only in that line's `i`. An issue is listed once. A dimmed last line
   says when there may be more than GitHub returned. In the designer role only those labelled `design` show. A parked
-  session ([Parked sessions](#parked-sessions)) has `⏸` instead of its status mark and its reason in `i`, also on the line of a tab where it is not the agent shown. With no tab it is
+  session ([Parked sessions](#parked-sessions)) has `⏸` instead of its status mark and its reason in `i`, also on the line of a tab where it is not the agent shown (if it works on another issue, that issue's line has it too). With no tab it is
   `no tab ⏸` on its issue's line (a ticket's: its spec's), and another session of that line keeps the cell, with `⏸` after
   it; one whose issue is unknown or has no line is a No issue line.
 

@@ -501,9 +501,6 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	if d == nil {
 		d = &nilsson.Doc{}
 	}
-	if !snap {
-		act = foldParked(d, act)
-	}
 	var items []waitItem
 	ready := 0
 	var triage map[int]bool
@@ -584,6 +581,9 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 			bd.plans[n] = append(bd.plans[n], u)
 		}
 	}
+	if !snap {
+		act = bd.foldParked(act)
+	}
 	for i := range act {
 		if a := act[i]; a.parked != "" && a.r.tab != nil {
 			bd.parkedTabs[parkedTabKey(a.r)] = a.parked
@@ -595,7 +595,7 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		}
 	}
 	if !snap {
-		unseen := m.parkedUnseen(d, act)
+		unseen := bd.parkedUnseen(act)
 		for i := range unseen {
 			if n := bd.lineIssue(unseen[i]); n != 0 {
 				bd.sess[n] = append(bd.sess[n], &unseen[i])
@@ -909,7 +909,7 @@ func (m *Model) noIssue(w int, bd *boardData, items []waitItem, rank map[*waitIt
 // attach makes it, numbered rank (0 = not ready), what l's line is about: a and
 // i act on the item, and the session column shows its tab. An item with no live
 // tab leaves the line its own session, when it has one; enter goes there only
-// if that is on the item's machine (ovEnter).
+// if that is on the item's machine or the item names no tab (ovEnter).
 func (l *boardLine) attach(it *waitItem, rank int, ps *prSet) {
 	_, mark, _ := urgency(*it.r.wait)
 	switch {
