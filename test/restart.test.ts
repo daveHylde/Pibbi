@@ -641,6 +641,77 @@ describe("restart.sh", { concurrency: 3 }, () => {
 		assert.match((await o.run(["--drain-off", NAME])).err, /no drain to call off/);
 	});
 
+	// A jq of the command's own: the script gets the real one's path.
+	const wrapJq = (o: { T: string }, script: (jq: string) => string) => {
+		const jq = execFileSync("bash", ["-c", "command -v jq"], { encoding: "utf8" }).trim();
+		fs.writeFileSync(path.join(o.T, "bin/jq"), `#!/bin/bash\n${script(jq)}`, { mode: 0o755 });
+	};
+
+	test("a drain goes on when one read of its mark does not parse, not ending as called off", async (t) => {
+		const o = await fleet(t);
+		// The first read of whose the mark is fails as jq does on a half-written one.
+		wrapJq(
+			o,
+			(jq) => `[[ "$*" == *'.since // 0'* ]] && rm "$FAKE/torn" 2>/dev/null || exec ${jq} "$@"
+echo 'jq: parse error: Unfinished JSON term at EOF' >&2
+exit 5
+`,
+		);
+		o.touch("torn");
+		const r = await o.run(["--drain", NAME]);
+		assert.ok(!fs.existsSync(path.join(o.T, "torn")), "no read failed");
+		assert.equal(r.code, 0, r.err);
+		assert.notEqual(o.world().pid, o.first);
+	});
+
+	test("a drain called off while the command refreshes its mark ends as called off, and the mark stays gone", async (t) => {
+		const o = await fleet(t);
+		// $FAKE/call-off is "<before|after> <waiting|marked>": the mark is removed before the refresh reads it, or between
+		// its read and its write, in the wait or after the session is marked as restarting. The refresh's last argument is it.
+		wrapJq(
+			o,
+			(jq) => `read -r when caller <"$FAKE/call-off"
+at=waiting; [ ! -f "$XDG_STATE_HOME/pibbi/restarting/${NAME}.json" ] || at=marked
+[[ "$*" == *'.expires = $expires'* && $caller == "$at" ]] || exec ${jq} "$@"
+[ "$when" != before ] || rm "\${@: -1}"
+${jq} "$@"; status=$?
+[ "$when" != after ] || rm "\${@: -1}"
+exit $status
+`,
+		);
+		for (const point of ["before waiting", "after waiting", "before marked", "after marked"]) {
+			fs.writeFileSync(path.join(o.T, "call-off"), `${point}\n`);
+			const r = await o.run(["--drain", NAME]);
+			assert.equal(r.code, 1, `${point}: ${r.out}${r.err}`);
+			assert.match(r.err, /the drain of spec7-owner was called off/, point);
+			assert.deepEqual([o.files("drain"), o.files("restarting"), o.files("quit"), o.files("failed")], [[], [], [], []], point);
+			assert.ok(o.alive(o.first), point);
+		}
+	});
+
+	test("a drain whose mark cannot be refreshed, though it is still there, ends with cannot write and leaves it whole", async (t) => {
+		const o = await fleet(t);
+		// The refresh's jq does as $FAKE/refresh says: fails, or prints nothing and succeeds. Each read of whose the mark is
+		// keeps a copy, so the last one is the mark as the command left it.
+		wrapJq(
+			o,
+			(jq) => `[[ "$*" != *'.since // 0'* ]] || cp "\${@: -1}" "$FAKE/seen"
+[[ "$*" == *'.expires = $expires'* ]] || exec ${jq} "$@"
+[ "$(cat "$FAKE/refresh")" = empty ]
+`,
+		);
+		for (const how of ["fails", "empty"]) {
+			fs.writeFileSync(path.join(o.T, "refresh"), `${how}\n`);
+			const r = await o.run(["--drain", NAME]);
+			assert.equal(r.code, 1, `${how}: ${r.out}${r.err}`);
+			assert.match(r.err, /cannot write .*drain\/spec7-owner\.json/, how);
+			assert.doesNotMatch(r.out + r.err, /called off/, how);
+			assert.equal(JSON.parse(o.read("seen")).name, NAME, how);
+			assert.deepEqual(o.files("drain"), [], how);
+			assert.ok(o.alive(o.first), how);
+		}
+	});
+
 	test("the command asks the session right before the quit: a plain restart refuses with every reason, a drain waits on", async (t) => {
 		const o = await fleet(t);
 		o.touch("subagent");

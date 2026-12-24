@@ -216,7 +216,17 @@ quitting=0
 retries=0
 failed_file="$root/failed/$start_name.json"
 drain_since=""
-ours() { [ "$(jq -r '.since // 0' "$drain_mark" 2>/dev/null)" = "$drain_since" ]; }
+# Whether the mark is this command's drain. A read may meet a write half done, so one that does not parse is tried again.
+# `return $?`, not bare: from the EXIT trap, bash up to 5.2 gives a bare return the status from before the trap.
+ours() {
+  local since try
+  for try in 1 2 3; do
+    since=$(jq -r '.since // 0' "$drain_mark" 2>/dev/null) && [ -n "$since" ] && { [ "$since" = "$drain_since" ]; return $?; }
+    [ -f "$drain_mark" ] || return 1
+    sleep 0.05
+  done
+  return 1
+}
 unmark() {
   [ "$marked" = 1 ] && rm -f "$mark" "$request" "$answer"
   marked=0
@@ -245,7 +255,12 @@ restart_budget=$((2 * (answer_wait + exit_wait + start_wait + check_wait) + 30))
 drain_write() {
   mkdir -p "$root/drain" || return 1
   if [ "$1" = refresh ]; then
-    jq -c --argjson expires "$2" '.expires = $expires' "$drain_mark" >"$drain_mark.$$.tmp" && mv "$drain_mark.$$.tmp" "$drain_mark"
+    # In place and never created, so a mark called off meanwhile stays gone. One write and no truncation, so it is never
+    # empty, but a write in place is not atomic for readers: one may read it half-written (`ours` reads again). The new
+    # content is at most one character shorter, so only the old final newline is left.
+    local next
+    next=$(jq -c --argjson expires "$2" '.expires = $expires' "$drain_mark") && [ -n "$next" ] || return 1
+    printf '%s\n' "$next" | dd of="$drain_mark" bs=64k conv=nocreat,notrunc status=none 2>/dev/null
   else
     jq -nc --arg name "$start_name" --argjson pid "$pid" --arg session "$session" --argjson since "$drain_since" --argjson expires "$2" \
       '{name: $name, pid: $pid, sessionFile: $session, since: $since, expires: $expires, carryOn: false}' >"$drain_mark.$$.tmp" &&
@@ -254,6 +269,11 @@ drain_write() {
     rm -f "$drain_mark.$$.tmp"
     return "$made"
   fi
+}
+refresh_drain() { # <expires>
+  drain_write refresh "$1" && return 0
+  [ -f "$drain_mark" ] || die "the drain of $label was called off"
+  die "cannot write $drain_mark"
 }
 published="$root/sessions/$pid.json"
 in_time() { [ "$SECONDS" -lt "$drain_end" ] || die "$label was not safe within ${drain_wait}s ($1): the drain is called off"; }
@@ -268,7 +288,7 @@ wait_safe() {
     # After a handoff or /new every quit request would be refused.
     opened=$(jq -r '.sessionFile // empty' "$published" 2>/dev/null)
     [ "${opened:-$session}" = "$session" ] || die "refused: $label went on to another conversation"
-    drain_write refresh $(($(now_ms) + 30000)) || die "cannot write $drain_mark"
+    refresh_drain $(($(now_ms) + 30000))
     [ "$(jq -r .safe "$published" 2>/dev/null)" = true ] && idle "$(agent)" && return 0
     now_why=$(jq -r '.reasons | join("; ")' "$published" 2>/dev/null)
     in_time "$now_why"
@@ -327,7 +347,7 @@ while [ "$retry" = 0 ]; do
   fi
   mark_session
   # The mark has to outlive the restart; the session adds carryOn to it when it is asked to quit.
-  [ "$drain" = 0 ] || drain_write refresh "$expires" || die "cannot write $drain_mark"
+  [ "$drain" = 0 ] || refresh_drain "$expires"
 
   echo "restarting $label (pane $pane, pid $pid)"
   echo "  session: $session"
