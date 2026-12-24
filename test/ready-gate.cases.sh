@@ -812,7 +812,7 @@ test_a_draft_is_not_ready_and_stays_a_draft() {
     auto_merge $auto
     pr_is '.isDraft = true | .mergeStateStatus = "DRAFT"'
     run_gate --yes 12
-    not_ready "it is a draft: run gh pr ready 12"
+    not_ready "it is a draft: run forge pr ready 12"
   done
   grep -q '^pr ready' "$T/gh.log" && fail "marked it ready itself"
   true
@@ -829,7 +829,7 @@ test_with_auto_merge_off_a_pr_that_cannot_merge_now_is_not_ready() {
   not_ready "a branch rule blocks it (e.g. a missing review), and with auto-merge off it cannot wait in the train"
   pr_is '.mergeStateStatus = "UNKNOWN" | .mergeable = "UNKNOWN"'
   run_gate 12
-  not_ready "GitHub has not said it can merge (UNKNOWN) and auto-merge is off in this repo: run the gate again"
+  not_ready "the forge has not said it can merge (UNKNOWN) and auto-merge is off in this repo: run the gate again"
 }
 
 test_a_block_that_open_threads_explain_names_no_branch_rule() {
@@ -1037,4 +1037,21 @@ test_for_takes_a_head_and_an_owner_and_no_override() {
     [ $CODE = 2 ] && grep -q '^usage' <<<"$OUT" || fail "$args: $CODE $OUT"
   done
   ! queued 2>/dev/null || fail "queued"
+}
+
+test_the_gate_queues_nothing_when_the_repos_files_cannot_be_named() {
+  setup_gate
+  # A copy of the skill beside a forge that cannot say what the repo's files are named by.
+  local real=$(cd "$(dirname "$GATE")/../../../scripts/bin" && pwd)/forge
+  mkdir -p "$T/copy/skills/pibbi/merge-train" "$T/copy/scripts/bin"
+  cp "$(dirname "$GATE")"/*.sh "$T/copy/skills/pibbi/merge-train/"
+  printf '#!/bin/bash\n[ "$1 $2" != "repo key" ] || exit 1\nexec "%s" "$@"\n' "$real" >"$T/copy/scripts/bin/forge"
+  chmod +x "$T/copy/scripts/bin/forge"
+  GATE=$T/copy/skills/pibbi/merge-train/ready-gate.sh
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE: $OUT"
+  grep -q "cannot work out what o/r's files are named by" <<<"$OUT" || fail "$OUT"
+  queued && fail "queued it"
+  [ -e "$T/state/merge-train" ] && fail "wrote state: $(ls "$T/state/merge-train")"
+  true
 }

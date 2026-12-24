@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -169,6 +169,60 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
 	});
 
+	/** An environment whose `tea` runs `script` (the payload in `$body`) ahead of the real one; `refuse` is Gitea's 405. */
+	function wrappedTea(script: string): typeof gitea.env {
+		const bin = tmpDir("wrapped-tea-");
+		const real = spawnSync("sh", ["-c", "command -v tea"], { env: gitea.env, encoding: "utf8", timeout: 60_000 }).stdout.trim();
+		const refuse = `refuse() { echo "HTTP/1.1 405 Method Not Allowed" >&2; echo '{"message":"Please try again later"}'; exit 0; }`;
+		fs.writeFileSync(path.join(bin, "tea"), `#!/bin/sh\nbin="${bin}"\n${refuse}\nbody=$(cat)\n${script}\nprintf %s "$body" | ${real} "$@"\n`, { mode: 0o755 });
+		return { ...gitea.env, PATH: gitea.env.PATH.replace(path.delimiter, `${path.delimiter}${bin}${path.delimiter}`) };
+	}
+
+	test("auto-merge is turned on, and on again, though Gitea first says to try later", async () => {
+		const p = await project("later");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+		// The first scheduling call is refused, and so is the first one after auto-merge was turned off.
+		const env = wrappedTea(`case "$*" in *DELETE*) rm -f "$bin/refused" ;; esac
+case $body in *merge_when_checks_succeed*) [ -e "$bin/refused" ] || { : >"$bin/refused"; refuse; } ;; esac`);
+		for (const message of ["First.", "Second."]) {
+			const done = run(p.dir, ["pr", "merge", "1", "--squash", "--auto", "--match-head-commit", head, "--body", message], env);
+			assert.equal(done.status, 0, done.stderr);
+		}
+		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
+	});
+
+	test("when turning auto-merge on anew fails, the error says that it is now off", async () => {
+		const p = await project("lost");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+		p.forge("pr", "merge", "1", "--squash", "--auto");
+		// Every scheduling call after auto-merge was turned off fails.
+		const env = wrappedTea(`case "$*" in *DELETE*) : >"$bin/off" ;; esac
+case $body in *merge_when_checks_succeed*) [ ! -e "$bin/off" ] || { echo "HTTP/1.1 500 Internal Server Error" >&2; echo '{"message":"boom"}'; exit 0; } ;; esac`);
+		const done = run(p.dir, ["pr", "merge", "1", "--squash", "--auto"], env);
+
+		assert.notEqual(done.status, 0, done.stdout);
+		assert.match(done.stderr, /auto-merge is now off: .*HTTP 500.*boom/);
+		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
+	});
+
+	test("a head that moves while Gitea says to try later ends the retries", async () => {
+		const p = await project("later-moved");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+		const push = `curl -sf -o /dev/null -X POST -H "Authorization: token ${gitea.tokens.tester}" -H "Content-Type: application/json" -d '{"content":"Yg==","message":"late","branch":"feat"}' ${gitea.url}/api/v1${p.at}/contents/late`;
+		const env = wrappedTea(`case $body in *merge_when_checks_succeed*) [ -e "$bin/pushed" ] || { ${push}; : >"$bin/pushed"; }; refuse ;; esac`);
+		const done = run(p.dir, ["pr", "merge", "1", "--squash", "--auto", "--match-head-commit", head], env);
+
+		assert.notEqual(done.status, 0, done.stdout);
+		assert.match(done.stderr, /head of #1 moved: .*nothing was turned on/);
+		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
+	});
+
 	test("when the branch cannot be looked up after auto-merge is turned on, it is turned off again", async () => {
 		const p = await project("lookup");
 		await p.protect();
@@ -221,7 +275,31 @@ printf %s "$body" | ${real} "$@"
 			{ number: 2, isCrossRepository: false },
 			{ number: 1, isCrossRepository: true },
 		]);
+		assert.equal(p.json("pr", "view", "reviewer:feat", "--json", "number").number, 1, "a fork's, by owner and branch");
 	});
+
+	test("without a pull request named, a detached HEAD and pr threads say what to give", async () => {
+		const p = await project("unnamed");
+		assert.match(p.fails("pr", "threads"), /pr threads needs the pull request's number/);
+		execFileSync("git", ["-C", p.dir, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", "x"], { timeout: 60_000 });
+		execFileSync("git", ["-C", p.dir, "checkout", "-q", "--detach"], { timeout: 60_000 });
+		assert.match(p.fails("pr", "view"), /not on a branch/);
+	});
+
+	for (const [name, links] of [["depends-outside", true], ["depends-off", false]] as const)
+		test(links ? "a blocker the merge does not close sets no closing order" : "auto-merge is turned on in a repository without issue dependencies", async () => {
+			const p = await project(name);
+			const [first, second, outside] = ["a", "b", "c"].map((title) => p.forge("issue", "create", "--title", title, "--body", "b").split("/").pop()!);
+			if (links) p.forge("issue", "edit", second, "--add-blocked-by", outside);
+			else await gitea.api("PATCH", p.at, { has_issues: true, internal_tracker: { enable_time_tracker: true, allow_only_contributors_to_track_time: true, enable_issue_dependencies: false } });
+			const head = await p.commit("feat", "d", "main");
+			await p.protect();
+			await p.status(head, "pending");
+			const pr = p.forge("pr", "create", "--head", "feat", "--title", "t", "--body", `closes #${first}, closes #${second}`).split("/").pop()!;
+			// A rebase has no merge message to name an order in, so it is refused where there is one.
+			p.forge("pr", "merge", pr, "--rebase", "--auto");
+			assert.ok(p.view(Number(pr), "autoMergeRequest").autoMergeRequest);
+		});
 
 	test("PRs are edited, listed, commented on, closed and reopened", async () => {
 		const p = await project("edit");
@@ -345,6 +423,44 @@ printf %s "$body" | ${real} "$@"
 		assert.match(p.fails("pr", "merge", "1", "--squash"), /try again/i);
 	});
 
+	test("a PR is BLOCKED by a rejection or a review request the base branch's rule blocks on", async () => {
+		const p = await project("rules");
+		await gitea.api("PUT", `${p.at}/collaborators/reviewer`, { permission: "write" });
+		const rule = (on: Record<string, boolean>) => gitea.api("PATCH", `${p.at}/branch_protections/main`, on);
+		const review = (event: string) => gitea.api("POST", `${p.at}/pulls/1/reviews`, { event, body: "b" }, "reviewer");
+		const is = async (wanted: string) => {
+			const found = await until(() => p.view(1, "mergeStateStatus").mergeStateStatus, (s) => s === wanted);
+			assert.equal(found, wanted);
+		};
+		await gitea.api("POST", `${p.at}/branch_protections`, { rule_name: "main", enable_push: true });
+		await p.feature();
+
+		p.forge("pr", "edit", "1", "--add-reviewer", "reviewer");
+		await is("CLEAN");
+		await rule({ block_on_official_review_requests: true });
+		await is("BLOCKED");
+
+		// A rejection answers the request, and a comment after it changes nothing.
+		await review("REQUEST_CHANGES");
+		await review("COMMENT");
+		await is("CLEAN");
+		await rule({ block_on_rejected_reviews: true });
+		await is("BLOCKED");
+
+		// Someone who does not administer the repository is not told the rules: what may block counts as blocking.
+		await rule({ block_on_rejected_reviews: false });
+		execFileSync("tea", ["login", "default", "reviewer"], { env: gitea.env, timeout: 60_000 });
+		try {
+			await is("BLOCKED");
+		} finally {
+			execFileSync("tea", ["login", "default", "tester"], { env: gitea.env, timeout: 60_000 });
+		}
+
+		await rule({ block_on_rejected_reviews: true });
+		await review("APPROVED");
+		await is("CLEAN");
+	});
+
 	test("a squash message quotes the commits, oldest first, without what skips CI", async () => {
 		const p = await project("squash-message");
 		await p.feature();
@@ -443,6 +559,20 @@ printf %s "$body" | ${real} "$@"
 		assert.deepEqual(await until(open, (found) => found.length === 0), []);
 		const { mergeCommit } = p.view(4, "mergeCommit");
 		assert.match((await gitea.api("GET", `${p.at}/git/commits/${mergeCommit.oid}`)).commit.message, /Mine\./);
+	});
+
+	test("an auto-merge turned on again takes the message of the last call", async () => {
+		const p = await project("again");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+		p.forge("pr", "merge", "1", "--squash", "--auto", "--body", "First.");
+		p.forge("pr", "merge", "1", "--squash", "--auto", "--subject", "Second (#1)", "--body", "Second.");
+		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
+		await p.status(head, "success");
+		const merged = await until(() => p.view(1, "state,mergeCommit"), (v) => v.state === "MERGED");
+		const { message } = (await gitea.api("GET", `${p.at}/git/commits/${merged.mergeCommit.oid}`)).commit;
+		assert.match(message, /^Second \(#1\)\n\nSecond\./);
 	});
 
 	test("an issue Gitea refuses to close after the merge is said to be still open", async () => {

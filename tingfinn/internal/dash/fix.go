@@ -122,7 +122,7 @@ func (w *watch) lastResume() (last time.Time) {
 }
 
 // askNext asks s, idle with an open PR, for its next step, once while its
-// branch and PR (mark) stay as they are. asked: herr-nilsson is not told now;
+// head (sessions.Session.Head) and PR (mark) stay as they are. asked: herr-nilsson is not told now;
 // else tried is what code did.
 func (m *Model) askNext(r *round, s sessions.Session, o *watched, mark, text string, cmds *[]tea.Cmd) (held bool, tried string) {
 	a := o.Asked
