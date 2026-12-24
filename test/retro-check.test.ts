@@ -892,6 +892,27 @@ test("notes a run was offered and left come after those it was not", () => {
 	assert.deepEqual(Object.keys(b.read().offered), ["o/x#121"]);
 });
 
+test("with no own primary checkout under ~/repos, GitHub is not searched for notes", () => {
+	const b = box();
+	// linked worktrees only: a `.git` file
+	for (const dir of [b.repo, b.other]) {
+		const gitdir = path.join(b.T, `${path.basename(dir)}.git`);
+		fs.renameSync(path.join(dir, ".git"), gitdir);
+		fs.writeFileSync(path.join(dir, ".git"), `gitdir: ${gitdir}\n`);
+	}
+	notes(b, note(7));
+	b.at(61);
+	assert.equal(b.check(), "none");
+	assert.equal(searches(b).length, 0);
+});
+
+test("check without --checkout is a usage error", () => {
+	const b = box();
+	const r = b.run("check", "--state", b.state);
+	assert.equal(r.code, 2);
+	assert.match(r.err, /^Usage:/);
+});
+
 const NOTE = "**Kind:** doc\n**Seen:** 3\n\nThe snag of note 7.";
 
 /** A suggestion from note o/x#7 waiting for its answer; `view` is what GitHub then says of the note. */

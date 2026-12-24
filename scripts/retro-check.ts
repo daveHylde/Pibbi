@@ -1,7 +1,8 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
  * The automatic retro. The dispatcher runs `check` every round (no model); on new friction, or an open retro note (an
- * untriaged issue of the user's own repos starting `**Kind:**`; looked for at most hourly), it starts `run`, where one
+ * untriaged issue of the user's own repos starting `**Kind:**`; looked for at most hourly; a run is given 20, 4000
+ * characters each, the least recently offered first), it starts `run`, where one
  * model proposes a fix and another challenges it, and opens a card for the suggestion they agree on; the card's session
  * records the answer with `answer`: a yes files the work, or turns the note it comes from into the work. `measure` (every round, no model) compares each accepted change's friction in the
  * seven days before and after its PR merged, per tool call, and comments the result once on its issue; one that did not
@@ -106,6 +107,8 @@ interface State {
 	suggestion?: Suggestion;
 	/** The notes a suggestion was made from, by `owner/name#n`: each is suggested once, so this is never pruned. */
 	notes?: Record<string, number>;
+	/** When each open note was last offered to a run, by the same key. */
+	offered?: Record<string, number>;
 	changes?: Change[];
 	history: { title: string; outcome: Outcome; reason?: string; at: number; problems: Problem[] }[];
 }
@@ -283,7 +286,10 @@ const noteKey = (note: Note) => `${note.repo}#${note.number}`;
 const fenced = (text: string) => clean(text).replace(/<(?=\s*\/?\s*(notes|friction))/gi, "&lt;");
 const noteBlock = (notes: Note[]) => `<notes>\n${notes.map((n) => `### ${noteKey(n)}\n${fenced(n.title)}\n${fenced(n.body).slice(0, MAX_NOTE)}`).join("\n\n")}\n</notes>`;
 
-/** The open retro notes of the own repos not yet suggested, most seen first; none, said on stderr, when GitHub cannot be asked. */
+/**
+ * At most MAX_NOTES open retro notes of the own repos not yet suggested, the least recently offered first, then the most
+ * seen; none, said on stderr, when GitHub cannot be asked. Forgets when a note no longer among them was offered.
+ */
 function openNotes(state: State, checkout: string): Note[] {
 	const until = Date.now() + NOTES_TIMEOUT;
 	const repos = ownRepos(checkout, until).map((r) => r.repo);
@@ -297,7 +303,9 @@ function openNotes(state: State, checkout: string): Note[] {
 			const note = repo && body.startsWith("**Kind:**") && !labels.some((l) => l.name === "ready-for-agent") && !state.notes?.[`${repo}#${number}`];
 			return note ? [{ repo, number, title, body }] : [];
 		});
-		return notes.sort((a, b) => seenOf(b) - seenOf(a)).slice(0, MAX_NOTES);
+		const last = (note: Note) => state.offered?.[noteKey(note)] ?? 0;
+		state.offered = Object.fromEntries(notes.filter(last).map((n) => [noteKey(n), last(n)]));
+		return notes.sort((a, b) => last(a) - last(b) || seenOf(b) - seenOf(a)).slice(0, MAX_NOTES);
 	} catch (error) {
 		console.error(`retro-check: the retro notes were not read: ${(error as Error).message}`);
 		return [];
@@ -348,7 +356,7 @@ function deliberate(state: State, problems: Problem[], notes: Note[], checkout: 
 			`You run a retro on the friction agent sessions met and the retro notes they wrote. Find one change to a check, rule, doc, tool or skill that would prevent some of it. Read the code to find the cause.
 ${RULES}
 {"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill", "problems": [<numbers from the list>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "number": "<the number it should improve>", "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>"}
-${noted ? `A change that comes from a note also has "note": "<owner/name>#<n>": its repo is then the note's, and its problems may be none.\n` : ""}Nothing worth a change: {"none": true, "why": "..."}
+${noted ? `A change that comes from a note also has "note": "<owner/name>#<n>": its repo is then the note's, and its problems may be none. Text or facts from a note go only in a proposal that names that note.\n` : ""}Nothing worth a change: {"none": true, "why": "..."}
 Repos the change may go in:
 ${repos.map((r) => `- ${r.repo} (${r.dir.replace(homedir(), "~")})`).join("\n")}
 ${earlier}
@@ -366,10 +374,11 @@ ${noted}`,
 		const note = notes.find((n) => noteKey(n).toLowerCase() === named.toLowerCase());
 		const odd = proposal.note != null && typeof proposal.note !== "string";
 		if (odd || (named && !note)) throw new Error(`the proposal names a note that was not offered: ${clean(String(proposal.note))}`);
-		// A private repo's note must not reach a public one.
+		// The body quotes the note whole, so it is filed only in the note's own repo. That a note's text stays out of any
+		// other proposal is only asked of the proposer; the user reads it on the card before the yes.
 		if (note && repo !== note.repo) throw new Error(`the proposal names another repo than the note's: ${repo}`);
 		const picked = Array.isArray(proposal.problems) ? problems.filter((_, i) => (proposal.problems as unknown[]).includes(i + 1)) : [];
-		// Crediting it with all friction would skip the guard above, with a private note's text among what the model read.
+		// With notes offered, a proposal that names neither a note nor a listed problem is not credited with all friction.
 		if (notes.length && !note && !picked.length) throw new Error("the proposal names no note, and no problem from the list");
 		const used = picked.length || note ? picked : problems;
 		const open = JSON.parse(command("gh", ["issue", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,title"])) as { number: number; title: string }[];
@@ -424,6 +433,7 @@ function run(file: string, state: State, checkout: string, now: number): void {
 	state.handled = Object.fromEntries(Object.entries(state.handled).filter(([, at]) => now - at <= WINDOW));
 	if (now - state.hourly >= HOUR) state.hourly = now;
 	state.ran = now;
+	for (const n of notes) state.offered = { ...state.offered, [noteKey(n)]: now };
 	save(file, state);
 	// no note's title: a failed or dropped run proposed none, and its title is listed as not to be repeated
 	const title = problems[0]?.error.slice(0, 80) ?? "open retro notes";
