@@ -1,19 +1,20 @@
 /**
  * What the automatic retro may do without a card (spec #603): a small text fix in documentation, and an urgent fix of a
  * clear configuration mistake or a loop or loophole using excessive resources. Both models must call a change so, and
- * the code here refuses what the change itself shows to need a yes, and a small fix whose edits it cannot verify
- * (retro-edits.ts).
+ * the code here refuses what the change itself shows to need a yes, a small fix whose edits it cannot verify
+ * (retro-edits.ts), and every file it cannot tell is of the agent setup, which is what the retro reviews.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join, posix } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, join, posix, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { agentDirPath } from "../extensions/settings-file.ts";
 import { active, approvalsFile, main as approvals, readApprovals } from "./approvals.ts";
 import { type Edit, editsOf, verified } from "./retro-edits.ts";
 import { protectedReason } from "./retro-protected.ts";
 import { primaryCheckouts } from "./retro-scope.ts";
-import { readExtension, ROOT } from "./setup-inventory.ts";
+import { readExtension, ROOT, within } from "./setup-inventory.ts";
 import { addMark, marksFile } from "./work-order.ts";
 
 const DAY = 24 * 3_600_000;
@@ -47,7 +48,19 @@ The automatic retro decided this without asking the user (spec #603). It is limi
 const NEEDS_YES_FILE = /(^|\/)(\.github|\.gitea|\.env|tingfinn\/)|secret|credential|auth|settings[^/]*\.json$|migrat|deploy|retro|guard|approvals|dispatch\.sh/i;
 /** Check, CI and lint configuration. */
 const CHECK_FILE = /(^|\/)(package(-lock)?\.json|bun\.lockb?|tsconfig[^/]*\.json|biome\.jsonc?|\.?(eslint|prettier)[^/]*|\.editorconfig|\.golangci[^/]*|\.?ruff\.toml|lefthook[^/]*|\.pre-commit-config\.yaml)$/i;
-const needsYes = (file: string) => NEEDS_YES_FILE.test(file) || CHECK_FILE.test(file);
+/** Infrastructure and deployment, databases and stored data, access, and git hooks. Documentation about them is not them. */
+const LIVE_FILE = new RegExp(
+	[
+		String.raw`(?<![a-z])(infra|infrastructure|terraform|tofu|opentofu|docker|dockerfile|compose|k8s|kube|kubernetes|kustomiz\w*|helm|ansible|playbooks?|systemd)(?![a-z])`,
+		String.raw`(?<![a-z])(databases?|backups?|dumps?|storage|firewall|ssh|sshd|gpg|iam|keys?|certs?|certificates?)(?![a-z])`,
+		String.raw`\.(tf|tfvars|hcl|sql|sqlite|service|timer|socket|pem|key|crt|pub)(?![a-z])`,
+		String.raw`(^|\/)(\.?git-?hooks|\.husky|hooks)\/|(^|\/)((pre|post)-(commit|push|merge|receive|checkout|rebase)\b|commit-msg$)`,
+	].join("|"),
+	"i",
+);
+/** Test code: tests are checks, and changing one can loosen them. */
+const TEST_FILE = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[^/]*$|_test\.go$|\.cases\.sh$/i;
+const needsYes = (file: string) => NEEDS_YES_FILE.test(file) || CHECK_FILE.test(file) || ((LIVE_FILE.test(file) || TEST_FILE.test(file)) && !/\.md$/i.test(file));
 /** Where the parts live: a file there that is no part's by its path may be any of theirs. */
 const PARTS_DIR = /(^|\/)(skills|agents|prompts|roles|extensions|vendor)\//i;
 /** Words an urgent fix may not use: in doubt it is a card. */
@@ -103,46 +116,145 @@ const plain = (file: string) => posix.normalize(file) === file && !/^[/~]|^\.\.(
 
 const checkoutOf = (repo: string) => primaryCheckouts().find((c) => c.repo.toLowerCase() === repo.toLowerCase())?.dir;
 
-const reached = new Map<string, Set<string> | undefined>();
-/**
- * The files of `dir`, lower-cased, that a protected part, the checks or the retro's own limits run, import or read,
- * directly or through each other: every file that one of those names, by its file name or as an import's last step.
- * Undefined when the files cannot be listed. Names, not resolved paths, so it takes too much rather than too little. It
- * cannot see a name built while running, a module named without a path (Python, Go packages), a directory run as a
- * whole, what only prose describes, or a part kept outside `dir` (another repo, the user's own setup).
- */
-function carried(repo: string, dir: string): Set<string> | undefined {
-	if (reached.has(dir)) return reached.get(dir);
-	const listed = spawnSync("git", ["-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-	if (listed.status !== 0) return reached.set(dir, undefined).get(dir);
-	const files = listed.stdout.split("\0").filter(Boolean);
+/** More files than this behind one link or submodule, and what it names is not read: every file of no part is a card. */
+const MANY = 5000;
+
+/** The files below a directory the listing does not look into: a link's target, a submodule or a nested repo. */
+function filesBelow(dir: string, seen = new Set<string>(), out: string[] = []): string[] {
+	const real = realpathSync(dir);
+	if (seen.has(real)) return out;
+	seen.add(real);
+	for (const name of readdirSync(real)) {
+		if (name === ".git" || name === "node_modules") continue;
+		const path = join(real, name);
+		// a link to nothing has no stat
+		const stat = statSync(path, { throwIfNoEntry: false });
+		if (stat?.isDirectory()) filesBelow(path, seen, out);
+		else if (stat) out.push(path);
+		if (out.length > MANY) throw new Error(`more than ${MANY} files below ${dir}`);
+	}
+	return out;
+}
+
+interface Checkout {
+	/** What git lists: files, links, and the directories of submodules and nested repos. */
+	listed: string[];
+	/**
+	 * The files, lower-cased, that a protected part, the checks or the retro's own limits run, import or read, directly
+	 * or through each other: every file that one of those names, by its file name or as an import's last step. Names, not
+	 * resolved paths, so it takes too much rather than too little. It cannot see a name built while running, a module
+	 * named without a path (Python, Go packages), a directory named as a whole, what only prose describes, or a part kept
+	 * outside the checkout (another repo, the user's own setup).
+	 */
+	carried: Set<string>;
+}
+
+const looked = new Map<string, Checkout>();
+/** Throws when the checkout cannot be listed, or a file that must be read cannot be. */
+function lookAt(repo: string, dir: string): Checkout {
+	const known = looked.get(dir);
+	if (known) return known;
+	const git = spawnSync("git", ["-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+	if (git.status !== 0) throw new Error(`git cannot list ${dir}`);
+	// an untracked nested repo is listed as `its/`
+	const listed = git.stdout.split("\0").filter(Boolean).map((file) => file.replace(/\/$/, ""));
+	const real = realpathSync(dir);
 	// documentation is judged as an MD file, not as something that is run
-	const code = files.filter((file) => !/\.md$/i.test(file));
+	const code = listed.filter((file) => !/\.md$/i.test(file));
 	const named = new Map<string, string[]>();
 	const imported = new Map<string, string[]>();
 	for (const file of code) {
 		const name = posix.basename(file).toLowerCase();
 		for (const [index, key] of [[named, name], [imported, name.replace(/\.[cm]?[jt]sx?$/, "")]] as const) index.set(key, [...(index.get(key) ?? []), file]);
 	}
-	const found = new Set<string>();
-	const queue = files.filter((file) => {
-		const parts = partsOf(repo, file).filter((part) => !part.startsWith("md:"));
+	const carried = new Set<string>();
+	const queue = listed.filter((file) => {
+		// a linked directory or a submodule is the part its path says, as a directory is
+		const path = statSync(join(dir, file), { throwIfNoEntry: false })?.isDirectory() ? `${file}/` : file;
+		const parts = partsOf(repo, path).filter((part) => !part.startsWith("md:"));
 		return parts.some((part) => protectedReason(part) !== undefined) || (needsYes(file) && !/\.md$|(^|\/)test\//i.test(file));
 	});
-	for (const file of queue) {
-		const path = join(dir, file);
-		// deleted and not yet committed
-		if (!existsSync(path)) continue;
+	const reach = (file: string) => {
+		if (carried.has(file.toLowerCase())) return;
+		carried.add(file.toLowerCase());
+		queue.push(file);
+	};
+	const readNames = (path: string) => {
 		const text = readFileSync(path, "utf8").toLowerCase();
 		const names = (text.match(/[\w.-]+/g) ?? []).flatMap((word) => named.get(word.replace(/\.+$/, "")) ?? []);
 		const modules = [...text.matchAll(/\/([\w.-]+)(?=["'`])/g)].flatMap(([, word]) => imported.get(word) ?? []);
-		for (const other of [...names, ...modules]) {
-			if (found.has(other.toLowerCase())) continue;
-			found.add(other.toLowerCase());
-			queue.push(other);
+		for (const other of [...names, ...modules]) reach(other);
+	};
+	for (const file of queue) {
+		const path = join(dir, file);
+		const stat = statSync(path, { throwIfNoEntry: false });
+		if (!stat) {
+			// A link to nothing here runs nothing. A file that is gone may have named anything.
+			if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${file} is listed and gone`);
+			continue;
+		}
+		// What lies behind a link or in a submodule is read where it is: what is in the checkout counts as named itself,
+		// what is outside only for what it names. So it bars what it names and no more, and nothing when it is no part's.
+		for (const inner of stat.isDirectory() ? filesBelow(path) : [path]) {
+			const at = relative(real, realpathSync(inner));
+			if (at !== file && !/^\.\.(\/|$)/.test(at)) reach(at);
+			else readNames(inner);
 		}
 	}
-	return reached.set(dir, found).get(dir);
+	const out = { listed, carried };
+	looked.set(dir, out);
+	return out;
+}
+
+/** Where the agent dir and what it holds really are: it, or any of these, may be a link into a checkout. */
+function setupTrees(): string[] {
+	const agent = agentDirPath(process.env.PI_CODING_AGENT_DIR);
+	const held = ["", "skills", "extensions", "prompts", "agents"].flatMap((sub) => {
+		const dir = join(agent, sub);
+		return existsSync(dir) ? readdirSync(dir).map((name) => join(dir, name)) : [];
+	});
+	return [agent, ...held].flatMap((path) => (existsSync(path) ? [realpathSync(path)] : []));
+}
+
+/** Whether a part of the repo, a skill, prompt, extension or agent, imports the file or names it by path. */
+function namedByPart(repo: string, dir: string, listed: string[], file: string): boolean {
+	return listed.some((from) => {
+		if (!partsOf(repo, from).some((part) => !part.startsWith("md:"))) return false;
+		// a protected part's names are carried, and refused before this is asked
+		const paths = readFileSync(join(dir, from), "utf8").match(/[\w.@-]*(?:\/[\w.@-]+)+/g) ?? [];
+		return paths.some((word) => {
+			const path = word.replace(/\.+$/, "");
+			const beside = posix.join(posix.dirname(from), path);
+			// an import leaves out the extension, or `index`
+			const module = /^\.\.?\//.test(path) && [beside, `${beside}/index`].includes(file.replace(/\.[cm]?[jt]sx?$/, ""));
+			return module || beside === file || posix.normalize(path) === file;
+		});
+	});
+}
+
+/** Whether this file of no part may be changed without a card; throws when that cannot be found out. */
+function open(repo: string, file: string): boolean {
+	// this Pibbi's own files are read where it runs from
+	const own = basename(repo).toLowerCase() === "pibbi";
+	const dir = own ? ROOT : checkoutOf(repo);
+	if (!dir) return false;
+	const { listed, carried } = lookAt(repo, dir);
+	// through a link, or as a directory, a change reaches other files than the one named
+	let path = dir;
+	for (const step of file.split("/")) {
+		path = join(path, step);
+		if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+	}
+	const stat = statSync(path, { throwIfNoEntry: false });
+	const tracked = listed.includes(file);
+	if (stat?.isDirectory() || carried.has(file.toLowerCase())) return false;
+	// all of Pibbi is the setup, a new file of it too
+	if (own) return true;
+	if (!tracked) return false;
+	// a file that is gone throws here: a card
+	const root = realpathSync(dir);
+	const real = realpathSync(path);
+	return setupTrees().some((tree) => within(tree, root) && within(real, tree)) || namedByPart(repo, dir, listed, file);
 }
 
 /** Whether a fix may not change this file without a card: in doubt, it may not. */
@@ -151,9 +263,12 @@ function barred(repo: string, file: string): boolean {
 	const parts = partsOf(repo, file);
 	if (parts.length) return parts.some((part) => protectedReason(part) !== undefined);
 	if (PARTS_DIR.test(file)) return true;
-	// this Pibbi's own files are read where it runs from
-	const dir = basename(repo).toLowerCase() === "pibbi" ? ROOT : checkoutOf(repo);
-	return !dir || (carried(repo, dir)?.has(file.toLowerCase()) ?? true);
+	try {
+		return !open(repo, file);
+	} catch (error) {
+		console.error(`retro-check: a card, as whether ${file} of ${repo} may be changed is not known: ${(error as Error).message}`);
+		return true;
+	}
 }
 
 /** Whether a small fix's edits still stand in the repo's checkout here. */

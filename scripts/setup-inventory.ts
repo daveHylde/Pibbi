@@ -135,6 +135,9 @@ export function inventory(repos: string[]): Inventory {
 /** Skill, prompt and agent files are parts of their own, and changelogs are no setup. */
 const NOT_A_DOC = /(^|\/)(SKILL\.md|CHANGELOG\.md)$|(^|\/)(changelog\.d|node_modules|vendor)\/|^(prompts|agents)\//;
 
+/** Whether `path` is `root` or lies below it. */
+export const within = (path: string, root: string): boolean => path === root || path.startsWith(root + sep);
+
 /**
  * The name of an MD file, the same for every copy of it: a worktree's and the installed Pibbi's count as the
  * repo's, a link as what it links to.
@@ -148,7 +151,7 @@ export function mdName(path: string, repos: string[]): string {
 	}
 	const installed = /\/\.pi\/agent\/git\/[^/]+\/[^/]+\/([^/.]+)(?:\.[^/]*)?\/(.+)$/.exec(real) ?? /\/repos\/([^/.]+)(?:\.[^/]*)?\/(.+)$/.exec(real);
 	if (installed) return `${installed[1]}/${installed[2]}`;
-	const repo = repos.filter((root) => real.startsWith(root + sep)).sort((a, b) => b.length - a.length)[0];
+	const repo = repos.filter((root) => within(real, root)).sort((a, b) => b.length - a.length)[0];
 	if (repo) return `${basename(repo)}/${real.slice(repo.length + 1)}`;
 	return real.startsWith(homedir() + sep) ? `~${real.slice(homedir().length)}` : real;
 }
