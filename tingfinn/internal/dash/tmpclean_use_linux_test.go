@@ -46,6 +46,8 @@ func (o *cleanOrg) hold(dir string, env []string, script string, args ...string)
 
 func TestTmpCleanKeepsWhatAProcessUses(t *testing.T) {
 	o := newCleanOrg(t)
+	// the paths of /proc/net/unix alone, which are all there is of another namespace's sockets
+	o.c.boundSockets = func() (map[uint32]bool, error) { return nil, nil }
 	away := t.TempDir()
 	o.hold(away, []string{"F=" + o.file(o.entry("open", "a", "f"), "x")}, `exec 3<"$F"`)
 	o.file(o.entry("cwd", "a", "f"), "x")
@@ -83,11 +85,7 @@ func TestTmpCleanKeepsWhatAProcessUses(t *testing.T) {
 	}
 	o.hold(away, []string{"TMPDIR=" + link}, "")
 	o.file(o.entry("socket", "f"), "x")
-	l, err := net.Listen("unix", o.entry("socket", "s"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
+	o.listen(o.entry("socket", "s"))
 	// bound by a relative name, which /proc cannot place
 	o.file(o.entry("relative", "f"), "x")
 	t.Chdir(o.entry("relative"))
@@ -234,20 +232,37 @@ func TestTmpCleanKeepsAFileLockedByAProcessThatCannotBeLookedInto(t *testing.T) 
 	o.there(cached, true)
 }
 
+// listen binds a socket at path by way of its directory's descriptor: a socket's
+// name holds 107 bytes, and the temp directory alone may be longer.
+func (o *cleanOrg) listen(path string) *net.UnixListener {
+	o.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		o.t.Fatal(err)
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	// open to the end, so that the name the kernel keeps leads nowhere else
+	o.t.Cleanup(func() { dir.Close() })
+	name := fmt.Sprintf("/proc/self/fd/%d/%s", dir.Fd(), filepath.Base(path))
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: name, Net: "unix"})
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	l.SetUnlinkOnClose(false)
+	o.t.Cleanup(func() { l.Close() })
+	return l
+}
+
 // listenThenRename binds under one name and moves the socket to another, as Qt
 // does: the kernel goes on naming the first.
 func (o *cleanOrg) listenThenRename(bind, to string) *net.UnixListener {
 	o.t.Helper()
-	for _, p := range []string{bind, to} {
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			o.t.Fatal(err)
-		}
-	}
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: bind, Net: "unix"})
-	if err != nil {
+	l := o.listen(bind)
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 		o.t.Fatal(err)
 	}
-	o.t.Cleanup(func() { l.Close() })
 	if err := os.Rename(bind, to); err != nil {
 		o.t.Fatal(err)
 	}
@@ -261,7 +276,6 @@ func TestTmpCleanKeepsARenamedSocket(t *testing.T) {
 	// into another directory
 	o.listenThenRename(o.entry("from", "s"), o.entry("to", "s"))
 	stale := o.listenThenRename(o.entry(".r", "s"), o.entry("stale.sock"))
-	stale.SetUnlinkOnClose(false)
 	stale.Close()
 
 	o.run()
@@ -282,9 +296,7 @@ func TestTmpCleanKeepsSocketFilesWhenTheyCannotBeListed(t *testing.T) {
 	o.c.boundSockets = func() (map[uint32]bool, error) { return nil, errors.New("no sock_diag") }
 	cached := o.cached("pibbi", "shared", "nx", "s")
 	for _, p := range []string{o.entry("stale", "s"), cached} {
-		l := o.listenThenRename(p+".bind", p)
-		l.SetUnlinkOnClose(false)
-		l.Close()
+		o.listenThenRename(p+".bind", p).Close()
 	}
 	o.file(o.entry("free", "f"), "x")
 
