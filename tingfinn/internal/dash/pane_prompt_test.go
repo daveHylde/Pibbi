@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,9 @@ func (f *besideHerdr) run(cx context.Context, args ...string) ([]byte, error) {
 		args, screen = args[2:], f.box
 	}
 	out, err := f.fakeHerdr.run(cx, args...)
+	if err != nil {
+		return nil, err
+	}
 	switch strings.Join(args, " ") {
 	case "machine list --json":
 		if f.remote {
@@ -243,6 +247,78 @@ func TestTypedValueNeverLeavesThePane(t *testing.T) {
 	for _, s := range seen {
 		if strings.Contains(s, typed) {
 			t.Errorf("the typed value is in %q", s)
+		}
+	}
+}
+
+// One herdr error neither drops the row nor starts the mail's grace over.
+func TestPromptBesideOutlivesAFailedRead(t *testing.T) {
+	for _, fail := range []string{"pane read p3", "pane list"} {
+		t.Run(fail, func(t *testing.T) {
+			h := &besideHerdr{screen: "Password: "}
+			b := newBeside(t, h, "")
+			problems := func() (out []string) {
+				for _, p := range b.m.watch.problems {
+					if strings.Contains(p.Text, besideRow) {
+						out = append(out, p.Since.String())
+					}
+				}
+				return out
+			}
+			b.later(0)
+			b.later(3 * time.Minute)
+			since := problems()
+			if len(since) != 1 || len(b.told()) != 1 {
+				t.Fatalf("problems = %q, mails = %q", since, b.told())
+			}
+			h.fail = fail
+			b.later(time.Minute)
+			if s := b.m.Snapshot(); !strings.Contains(s, besideRow) {
+				t.Errorf("a failed read dropped the row:\n%s", s)
+			}
+			if got := problems(); !slices.Equal(got, since) {
+				t.Errorf("problems = %q, want %q", got, since)
+			}
+			h.fail = ""
+			b.later(time.Minute)
+			b.later(3 * time.Minute)
+			if got := b.told(); len(got) != 1 {
+				t.Errorf("mails = %q", got)
+			}
+			h.screen = "❯ "
+			b.later(time.Minute)
+			if s := b.m.Snapshot(); strings.Contains(s, besideRow) {
+				t.Errorf("answered, yet listed:\n%s", s)
+			}
+			if got := problems(); len(got) != 0 {
+				t.Errorf("answered, yet a problem: %q", got)
+			}
+		})
+	}
+}
+
+// `waiting add` reads the tab it was given, no other.
+func TestWaitingAddReadsOnlyItsTab(t *testing.T) {
+	h := &besideHerdr{screen: "Password: "}
+	b := newBoard(t, cmdHerdr{})
+	b.c.Herdr = nilsson.Herdr{Run: func(cx context.Context, args ...string) ([]byte, error) {
+		switch strings.Join(args, " ") {
+		case "tab list --workspace w":
+			return []byte(`{"result":{"tabs":[{"tab_id":"w:t2","label":"[2] kid-a","agent_status":"working"},` +
+				`{"tab_id":"w:t3","label":"[3] wizard: keys","agent_status":"working"}]}}`), nil
+		case "pane list":
+			h.calls = append(h.calls, "pane list")
+			return []byte(`{"result":{"panes":[{"pane_id":"p2","tab_id":"w:t2","agent":"pi"},{"pane_id":"p3","tab_id":"w:t2"},` +
+				`{"pane_id":"p1","tab_id":"w:t1"},{"pane_id":"p4","tab_id":"w:t3"}]}}`), nil
+		}
+		return h.run(cx, args...)
+	}}
+	if err := b.run("waiting", "add", "--tab", "kid-a", "--action", "Sign"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"p1", "p4"} {
+		if h.has("pane read " + p) {
+			t.Errorf("read pane %s of another tab: %q", p, h.calls)
 		}
 	}
 }

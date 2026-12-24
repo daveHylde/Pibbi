@@ -282,11 +282,58 @@ func TestAsksOnlyBesideTheReposSessions(t *testing.T) {
 	own := []Tab{{ID: "s", Agents: []string{"kid"}}}
 	others := []Tab{{ID: "o"}}
 	h.ReadPrompts(context.Background(), "", own, others, nil)
-	if !own[0].Asks || own[0].Prompt != PromptUnknown || others[0].Asks {
+	if own[0].Asks != PromptOpen || own[0].Prompt != PromptUnknown || others[0].Asks != PromptUnknown {
 		t.Errorf("own = %+v, others = %+v", own[0], others[0])
 	}
 	h.ReadPrompts(context.Background(), "", nil, others, map[string]bool{"o": true})
 	if others[0].Prompt != PromptUnknown {
 		t.Errorf("a pane that cannot be read: %v", others[0].Prompt)
+	}
+}
+
+func TestAsks(t *testing.T) {
+	const agent = `{"pane_id":"a","tab_id":"t","agent":"pi"}`
+	const plain = `{"pane_id":"p","tab_id":"t"}`
+	const quiet = `{"pane_id":"q","tab_id":"t"}`
+	const broken = `{"pane_id":"x","tab_id":"t"}`
+	kid := []string{"kid"}
+	for _, c := range []struct {
+		name, panes string
+		tab         Tab
+		full        bool
+		want        Prompt
+	}{
+		{name: "a plain pane asks", panes: agent + "," + plain, tab: Tab{Agents: kid}, want: PromptOpen},
+		{name: "an unnamed agent's tab", panes: agent + "," + plain, tab: Tab{Panes: []string{"a"}}, want: PromptOpen},
+		{name: "one asks, one unreadable", panes: broken + "," + plain, tab: Tab{Agents: kid}, want: PromptOpen},
+		{name: "one quiet, one unreadable", panes: broken + "," + quiet, tab: Tab{Agents: kid}, want: PromptUnknown},
+		{name: "panes herdr cannot list", panes: "fail", tab: Tab{Agents: kid}, want: PromptUnknown},
+		{name: "all quiet", panes: agent + "," + quiet, tab: Tab{Agents: kid}, want: PromptNone},
+		// The agent's own screen ends in the prompt: not a pane beside it.
+		{name: "no plain pane", panes: agent, tab: Tab{Agents: kid}, want: PromptNone},
+		{name: "a blocked tab", panes: plain, tab: Tab{Agents: kid, Status: "blocked"}, want: PromptNone},
+		{name: "no agent", panes: plain, tab: Tab{}, want: PromptNone},
+		{name: "read in full", panes: plain, tab: Tab{Agents: kid}, full: true, want: PromptNone},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := Herdr{Run: func(_ context.Context, args ...string) ([]byte, error) {
+				j := strings.Join(args, " ")
+				switch {
+				case j == "pane list" && c.panes != "fail":
+					return []byte(`{"result":{"panes":[` + c.panes + `]}}`), nil
+				case strings.HasPrefix(j, "pane read a "), strings.HasPrefix(j, "pane read p "):
+					return []byte("Password: "), nil
+				case strings.HasPrefix(j, "pane read q "):
+					return []byte("$ "), nil
+				}
+				return nil, errors.New("herdr failed")
+			}}
+			c.tab.ID = "t"
+			own := []Tab{c.tab}
+			h.ReadPrompts(context.Background(), "", own, nil, map[string]bool{"t": c.full})
+			if own[0].Asks != c.want {
+				t.Errorf("asks = %v, want %v", own[0].Asks, c.want)
+			}
+		})
 	}
 }
