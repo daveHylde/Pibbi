@@ -22,6 +22,9 @@
 - Dry run, laptop (`ssh laptop`, binary in `~/.cache/573-dry/` there), 02:27: 0 would go, 386 stay, but it booted at 22:34, so nothing could be 6 hours old. Run again after 04:45, list to `~/.cache/573-dry/laptop.txt`, and check it with `check.py` on the laptop. It drops off the network at times.
 - Then the `decide:` to herr-nilsson-pibbi with both lists. The merge does not wait for the answer: deleting is off.
 - `origin/main` was merged in at 02:29. After 05:15: merge it again, delete this folder, `verify_gate` (standing order: no L, XL or XXL heavy job and no `verify_gate` until then).
+- CI on 1396e3f (03:28): Go and shards 2-4 green. Red: `no docs/wip on main` (expected until this folder goes) and shard 1/4, where `merge-train.test.ts` and `ready-gate.test.ts` time out at 600 s, as on `main` (#721, not ours; it blocks the merge until fixed). CI's diff coverage step waits for all shards, so it has not run; locally no changed Go line is uncovered (c787318).
+- #577 fixed on the way: a stop that is refused is no longer reported as "stopped". Known gap: a `warned:` or `stopped` mail that fails to send is not retried.
+- `heavy` books `provider-agnostic.test.ts` as L whatever `--size` says: leave such tests to CI until 05:15.
 
 ## Open decisions
 
