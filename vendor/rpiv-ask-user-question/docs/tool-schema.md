@@ -23,7 +23,7 @@ ask_user_question({
     },
     // … 1-12 questions total
   ],
-  id?: string                      // the question's mail id (`q17`): a withdrawal closes only the card carrying it
+  id?: string                      // the question's mail id (`q17`): `withdraw q<n>` closes only the card carrying it
 })
 ```
 
