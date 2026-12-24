@@ -4,7 +4,8 @@ package dash
 // session folder (folderLimit): its session is warned, and two minutes later it
 // is stopped if the space still grows, or at once at tmpRed of the temp
 // directory. Only the command and what it started is stopped, and only when it
-// is clear which one it is; else herr-nilsson is told.
+// is clear which one it is; else herr-nilsson is told. A session folder at
+// folderLimit is warned about whether or not it grows.
 
 import (
 	"cmp"
@@ -116,11 +117,13 @@ type warning struct {
 
 // runaways is what the leading board keeps, on disk too, so that each mail is
 // sent once: by place, the warnings, when herr-nilsson heard that nothing could
-// be stopped, and when a command was stopped.
+// be stopped, when a command was stopped, and when a session folder's size was
+// warned about.
 type runaways struct {
 	Warned  map[string]*warning  `json:"warned"`
 	Told    map[string]time.Time `json:"told"`
 	Stopped map[string]time.Time `json:"stopped"`
+	Full    map[string]time.Time `json:"full"`
 }
 
 // fillPlace is one place over its limit, as read now.
@@ -156,6 +159,9 @@ func (m *Model) loadRunaways() {
 	}
 	if m.runs.Stopped == nil {
 		m.runs.Stopped = map[string]time.Time{}
+	}
+	if m.runs.Full == nil {
+		m.runs.Full = map[string]time.Time{}
 	}
 }
 
@@ -274,11 +280,12 @@ func (m *Model) forget(places []fillPlace, folders bool) {
 	gone := func(key string) bool {
 		return (key != "") == folders && !slices.ContainsFunc(places, func(p fillPlace) bool { return p.key == key })
 	}
-	before := len(m.runs.Warned) + len(m.runs.Told)
+	before := len(m.runs.Warned) + len(m.runs.Told) + len(m.runs.Full)
 	maps.DeleteFunc(m.spots, func(k string, _ *spot) bool { return gone(k) })
 	maps.DeleteFunc(m.runs.Warned, func(k string, _ *warning) bool { return gone(k) })
 	maps.DeleteFunc(m.runs.Told, func(k string, _ time.Time) bool { return gone(k) })
-	if before != len(m.runs.Warned)+len(m.runs.Told) {
+	maps.DeleteFunc(m.runs.Full, func(k string, _ time.Time) bool { return gone(k) })
+	if before != len(m.runs.Warned)+len(m.runs.Told)+len(m.runs.Full) {
 		m.saveRunaways()
 	}
 }
@@ -302,6 +309,9 @@ func (m *Model) judgeRunaways(l look, folders bool) tea.Cmd {
 			m.spots[pl.key] = s
 		}
 		cmds = append(cmds, m.judgePlace(pl, s, l, all))
+		if pl.key != "" {
+			cmds = append(cmds, m.warnFolder(pl, s, l, all))
+		}
 	}
 	m.saveRunaways()
 	return tea.Batch(cmds...)
@@ -554,6 +564,41 @@ func (m *Model) judgePlace(pl fillPlace, s *spot, l look, all map[int]proc) tea.
 	return m.send(l, session,
 		fmt.Sprintf("urgent: your command `%s` fills %s. It is stopped at %s if the space still grows%s. Stop it, or remove what it writes.", w.Cmd, what, at, limit),
 		fmt.Sprintf("warned: `%s` (session %s) fills %s; it is stopped at %s if still growing", w.Cmd, l.set.label(session.PID, session.Start), what, at))
+}
+
+// warnFolder warns, once while it is at folderLimit, of a session folder that got
+// no command's warning, growing or not: its session and herr-nilsson, or he
+// alone when no running session owns it. It waits for the second read, which can
+// tell a growing one, whose command's warning then says it.
+func (m *Model) warnFolder(pl fillPlace, s *spot, l look, all map[int]proc) tea.Cmd {
+	if len(s.samples) < 2 || !m.runs.Full[pl.key].IsZero() {
+		return nil
+	}
+	m.runs.Full[pl.key] = pl.now.at
+	if m.runs.Warned[pl.key] != nil {
+		return nil
+	}
+	holds := fmt.Sprintf("%s holds %s", pl.dir, size(pl.now.bytes))
+	for _, f := range l.set.folders {
+		if p, ok := all[f.PID]; ok && p.Start == f.Started && filepath.Base(f.Path) == pl.key {
+			return m.send(l, p,
+				fmt.Sprintf("urgent: your session folder %s. Nothing is being stopped; a command seen still growing it is warned, and stopped two minutes later if the folder still grows. Remove what you no longer need.", holds),
+				fmt.Sprintf("warned: session %s: its session folder %s; nothing is being stopped (a command seen still growing it is warned, then stopped)", l.set.label(p.PID, p.Start), holds))
+		}
+	}
+	_, tell := m.nilssonTeller()
+	return func() tea.Msg {
+		err := sayNilsson(tell, fmt.Sprintf("the session folder %s and no running session owns it, so only you are told; nothing is being stopped", holds))
+		if err == nil {
+			return nil
+		}
+		return applyMsg(func(m *Model) tea.Cmd {
+			delete(m.runs.Full, pl.key)
+			m.saveRunaways()
+			m.setStatus(oneLine(err.Error()), true)
+			return nil
+		})
+	}
 }
 
 // commandLine is the command as a message names it.

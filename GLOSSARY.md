@@ -67,7 +67,7 @@ That an issue's change has been carried out on a live system, in staging or prod
 _Avoid_: Deployed, rolled out
 
 **Runaway command**:
-A session's command that fills the temp directory (from 80%) or its session's folder (from 50 GB) and still writes. Its session is warned and it is stopped; the session never is.
+A session's command that fills the temp directory (from 80%) or its session's folder (from 50 GB) and still writes. Its session is warned and it is stopped; the session never is. A session folder of 50 GB or more is warned about also when no command writes in it.
 _Avoid_: Rogue process, leak
 
 **Lock**:

@@ -387,8 +387,15 @@ each with its session.
 #### A runaway command
 
 A command runs away when it fills the temp directory (from 80% and still growing: 10 MB or 200 files in 30 seconds)
-or one session's folder (50 GB or more and still growing; the folders are walked every 5 minutes, and one that large
-every 5 seconds).
+or one session's folder (50 GB or more and still growing). A folder's size is read every 5 minutes, and one that large
+every 5 seconds.
+
+A session folder of 50 GB or more is warned about whether or not it grows: its session is mailed the folder, its size
+and that nothing is being stopped, and herr-nilsson is mailed (`warned: …`); when no running session owns it,
+herr-nilsson alone. This comes once, at the folder's second read at that size, and again only after the folder has been
+under 50 GB. A folder seen growing by a clear command then gets the command's warning below in its place; one seen
+growing only later gets both, the command's with its full two minutes. A folder that is not growing has nothing
+stopped.
 
 The command is the one whose processes hold the files that grew open, or work in them. It must also account for the
 growth: at least half of the bytes, and of the files, the place grew by in the last 30 seconds are in what it holds,
@@ -396,7 +403,7 @@ or in new entries named as that is (a copy done before anyone saw it held). A co
 process with its own process group, with everything it started (a process that left it counts when it was seen in
 it). A command run through `heavy` is one too, in its systemd scope.
 
-- **Warned at once.** Its session is mailed the command, the size and when it will be stopped (in its own mailbox, else
+- **Warned at once** (for a folder, once its size has been read). Its session is mailed the command, the size and when it will be stopped (in its own mailbox, else
   in its pane's `ci-` box; a session waiting for that command reads it only when the command ends), and herr-nilsson is
   mailed (`warned: …`).
 - **Stopped two minutes later** when the space is still growing: SIGTERM, then SIGKILL 5 seconds later for what is left.

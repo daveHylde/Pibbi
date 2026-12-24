@@ -36,14 +36,15 @@ func TestAFullSessionFolderThatDoesNotGrowIsToldOfOnce(t *testing.T) {
 		t.Errorf("again: %q", got)
 	}
 	o.restart()
-	if got := o.quietly(10*time.Minute, 5*time.Second); len(got) != 0 || len(mailbox(t, "spec7-owner")) != 1 {
+	claimSessionBox(t, "spec7-owner", "w:p1") // the new board has new mailboxes
+	if got := o.quietly(10*time.Minute, 5*time.Second); len(got) != 0 || len(mailbox(t, "spec7-owner")) != 0 {
 		t.Errorf("after the restart: %q", got)
 	}
 	// under the limit and over it again is news
 	o.folders["aaaaaa"] = 1 << 30
 	o.quietly(6*time.Minute, 5*time.Second)
 	o.folders["aaaaaa"] = 60 << 30
-	if got := o.quietly(6*time.Minute, 5*time.Second); len(got) != 1 || len(mailbox(t, "spec7-owner")) != 2 {
+	if got := o.quietly(6*time.Minute, 5*time.Second); len(got) != 1 || len(mailbox(t, "spec7-owner")) != 1 {
 		t.Errorf("over it again: %q", got)
 	}
 	o.stopped()
