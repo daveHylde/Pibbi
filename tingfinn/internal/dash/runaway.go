@@ -728,9 +728,10 @@ func (m *Model) stop(pl fillPlace, h holding, w *warning, why string) tea.Cmd {
 		st, _ := l.set.state(session)
 		label := l.set.label(w.Session, w.SessionStart)
 		sleep(killGrace)
-		_, kept = signal(syscall.SIGKILL)
+		last, kept := signal(syscall.SIGKILL)
+		running := byPID(last.table) // one that ended and waits to be reaped is not in it
 		for pid, start := range aimed {
-			if !killed[pid] && started(pid) == start {
+			if !killed[pid] && running[pid].Start == start && started(pid) == start {
 				why := kept
 				if why != "" {
 					why = "it is " + why
