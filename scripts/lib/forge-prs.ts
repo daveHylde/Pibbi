@@ -121,12 +121,24 @@ function mergeStateStatus(api: Api, repo: string, pr: any): string {
 	return found.some((c) => c.bucket !== "pass" && c.bucket !== "skipping") ? "UNSTABLE" : "CLEAN";
 }
 
-/** Whether the base branch's protection wants a check or an approval that `pr` does not have. */
+/**
+ * Whether the base branch's protection wants a check or an approval that `pr` does not have, or blocks on a rejection or
+ * an official review request that stands on it. An outdated branch is BEHIND before this is asked.
+ */
 function blocked(api: Api, repo: string, pr: any, base: any, found: any[]): boolean {
 	const passed = found.filter((c) => c.bucket === "pass" || c.bucket === "skipping").map((c) => c.name);
 	const matches = (glob: string) => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
 	if (base.enable_status_check && base.status_check_contexts.some((glob: string) => !passed.some((name) => matches(glob).test(name)))) return true;
-	return base.required_approvals > 0 && reviews(api, repo, pr).filter((r) => r.official && !r.dismissed && r.state === "APPROVED").length < base.required_approvals;
+	const standing = [...api.all(`${path(repo, pr)}/reviews`)].filter((r) => r.official && !r.dismissed).map((r) => r.state);
+	if (standing.filter((s) => s === "APPROVED").length < base.required_approvals) return true;
+	const rejected = standing.includes("REQUEST_CHANGES");
+	const asked = standing.includes("REQUEST_REVIEW");
+	if (!base.protected || !(rejected || asked)) return false;
+	// Only an admin of the repository is told the rule, its name included: for others, what may block counts as blocking.
+	const name: string = base.effective_branch_protection_name;
+	if (!name) return true;
+	const rule = api.request("GET", `/repos/${repo}/branch_protections/${encodeURIComponent(name)}`);
+	return (rejected && rule.block_on_rejected_reviews) || (asked && rule.block_on_official_review_requests);
 }
 
 /** When and by whom auto-merge was turned on, if it still is. */

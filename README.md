@@ -1754,8 +1754,11 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
   `UNKNOWN`. A thread is one review's comments on a line, and its `isOutdated`
   is `null`.
 - `mergeStateStatus` is `BLOCKED` when the base branch's protection wants a
-  status check or an approval the pull request does not have; Gitea's other
-  protection rules (a rejecting review, say) do not show there.
+  status check or an approval the pull request does not have, or blocks on a
+  rejecting review or an official review request that stands on it. Only an
+  admin of the repository may read the last two rules: for any other login such
+  a review or request reads `BLOCKED`. An outdated branch is `BEHIND`; Gitea's
+  other protection rules do not show there.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
 - A merge closes the issues the pull request closes, dependencies first. Where

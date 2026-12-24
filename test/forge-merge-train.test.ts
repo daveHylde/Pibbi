@@ -264,6 +264,37 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		assert.equal(forge("api", `repos/tester/train/pulls/${n}/files?per_page=1`, "--jq", "length"), "1");
 	});
 
+	test("the train runs the gate for the owner of a green PR nobody queued, and leaves one labelled merge-later", async () => {
+		const issue = (await gitea.api("POST", `${at}/issues`, { title: "owned" })).number as number;
+		await gitea.api("POST", `${at}/labels`, { name: "merge-later", color: "#00ff00" });
+		const owner = `spec${issue}-owner`;
+		const box = (name: string) => path.join(state, "herr-nilsson/mail", name);
+		for (const name of [owner, "herr-nilsson-train"]) {
+			for (const sub of ["tmp", "new", "cur"]) fs.mkdirSync(path.join(box(name), sub), { recursive: true });
+			fs.writeFileSync(path.join(box(name), "pane"), "w1:p1\n");
+		}
+		const decisions = path.join(agent, `herr-nilsson/${key}.decisions.json`);
+		fs.writeFileSync(decisions, '{"merge_mode":{"mode":"none"}}');
+		// The branch names no issue: the forge says which it closes.
+		const n = await open("handed", "handed.txt", "h\n", `Closes #${issue}`);
+		const held = await open("kept-back");
+		forge("pr", "edit", `${held}`, "--add-label", "merge-later");
+		await settled(n);
+		await settled(held);
+
+		const since = (pr: number) => path.join(state, "merge-train", key, `green-since-${pr}`);
+		round();
+		// Green for two minutes, without the wait.
+		fs.writeFileSync(since(n), fs.readFileSync(since(n), "utf8").replace(/ \d+/, " 0"));
+		assert.match(round(), new RegExp(`ready gate: decide #${n}: asked herr-nilsson-train`));
+		const mails = fs.readdirSync(path.join(box("herr-nilsson-train"), "new")).map((file) => fs.readFileSync(path.join(box("herr-nilsson-train"), "new", file), "utf8"));
+		assert.match(mails.join("\n"), new RegExp(`from ${owner}: decide q\\d+: merge #${n}\\?`));
+		assert.ok(!fs.existsSync(since(held)), "the train looked at a merge-later PR");
+		assert.match(gate(held, "--for", view(held, "headRefOid"), owner).out, /^not-ready #\d+: it is labelled merge-later/);
+		fs.writeFileSync(decisions, '{"merge_mode":{"mode":"all"}}');
+		for (const pr of [n, held]) forge("pr", "close", `${pr}`);
+	});
+
 	test("the train names the issues a PR works on", async () => {
 		const issue = async (title: string) => (await gitea.api("POST", `${at}/issues`, { title })).number as number;
 		const spec = await issue("spec");

@@ -423,6 +423,44 @@ printf %s "$body" | ${real} "$@"
 		assert.match(p.fails("pr", "merge", "1", "--squash"), /try again/i);
 	});
 
+	test("a PR is BLOCKED by a rejection or a review request the base branch's rule blocks on", async () => {
+		const p = await project("rules");
+		await gitea.api("PUT", `${p.at}/collaborators/reviewer`, { permission: "write" });
+		const rule = (on: Record<string, boolean>) => gitea.api("PATCH", `${p.at}/branch_protections/main`, on);
+		const review = (event: string) => gitea.api("POST", `${p.at}/pulls/1/reviews`, { event, body: "b" }, "reviewer");
+		const is = async (wanted: string) => {
+			const found = await until(() => p.view(1, "mergeStateStatus").mergeStateStatus, (s) => s === wanted);
+			assert.equal(found, wanted);
+		};
+		await gitea.api("POST", `${p.at}/branch_protections`, { rule_name: "main", enable_push: true });
+		await p.feature();
+
+		p.forge("pr", "edit", "1", "--add-reviewer", "reviewer");
+		await is("CLEAN");
+		await rule({ block_on_official_review_requests: true });
+		await is("BLOCKED");
+
+		// A rejection answers the request, and a comment after it changes nothing.
+		await review("REQUEST_CHANGES");
+		await review("COMMENT");
+		await is("CLEAN");
+		await rule({ block_on_rejected_reviews: true });
+		await is("BLOCKED");
+
+		// Someone who does not administer the repository is not told the rules: what may block counts as blocking.
+		await rule({ block_on_rejected_reviews: false });
+		execFileSync("tea", ["login", "default", "reviewer"], { env: gitea.env, timeout: 60_000 });
+		try {
+			await is("BLOCKED");
+		} finally {
+			execFileSync("tea", ["login", "default", "tester"], { env: gitea.env, timeout: 60_000 });
+		}
+
+		await rule({ block_on_rejected_reviews: true });
+		await review("APPROVED");
+		await is("CLEAN");
+	});
+
 	test("a squash message quotes the commits, oldest first, without what skips CI", async () => {
 		const p = await project("squash-message");
 		await p.feature();
