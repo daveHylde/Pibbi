@@ -38,6 +38,7 @@
  * A repository on Gitea is `host/owner/name` here (forge-address.ts). Its forge is asked through `forge`, never this
  * checkout's.
  */
+import { createHash } from "node:crypto";
 import { execFile, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -68,8 +69,11 @@ const GATE_ROUNDS = 5;
 /** What each of the two measured weeks needs to say anything: this much work, and before the change a real repeat. */
 const MIN_CALLS = 1000;
 const MIN_SEEN = 2;
-/** Marks the result comment, so a crash before the state is saved cannot post it twice. */
-const MEASURED = "<!-- retro-measured -->";
+/** One accepted change: the retro's small fixes share one issue per repo, so its title is part of which. */
+const sameChange = (a: { repo: string; issue: number; title: string }) => (b: { repo: string; issue: number; title: string }) =>
+	a.repo === b.repo && a.issue === b.issue && a.title === b.title;
+/** Marks a change's result comment, so a crash before the state is saved cannot post it twice. */
+const measuredMark = (title: string) => `<!-- retro-measured:${createHash("sha256").update(title).digest("hex").slice(0, 8)} -->`;
 const MAX_PROBLEMS = 10;
 /** A prompt is one argument, at most 128 KB. */
 const MAX_NOTES = 20;
@@ -363,7 +367,7 @@ function mergeBoards(file: string): void {
 			suggestion: kept,
 			notes: latest(state.notes, old.notes),
 			offered: latest(state.offered, old.offered),
-			changes: changes.filter((c, i) => changes.findIndex((o) => o.repo === c.repo && o.issue === c.issue) === i),
+			changes: changes.filter((c, i) => changes.findIndex(sameChange(c)) === i),
 			history: history.sort((a, b) => a.at - b.at),
 		});
 		renameSync(path, `${path}.merged`);
@@ -717,13 +721,13 @@ ${frictionBlock(mine.flatMap((c) => c.problems))}`,
 		else if (refusal(`${c.title}\n${c.body}`, c.repo)) gone.push(c);
 		else {
 			const own = c.own!;
-			const { issue, url, created } = fileOwn(ledger, c, own, forge, now);
+			const { issue, url } = fileOwn(ledger, c, own, forge, now);
 			update(file, (s) => {
 				s.history.push({ title: c.title, outcome: "accepted", at: now, problems: c.problems, repo: c.repo });
 				s.own = [...(s.own ?? []), { at: now, repo: c.repo, issue, kind: own.kind, what: own.what }];
 				if (own.kind === "urgent") s.urgent = [...(s.urgent ?? []), { at: now, title: c.title, keys: keys(c) }].slice(-200);
 				else s.small = [...(s.small ?? []).filter((o) => o.repo !== c.repo), { repo: c.repo, issue }];
-				if (created && (c.problems.length || c.metric)) {
+				if (c.problems.length || c.metric) {
 					const kind = /^\*\*Kind:\*\* (.+)$/m.exec(c.body)?.[1] ?? "rule";
 					s.changes = [...(s.changes ?? []), { title: c.title, repo: c.repo, issue, kind, problems: c.problems, metric: c.metric, next: now + WINDOW }];
 				}
@@ -1139,7 +1143,7 @@ function compare(change: Change, shipped: { url: string; at: number }) {
 		return { ...p, count: found.length, sessions: new Set(found.map((l) => l.session)).size };
 	});
 	const intro = `Shipped with ${shipped.url} on ${new Date(shipped.at).toISOString().slice(0, 10)}.`;
-	const comment = clean(`${MEASURED}\n**Seven days after shipping: ${outcome}**${lacking ? ` (${lacking})` : ""}\n\n${intro}\n\n${table}\n\nCounted, in the week after:\n${now.map(evidence).join("\n")}`);
+	const comment = clean(`${measuredMark(change.title)}\n**Seven days after shipping: ${outcome}**${lacking ? ` (${lacking})` : ""}\n\n${intro}\n\n${table}\n\nCounted, in the week after:\n${now.map(evidence).join("\n")}`);
 	const undo = clean(
 		[
 			`**Kind:** ${change.kind}\n**Seen:** ${after.seen}\n**Big:** no`,
@@ -1177,12 +1181,12 @@ function sameNumber(file: string, change: Change, at: number): string[] {
 	const own = aims(change);
 	const others = [...(state.shipped ?? [])];
 	for (const c of state.changes ?? []) {
-		if (others.some((o) => o.repo === c.repo && o.issue === c.issue)) continue;
+		if (others.some(sameChange(c))) continue;
 		const shipped = c.shipped ?? shippedBy(c);
 		if (shipped && shipped !== "open") others.push({ repo: c.repo, issue: c.issue, title: c.title, at: shipped.at, aims: aims(c) });
 	}
 	return others
-		.filter((o) => !(o.repo === change.repo && o.issue === change.issue) && Math.abs(o.at - at) < WINDOW && o.aims.some((a) => own.includes(a)))
+		.filter((o) => !sameChange(change)(o) && Math.abs(o.at - at) < WINDOW && o.aims.some((a) => own.includes(a)))
 		.map((o) => `${o.repo}#${o.issue} (${o.title})`);
 }
 
@@ -1247,7 +1251,7 @@ async function judge(file: string, change: Change, shipped: { url: string; at: n
 		...(same.length ? [`The effect cannot be told apart: ${same.join(", ")} aimed at the same number and shipped within the same week.`] : []),
 		others.length ? `Also merged in ${change.repo} in these two weeks:\n${others.slice(0, 20).map((pr) => `- ${pr.title} (${pr.url})`).join("\n")}` : "",
 	].filter(Boolean);
-	const heading = `${MEASURED}\n**Seven days after shipping: ${outcome}**`;
+	const heading = `${measuredMark(change.title)}\n**Seven days after shipping: ${outcome}**`;
 	const body = friction ? (!same.length ? friction.comment : friction.comment.replace(/^[^\n]*\n[^\n]*/, heading)) : `${heading}\n\nShipped with ${shipped.url} on ${new Date(shipped.at).toISOString().slice(0, 10)}.`;
 	const full = clean([body, ...extra, ...beside].join("\n\n"));
 	// what names a private repo is left out of a public one; the outcome stays
@@ -1305,7 +1309,7 @@ function watch(file: string, removal: Removal, now: number): void {
 
 /** One due change, one step on: not shipped yet, measured, or its undo put on the card. */
 async function measureOne(file: string, change: Change, now: number): Promise<void> {
-	const same = (c: Change) => c.repo === change.repo && c.issue === change.issue;
+	const same = sameChange(change);
 	const set = (values: Partial<Change>) => update(file, (s) => Object.assign(s.changes!.find(same)!, values));
 	const settle = (s: State) => {
 		s.changes = s.changes!.filter((c) => !same(c));
@@ -1326,12 +1330,12 @@ async function measureOne(file: string, change: Change, now: number): Promise<vo
 		if (now < shipped.at + WINDOW) return void set({ next: shipped.at + WINDOW });
 		update(file, (s) => {
 			Object.assign(s.changes!.find(same)!, { shipped });
-			const kept = (s.shipped ?? []).filter((o) => now - o.at <= 3 * WINDOW && !(o.repo === change.repo && o.issue === change.issue));
+			const kept = (s.shipped ?? []).filter((o) => now - o.at <= 3 * WINDOW && !sameChange(change)(o));
 			s.shipped = [...kept, { repo: change.repo, issue: change.issue, title: change.title, at: shipped.at, aims: aims(change) }];
 		});
 		const result = await judge(file, change, shipped);
 		const posted = forge(["issue", "view", String(change.issue), "-R", change.repo, "--json", "comments", "--jq", ".comments[].body"]);
-		if (!posted.includes(MEASURED)) forge(["issue", "comment", String(change.issue), "-R", change.repo, "--body-file", "-"], { input: result.comment });
+		if (!posted.includes(measuredMark(change.title))) forge(["issue", "comment", String(change.issue), "-R", change.repo, "--body-file", "-"], { input: result.comment });
 		if (!change.undo) failed = result.failed;
 		update(file, (s) => {
 			s.history.push({ title: change.title, outcome: result.outcome, reason: result.reason, at: now, problems: change.problems });

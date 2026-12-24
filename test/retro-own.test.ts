@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { ownFix } from "../scripts/retro-own.ts";
 import { PROTECTED } from "../scripts/retro-protected.ts";
 import { ROOT } from "../scripts/setup-inventory.ts";
-import { REPEATED, START, box, later, ownBox, suggestion, twice } from "./retro-box.ts";
+import { DUE, REPEATED, START, box, later, ownBox, posts, ship, suggestion, twice } from "./retro-box.ts";
 
 const LINK = { file: "README.md", kind: "link", old: "[guide](docs/old.md)", new: "[guide](docs/new.md)" };
 const smallFix = (over: object = {}) => suggestion({ title: "Fix a dead link in the README", what: "A link in the README is dead.", fix: "Point it at the new page.", own: "small", edits: [LINK], ...over });
@@ -292,6 +292,15 @@ test("a second small fix joins the issue no session has started on", () => {
 	assert.equal(r.code, 0, r.err);
 	assert.equal(b.filed(), 1);
 	assert.match(b.body(), /^The first fix\.\n\n---\n\n# Also: Name the right script\n/);
+	// each fix on the one issue is measured, and says its own result
+	const titles = ["Fix a dead link in the README", "Name the right script"];
+	assert.deepEqual(b.read().changes.map((c: { title: string }) => c.title), titles);
+	ship(b);
+	b.at(DUE);
+	assert.equal(b.measure().code, 0);
+	assert.equal(posts(b), 2);
+	assert.deepEqual(b.read().changes, []);
+	assert.deepEqual(b.read().history.slice(-2).map((h: { title: string }) => h.title), titles);
 });
 
 test("given a repo whose approval record cannot be read, then a fix is filed and said to be unapproved", () => {
