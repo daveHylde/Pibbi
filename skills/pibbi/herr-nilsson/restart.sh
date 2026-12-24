@@ -216,7 +216,16 @@ quitting=0
 retries=0
 failed_file="$root/failed/$start_name.json"
 drain_since=""
-ours() { [ "$(jq -r '.since // 0' "$drain_mark" 2>/dev/null)" = "$drain_since" ]; }
+# Whether the mark is this command's drain. A read may meet a write half done, so one that does not parse is tried again.
+ours() {
+  local since try
+  for try in 1 2 3; do
+    since=$(jq -r '.since // 0' "$drain_mark" 2>/dev/null) && [ -n "$since" ] && { [ "$since" = "$drain_since" ]; return; }
+    [ -f "$drain_mark" ] || return 1
+    sleep 0.05
+  done
+  return 1
+}
 unmark() {
   [ "$marked" = 1 ] && rm -f "$mark" "$request" "$answer"
   marked=0
@@ -245,8 +254,9 @@ restart_budget=$((2 * (answer_wait + exit_wait + start_wait + check_wait) + 30))
 drain_write() {
   mkdir -p "$root/drain" || return 1
   if [ "$1" = refresh ]; then
-    # In place and never created, so a mark called off meanwhile stays gone. One write and no truncation: a reader never
-    # sees it empty or half. The new content is at most one character shorter, so only the old final newline is left.
+    # In place and never created, so a mark called off meanwhile stays gone. One write and no truncation, so it is never
+    # empty, but a write in place is not atomic for readers: one may read it half-written (`ours` reads again). The new
+    # content is at most one character shorter, so only the old final newline is left.
     local next
     next=$(jq -c --argjson expires "$2" '.expires = $expires' "$drain_mark") && [ -n "$next" ] || return 1
     printf '%s\n' "$next" | dd of="$drain_mark" bs=64k conv=nocreat,notrunc status=none 2>/dev/null
