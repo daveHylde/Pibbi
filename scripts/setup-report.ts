@@ -347,17 +347,36 @@ async function main(argv: string[]): void {
 	});
 
 	const jobs: Job[] = [];
-	const heavyLog = join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "heavy", "runs.jsonl");
-	readLog(heavyLog, (line) => {
+	const heavyDir = join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "heavy");
+	/** When each job of the structured log ended, by directory, in seconds: the plain log has them too. */
+	const ended = new Set<string>();
+	const addJob = (queued: number, start: number, end: number, exit: number, cwd: string, repo: string | null | undefined, text: string) => {
+		startsAt("heavy", start);
+		if (!(end >= since)) return;
+		if (limit.size && !inScope(repo ? basename(repo) : repoOf(cwd).name)) return;
+		jobs.push({ queued, start, end, exit, cwd, command: readCommand(text, cwd) });
+	};
+	readLog(join(heavyDir, "runs.jsonl"), (line) => {
 		const job = parsed<HeavyLine>(line);
 		const start = Date.parse(job?.start ?? "");
-		startsAt("heavy", start);
-		if (!job || !Array.isArray(job.cmd) || !(start + (job.run_s ?? 0) * 1000 >= since)) return;
+		if (!job || !Array.isArray(job.cmd) || Number.isNaN(start)) return;
 		const cwd = String(job.cwd ?? "");
-		if (limit.size && !inScope(job.repo ? basename(job.repo) : repoOf(cwd).name)) return;
+		const end = start + (job.run_s ?? 0) * 1000;
+		ended.add(`${Math.round(end / 1000)} ${cwd}`);
 		// The logged words are the arguments as given, so quote them again for the reader of command lines.
 		const text = job.cmd.map((word) => `'${String(word).replaceAll("'", `'\\''`)}'`).join(" ");
-		jobs.push({ queued: start - (job.waited_s ?? 0) * 1000, start, end: start + (job.run_s ?? 0) * 1000, exit: job.exit ?? 0, cwd, command: readCommand(text, cwd) });
+		addJob(start - (job.waited_s ?? 0) * 1000, start, end, job.exit ?? 0, cwd, job.repo, text);
+	});
+	// `heavy` wrote one plain line per job, at its end, before it had the structured log.
+	readLog(join(heavyDir, "jobs.log"), (line) => {
+		const found = /^(\S+ \S+) slot=\S+ others=\d+ waited=(\d+)s ran=(\d+)s exit=(\d+) cwd=(.*?) cmd=(.*)$/.exec(line);
+		if (!found) return;
+		const [, date, waited, ran, exit, cwd, text] = found;
+		const end = Date.parse(date.replace(" ", "T"));
+		const second = Math.round(end / 1000);
+		if (Number.isNaN(end) || [-2, -1, 0, 1, 2].some((off) => ended.has(`${second + off} ${cwd}`))) return;
+		const start = end - Number(ran) * 1000;
+		addJob(start - Number(waited) * 1000, start, end, Number(exit), cwd, null, text);
 	});
 
 	const calls: Call[] = [];
@@ -587,8 +606,11 @@ async function main(argv: string[]): void {
 	for (const source of Object.keys(logs) as Array<keyof typeof logs>) {
 		const start = starts[source];
 		if (start === undefined) notes.push(`No ${logs[source]}: the numbers from it are not available.`);
-		else if (start > periods.previous[0])
-			notes.push(`The ${logs[source]} begins ${new Date(start).toISOString().slice(0, 10)}: the week before has ${covers(source, "previous") ? "only part of its" : "no"} data from it.`);
+		else if (start > periods.previous[0]) {
+			const before = covers(source, "previous") ? "has only part of its data" : "has no data from it";
+			const now = start > periods.current[0] ? " and this week only part of it" : "";
+			notes.push(`The ${logs[source]} begins ${new Date(start).toISOString().slice(0, 10)}: the week before ${before}${now}.`);
+		}
 	}
 	if (!slugs.size) notes.push("No repo on GitHub: no pull request or CI numbers.");
 	else if (!read) notes.push(`GitHub could not be read, so pull request and CI numbers are left out: ${unread.join("; ")}`);
