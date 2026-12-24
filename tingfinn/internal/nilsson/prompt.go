@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 	"unicode"
@@ -87,12 +86,18 @@ func inPinentry(lines []string) bool {
 	return false
 }
 
-// screenAsks reads the end of pane id's screen; false when it cannot be read.
-// Only the answer leaves here: what the screen says may be secret.
-func (h Herdr) screenAsks(ctx context.Context, machine, id string) bool {
+// screenAsks reads the end of pane id's screen. Only the answer leaves here:
+// what the screen says may be secret.
+func (h Herdr) screenAsks(ctx context.Context, machine, id string) Prompt {
 	// Unwrapped: a narrow pane wraps a long prompt.
 	b, err := h.readPane(ctx, machine, id, "--source", "recent-unwrapped", "--lines", screenLines)
-	return err == nil && asksTyped(string(b))
+	switch {
+	case err != nil:
+		return PromptUnknown
+	case asksTyped(string(b)):
+		return PromptOpen
+	}
+	return PromptNone
 }
 
 func (h Herdr) readPane(ctx context.Context, machine, id string, opts ...string) ([]byte, error) {
@@ -112,8 +117,8 @@ func polls(wchan string) bool {
 
 // ReadPrompts sets Prompt on those of own and others, all on machine (""
 // = this one), whose id is in want; a tab it cannot read stays PromptUnknown.
-// The rest of own, the repo's workspace, get Asks: their sessions may have a
-// prompt open beside them.
+// All of own, the repo's workspace, get Asks: their sessions may have a prompt
+// open beside them.
 func (h Herdr) ReadPrompts(ctx context.Context, machine string, own, others []Tab, want map[string]bool) {
 	var panes map[string][]Pane
 	listed := false
@@ -153,14 +158,33 @@ func (h Herdr) ReadPrompts(ctx context.Context, machine string, own, others []Ta
 			}
 		}
 	}
+	beside := func(t *Tab) Prompt {
+		if t.Status == "blocked" || len(t.Agents)+len(t.Panes) == 0 {
+			return PromptNone
+		}
+		ps := list(t.ID)
+		if panes == nil {
+			return PromptUnknown
+		}
+		out := PromptNone
+		for _, p := range ps {
+			if p.Agent != "" {
+				continue
+			}
+			if s := h.screenAsks(ctx, machine, p.ID); s == PromptOpen {
+				return s
+			} else if s == PromptUnknown {
+				out = s
+			}
+		}
+		return out
+	}
 	for i := range own {
-		switch t := &own[i]; {
-		case want[t.ID]:
+		if t := &own[i]; want[t.ID] {
 			full(t)
-		case t.Status != "blocked" && len(t.Agents)+len(t.Panes) > 0:
-			t.Asks = slices.ContainsFunc(list(t.ID), func(p Pane) bool {
-				return p.Agent == "" && h.screenAsks(ctx, machine, p.ID)
-			})
+			t.Asks = PromptNone // its row goes by Prompt
+		} else {
+			t.Asks = beside(t)
 		}
 	}
 	for i := range others {
@@ -209,7 +233,7 @@ func (h Herdr) panePrompt(ctx context.Context, machine string, p Pane) Prompt {
 		}
 		return screenPrompt(string(b))
 	}
-	if h.screenAsks(ctx, machine, p.ID) {
+	if h.screenAsks(ctx, machine, p.ID) == PromptOpen {
 		return PromptOpen
 	}
 	var pi struct {

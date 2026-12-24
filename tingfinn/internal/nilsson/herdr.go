@@ -44,7 +44,7 @@ type Tab struct {
 	// "" = the repo's own.
 	Workspace string
 	Prompt    Prompt // whether it asks the user something; read only for the tabs ReadPrompts was given
-	Asks      bool   // a pane beside its agent shows a typed prompt; set only for the tabs not read for Prompt
+	Asks      Prompt // whether a pane beside its agent shows a typed prompt; read only for the repo's tabs
 }
 
 // FindTab is the tab whose herdr id is exactly label, else the one labelled

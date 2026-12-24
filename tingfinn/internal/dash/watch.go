@@ -208,7 +208,7 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 			r.raise(key, fmt.Sprintf("agent gone from tab %q%s: its session is not in Waiting on you", t.Label, where))
 		case ownWait:
 			text := fmt.Sprintf("tab %q%s waits on the user (%s), not in Waiting on you", t.Label, where, who)
-			if t.Asks {
+			if t.Asks == nilsson.PromptOpen {
 				text += ": " + paneAsks
 			}
 			r.raise(key, text)

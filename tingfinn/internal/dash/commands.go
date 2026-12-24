@@ -383,7 +383,13 @@ func (c Commands) actionable(cx context.Context, repo string, w nilsson.Waiting)
 		return fmt.Errorf("herdr could not be read: %w", err)
 	}
 	others, read := otherTabs(cx, c.Herdr, w.Machine, tabs, nil, waiting)
-	readPrompts(cx, c.Herdr, w.Machine, tabs, others, waiting)
+	for _, in := range [][]nilsson.Tab{tabs, others} {
+		if t := nilsson.FindTab(in, w.Tab); t != nil {
+			// As others, so that no tab's panes are read for Asks: only this one.
+			c.Herdr.ReadPrompts(cx, w.Machine, nil, in, map[string]bool{t.ID: true})
+			break
+		}
+	}
 	m := &Model{repo: repo, ov: ovState{tabs: map[string][]nilsson.Tab{w.Machine: tabs}}}
 	if read {
 		m.ov.others = map[string][]nilsson.Tab{w.Machine: others}

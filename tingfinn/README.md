@@ -186,11 +186,11 @@ has approved it.
   `sudo`, a helper outside the foreground or the pane's own shell): the last line asks for a password, passphrase,
   passcode, PIN, OTP, one-time or verification code (also `passord`, `PIN-kode`) and ends in `:`, with at most a mask
   after it; or it says `press` or `hit` `Enter`, `Return` or `any key`; or the screen ends in pinentry's PIN box.
-  Beside a session of the repo's workspace, at work or not, tingfinn finds it by itself, a parked session's too, but
-  not in a tab of yours (`yours`): the row, under `unranked`, and the mail say that such a prompt is open, never what
-  the screen says. Not found by itself: other wordings and languages, a security key's touch request, a prompt in a tab
-  without an agent, and one with a half-typed answer that is not masked. A log whose last line looks exactly like such
-  a prompt is taken for one.
+  Beside a session of the repo's workspace, at work or not, tingfinn finds it by itself, a parked session's too, but not
+  in a tab of yours (`yours`): the row, under `unranked`, and the mail say that such a prompt is open, never what the
+  screen says. When herdr cannot list the panes or read one, such a row stays as it was. Not found by itself: other
+  wordings and languages, a security key's touch request, a prompt in a tab without an agent, and one with a
+  half-typed answer that is not masked. A log whose last line looks exactly like such a prompt is taken for one.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
   through the `forge.Board` interface (`internal/forge`); on a Gitea see [On Gitea](#on-gitea). Its open issues with

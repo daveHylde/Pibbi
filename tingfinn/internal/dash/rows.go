@@ -325,9 +325,25 @@ func (m *Model) ovSetTabs(machine string, tabs []nilsson.Tab, err error) {
 	}
 	m.ovSetErr(machine, err)
 	if err == nil {
+		keepAsks(tabs, m.ov.tabs[machine])
 		m.ov.tabs[machine] = tabs
 	}
 	m.ovRebuild()
+}
+
+// keepAsks carries an earlier Asks over to each tab whose panes could not be
+// read now: one herdr error must not drop an open prompt's row.
+func keepAsks(tabs, was []nilsson.Tab) {
+	for i := range tabs {
+		if tabs[i].Asks != nilsson.PromptUnknown {
+			continue
+		}
+		for _, w := range was {
+			if w.ID == tabs[i].ID {
+				tabs[i].Asks = w.Asks
+			}
+		}
+	}
 }
 
 // otherTabs is machine's tabs outside the repo's workspace, read only when a
@@ -782,7 +798,7 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 				if len(t.Agents) > 0 {
 					what = t.Agents[0] + " is " + what
 				}
-			case t.Asks && !(m.ov.doc != nil && m.ov.doc.IsYours(t)):
+			case t.Asks == nilsson.PromptOpen && !(m.ov.doc != nil && m.ov.doc.IsYours(t)):
 				what = paneAsks
 			default:
 				continue
