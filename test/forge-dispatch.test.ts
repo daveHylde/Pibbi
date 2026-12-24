@@ -153,6 +153,29 @@ esac
 		assert.deepEqual([kid.pr, kid.branch], [Number(pr), "spec/1-elsewhere"]);
 	});
 
+	test("a session of a GitHub repo, from a dispatcher in a Gitea checkout, gets its issue read on GitHub", () => {
+		fs.writeFileSync(
+			path.join(own, "bin/gh"),
+			`#!/bin/sh
+echo "$*" >>"${own}/gh.log"
+case "$*" in
+  *issues/7*) echo '{"state":"closed","labels":[]}' ;;
+  *) echo '[]' ;;
+esac
+`,
+			{ mode: 0o755 },
+		);
+		const sessions = read("sessions");
+		sessions.kids.push({ name: "spec7-owner", role: "implementation", repo: "someone/thing", issue: 7, state: "working" });
+		fs.writeFileSync(file("sessions"), JSON.stringify(sessions));
+
+		const done = round();
+		assert.equal(done.status, 0, done.stdout + done.stderr);
+		assert.doesNotMatch(done.stdout, /could not read/);
+		// Closed there, so its gone session is dropped.
+		assert.ok(!read("sessions").kids.some((k: any) => k.repo === "someone/thing"), fs.readFileSync(path.join(own, "gh.log"), "utf8"));
+	});
+
 	test("starting a board finds the one already watching this Gitea repo's files", () => {
 		fs.writeFileSync(path.join(own, "board"), file("decisions"));
 		const done = run("bash", [path.join(SKILL, "board-up.sh"), "w1:p1"]);
