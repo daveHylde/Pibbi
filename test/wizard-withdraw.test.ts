@@ -564,7 +564,7 @@ for (const [which, question] of [["with a question id", "q17"], ["without a ques
 	});
 
 	test(`a withdraw all closes the card of a wizard ${which}, which then takes a new plan`, async () => {
-		const s = await running([step("1", { risky: true, target: "t", undo: "no" })], question);
+		const s = await running([step("1", { signoff: "production", target: "t", undo: "no" })], question);
 		await status(s, "1", "running");
 		const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
 		s.withdrawAll();
@@ -578,6 +578,18 @@ for (const [which, question] of [["with a question id", "q17"], ["without a ques
 		s.stop();
 	});
 }
+
+test("a new question id lifts the hold of a withdraw all from a redrafted plan", async () => {
+	const s = await running(undefined, "");
+	s.withdrawAll();
+	await tick();
+	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+	await assert.rejects(() => status(s, "1", "running"), DROPPED);
+	await s.call("wizard_plan", { op: "question", question: "q20" });
+	assert.equal(s.plan().withdrawn, undefined);
+	await status(s, "1", "running");
+	s.stop();
+});
 
 test("a withdraw all announced again does not hold the plan approved after it", async () => {
 	const s = await running(undefined, "");
