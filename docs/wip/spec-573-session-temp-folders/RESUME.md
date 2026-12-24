@@ -25,7 +25,7 @@
 
 ## Open decisions
 
-`decide:` sent to herr-nilsson at about 04:47: turn deleting on? A (recommended): stay off, install, new lists after a day with session folders in them. B: on for both after the install. The merge does not wait for it.
+None. q731668 answered: `pibbi.tmpClean` stays off. The rest is a ticket of its own (#731); turning it on is David's decision. #723 is a draft until about 07:00 (its review fixes wait for a check).
 
 ## Next step
 
