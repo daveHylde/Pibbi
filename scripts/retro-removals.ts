@@ -1,0 +1,159 @@
+/**
+ * The retro's removals: which parts may be suggested for removal, in which step, what shows that one did harm, and the
+ * setup report's numbers an accepted change is measured by. Code alone, no model; `retro-check.ts` calls it.
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
+
+import { agentDirPath } from "../extensions/settings-file.ts";
+import { protectedReason } from "./retro-protected.ts";
+import { RETRO_SESSIONS } from "./retro-scope.ts";
+import type { Part } from "./setup-parts.ts";
+import type { Report } from "./setup-report.ts";
+
+const DAY = 24 * 3_600_000;
+export const REMOVAL_DAYS = 30;
+const MIN_SESSIONS = 100;
+/** Attempts to use a removed part that bring the card to undo it. */
+export const HARM_ATTEMPTS = 3;
+const MAX_CANDIDATES = 10;
+const REMOVABLE_KINDS = new Set(["tool", "extension", "skill", "prompt", "agent", "md"]);
+
+export type Stage = "on-demand" | "delete";
+export interface Candidate {
+	part: string;
+	stage: Stage;
+	/** The tools a use of the part shows as. */
+	tools: string[];
+	/** Over the last `REMOVAL_DAYS` days. */
+	sessions: number;
+	tokens: number;
+}
+/** An accepted removal, watched for harm. */
+export interface Removal {
+	part: string;
+	stage: Stage;
+	tools: string[];
+	repo: string;
+	issue: number;
+	title: string;
+	/** Not asked whether it shipped before this time. */
+	next: number;
+	shipped?: { url: string; at: number };
+	/** The logs are read up to here. */
+	scanned?: number;
+	attempts: number[];
+	failedReads: number;
+	/** The card to undo it has been made. */
+	undone?: boolean;
+}
+
+/** What a part's tokens cost: a cached one costs about a tenth of a new one. */
+const cost = ({ tokens }: Part) => (tokens.new.current ?? 0) + (tokens.cached.current ?? 0) / 10;
+
+/**
+ * What may be removed now, costliest first. `parts` are the report's over `REMOVAL_DAYS` days: unused in them, had by
+ * enough sessions, and had before them too, so there is that much data on the part. A part that was made to load on
+ * demand may be deleted after as long again without use.
+ */
+export function candidates(parts: Part[], removals: Removal[], kept: Record<string, number>, toolsOf: (part: string) => string[], now: number): Candidate[] {
+	const since = now - REMOVAL_DAYS * DAY;
+	const found: Candidate[] = [];
+	for (const p of parts) {
+		if (!REMOVABLE_KINDS.has(p.kind) || protectedReason(p.id) || p.id in kept || removals.some((r) => r.part === p.id)) continue;
+		if (!p.measured || p.uses?.current !== 0 || (p.lastUsed && Date.parse(p.lastUsed) > since)) continue;
+		const sessions = p.sessions.current ?? 0;
+		if (sessions < MIN_SESSIONS || !p.sessions.previous) continue;
+		found.push({ part: p.id, stage: "on-demand", tools: toolsOf(p.id), sessions, tokens: Math.round(cost(p)) });
+	}
+	for (const r of removals) {
+		if (r.stage !== "on-demand" || !r.shipped || r.shipped.at > since || r.attempts.length || r.failedReads || r.part in kept || protectedReason(r.part)) continue;
+		const p = parts.find((part) => part.id === r.part);
+		if (p?.lastUsed && Date.parse(p.lastUsed) > r.shipped.at) continue;
+		found.push({ part: r.part, stage: "delete", tools: r.tools, sessions: p?.sessions.current ?? 0, tokens: p ? Math.round(cost(p)) : 0 });
+	}
+	return found.sort((a, b) => b.tokens - a.tokens || a.part.localeCompare(b.part)).slice(0, MAX_CANDIDATES);
+}
+
+const STEP: Record<Stage, string> = {
+	"on-demand": "make it load on demand only, and delete nothing; deleting it is a later, separate suggestion, after 30 more days without use",
+	delete: "delete it: it loads on demand only, and went 30 more days without use",
+};
+
+export const candidateLines = (list: Candidate[]) => list.map((c) => `- ${c.part}: ${STEP[c.stage]} (no use in ${REMOVAL_DAYS} days; had by ${c.sessions} sessions, about ${c.tokens} tokens)`).join("\n");
+
+/** The card's part of a removal that code writes: the step, the cost and the signs of harm. */
+export const removalSections = (c: Candidate) => [
+	`## The step\n\n\`${c.part}\`: ${STEP[c.stage]}. This binds the work, whatever the fix says.`,
+	`## What it costs\n\nIn the last ${REMOVAL_DAYS} days ${c.sessions} sessions had it and none used it: about ${c.tokens} tokens (a cached token counted as a tenth).`,
+	`## Signals of harm\n\nAn attempt to use it (${HARM_ATTEMPTS} bring the card to undo this at once), a failed read of its files, more gate findings or repeated errors, more failed tool calls per 1000, more gate rounds per merged pull request.`,
+];
+
+/** The report's number at `path`, lower being better: `part.<id>`, `tokens.<kind>`, `time.<category>.<sum|union>`, `checks.<name>.<field>`, `pullRequests.hoursToMerge`. */
+export function metricValue(report: Report, path: string): number | null {
+	if (path.startsWith("part.")) {
+		const found = report.parts.find((p) => p.id === path.slice("part.".length));
+		return found ? Math.round(cost(found)) : 0;
+	}
+	const check = /^checks\.(.+)\.(runs|hours|failures|repeats)$/.exec(path);
+	const keys = check ? ["checks", check[1], check[2]] : /^(tokens\.(new|cached|estimated|reported)|time\.[^.]+\.(sum|union)|pullRequests\.hoursToMerge)$/.test(path) ? path.split(".") : [];
+	let found: unknown = keys.length ? report : undefined;
+	for (const key of keys) found = found && typeof found === "object" && Object.hasOwn(found, key) ? (found as Record<string, unknown>)[key] : undefined;
+	const value = (found as { current?: unknown } | undefined)?.current;
+	return typeof value === "number" ? value : null;
+}
+
+type Block = { type?: string; id?: string; name?: string; arguments?: Record<string, unknown> };
+
+/** Attempts to use a part, and failed reads of its files, in every session's log after `from` up to `to`. */
+export function signs(part: string, tools: string[], from: number, to: number): { attempts: number[]; failedReads: number } {
+	const kind = part.slice(0, part.indexOf(":"));
+	const name = part.slice(kind.length + 1);
+	// an MD file's name starts with its repo's folder, which a worktree's path does not have
+	const files = kind === "skill" ? [`${name}/SKILL.md`, `skills/${name}/`] : kind === "md" ? [name.includes("/") ? name.slice(name.indexOf("/") + 1) : name] : [];
+	const typed = kind === "skill" || kind === "prompt" ? new RegExp(`^/(skill:)?${name.replace(/[^\w-]/g, "\\$&")}(\\s|$)`) : undefined;
+	const words = [...tools, ...files, ...(typed || kind === "agent" ? [name] : [])];
+	const attempts: number[] = [];
+	let failedReads = 0;
+	const root = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "sessions");
+	for (const dir of words.length && existsSync(root) ? readdirSync(root) : []) {
+		if (dir === RETRO_SESSIONS) continue;
+		for (const log of readdirSync(join(root, dir))) {
+			const file = join(root, dir, log);
+			if (!log.endsWith(".jsonl") || statSync(file).mtimeMs <= from) continue;
+			const reads = new Set<string>();
+			for (const line of readFileSync(file, "utf8").split("\n")) {
+				if (!words.some((w) => line.includes(w)) && !(reads.size && line.includes('"toolResult"'))) continue;
+				let entry: { timestamp?: string; message?: { role?: string; content?: unknown; toolCallId?: string; isError?: boolean } };
+				try {
+					entry = JSON.parse(line);
+				} catch {
+					continue;
+				}
+				const at = Date.parse(entry.timestamp ?? "");
+				const message = entry.message;
+				if (!message || !(at > from && at <= to)) continue;
+				const content = (Array.isArray(message.content) ? message.content : [{ type: "text", text: message.content }]) as Array<Block & { text?: unknown }>;
+				if (message.role === "toolResult") {
+					if (message.isError && message.toolCallId && reads.has(message.toolCallId)) failedReads++;
+				} else if (message.role === "user") {
+					if (typed && content.some((c) => typeof c.text === "string" && typed.test(c.text))) attempts.push(at);
+				} else if (message.role === "assistant") {
+					for (const block of content) {
+						if (block.type !== "toolCall" || !block.name) continue;
+						const args = block.arguments ?? {};
+						const read = ["read", "grep", "bash"].includes(block.name) && files.some((f) => String(args.path ?? args.command ?? "").includes(f));
+						if (read && block.id) reads.add(block.id);
+						if (read || tools.includes(block.name) || (kind === "agent" && block.name === "Agent" && args.subagent_type === name)) attempts.push(at);
+					}
+				}
+			}
+		}
+	}
+	return { attempts: attempts.sort((a, b) => a - b), failedReads };
+}
+
+/** A part's tools: its own for a tool, the ones its extension registers for an extension. */
+export function toolsOfPart(extensions: Map<string, { tools: string[] }>): (part: string) => string[] {
+	return (part) => (part.startsWith("tool:") ? [part.slice("tool:".length)] : part.startsWith("extension:") ? (extensions.get(basename(part.slice("extension:".length)))?.tools ?? []) : []);
+}
