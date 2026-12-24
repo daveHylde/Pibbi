@@ -42,11 +42,11 @@ const ARG_KEYS = ["path", "command", "pattern", "query", "url", "description", "
 
 const k = (n: number) => `${(n / 1000).toFixed(1)}k`;
 
-function contextTokens(usage: Usage): number {
+export function contextTokens(usage: Usage): number {
 	return (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 }
 
-function chars(content: unknown): number {
+export function chars(content: unknown): number {
 	if (typeof content === "string") return content.length;
 	if (!Array.isArray(content)) return 0;
 	return (content as Block[]).reduce((sum, block) => sum + (typeof block.text === "string" ? block.text.length : 0), 0);
