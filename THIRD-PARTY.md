@@ -235,7 +235,8 @@ is upstream's code, untouched.
   `ask-user-question.ts`, `tool/types.ts`, `tool/response-envelope.ts`,
   `view/transcript.ts`): the tool takes an optional `id` (`q17`), and an answer-channel
   payload with `withdrawn` closes the open card carrying that id, dropping what was
-  chosen or typed. The result and the transcript line say who withdrew it and why. A
+  chosen or typed. A payload with the id `all` closes one open card, with any id or none,
+  per event. The result and the transcript line say who withdrew it and why. A
   listener may set `note` on the payload, delivered with the mail when no card takes it.
   `view/components/submit-picker.ts`, `view/transcript.ts` and `answer-channel.ts` use
   no parameter properties, so Node's type stripping loads them in tests and coverage
