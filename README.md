@@ -1387,7 +1387,7 @@ with session logs.
 
 **Sources.** Pi's session logs under the agent dir, subagents' included; the
 [usage statistics](#usage-stats); `heavy`'s job logs (`runs.jsonl`, and `jobs.log`
-for older jobs, in `$XDG_STATE_HOME/heavy`, default `~/.local/state/heavy`); and, through `gh api`
+for older jobs, in `$XDG_STATE_HOME/heavy`, default `~/.local/state/heavy`); and, through `forge api`
 (REST only), the merged pull requests and finished CI runs of each repo whose
 `origin` is on GitHub. A torn or unknown line is left out. A number whose source
 has nothing for the week is `n/a` (`null`), never 0, and a note says when a log
@@ -1406,8 +1406,8 @@ to the first `.` (`<repo>.<branch>`), an estimate.
 | model | each model request, from its start until its answer was logged |
 | tests and checks | a `bash` call that runs a check (below), less its wait in the `heavy` line; and a heavy job that runs a check outside any call and the gate (a background run) |
 | gate | each `verify_gate` call; and, an estimate, the gate at a turn's end, from the last thing the session logged to its verdict |
-| waiting for CI | `gh run watch`, `gh pr checks --watch`, `ci-green.sh`, or a loop or `sleep` with a `gh` command that asks for check runs |
-| merge train | a call that runs `merge-train.sh`, or waits in a loop for `gh` to report a pull request merged. The train itself runs in the background, so a session that ends its turn to wait is not counted |
+| waiting for CI | `gh run watch`, `gh pr checks --watch` (or the same through `forge`), `ci-watch.sh --wait`, `ci-green.sh`, or a loop or `sleep` with a `gh` or `forge` command that asks for check runs |
+| merge train | a call that runs `merge-train.sh`, or waits in a loop for `gh` or `forge` to report a pull request merged. The train itself runs in the background, so a session that ends its turn to wait is not counted |
 | heavy queue | the `waited` time of every heavy job |
 | other commands | every other `bash` call, waits for one's own background jobs included |
 | questions to the user | `ask_user_question` and `wizard_run` calls, from asked to answered |
