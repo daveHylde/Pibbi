@@ -75,6 +75,8 @@ printf '%s\\n' "$*" >>"${T}/gh.log"
 case "$1 $2" in
   "pr list") [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2
     case "$*" in *"-R o/tools"*) cat "${T}/prs-tools.json" 2>/dev/null || echo "[]" ;; *) cat "${T}/prs.json" ;; esac ;;
+  "api repos/"*"/issues?state=closed"*) [ ! -f "${T}/closed-fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+    cat "${T}/closed.json" 2>/dev/null || echo '[]' ;;
   "api repos/"*"/issues/"*) [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2 # REST: GraphQL's quota runs out
     cat "${T}/issue-\${2##*/}.json" 2>/dev/null || echo '{"state":"open","labels":[],"issue_dependencies_summary":{"blocked_by":0}}' ;;
   "api graphql") # the order's two queries first, then the board add and the sweep
@@ -1724,4 +1726,91 @@ test("taking the gate into use never records a proposal session as approved (#68
 	fs.writeFileSync(o.sessions, JSON.stringify({ version: 1, repo: "o/x", kids: [{ name: "spec12-owner", role: "implementation", issue: 12, state: "working", proposal: true }], owners: {} }));
 	round(o, "spec12-owner", "spec14-owner");
 	assert.deepEqual(o.entries(), []);
+});
+
+type Closed = { number: number; closed_at: string; state_reason?: string; parent?: number };
+
+/** spec565-owner, alive here with a mailbox, and the closed issues GitHub answers with; the clock is 08:00 UTC. */
+function building() {
+	const o = org();
+	o.set({ kids: [{ name: "spec565-owner", role: "implementation", issue: 565, state: "working" }], agents: live("spec565-owner"), prs: [] });
+	const box = path.join(o.state, "herr-nilsson", "mail", "spec565-owner");
+	const claim = () => {
+		for (const d of ["new", "tmp", "cur"]) fs.mkdirSync(path.join(box, d), { recursive: true });
+		fs.writeFileSync(path.join(box, "pane"), "w1:p3\n");
+	};
+	const closed = (...items: Closed[]) =>
+		fs.writeFileSync(path.join(o.T, "closed.json"), JSON.stringify(items.map(({ parent, ...i }) => ({ state_reason: "not_planned", ...i, ...(parent ? { parent_issue_url: `https://api.github.com/repos/o/x/issues/${parent}` } : {}) }))));
+	const got = () => (fs.existsSync(path.join(box, "new")) ? fs.readdirSync(path.join(box, "new")).sort().map((f) => fs.readFileSync(path.join(box, "new", f), "utf8")) : []);
+	const once = () => {
+		const r = o.run();
+		assert.equal(r.code, 0, r.err);
+		return r;
+	};
+	return { ...o, claim, closed, got, once };
+}
+
+test("dispatch.sh withdraws all of a session's questions and stops it, once, when its issue is closed as not planned (#565)", () => {
+	const o = building();
+	o.claim();
+	o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	o.once();
+	assert.equal(o.got().length, 1);
+	assert.match(o.got()[0], /^from dispatcher: urgent: withdraw all: #565 was closed as not planned\ninstruction( i\d+)?: stop all work on #565, .*mail herr-nilsson-x done: #565 dropped: <what had already run on a live system, else nothing>$/);
+	assert.match(o.ghLog(), /^api repos\/o\/x\/issues\?state=closed&since=2026-12-22T07:00:00Z&per_page=100 --paginate$/m, "over REST");
+	// reopened and dropped again is told again
+	o.closed({ number: 565, closed_at: "2026-12-22T07:50:00Z" });
+	o.once();
+	assert.equal(o.got().length, 2);
+});
+
+test("dispatch.sh tells a session of a sub-issue dropped within the hour to go on with the rest, and nothing of an old or a completed one (#565)", () => {
+	const o = building();
+	o.claim();
+	o.closed({ number: 570, parent: 565, closed_at: "2026-12-22T05:00:00Z" }, { number: 565, closed_at: "2026-12-22T07:30:00Z", state_reason: "completed" }, { number: 571, parent: 999, closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	assert.deepEqual(o.got(), []);
+	o.closed({ number: 570, parent: 565, closed_at: "2026-12-22T07:30:00Z" });
+	o.once();
+	assert.equal(o.got().length, 1);
+	assert.match(o.got()[0], /withdraw all: #570 [\s\S]*go on with the rest of #565/i);
+});
+
+test("dispatch.sh sends a failed stop mail again, also once its issue is out of the window (#565)", () => {
+	const o = building();
+	fs.writeFileSync(path.join(o.T, "prompt-fail"), ""); // no mailbox: mail.sh prompts the agent, which fails
+	o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+	assert.match(o.once().out, /could not mail spec565-owner/);
+	o.claim();
+	o.at("2026-12-22T11:00:00");
+	o.closed();
+	o.once();
+	assert.equal(o.got().length, 1);
+});
+
+test("dispatch.sh looks for dropped work between rounds, before the interval ends (#565)", async () => {
+	const o = building();
+	o.claim();
+	const child = spawn("bash", [SCRIPT, "--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, "--interval", "600"], { cwd: o.repo, env: { ...o.env(), DISPATCH_DROPPED_S: "1" } });
+	const until = async (done: () => boolean) => {
+		for (let i = 0; i < 1200 && !done(); i++) await new Promise((r) => setTimeout(r, 50));
+		return done();
+	};
+	try {
+		assert.ok(await until(() => o.ghLog().includes("states:OPEN")), "the first round ran");
+		o.closed({ number: 565, closed_at: "2026-12-22T07:30:00Z" });
+		assert.ok(await until(() => o.got().length === 1), "told before the next round");
+	} finally {
+		child.kill();
+	}
+});
+
+test("dispatch.sh does not restart a dead session with an open PR once its issue is closed (#565)", () => {
+	const o = org();
+	o.set({ kids: [{ name: "spec31-owner", role: "implementation", issue: 31, state: "working" }], prs: [{ number: 44, headRefName: "spec/31-x", state: "OPEN" }] });
+	o.issue(31, { state: "closed" });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), []);
 });
