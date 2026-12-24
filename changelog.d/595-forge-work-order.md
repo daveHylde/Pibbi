@@ -1,0 +1,3 @@
+### Added
+
+- **The work order, slots and named locks work in a repo on Gitea (#595).** Its issues are ordered by the same rules, its specs share the machine's slots and locks with GitHub's, and a lock is held until the spec's pull request is merged or closed. A Gitea repo is named `host[:port]/owner/name` in `--repo` and in the stored state, so it is never mixed up with a GitHub repo of the same owner and name; GitHub repos keep `owner/name`. In a checkout whose remote is neither GitHub nor a Gitea with a `tea` login, these commands now say so and no longer take the remote's `owner/name` for a GitHub repo. Verified by `test/forge-work-order.test.ts`.

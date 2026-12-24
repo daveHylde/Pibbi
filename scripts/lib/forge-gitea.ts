@@ -1,13 +1,17 @@
 /**
  * The Gitea side of `forge`: which tea login a repository is on, requests through `tea api` (the token stays in tea's own
- * file), `gh`'s options and its `--json`/`--jq` output. The commands themselves are in forge-issues.ts, forge-prs.ts and
- * forge-runs.ts.
+ * file), `gh`'s options and its `--json`/`--jq` output. The commands themselves are in forge-issues.ts, forge-prs.ts,
+ * forge-runs.ts,
+ * forge-api.ts and forge-train.ts.
  */
 import { spawnSync } from "node:child_process";
-import type { Address } from "../forge.ts";
+import { readFileSync } from "node:fs";
+import type { Address } from "./forge-address.ts";
+import { apiCommands } from "./forge-api.ts";
 import { issueCommands } from "./forge-issues.ts";
 import { prCommands } from "./forge-prs.ts";
 import { runCommands } from "./forge-runs.ts";
+import { trainCommands } from "./forge-train.ts";
 
 /** An option of a command, under its `gh` name. Without `flag` it takes a value; `many` collects every one. */
 export interface Option {
@@ -53,15 +57,20 @@ export class Api {
 
 	/** One request's answer as it came. */
 	text(path: string, method = "GET", body?: unknown): string {
+		return this.bytes(path, method, body).toString("utf8");
+	}
+
+	/** The same, for one that is not text. */
+	bytes(path: string, method = "GET", body?: unknown): Buffer {
 		const data = body === undefined ? [] : ["-d", "@-"];
 		const done = spawnSync("tea", ["api", "--login", this.login, "-i", "-X", method, ...data, path], {
 			input: body === undefined ? "" : JSON.stringify(body),
-			encoding: "utf8",
 			maxBuffer: 256 * 1024 * 1024,
 		});
-		const status = Number(/^HTTP\/[\d.]+ (\d{3})/m.exec(done.stderr ?? "")?.[1]);
-		if (!status) throw new Error(`${method} ${path}: ${done.stderr?.trim() || done.error?.message}`);
-		if (status >= 400) throw new HttpError(status, `${method} ${path}: HTTP ${status}: ${done.stdout.trim()}`);
+		const headers = done.stderr?.toString() ?? "";
+		const status = Number(/^HTTP\/[\d.]+ (\d{3})/m.exec(headers)?.[1]);
+		if (!status) throw new Error(`${method} ${path}: ${headers.trim() || done.error?.message}`);
+		if (status >= 400) throw new HttpError(status, `${method} ${path}: HTTP ${status}: ${done.stdout.toString().trim()}`);
 		return done.stdout;
 	}
 
@@ -93,8 +102,8 @@ function logins(hostname: string): Login[] {
 	return JSON.parse(done.stdout.trim() || "[]") ?? [];
 }
 
-/** The login and `owner/repo` of an address. */
-function locate(address: Address, names: string[], repo: string | undefined): { login: string; repo: string } {
+/** The login and `owner/repo` of an address, with the web address and its path that login is for. */
+function locate(address: Address, names: string[], repo: string | undefined): { login: string; repo: string; web: URL; prefix: string } {
 	const known = logins(address.hostname).map((login) => {
 		const url = new URL(login.url);
 		return { ...login, web: url, prefix: url.pathname.replace(/^\/+|\/+$/g, "") };
@@ -115,7 +124,13 @@ function locate(address: Address, names: string[], repo: string | undefined): { 
 	}
 	let path = address.path;
 	if (!address.ssh && found.prefix && path.startsWith(`${found.prefix}/`)) path = path.slice(found.prefix.length + 1);
-	return { login: found.name, repo: repo ?? path };
+	return { login: found.name, repo: repo ?? path, web: found.web, prefix: found.prefix };
+}
+
+/** The name of the repository at `address` in the stores: the same for every remote that reaches it. */
+export function giteaRepo(address: Address, names: string[]): string {
+	const { repo, web, prefix } = locate(address, names, undefined);
+	return [web.host, prefix, repo].filter(Boolean).join("/");
 }
 
 function servesOverSsh(login: string, address: Address, names: string[], repo: string | undefined): boolean {
@@ -222,17 +237,21 @@ export function printJson(value: unknown, jq: string | undefined): void {
 /** The command `args` name, where Gitea's side has it, and the arguments after the name. */
 export function commandOf(args: string[]): { name: string; command: Command | undefined; rest: string[] } {
 	// Built here: the command files import this one.
-	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands };
-	let name = args.slice(0, 2).join(" ");
-	let rest = args.slice(2);
-	// A branch's ref is one `api` path: the branch is the command's argument.
-	const ref = /^(api repos\/\{owner\}\/\{repo\}\/git\/ref\/heads\/)(.+)$/.exec(name);
-	if (ref) [name, rest] = [ref[1], [ref[2], ...rest]];
-	return { name, command: commands[name], rest };
+	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands, ...apiCommands, ...trainCommands };
+	// `api`'s path may follow its options.
+	if (args[0] === "api") return { name: "api", command: commands.api, rest: args.slice(1) };
+	const name = args.slice(0, 2).join(" ");
+	return { name, command: commands[name], rest: args.slice(2) };
 }
 
 /** Runs `args` against the Gitea at `address`; throws what there is to say when it cannot. */
 export function runGitea(args: string[], address: Address, names: string[], repo: string | undefined): void {
+	// That `forge` is here, which takes no login.
+	if (args.length === 1 && args[0] === "--version") {
+		const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+		console.log(`forge version ${version} (Pibbi), for Gitea`);
+		return;
+	}
 	const { name, command, rest } = commandOf(args);
 	const { login, repo: found } = locate(address, names, repo);
 	if (!command) throw new Error(`\`forge ${name}\` is not covered on Gitea`);

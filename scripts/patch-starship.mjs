@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * scripts/patch-starship.mjs — Pibbi's three patches on the vendored
+ * scripts/patch-starship.mjs — Pibbi's four patches on the vendored
  * @narumitw/pi-starship tree.
  *
  * The published tarball carries a generated `dist/` (`index.ts` plus hashed
@@ -42,6 +42,9 @@
  * values run, so the render step hands the raw statuses along. The first
  * truecolor or 256-colour foreground in the raw text becomes the status's style,
  * unless the config styles that key.
+ *
+ * P4 — the pull request segment asks `forge`, not `gh`, so that it works in a
+ * repository on Gitea too. On Windows it stays `gh.exe`.
  */
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -157,6 +160,7 @@ for (const [name, defaults] of Object.entries(PIBBI_MODULE_DEFAULTS)) {
 const STATUS_PICK =
 	".map(([key, value]) => ({ key, text: formatExtensionStatus(key, value, extensionStatus.icons) }))";
 
+const GH_PR_CHUNK = { dir: CHUNK_DIR, marker: "function ghPrViewInvocation(" };
 const STATUS_CHUNK = { dir: CHUNK_DIR, marker: "var extensionStatusModule = defineModule({" };
 
 /** Where the module has its statuses and the configured styles in hand. */
@@ -195,6 +199,17 @@ function statusColour(text${types ? ": string" : ""})${types ? ": string | undef
 }
 
 `;
+
+const GH_COMMAND = 'command: platform === "win32" ? "gh.exe" : "gh",';
+// Windows cannot run forge, a shell script.
+const FORGE_COMMAND = 'command: platform === "win32" ? "gh.exe" : "forge",';
+
+const PR_DOC = "skills/configure-pi-starship/references/runtime-and-security.md";
+const PR_DOC_QUERY = "It runs one bounded GitHub CLI query for the current branch:\n\n```text\ngh pr view ";
+const PR_DOC_QUERY_FORGE =
+	"It runs one bounded query for the current branch through Pibbi's `forge`, which answers as `gh` does in a GitHub repository and in a Gitea one (on Windows it runs `gh`, so GitHub only):\n\n```text\nforge pr view ";
+const PR_DOC_SENT = "through authenticated `gh` to the repository's configured GitHub host.";
+const PR_DOC_SENT_FORGE = "through authenticated `gh` (in a Gitea repository, `tea`'s login) to the repository's own host.";
 
 /**
  * Every edit Pibbi applies, in order. `file` is a path relative to the vendored
@@ -288,6 +303,16 @@ export const PATCHES = [
 				find: "function configuredStatusValue(key, configured) {",
 				replace: `${STATUS_COLOUR(false)}function configuredStatusValue(key, configured) {`,
 			},
+		],
+	},
+	{
+		id: "P4",
+		what: "the pull request segment asks forge, which knows the repository's forge",
+		edits: [
+			{ file: "src/runtime/github-pr.ts", find: GH_COMMAND, replace: FORGE_COMMAND },
+			{ file: GH_PR_CHUNK, find: GH_COMMAND, replace: FORGE_COMMAND },
+			{ file: PR_DOC, find: PR_DOC_QUERY, replace: PR_DOC_QUERY_FORGE },
+			{ file: PR_DOC, find: PR_DOC_SENT, replace: PR_DOC_SENT_FORGE },
 		],
 	},
 ];

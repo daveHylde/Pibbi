@@ -15,7 +15,7 @@ const which = (program: string) => execFileSync("sh", ["-c", `command -v ${progr
 
 /** A PATH with git and node only: no gh, no tea. */
 const bare = tmpDir("bare-");
-for (const program of ["git", "node"]) fs.symlinkSync(program === "node" ? process.execPath : which(program), path.join(bare, program));
+for (const program of ["git", "node", "readlink"]) fs.symlinkSync(program === "node" ? process.execPath : which(program), path.join(bare, program));
 
 const fake = tmpDir("fake-gh-");
 fs.writeFileSync(
@@ -23,6 +23,7 @@ fs.writeFileSync(
 	`#!/bin/sh
 printf '%s\\0' "$@" >"$HOME/args"
 [ "$1" = wait ] && { trap 'echo stopped; exit 7' TERM; echo ready $$; while :; do /bin/sleep 0.1; done; }
+[ -n "$HOLD" ] && { trap 'echo stopped >&2; exit 7' TERM; echo ready $$ >&2; while :; do /bin/sleep 0.1; done; }
 /bin/cat >"$HOME/stdin"
 printf 'out\\n\\001'
 echo err >&2
@@ -113,6 +114,28 @@ test("an option's value is never read as the repository", () => {
 	assertPassed(forge(elsewhere, args), args);
 });
 
+test("the calls a script makes reach gh unchanged, --paginate and all", () => {
+	const cwd = repo({ origin: "https://github.com/o/r.git" });
+	for (const args of [
+		["--version"],
+		["auth", "status"],
+		["workflow", "run", "cd.yaml", "-f", "tag=v1"],
+		["run", "download", "1", "-n", "a", "-D", "d"],
+		["run", "view", "1", "--log", "--attempt", "2"],
+		["api", "--paginate", "--slurp", "repos/{owner}/{repo}/commits/abc/statuses?per_page=100"],
+	])
+		assertPassed(forge(cwd, args), args);
+});
+
+test("a link to scripts/bin/forge, as in ~/.local/bin, runs it", () => {
+	const link = path.join(tmpDir("local-bin-"), "forge");
+	fs.symlinkSync(FORGE, link);
+	// A relative link to that link too.
+	const again = path.join(path.dirname(link), "again");
+	fs.symlinkSync("forge", again);
+	for (const bin of [link, again]) assertPassed(forge(repo({}), ARGS, { bin }), ARGS);
+});
+
 for (const held of [false, true]) test(`a signal to forge reaches gh${held ? ", right after gh started" : ""}`, async () => {
 	// Holds forge for a second right after it started gh, so the signal comes then.
 	const hold = `import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module";
@@ -136,6 +159,35 @@ for (const held of [false, true]) test(`a signal to forge reaches gh${held ? ", 
 	clearTimeout(limit);
 	assert.match(out, /stopped/, "gh got the signal");
 	assert.equal(code, 7);
+});
+
+test("a signal to forge reaches the gh of a thread write", async () => {
+	const child = spawn(FORGE, ["pr", "resolve", "PRRT_1"], { cwd: repo({}), env: env(`${fake}:${bare}`, { HOLD: "1" }), stdio: ["ignore", "ignore", "pipe"] });
+	let err = "";
+	const exit = new Promise((done) => child.on("close", done));
+	const limit = setTimeout(() => {
+		child.kill("SIGKILL");
+		const gh = /ready (\d+)/.exec(err)?.[1];
+		if (gh) process.kill(Number(gh), "SIGKILL");
+	}, 30_000);
+	await Promise.race([exit, new Promise<void>((ready) => child.stderr.on("data", (d) => /ready \d+\n/.test((err += d)) && ready()))]);
+	child.kill("SIGTERM");
+	const code = await exit;
+	clearTimeout(limit);
+	assert.match(err, /stopped/, "gh got the signal");
+	assert.equal(code, 7);
+});
+
+test("text after an option only gh knows that starts with -R is not read as the repository", () => {
+	for (const body of ["-Reply to @bob: done", "-R http://[ broke"]) {
+		const args = ["pr", "review", "1", "--comment", "--body", body];
+		assertPassed(forge(repo({ origin: "https://github.com/o/r.git" }), args), args);
+	}
+});
+
+test("nothing after -- is read as the repository", () => {
+	const args = ["pr", "review", "1", "--", "-Rgit.example.test/o/r"];
+	assertPassed(forge(repo({ origin: "https://github.com/o/r.git" }), args), args);
 });
 
 test("gh missing is said", () => {
