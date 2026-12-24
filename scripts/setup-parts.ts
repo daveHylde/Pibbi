@@ -14,7 +14,7 @@ export type Weeks<T> = { current: T; previous: T };
 export type Pair = { current: number | null; previous: number | null };
 export const AREAS = ["workflow", "rules and system prompts", "MD files", "skills", "tools", "settings"] as const;
 type Area = (typeof AREAS)[number];
-type Kind = "tool" | "rule" | "guard" | "skill" | "prompt" | "agent" | "extension" | "md" | "setting";
+type Kind = "tool" | "rule" | "guard" | "skill" | "prompt" | "agent" | "extension" | "md" | "setting" | "retro";
 const AREA: Record<Kind, Area> = {
 	tool: "tools",
 	rule: "rules and system prompts",
@@ -25,6 +25,7 @@ const AREA: Record<Kind, Area> = {
 	guard: "workflow",
 	extension: "workflow",
 	setting: "settings",
+	retro: "workflow",
 };
 
 export type Part = {
@@ -40,6 +41,8 @@ export type Part = {
 	/** Null when not measured. */
 	uses: Pair | null;
 	lastUsed: string | null;
+	/** The wall-clock time of its runs; only the automatic retro has it. */
+	hours?: Pair;
 	/** A setting's value and default, and whether any code reads it (null: not known). */
 	value?: boolean | number | string | null;
 	default?: unknown;
