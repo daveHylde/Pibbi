@@ -665,9 +665,9 @@ meanwhile keeps its folder.
 
 An entry stays, however old, when something in it belongs to another user, cannot be read, or is used by a running
 process: an open or mapped file, a working or root directory, a program run from it, a path on a command line or in
-`TMPDIR` (the only variable read, never printed), a listening socket, a mount, or a pid file (`pid`, `*.pid`) whose
-process runs. A file or directory under a file lock stays too (`/proc/locks`, matched by inode alone). A running
-session's folder always stays. Use is read again before a removal (a reading at most a second old). No link is followed
+`TMPDIR` (the only variable read, never printed), a listening socket, a mount, or a pid file (`pid`, `*.pid`, or a
+lock file `*lock` that starts with a process number, as an X server's) whose process runs. A file or directory
+under a file lock stays too (`/proc/locks`, matched by inode alone). A running session's folder always stays. Use is read again before a removal (a reading at most a second old). No link is followed
 and no mount crossed.
 
 **Not seen.** A process that may not be looked into (another user's, root's, `ssh-agent`) shows only its command line,

@@ -12,6 +12,12 @@
 - In progress: #577 (worktree `../Pibbi.577-runaway-command`; closing the gaps below)
 - In progress: #576 (timer live in dotfiles, still on the old rule until Pibbi is installed; left: read the dry run before the merge, `~/.cache/573-dry/list.txt`, and the first real run after the install)
 
+## Notes from 24 December 2026
+
+- The dry run listed `/tmp/.X0-lock`, the lock of David's running desktop. Fixed here: a `*lock` file is read as a pid file. Read a new dry run before the merge.
+- #577: gaps fixed on its branch, the spec branch is merged in; left: its Go tests on that merge, the walk through the criteria, the search of the docs.
+- Standing order: no L, XL or XXL heavy job and no `verify_gate` between 03:15 and 05:15, none put in line after 02:55.
+
 ## Open decisions
 
 None.

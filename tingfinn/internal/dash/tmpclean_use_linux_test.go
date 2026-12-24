@@ -5,6 +5,7 @@ package dash
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -95,11 +96,14 @@ func TestTmpCleanKeepsWhatAProcessUses(t *testing.T) {
 	defer rel.Close()
 	t.Chdir(away)
 	o.file(o.entry("running", "a.pid"), strconv.Itoa(os.Getpid())+"\n")
+	// as an X server writes it: padded to ten characters
+	o.file(o.entry(".X0-lock"), fmt.Sprintf("%010d\n", os.Getpid()))
 	gone := exec.Command("true")
 	if err := gone.Run(); err != nil {
 		t.Fatal(err)
 	}
 	o.file(o.entry("stale", "a.pid"), strconv.Itoa(gone.Process.Pid))
+	o.file(o.entry(".X7-lock"), fmt.Sprintf("%010d\n", gone.Process.Pid))
 	o.file(o.entry("stale", "pid"), "not a number")
 	o.file(o.entry("unreadable", "d", "f"), "x")
 	if err := os.Chmod(o.entry("unreadable", "d"), 0); err != nil {
@@ -113,7 +117,7 @@ func TestTmpCleanKeepsWhatAProcessUses(t *testing.T) {
 		"open": "in use: an open file", "cwd": "in use: a working directory", "program": "in use: ",
 		"script": "in use: a command line", "tmpdir": "in use: a TMPDIR", "linked": "in use: a TMPDIR",
 		"socket": "in use: a socket", "relative": "in use: a socket",
-		"running": "in use: a pid file", "unreadable": "cannot be checked",
+		"running": "in use: a pid file", ".X0-lock": "in use: a pid file", "unreadable": "cannot be checked",
 	} {
 		o.there(o.entry(name), true)
 		if dry := line(o.run("-n"), o.entry(name)); !strings.HasPrefix(dry, "keep ") || !strings.Contains(dry, why) {
@@ -122,6 +126,7 @@ func TestTmpCleanKeepsWhatAProcessUses(t *testing.T) {
 	}
 	o.there(o.entry("free"), false)
 	o.there(o.entry("stale"), false)
+	o.there(o.entry(".X7-lock"), false)
 	if strings.Contains(out, "TMPDIR=") {
 		t.Errorf("an environment is printed: %q", out)
 	}
