@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { type Box, DAY, DUE, SHIPPED, accepted, agree, box, candidate, candidates, comments, day, later, log, refuse, removal, ship, week } from "./retro-box.ts";
+import { type Box, DAY, DUE, SCRIPT, SHIPPED, accepted, agree, box, candidate, candidates, comments, day, later, log, refuse, removal, ship, week } from "./retro-box.ts";
 
 /** A hundred sessions that had both parts in the last 30 days, and one before them; none used either. */
 function unused(b: Box, sessions = 100) {
@@ -392,4 +392,42 @@ test("accept by hand refuses what it cannot follow, and records a number to meas
 	assert.equal(history.length, 1);
 	assert.equal(byHand(b, 430, number).code, 0);
 	assert.equal(b.read().history.length, 1);
+});
+
+test("accept by hand refuses a removal when the report over its days cannot be made", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	const before = fs.readFileSync(b.state, "utf8");
+	// only the report over the removals' days is asked with --days
+	const preload = path.join(b.T, "no-long.cjs");
+	fs.writeFileSync(preload, 'if (process.argv.includes("--days")) process.exit(1);\n');
+	const options = process.env.NODE_OPTIONS;
+	process.env.NODE_OPTIONS = `--require=${preload}`;
+	try {
+		const r = byHand(b, 430, ["--remove", "skill:wait-what"]);
+		assert.equal(r.code, 1);
+		assert.match(r.err, /may not be removed: skill:wait-what: the setup report could not be made/);
+	} finally {
+		if (options === undefined) delete process.env.NODE_OPTIONS;
+		else process.env.NODE_OPTIONS = options;
+	}
+	assert.equal(fs.readFileSync(b.state, "utf8"), before);
+});
+
+test("two accepts of one number at once record it once", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	// while the first asks GitHub for the issue, a second session's runs to its end
+	const gh = path.join(b.bin, "gh");
+	fs.renameSync(gh, `${gh}-real`);
+	const second = `node --experimental-strip-types '${SCRIPT}' accept --repo o/x --issue 430 --metric part.skill:wait-what --state '${b.state}'`;
+	fs.writeFileSync(gh, `#!/usr/bin/env bash\nmkdir '${b.T}/second' 2>/dev/null && ${second} >'${b.T}/second.out'\nexec '${gh}-real' "$@"\n`, { mode: 0o755 });
+	const r = byHand(b, 430, ["--metric", "part.skill:wait-what"]);
+	assert.equal(r.code, 0, r.err);
+	assert.match(fs.readFileSync(path.join(b.T, "second.out"), "utf8"), /recorded o\/x#430/);
+	assert.match(r.out, /recorded already/);
+	const { history, removals, changes } = b.read();
+	assert.deepEqual([history.length, removals, changes.length], [1, undefined, 1]);
 });

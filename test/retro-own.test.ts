@@ -1,5 +1,6 @@
 // The automatic retro's script: fixes without a card, and loops.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -162,11 +163,11 @@ test("given a small fix whose edits code can verify, then they are filed, listed
  * One run in which the models propose every case at once, each under its own title, and agree to whatever they are asked:
  * one case becomes the card, the others are kept, and a case the code let through would be filed.
  */
-function proposeAll(b: ReturnType<typeof ownBox>, list: { title: string }[], own: string) {
+function proposeAll(b: ReturnType<typeof ownBox>, list: { title: string }[], own: string, ...more: object[]) {
 	assert.ok(list.length <= 10, "ten candidates are kept, the card among them");
 	twice(b);
 	b.at(3);
-	b.reply({ candidates: list }, { agree: true, verdicts: list.map((_, i) => ({ n: i + 1, agree: true, own })) });
+	b.reply({ candidates: list }, { agree: true, verdicts: list.map((_, i) => ({ n: i + 1, agree: true, own })) }, ...more);
 	const r = b.retro();
 	assert.equal(r.code, 0, r.err);
 	const { suggestion, candidates = [] } = b.read();
@@ -394,4 +395,189 @@ test("given a plain script or an ordinary configuration file, then an urgent fix
 test("a removable part and a plain document may be changed", () => {
 	const paths = ["extensions/jev.ts", "skills/productivity/teach/SKILL.md", "agents/Researcher.md", "prompts/to-spec.md", "vendor/pi-starship/index.ts", "docs/guide.md", "skills/productivity/README.md"];
 	assert.deepEqual(paths.filter((file) => !urgentFor(file)), []);
+});
+
+/** Made-up files of a product: each is on #610's card list by its name. */
+const LIVE = [
+	"infra/tofu/edge_firewall.tf", "infra/tofu/db.tf", "infra/tofu/bucket_storage.tf", "scripts/prune-backups.sh", "scripts/fix_rows.sql", ".githooks/pre-push",
+];
+
+test("given infrastructure, stored data, access or a git hook by its name, then the fix is a card", () => {
+	const paths = [
+		...LIVE,
+		// one for each thing the lists name
+		"infrastructure/notes.txt", "Terraform/main.json", "tofu/plan.sh", "modules/x.tf", "env/prod.tfvars", "packer/x.hcl", "docker/entry.sh", "Dockerfile", "compose.yaml",
+		"docker-compose.yml", "k8s/app.yaml", "kube/app.yaml", "kubernetes/app.yaml", "kustomization.yaml", "helm/values.yaml", "ansible/site.yml", "playbooks/site.yml",
+		"systemd/poll.conf", "units/poll.service", "units/poll.timer", "units/poll.socket", "db/schema.sql", "cache.sqlite", "scripts/database-reset.sh", "scripts/backup-poll.sh",
+		"scripts/dump.sh", "config/storage.yaml", "scripts/firewall-poll.sh", "ssh/config", "sshd_config", "gpg/agent.conf", "iam/roles.json", "keys/x.json", "server.key",
+		"server.pem", "ca.crt", "id.pub", "certs/x.conf", "scripts/certificate.sh", ".husky/x", "git-hooks/x", "hooks/x.sh", "scripts/pre-commit", "scripts/post-merge", "commit-msg",
+	];
+	assert.deepEqual(paths.filter(urgentFor), []);
+});
+
+test("given test code, then the fix is a card: tests are checks, and documentation among them is not", () => {
+	const tests = [
+		"test/poll.ts", "tests/poll.sh", "src/__tests__/poll.ts", "lib/Test/data.txt", "src/poll.test.ts", "src/poll.spec.js", "pkg/poll_test.go", "gate/ready.cases.sh",
+	];
+	assert.deepEqual(tests.filter(urgentFor), []);
+	const others = ["test/README.md", "tests/how-to.md", "src/poll.spec.md", "scripts/contest/poll.sh", "src/latest.ts", "src/testing.ts", "scripts/cases.sh"];
+	assert.deepEqual(others.filter(urgentFor), others);
+});
+
+/** `ownFix` of an urgent fix of `file`, as the box's machine answers it. */
+function inBox(b: ReturnType<typeof ownBox>, repo: string, file: string) {
+	const before = { HOME: process.env.HOME, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
+	Object.assign(process.env, { HOME: path.join(b.T, "home"), PI_CODING_AGENT_DIR: path.join(b.T, "agent") });
+	try {
+		return ownFix(urgentFix({ files: [file] }), repo, false);
+	} finally {
+		Object.assign(process.env, before);
+	}
+}
+
+const passing = (b: ReturnType<typeof ownBox>, repo: string, files: string[]) => files.filter((file) => inBox(b, repo, file));
+
+function put(root: string, files: Record<string, string>) {
+	for (const [file, text] of Object.entries(files)) {
+		fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+		fs.writeFileSync(path.join(root, file), text);
+	}
+}
+
+const git = (dir: string, ...args: string[]) => assert.equal(spawnSync("git", ["-C", dir, ...args]).status, 0, args.join(" "));
+
+/** Links the agent dir's `name` to a file or directory of a checkout, as dotfiles are linked. */
+const linkIntoAgent = (b: ReturnType<typeof ownBox>, name: string, target: string) => fs.symlinkSync(target, path.join(b.T, "agent", name));
+
+test("given a product repo, then only what an unprotected part of it names or imports may be changed", () => {
+	const b = ownBox();
+	const scripts = ["scripts/wait-ready.sh", "scripts/lib/poll.ts", "scripts/lib/pick/index.ts", "scripts/tdd-run.sh", "scripts/both.sh", "scripts/never.sh", "src/app.ts", ".pi/skills/teach/beside.sh"];
+	put(b.repo, {
+		...Object.fromEntries([...scripts, ...LIVE, "config/poll.yaml"].map((file) => [file, "x\n"])),
+		"src/app.ts": "// scripts/never.sh\n",
+		".pi/skills/teach/SKILL.md": `Run scripts/wait-ready.sh, then scripts/both.sh. Never ${LIVE.join(" or ")}. See https://example.com/src/app.ts.\n`,
+		".pi/extensions/jev.ts": 'import "../../scripts/lib/poll";\nimport "../../scripts/lib/pick";\n',
+		".pi/skills/tdd/SKILL.md": "Run scripts/tdd-run.sh and scripts/both.sh.\n",
+		// no part, so what it names stays a card
+		"docs/run.md": "Run scripts/never.sh.\n",
+	});
+	linkIntoAgent(b, "above", path.join(b.T, "home", "repos"));
+	assert.deepEqual(passing(b, "o/x", [...scripts, ...LIVE, "config/poll.yaml", "scripts/new.sh"]), ["scripts/wait-ready.sh", "scripts/lib/poll.ts", "scripts/lib/pick/index.ts", ".pi/skills/teach/beside.sh"]);
+});
+
+test("given dotfiles the agent dir is linked into, then only files of the setup may be changed", () => {
+	const b = ownBox();
+	const dots = b.other;
+	put(dots, {
+		"pi/.pi/agent/conf/poll.yaml": "x\n",
+		"shared/RULES.md": "x\n",
+		"shared/one.conf": "x\n",
+		"shell/poll.conf": "x\n",
+		"pi/.pi/agent/conf/ignored.yaml": "x\n",
+		"pi/.pi/agent/conf/gone.yaml": "x\n",
+		".gitignore": "ignored.yaml\n",
+	});
+	linkIntoAgent(b, "conf", path.join(dots, "pi/.pi/agent/conf"));
+	linkIntoAgent(b, "one.conf", path.join(dots, "shared/one.conf"));
+	linkIntoAgent(b, "nowhere", path.join(b.T, "gone"));
+	git(dots, "add", "pi/.pi/agent/conf/gone.yaml");
+	fs.rmSync(path.join(dots, "pi/.pi/agent/conf/gone.yaml"));
+	const files = ["pi/.pi/agent/conf/poll.yaml", "shared/one.conf", "shell/poll.conf", "pi/.pi/agent/conf/ignored.yaml", "pi/.pi/agent/conf/new.yaml", "pi/.pi/agent/conf/gone.yaml"];
+	assert.deepEqual(passing(b, "o/tools", files), ["pi/.pi/agent/conf/poll.yaml", "shared/one.conf"]);
+
+	// the whole agent dir a link: everything below where it really is
+	const c = ownBox();
+	const real = path.join(c.other, "pi/.pi/agent");
+	fs.mkdirSync(path.dirname(real), { recursive: true });
+	fs.renameSync(path.join(c.T, "agent"), real);
+	fs.symlinkSync(real, path.join(c.T, "agent"));
+	put(c.other, { "pi/.pi/agent/deep/er/poll.yaml": "x\n", "shell/poll.conf": "x\n" });
+	assert.deepEqual(passing(c, "o/tools", ["pi/.pi/agent/deep/er/poll.yaml", "shell/poll.conf"]), ["pi/.pi/agent/deep/er/poll.yaml"]);
+});
+
+/** Dotfiles whose protected extension names links that lead inside and outside the checkout, and a submodule. */
+function linkedDots() {
+	const b = ownBox();
+	const dots = b.other;
+	const conf = (name: string) => `pi/.pi/agent/conf/${name}.yaml`;
+	const outside = path.join(b.T, "elsewhere");
+	put(outside, { "run.sh": "cat from-outside.yaml\n", "deeper/more.sh": "cat from-deeper.yaml\n" });
+	put(dots, {
+		...Object.fromEntries(["poll", "from-held", "from-inside", "from-outside", "from-deeper", "from-module", "from-nested", "from-file"].map((name) => [conf(name), "x\n"])),
+		"pi/.pi/agent/extensions/verify-gate.ts": "// runs helpers, outside-tools, module, nested, alias.sh, lost and empty\n",
+		"lib/stuff/run.sh": "cat from-inside.yaml\n",
+		"lib/held/run.sh": "cat from-held.yaml\n",
+		"lib/real.sh": "cat from-file.yaml\n",
+		"pi/.pi/agent/module/run.sh": "cat from-module.yaml\n",
+		"pi/.pi/agent/nested/run.sh": "cat from-nested.yaml\n",
+	});
+	for (const name of ["empty", "idle"]) fs.mkdirSync(path.join(dots, "pi/.pi/agent", name), { recursive: true });
+	git(path.join(dots, "pi/.pi/agent/nested"), "init", "-q");
+	fs.mkdirSync(path.join(dots, "pi/.pi/agent/skills"));
+	const links = { "skills/held": "../../../../lib/held", helpers: "../../../lib/stuff", "outside-tools": outside, "alias.sh": "../../../lib/real.sh", lost: path.join(b.T, "gone"), unnamed: path.join(b.T, "gone-too"), "same.yaml": "conf/poll.yaml" };
+	for (const [name, target] of Object.entries(links)) fs.symlinkSync(target, path.join(dots, "pi/.pi/agent", name));
+	// a link inside a linked directory, back to it
+	fs.symlinkSync(".", path.join(outside, "again"));
+	git(dots, "add", "pi/.pi/agent/extensions", ...Object.keys(links).map((name) => `pi/.pi/agent/${name}`));
+	for (const name of ["module", "empty", "idle"]) git(dots, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},pi/.pi/agent/${name}`);
+	linkIntoAgent(b, "tree", path.join(dots, "pi/.pi/agent"));
+	return { b, dots, conf };
+}
+
+test("given links to directories and submodules, then what lies behind them is read and a fix may not go through them", () => {
+	const { b, conf } = linkedDots();
+	const cards = ["from-held", "from-inside", "from-outside", "from-deeper", "from-module", "from-nested", "from-file"].map(conf);
+	const through = ["pi/.pi/agent/helpers/run.sh", "pi/.pi/agent/helpers/new.sh", "pi/.pi/agent/helpers", "pi/.pi/agent/alias.sh", "pi/.pi/agent/same.yaml", "pi/.pi/agent/module", "pi/.pi/agent/idle", "pi/.pi/agent/conf", "lib/stuff/run.sh", "pi/.pi/agent/conf/poll.yaml/x"];
+	assert.deepEqual(passing(b, "o/tools", [conf("poll"), ...cards, ...through]), [conf("poll")]);
+});
+
+test("given a part's file that cannot be read, then every file of no part is a card", { skip: process.getuid?.() === 0 }, () => {
+	const b = ownBox();
+	put(b.other, { "pi/conf.yaml": "x\n", "pi/extensions/verify-gate.ts": "//\n" });
+	linkIntoAgent(b, "tree", path.join(b.other, "pi"));
+	fs.chmodSync(path.join(b.other, "pi/extensions/verify-gate.ts"), 0);
+	assert.equal(inBox(b, "o/tools", "pi/conf.yaml"), undefined);
+});
+
+test("given a linked directory too large to read, then every file of no part is a card", () => {
+	const b = ownBox();
+	const huge = path.join(b.T, "huge");
+	put(huge, Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`${i}`, ""])));
+	put(b.other, { "pi/conf.yaml": "x\n", "pi/extensions/verify-gate.ts": "// huge\n" });
+	fs.symlinkSync(huge, path.join(b.other, "pi/huge"));
+	linkIntoAgent(b, "tree", path.join(b.other, "pi"));
+	assert.equal(inBox(b, "o/tools", "pi/conf.yaml"), undefined);
+});
+
+test("given no way to find out whether a file may be changed, then the fix is a card, neither dropped nor a failed run", () => {
+	const b = ownBox();
+	const settings = path.join(b.T, "agent", "settings.json");
+	const set = JSON.parse(fs.readFileSync(settings, "utf8"));
+	set.pibbi.retroRepos.push("o/fine", "o/ghost", "o/broken", "o/gone");
+	fs.writeFileSync(settings, JSON.stringify(set));
+	/** A checkout whose one config file is of the setup, so it would pass. */
+	const checkout = (name: string) => {
+		const dir = path.join(b.T, "home", "repos", name);
+		git(b.T, "init", "-q", dir);
+		git(dir, "remote", "add", "origin", `git@github.com:o/${name}.git`);
+		put(dir, { "pi/conf.yaml": "x\n", "pi/extensions/verify-gate.ts": "//\n" });
+		git(dir, "add", ".");
+		linkIntoAgent(b, `tree-${name}`, path.join(dir, "pi"));
+		return dir;
+	};
+	checkout("fine");
+	fs.writeFileSync(path.join(checkout("broken"), ".git", "index"), "no index");
+	fs.rmSync(path.join(checkout("gone"), "pi/extensions/verify-gate.ts"));
+	assert.ok(inBox(b, "o/fine", "pi/conf.yaml"));
+	assert.deepEqual(["o/broken", "o/gone"].map((repo) => inBox(b, repo, "pi/conf.yaml")), [undefined, undefined]);
+	// none passes, so whichever a run takes first would show as filed
+	for (const repo of ["o/broken", "o/gone"]) {
+		const list = [urgentFix({ title: `Stop the poll of ${repo}`, repo, files: ["pi/conf.yaml"] })];
+		const c = b.read();
+		fs.writeFileSync(b.state, JSON.stringify({ ...c, suggestion: undefined, candidates: [] }));
+		assert.deepEqual(proposeAll(b, list, "urgent"), [list[0].title]);
+	}
+	assert.equal(b.filed(), 0);
+	// a covered repo with no checkout here is offered to no run, so the lookup is asked itself
+	assert.equal(inBox(b, "o/ghost", "pi/conf.yaml"), undefined);
 });

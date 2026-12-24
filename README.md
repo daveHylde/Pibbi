@@ -2180,15 +2180,41 @@ Code keeps a card for what the proposal shows to need one: removing or switching
 off a part, loosening a safety check or a protected part, the retro itself,
 production, access, secrets, accounts, stored data or a running cost. Each file
 it names counts as every part a change to it can change, with the tools and
-guards an extension registers; one protected part is enough. A file that belongs
-to no part, a plain script or a configuration file, may be changed, but takes a
-card when it is check, CI or lint configuration (workflows, `package.json`, lock
-files, `tsconfig`, eslint and the like), lies loose in a folder of parts
-(`skills/`, `extensions/` and so on), is tingfinn, or is run, imported or named
-by a protected part, those checks or the retro's limits, directly or through
-other files (read from the repo's files by name, so it cannot see a name built
-while running, a module imported without a path, a whole directory, or a part
-kept outside that repo). A path not written plainly takes a card too. An urgent
+guards an extension registers; one protected part is enough. Test code takes a
+card in every covered repo, since tests are checks: files under `test/`, `tests/`
+or `__tests__/`, and `*.test.*`, `*.spec.*`, `*_test.go` and `*.cases.sh`; MD files
+there are documentation and keep their rule. An MD file is such a
+part, so documentation that is not protected may be corrected or changed in any
+covered repo.
+
+A file that belongs to no part takes a card unless all of these hold:
+
+- It is a file of the agent setup: any file of Pibbi; a file git lists that
+  really lives where the agent dir (`PI_CODING_AGENT_DIR`, `~/.pi/agent`) or an
+  entry of it does, through any link (dotfiles); or a file that a skill, prompt,
+  extension or agent of the repo imports or names by its path.
+- No protected part, check or limit of the retro runs, imports or names it,
+  directly or through other files. A linked directory or a submodule they reach
+  is read for what it names.
+- Its name is not one of check, CI or lint configuration (workflows,
+  `package.json`, lock files, `tsconfig`, eslint and the like), tingfinn,
+  infrastructure and deployment (terraform and tofu, docker and compose,
+  kubernetes, ansible, systemd units), databases and stored data (SQL, backups,
+  dumps, storage), access (firewall, ssh, gpg, iam, keys, certificates) or git
+  hooks.
+- It does not lie loose in a folder of parts (`skills/`, `extensions/` and so
+  on), and it is not reached through a link or a directory.
+
+When code cannot find this out (no checkout, git failing, a file unreadable or
+gone, more than 5000 files behind one link), it is a card.
+
+The limits: what is run, imported or named is read from the repo's files by name,
+so a name built while running, a module imported without a path, a whole
+directory, what only prose describes and a part kept outside that repo are not
+seen. By the same token it takes too much: a file that any of them merely
+mentions is a card, also when the mention is in a `.gitignore` they name. The
+name lists know these words and endings only. 
+A path not written plainly takes a card too. An urgent
 one whose title, what, cause or fix uses a word of those (drop, skip, raise,
 allow, paid and so on) gets a card too. At most two
 urgent fixes are filed a day, and a title or friction fixed that way once gets a
