@@ -73,8 +73,18 @@ function chromeOf(dir: string): number | undefined {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** This process's environment without its `agent-browser` settings: they beat the flags, and can point at the user's own Chrome. */
+export const withoutBrowserSettings = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_BROWSER_")));
+
+/** Runs `agent-browser` without them; `exec` takes no environment, so `env` removes them. */
+function cli(exec: Exec, args: string[], timeout: number) {
+	const kept = withoutBrowserSettings();
+	const unset = Object.keys(process.env).filter((name) => !(name in kept)).flatMap((name) => ["-u", name]);
+	return unset.length ? exec("env", [...unset, "agent-browser", ...args], { timeout }) : exec("agent-browser", args, { timeout });
+}
+
 async function run(exec: Exec, args: string[]): Promise<any> {
-	const r = await exec("agent-browser", ["--json", ...args], { timeout: 60000 });
+	const r = await cli(exec, ["--json", ...args], 60000);
 	const reply = r.code === 0 ? JSON.parse(r.stdout) : undefined;
 	if (!reply?.success) throw new Error("agent-browser failed");
 	return reply.data;
@@ -121,7 +131,7 @@ export function checkSignin({ url, text, address, clicks }: Signin): void {
 }
 
 export async function hasBrowserCli(exec: Exec): Promise<boolean> {
-	return (await exec("agent-browser", ["--version"], { timeout: 15000 }).catch(() => undefined))?.code === 0;
+	return (await cli(exec, ["--version"], 15000).catch(() => undefined))?.code === 0;
 }
 
 /** Whether the page the browser of `session` shows has the sign. */

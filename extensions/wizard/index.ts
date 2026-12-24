@@ -48,7 +48,7 @@ import { ASK_USER_ANSWER_EVENT } from "../../vendor/rpiv-ask-user-question/event
 import { ledgerDir, mailRoot } from "../nilsson-inbox.ts";
 import { idleSender } from "../send-when-idle.ts";
 import { record } from "./applied.ts";
-import { browserEnv, checkSignin, hasBrowserCli, removeBrowser, signIn, UNPROVEN, type Signin } from "./browser.ts";
+import { browserEnv, checkSignin, hasBrowserCli, removeBrowser, signIn, UNPROVEN, withoutBrowserSettings, type Signin } from "./browser.ts";
 import { ask, askDone, askGo, askRun, cardText, isGo, visible, words, type Answer, type Ask } from "./ask.ts";
 import { goalLine } from "./goal-line.ts";
 import { applied, applyOp, checkLength, gaveUp, LIMITS, needsSignoff, newPlan, readPlan, refusal, refuseMasterPassword, renderPlan, runningStep, SIGNOFFS, slugify, STAGES, startedAt, stateDir, stillVerify, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
@@ -680,8 +680,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	const runDetached = (dir: string, cwd: string, args: string[]): (() => Promise<boolean>) => {
 		let gone = false;
 		const browser = browserEnv(dir);
-		// an inherited setting could point the wizard's browser commands at the user's own Chrome
-		const own = browser && { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_BROWSER_"))), ...browser };
+		const own = browser && { ...withoutBrowserSettings(), ...browser };
 		const child = spawn("bash", args, { cwd, detached: true, stdio: "ignore", env: own });
 		child.on("error", () => (gone = true));
 		child.on("exit", () => (gone = true));
