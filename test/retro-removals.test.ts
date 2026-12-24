@@ -1,0 +1,196 @@
+// The automatic retro's script: removing unused parts.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+
+import { type Box, DAY, DUE, SHIPPED, accepted, agree, box, candidate, candidates, comments, day, later, log, refuse, removal, ship, week } from "./retro-box.ts";
+
+/** A hundred sessions that had both parts in the last 30 days, and one before them; none used either. */
+function unused(b: Box, sessions = 100) {
+	log(b, "old", day(-45));
+	for (let i = 0; i < sessions; i++) log(b, `had${i}`, day(-10));
+}
+
+const removable = (prompt: string) => /<removals>\n([\s\S]*?)\n<\/removals>/.exec(prompt)?.[1] ?? "";
+
+test("given an unused protected part, when the retro runs, then its removal is never suggested", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(removal("tool:verify_gate"), removal("tool:verify_gate"));
+	assert.equal(b.retro().code, 0);
+	const listed = removable(b.calls()[0].at(-1)!);
+	assert.match(listed, /skill:wait-what/);
+	assert.doesNotMatch(listed, /verify_gate/);
+	assert.equal(b.read().suggestion, undefined);
+	assert.equal(b.calls().length, 2, "nothing to challenge");
+	const byHand = removable(b.run("review", "--state", b.state, "--checkout", b.repo).out);
+	assert.match(byHand, /skill:wait-what/);
+	assert.doesNotMatch(byHand, /verify_gate/);
+});
+
+test("a part is offered for removal only with a hundred sessions that had it and data from before the 30 days", () => {
+	for (const [sessions, old, offered] of [[99, true, false], [100, false, false], [100, true, true]] as const) {
+		const b = box();
+		unused(b, sessions);
+		if (!old) fs.rmSync(path.join(b.T, "agent", "sessions", "--parts--", `${day(-45).replace(/[:.]/g, "-")}_old.jsonl`));
+		b.at(5);
+		b.reply({ none: true, why: "ordinary" });
+		assert.equal(b.retro().code, 0);
+		assert.equal(removable(b.calls()[0].at(-1)!).includes("skill:wait-what"), offered, `${sessions} sessions, older data: ${old}`);
+	}
+});
+
+test("given an accepted removal, when agents try to use the part three times, then the undo card comes at once", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(removal("skill:wait-what"), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.match(b.read().suggestion.body, /## What it costs[\s\S]*## Signals of harm/);
+	assert.equal(b.answer("yes").code, 0);
+	assert.equal(b.read().changes[0].metric.path, "part.skill:wait-what");
+	ship(b, 60);
+	const attempt = (id: string, minute: number) => log(b, id, later(minute), [{ name: "read", arguments: { path: "/s/skills/wait-what/SKILL.md" } }]);
+	attempt("t1", 70);
+	attempt("t2", 80);
+	b.at(90);
+	assert.equal(b.measure().code, 0);
+	assert.equal(b.read().suggestion, undefined, "two attempts are not yet harm");
+	attempt("t3", 100);
+	b.at(110);
+	const r = b.measure();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(b.read().suggestion.undoes, "skill:wait-what");
+	assert.equal(b.check(), "card");
+	assert.equal(b.answer("yes").code, 0);
+	assert.deepEqual(b.read().removals, []);
+	assert.ok(b.read().kept["skill:wait-what"], "never suggested again");
+});
+
+test("given another change aimed at the same number in the same week, when the result is posted, then it says the effect cannot be told apart", () => {
+	const b = accepted();
+	const state = b.read();
+	state.changes.push({ ...state.changes[0], issue: 431, title: "Clear stale locks in wt" });
+	fs.writeFileSync(b.state, JSON.stringify(state));
+	ship(b);
+	week(b, SHIPPED - 60, 4, 1000);
+	week(b, SHIPPED + 60, 1, 1000);
+	b.at(DUE);
+	const r = b.measure();
+	assert.equal(r.code, 0, r.err);
+	assert.match(comments(b), /cannot tell/);
+	assert.match(comments(b), /o\/x#431/);
+	assert.deepEqual(b.read().history.slice(-2).map((h: { outcome: string }) => h.outcome), ["cannot tell", "cannot tell"]);
+	assert.equal(b.read().suggestion, undefined, "no undo card for what cannot be told");
+});
+
+test("a part made to load on demand is measured by its cost, and offered for deletion after 30 more days without use", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(removal("skill:wait-what"), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.answer("yes").code, 0);
+	ship(b, 60);
+	b.at(60 + 7 * DAY);
+	assert.equal(b.measure().code, 0);
+	assert.match(comments(b), /Seven days after shipping: helped/);
+	assert.match(comments(b), /`part\.skill:wait-what`: \d+ when suggested, \d+ in the week after/);
+	assert.match(comments(b), /\| Attempts to use it \| 0 \| 0 \|/);
+	assert.match(comments(b), /not proof/);
+	b.at(31 * DAY);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.match(removable(b.calls().at(-1)!.at(-1)!), /^- skill:wait-what: delete it/m);
+});
+
+// Where removals meet the kept candidates and the day.
+/** The day's first run over unused parts: "Ranked first" gets the card, the removal of wait-what is kept. */
+function keptRemoval() {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(candidates(candidate("Ranked first", 9), removal("skill:wait-what")), agree);
+	refuse(b, "Ranked first");
+	b.at(10);
+	return b;
+}
+
+test("a kept removal is checked again before it is suggested: protected or used since, it is dropped", () => {
+	const protectedOne = keptRemoval();
+	const state = protectedOne.read();
+	const [kept] = state.candidates;
+	state.candidates.unshift({ ...kept, title: "Load verify_gate on demand", gain: { ...kept.gain, hours: 3 }, removal: { ...kept.removal, part: "tool:verify_gate" } });
+	fs.writeFileSync(protectedOne.state, JSON.stringify(state));
+	protectedOne.reply(agree);
+	assert.equal(protectedOne.retro().code, 0);
+	assert.equal(protectedOne.read().suggestion.removal.part, "skill:wait-what");
+	assert.deepEqual(protectedOne.read().candidates, []);
+
+	const used = keptRemoval();
+	log(used, "used", later(8), [{ name: "read", arguments: { path: "/s/skills/wait-what/SKILL.md" } }]);
+	used.reply({ none: true, why: "ordinary" });
+	assert.equal(used.retro().code, 0);
+	assert.equal(used.read().suggestion, undefined);
+	assert.deepEqual(used.read().candidates, []);
+});
+
+test("the 30-day evidence of the day's first run is what later runs that day judge a removal by", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(candidates(candidate("Ranked first", 9)), agree);
+	refuse(b, "Ranked first");
+	// a rebuilt report would find no session that had the part
+	fs.rmSync(path.join(b.T, "agent", "sessions", "--parts--"), { recursive: true });
+	b.at(10);
+	b.reply(removal("skill:wait-what"), agree);
+	assert.equal(b.retro().code, 0);
+	assert.match(removable(b.calls().at(-2)!.at(-1)!), /^- skill:wait-what: /m);
+	assert.equal(b.read().suggestion.removal.part, "skill:wait-what");
+});
+
+test("a kept removal keeps its step, its number and its value to the card and the accepted change", () => {
+	const b = keptRemoval();
+	const [kept] = b.read().candidates;
+	assert.equal(kept.metric.path, "part.skill:wait-what");
+	b.reply(agree);
+	assert.equal(b.retro().code, 0);
+	const card = b.read().suggestion;
+	assert.deepEqual([card.removal, card.metric], [kept.removal, kept.metric]);
+	assert.match(card.body, /## The step[\s\S]*## Signals of harm/);
+	assert.ok(card.body.includes(`was ${kept.metric.value} on 2026-12-22.`), card.body);
+	assert.equal(b.answer("yes").code, 0);
+	const { changes, removals } = b.read();
+	assert.deepEqual([changes.at(-1).removal, changes.at(-1).metric], ["skill:wait-what", kept.metric]);
+	assert.deepEqual([removals[0].part, removals[0].stage], ["skill:wait-what", "on-demand"]);
+});
+
+test("the card that brings a removed part back comes before the kept candidates, within the day's five and beside no other card", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(candidates(removal("skill:wait-what"), candidate("Ranked", 0)), agree);
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.answer("yes").code, 0);
+	ship(b, 60);
+	for (const minute of [70, 80, 100]) log(b, `t${minute}`, later(minute), [{ name: "read", arguments: { path: "/s/skills/wait-what/SKILL.md" } }]);
+	b.at(110);
+	const day = b.read().day;
+	const measured = (over: object) => {
+		fs.writeFileSync(b.state, JSON.stringify({ ...b.read(), ...over }));
+		const r = b.measure();
+		assert.equal(r.code, 0, r.err);
+		return b.read();
+	};
+	assert.equal(measured({ day: { ...day, cards: 5 } }).suggestion, undefined, "the day has had its five");
+	const other = { title: "Another", repo: "o/x", body: "", priorities: [], problems: [], at: 0 };
+	assert.equal(measured({ day, suggestion: other }).suggestion.title, "Another");
+	const state = measured({ day, suggestion: undefined });
+	assert.equal(state.suggestion.undoes, "skill:wait-what");
+	assert.equal(state.day.cards, day.cards + 1);
+	assert.equal(b.check(), "card");
+	assert.deepEqual(state.candidates.map((c: { title: string }) => c.title), ["Ranked"]);
+});

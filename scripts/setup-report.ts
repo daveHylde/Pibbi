@@ -302,7 +302,7 @@ async function main(argv: string[]): Promise<void> {
 	const now = process.env.DISPATCH_NOW ? Number(process.env.DISPATCH_NOW) * 1000 : Date.now();
 	const sort = argv.includes("--sort") ? argv[argv.indexOf("--sort") + 1] : "cost";
 	if (sort !== "cost" && sort !== "use") {
-		console.error("usage: setup-report.ts [--json] [--sort cost|use] [--days <n>] [--repo <name|owner/name>]...");
+		console.error("usage: setup-report.ts [--json] [--sort cost|use] [--days <n>] [--no-forge] [--repo <name|owner/name>]...");
 		process.exit(2);
 	}
 	const named = argv.flatMap((arg, i) => (argv[i - 1] === "--repo" ? [arg] : []));
@@ -516,7 +516,7 @@ async function main(argv: string[]): Promise<void> {
 	const unread: string[] = [];
 	let read = 0;
 	const answers = await Promise.all(
-		[...slugs].sort().map((slug) =>
+		(argv.includes("--no-forge") ? [] : [...slugs].sort()).map((slug) =>
 			fromGitHub(slug, since, now).then(
 				(found) => ({ slug, found, error: undefined }),
 				(error: { stderr?: string; message: string }) => ({ slug, found: undefined, error: (error.stderr || error.message).trim().split("\n")[0].slice(0, 200) }),
