@@ -23,6 +23,7 @@ type Category = (typeof CATEGORIES)[number];
 
 type Span = [from: number, to: number];
 type Weeks<T> = { current: T; previous: T };
+type Source = "sessions" | "stats" | "heavy";
 type Block = { type?: string; id?: string; name?: string; arguments?: Record<string, unknown> };
 type Entry = {
 	type?: string;
@@ -228,10 +229,16 @@ function main(argv: string[]): void {
 	const verdicts = new Map<string, number[]>();
 	const runs: Run[] = [];
 	const reviewers = new Map<string, Weeks<number>>();
+	/** When each source that has anything in it begins. */
+	const starts: Partial<Record<Source, number>> = {};
+	const startsAt = (source: Source, at: number) => {
+		if (at < (starts[source] ?? Infinity)) starts[source] = at;
+	};
 	const weekOf = (at: number) => WEEKS.find((week) => at >= periods[week][0] && at <= periods[week][1]);
 	readLog(statsFilePath(process.env.PI_CODING_AGENT_DIR), (line) => {
 		const event = parsed<StatsLine>(line);
 		const at = Date.parse(event?.ts ?? "");
+		startsAt("stats", at);
 		if (!(at >= since) || !event) return;
 		if (event.kind === "findings") {
 			const week = weekOf(at);
@@ -254,6 +261,7 @@ function main(argv: string[]): void {
 	readLog(heavyLog, (line) => {
 		const job = parsed<HeavyLine>(line);
 		const start = Date.parse(job?.start ?? "");
+		startsAt("heavy", start);
 		if (!job || !Array.isArray(job.cmd) || !(start + (job.run_s ?? 0) * 1000 >= since)) return;
 		const cwd = String(job.cwd ?? "");
 		// The logged words are the arguments as given, so quote them again for the reader of command lines.
@@ -268,6 +276,8 @@ function main(argv: string[]): void {
 	for (const dir of existsSync(root) ? readdirSync(root) : [])
 		for (const name of readdirSync(join(root, dir))) {
 			const file = join(root, dir, name);
+			// A session log's name starts with when it began.
+			startsAt("sessions", Date.parse(name.replace(/^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3}Z).*/, "$1:$2:$3.$4")));
 			if (!name.endsWith(".jsonl") || statSync(file).mtimeMs < since) continue;
 			let session = "";
 			let cwd = "";
@@ -380,7 +390,6 @@ function main(argv: string[]): void {
 		}
 	}
 	const round = (n: number) => Math.round(n * 100) / 100;
-	const hours = (list: Span[]) => round(list.reduce((sum, [from, to]) => sum + to - from, 0) / HOUR);
 	const merged = (list: Span[]) => {
 		const out: Span[] = [];
 		for (const [from, to] of [...list].sort((a, b) => a[0] - b[0])) {
@@ -390,25 +399,47 @@ function main(argv: string[]): void {
 		}
 		return out;
 	};
-	const measure = (both: Weeks<Span[]>) => ({
-		sum: { current: hours(both.current), previous: hours(both.previous) },
-		union: { current: hours(merged(both.current)), previous: hours(merged(both.previous)) },
+	/** Whether `source` has anything from before the end of `week`: without that a number is not known, not 0. */
+	const covers = (source: Source, week: "current" | "previous") => (starts[source] ?? Infinity) < periods[week][1];
+	/** Both weeks' number beside each other; null where `source` has nothing for the week. */
+	const sideBySide = <T>(source: Source, both: Weeks<T>, read: (week: T) => number) => ({
+		current: covers(source, "current") ? round(read(both.current)) : null,
+		previous: covers(source, "previous") ? round(read(both.previous)) : null,
+	});
+	const measure = (source: Source, both: Weeks<Span[]>) => ({
+		sum: sideBySide(source, both, (list) => list.reduce((sum, [from, to]) => sum + to - from, 0) / HOUR),
+		union: sideBySide(source, both, (list) => merged(list).reduce((sum, [from, to]) => sum + to - from, 0) / HOUR),
 	});
 	const all: Weeks<Span[]> = { current: [], previous: [] };
 	for (const both of spans.values()) {
 		for (const week of WEEKS) for (const span of both[week]) all[week].push(span);
 	}
-	const time = Object.fromEntries([...spans].map(([category, both]) => [category, measure(both)]));
-	time.total = measure(all);
+	const time = Object.fromEntries([...spans].map(([category, both]) => [category, measure(category === "heavyQueue" ? "heavy" : "sessions", both)]));
+	time.total = measure("sessions", all);
 
-	const sideBySide = <T>(both: Weeks<T>, read: (week: T) => number) => ({ current: round(read(both.current)), previous: round(read(both.previous)) });
 	const perCheck = Object.fromEntries(
 		[...checks]
 			.sort(([, a], [, b]) => b.current.hours - a.current.hours || b.current.runs - a.current.runs)
-			.map(([check, both]) => [check, Object.fromEntries((["runs", "hours", "failures", "repeats", "caught"] as const).map((field) => [field, sideBySide(both, (count) => count[field])]))]),
+			.map(([check, both]) => [
+				check,
+				Object.fromEntries(
+					(["runs", "hours", "failures", "repeats", "caught"] as const).map((field) => [field, sideBySide(check === "gate" && field !== "hours" ? "stats" : "sessions", both, (count) => count[field])]),
+				),
+			]),
 	);
+	const perReviewer =
+		starts.stats === undefined ? null : Object.fromEntries([...reviewers].map(([reviewer, both]) => [reviewer, sideBySide("stats", both, (count) => count)]));
 
-	if (argv.includes("--json")) console.log(JSON.stringify({ periods, time, checks: perCheck, reviewers: Object.fromEntries(reviewers) }, null, 2));
+	const notes: string[] = [];
+	const named: Record<Source, string> = { sessions: "session logs", stats: "usage statistics", heavy: "heavy job log" };
+	for (const source of Object.keys(named) as Source[]) {
+		const start = starts[source];
+		if (start === undefined) notes.push(`No ${named[source]}: the numbers from them are not available.`);
+		else if (start > periods.previous[0])
+			notes.push(`The ${named[source]} start ${new Date(start).toISOString().slice(0, 10)}: the week before has ${covers(source, "previous") ? "only part of its" : "no"} data from them.`);
+	}
+
+	if (argv.includes("--json")) console.log(JSON.stringify({ periods, time, checks: perCheck, reviewers: perReviewer, notes }, null, 2));
 }
 
 if (import.meta.main) main(process.argv.slice(2));
