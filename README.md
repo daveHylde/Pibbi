@@ -138,6 +138,9 @@ Every piece is separately switchable, and no switch rewrites another:
   bundled LSP/DAP tools, per [Roles](#roles).
 - `pibbi.coreRules.disabled` — drop individual rule sections while the rest
   keep working, per [Configuring rules](#configuring-rules).
+- `pibbi.tmpClean` — off by default; `true` lets
+  [`tingfinn tmp-clean`](tingfinn/README.md#cleaning-tmp) delete ended sessions'
+  temp folders and old leftovers in `/tmp`.
 - `pi remove git:github.com/daveHylde/Pibbi` — all of it, gone.
 
 ## Request cost (slim)
@@ -1063,6 +1066,23 @@ handoff or `RESUME.md` kick-off as its focus.
 Pi's own `/resume` stays as it is: pi matches it before extension commands, so
 Pibbi cannot take that name.
 
+### Session temp folders
+
+Each session has a temp folder of its own on disk, `~/.cache/pibbi/tmp/<name>`
+(under `$XDG_CACHE_HOME` when set), readable by its user alone, as its `TMPDIR`:
+its commands, its subagents and the verify gate's check make their temporary
+files there instead of in `/tmp`, which is often memory. A resumed session gets
+its earlier folder back.
+With `pibbi.tmpClean` set to `true` (off by default),
+[`tingfinn tmp-clean`](tingfinn/README.md#cleaning-tmp) removes the folder a day
+after its session ended, and old leftovers in `/tmp`; an open board then starts
+it when `/tmp` is 80% full, and Pibbi installs no timer for it. Tool caches (Node's
+compile cache, jiti, Nx's native files) are shared by all sessions under
+`~/.cache/pibbi/shared/`. A `TMPDIR` you set yourself is kept. Handoff documents
+are found in every session's folder and in `/tmp`. The paths, the record of who
+owns a folder and what still lands
+in `/tmp` are in [docs/session-temp-folders.md](docs/session-temp-folders.md).
+
 ### Task names
 
 The interactive session names itself after its task. Each prompt you type asks
@@ -1562,11 +1582,12 @@ heavy did not start the check` with its output, launches no reviewer and counts 
 none of the 3 rounds.
 
 A check that fails because the temp directory is full is no fault in the code:
-when its file system is at 98% or more of inodes or space right after a failed
-check, or the check's output says that no space is left on the device or that the
-disk quota is exceeded (a user quota on `/tmp` fills before the file system), the
-round reports `NOT VERIFIED: /tmp is full` with the used inodes and space, still shows
-the check's output, and counts as none of the 3 rounds. A passed check stays
+when the file system of the session's [temp folder](#session-temp-folders) or of
+`/tmp` is at 98% or more of inodes or space right after a failed check, or the
+check's output says that no space is left on the device or that the disk quota is
+exceeded (a user quota on `/tmp` fills before the file system), the round reports
+`NOT VERIFIED: the temp directory is full` with the directory and its used inodes
+and space, still shows the check's output, and counts as none of the 3 rounds. A passed check stays
 passed however full it is.
 
 Once the check that runs first passes, on
@@ -2139,8 +2160,10 @@ whole suite when a changed code file is tied to none.
 
 `npm test`, `check:diff` and CI's test jobs run through `scripts/own-tmp.ts`: a test that leaves
 something in the temp directory fails the run, which names it. The run's
-directory is removed afterwards, and what a killed run left goes with the next
-run, once none of its processes is alive.
+directory is made inside `$TMPDIR` (in a Pibbi session, its
+[temp folder](#session-temp-folders)) and removed afterwards, and what a killed
+run left there goes with the next run in the same directory, once none of its
+processes is alive.
 
 Under `heavy` both, and the targeted check, run as many test processes at a time as
 the job has cores (`HEAVY_CORES`; 4 under a `heavy` that gives only `HEAVY_SLOT`),

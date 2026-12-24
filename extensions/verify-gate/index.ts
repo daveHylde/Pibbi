@@ -91,7 +91,7 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // are all deletions runs it with no arguments). With an executable `heavy` on PATH the check runs through it, waiting
 // in line for one of the machine's slots; the wait has no cap, and the check's cap starts when the slot is granted
 // (at once for a command `heavy` runs without a slot because it queues by itself: its own wait counts). A check that
-// fails on a full temp directory (`fullTmp`) is not verified either: the report says `NOT VERIFIED: /tmp is full`, and the round counts neither way. So is a `heavy` that ends
+// fails on a full temp directory (`fullTmp`) is not verified either: the report says `NOT VERIFIED: the temp directory is full`, and the round counts neither way. So is a `heavy` that ends
 // without starting the check: the report says so and shows its output.
 // The check is cancelled by an abort of verify_gate's signal or a session shutdown: not verified the same way; after a
 // shutdown the round posts nothing.
@@ -491,6 +491,20 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		});
 	}
 
+	// `<dir>: <use>` of the full temp directory a failed check is put down to (`fullTmp`): the check's own, or /tmp,
+	// which a check may name itself. A check whose `output` says so is put down to its own.
+	async function fullTemp(out: string): Promise<string | undefined> {
+		let said: string | undefined;
+		for (const dir of new Set([tmpdir(), "/tmp"])) {
+			const use = await disk(dir).catch(() => undefined);
+			const full = fullTmp(use, "");
+			if (full) return `${dir}: ${full}`;
+			const told = dir === tmpdir() && fullTmp(use, out);
+			if (told) said = `${dir}: ${told}`;
+		}
+		return said;
+	}
+
 	// The code files that changed since `prior`, the default branch's commits since left out; from the branch's fork
 	// point without a usable `prior` (`followUp`). `files`: those still there; `deleted`: whether any is gone.
 	// undefined when git cannot tell.
@@ -566,7 +580,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		const unstarted = r.started === false;
 		const ok = !r.killed && !unstarted && r.code === 0;
 		// Read right after the check, before the gate writes anything there itself.
-		const tmpFull = ok || unstarted ? undefined : fullTmp(await disk(tmpdir()).catch(() => undefined), out);
+		const tmpFull = ok || unstarted ? undefined : await fullTemp(out);
 		// Failing output past the tail goes to a log file the report names; a passing check's output is never shown.
 		let tail = out;
 		if (!ok && out.length > CHECK_TAIL) {
@@ -977,7 +991,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					sentBack.delete(c.root);
 				}
 				const reasons = [
-					...(tmpFull ? [`NOT VERIFIED: /tmp is full (${tmpFull}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round`] : []),
+					...(tmpFull ? [`NOT VERIFIED: the temp directory is full (${tmpFull}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round`] : []),
 					...(unstarted ? ["NOT VERIFIED: heavy did not start the check: its output says why, it says nothing about your code, and this round counts as no fix round"] : []),
 					...(cancelled ? ["NOT VERIFIED: the check was cancelled: it says nothing about your code, and this round counts as no fix round"] : []),
 					...(reports.some((r) => r.stale) ? ["Pibbi was updated under this session; restart pi (an agent type the gate launches is unknown now)"] : []),

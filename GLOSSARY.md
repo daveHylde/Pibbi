@@ -70,6 +70,10 @@ _Avoid_: Pin, bump
 That an issue's change has been carried out on a live system, in staging or prod, and recorded. A merged or closed issue is not applied by that.
 _Avoid_: Deployed, rolled out
 
+**Runaway command**:
+A session's command that fills the temp directory (from 80%) or its session's folder (from 50 GB) and still writes. Its session is warned and it is stopped; the session never is. A session folder of 50 GB or more is warned about also when no command writes in it.
+_Avoid_: Rogue process, leak
+
 **Lock**:
 A named right to change something alone, such as a live system. One spec holds it until its pull request is merged or closed.
 _Avoid_: Reservation, freeze
@@ -114,6 +118,10 @@ _Avoid_: Risky, plan approval
 **Footprint**:
 The estimate of what a spec will touch: features, GUI areas, configuration, infrastructure and likely files. It is an estimate, not a promise.
 _Avoid_: Expected areas, scope
+
+**Session folder**:
+A session's own temp folder on disk, its `TMPDIR`, which its commands and subagents use. It records the session and the process that own it.
+_Avoid_: Scratch dir, sandbox, temp directory (that is whatever `TMPDIR` names)
 
 **Full check**:
 The command that must pass before a PR opens. It runs what the repo's CI runs, as far as a local machine can.

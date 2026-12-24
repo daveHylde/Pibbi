@@ -432,7 +432,7 @@ export function describeCheck(check: CheckResult): { note: string; status?: stri
 	const named = check.kind ? `${checkName(check.kind).toLowerCase()} \`${check.command}\`` : `checks \`${check.command}\``;
 	const note = check.ok ? `The repo's ${named} already ran on the changed files and passed; do not rerun ${check.kind ? "it" : "them"}.` : `The repo's ${named} did not pass.`;
 	if (check.cancelled) return { note, status: "NOT VERIFIED: the check was cancelled" };
-	if (check.tmpFull) return { note, status: `NOT VERIFIED: /tmp is full (${check.tmpFull})` };
+	if (check.tmpFull) return { note, status: `NOT VERIFIED: the temp directory is full (${check.tmpFull})` };
 	if (check.unstarted) return { note, status: `NOT VERIFIED: heavy did not start the check (exit ${check.code})` };
 	const result = check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`;
 	return { note, status: `${checkName(check.kind)} ${result}${check.why ? ` (${check.why})` : ""}` };
