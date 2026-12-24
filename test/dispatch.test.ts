@@ -622,6 +622,23 @@ test("dispatch.sh leaves a session's other spec PR to the adopted session listin
 	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
 });
 
+test("dispatch.sh takes a PR number an adopted session of another repo lists as no claim on this repo's PR (#532)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [
+			{ number: 481, headRefName: "spec/484-a", state: "OPEN" },
+			{ number: 480, headRefName: "spec/484-b", state: "OPEN" },
+		],
+		adopted: [{ name: "kid-b", repo: "o/tools", pr: 481, state: "working" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.read().kids[0].pr, 481);
+});
+
 test("dispatch.sh takes a session's own spec PR over a newer one an adopted session lists (#532)", () => {
 	const o = org();
 	o.set({
@@ -1140,7 +1157,7 @@ test("dispatch.sh counts a session with a live restart mark as alive: not droppe
 const publish = (o: ReturnType<typeof org>, file: string, state: { name: string | null; pid?: number; started?: string }) => {
 	const dir = path.join(o.state, "pibbi", "sessions");
 	fs.mkdirSync(dir, { recursive: true });
-	fs.writeFileSync(path.join(dir, file), JSON.stringify({ pid: process.pid, started: startTime(process.pid), ...state }, null, 2));
+	fs.writeFileSync(path.join(dir, file), `${JSON.stringify({ pid: process.pid, started: startTime(process.pid), ...state })}\n`);
 };
 // What a session of an earlier boot, or one that died, leaves: its pid runs nothing, or another process.
 const publishStale = (o: ReturnType<typeof org>, name: string) => {
@@ -1149,6 +1166,55 @@ const publishStale = (o: ReturnType<typeof org>, name: string) => {
 	publish(o, "5555.json", { name, pid: spawnSync("true").pid, started: "" });
 };
 const listed = (n: number): Kid => ({ name: `spec${n}-owner`, role: "implementation", issue: n, tab: "kid tab", state: "working" });
+
+test("published.sh reads all the state files with one jq and prints only those of live processes (#682)", () => {
+	const T = tmpDir("published-");
+	const root = path.join(T, "pibbi");
+	const dir = path.join(root, "sessions");
+	const jq = spawnSync("bash", ["-c", "command -v jq"], { encoding: "utf8" }).stdout.trim();
+	fs.writeFileSync(path.join(T, "jq"), `#!/usr/bin/env bash\necho >>"${T}/jq.log"\nexec ${jq} "$@"\n`, { mode: 0o755 });
+	const run = () => {
+		fs.rmSync(path.join(T, "jq.log"), { force: true });
+		const r = spawnSync("bash", ["-c", 'source "$1"; live_states "$2"', "_", path.join(path.dirname(SCRIPT), "published.sh"), root], {
+			env: { ...process.env, PATH: `${T}:${process.env.PATH}` },
+			encoding: "utf8",
+		});
+		assert.equal(r.status, 0, r.stderr);
+		assert.equal(r.stderr, "");
+		assert.equal(fs.readFileSync(path.join(T, "jq.log"), "utf8"), "\n", "one jq");
+		return r.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line).name);
+	};
+	assert.deepEqual(run(), [], "no directory");
+	fs.mkdirSync(dir, { recursive: true });
+	assert.deepEqual(run(), [], "no files");
+	const live = { pid: process.pid, started: startTime(process.pid) };
+	const files = {
+		"00": '{"pid":', // no newline: must not take the next file with it
+		"01": `${JSON.stringify({ ...live, name: "a b\\n" })}\n`,
+		"02": "",
+		"03": "[1]\n",
+		"04": "3\n",
+		"05": "{broken\n",
+		"06": `${JSON.stringify({ ...live, pid: spawnSync("true").pid, name: "dead" })}\n`,
+		"07": `${JSON.stringify({ ...live, started: "1", name: "reused" })}\n`,
+		"08": `${JSON.stringify({ ...live, started: "", name: "empty" })}\n`,
+		"09": `${JSON.stringify({ pid: process.pid, name: "missing" })}\n`,
+		"10": `${JSON.stringify({ ...live, name: "last" })}\n`,
+	};
+	for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, `${file}.json`), text);
+	assert.deepEqual(run(), ["a b\\n", "last"]);
+});
+
+test("dispatch.sh starts, closes and drops nothing for sessions both named in herdr and published (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)], agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner", tab_id: "w1:t3" }] });
+	publish(o, "3333.json", { name: "spec12-owner" });
+	publish(o, "4444.json", { name: NILSSON });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"]);
+});
 
 test("dispatch.sh counts a session whose published process lives as alive, though herdr has no agent of its name (#682)", () => {
 	const o = org();
