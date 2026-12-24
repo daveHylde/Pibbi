@@ -153,7 +153,7 @@ esac
 
 	test("starting a board finds the one already watching this Gitea repo's files", () => {
 		fs.writeFileSync(path.join(own, "board"), file("decisions"));
-		const done = run("bash", [path.join(SKILL, "board-up.sh")], { HERDR_PANE_ID: "w1:p1" });
+		const done = run("bash", [path.join(SKILL, "board-up.sh"), "w1:p1"]);
 		assert.deepEqual([done.status, done.stdout + done.stderr], [0, ""]);
 	});
 
