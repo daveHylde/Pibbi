@@ -585,7 +585,8 @@ test("a new question id lifts the hold of a withdraw all from a redrafted plan",
 	await tick();
 	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
 	await assert.rejects(() => status(s, "1", "running"), DROPPED);
-	await s.call("wizard_plan", { op: "question", question: "q20" });
+	// asked after the withdraw all, which took back q17 and q20
+	await s.call("wizard_plan", { op: "question", question: "q21" });
 	assert.equal(s.plan().withdrawn, undefined);
 	await status(s, "1", "running");
 	s.stop();
