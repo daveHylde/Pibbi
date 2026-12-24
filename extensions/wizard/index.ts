@@ -812,6 +812,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const kinds = [command, interactive, secret, signin].filter(Boolean).length;
 				if (kinds > 1 || !secret !== !to || (params.more?.length && !secret)) throw new Error("give exactly one of command, interactive or secret (secret with its sink in to) or signin, or none for the card of a step of the user's");
 				const secrets = secret ? [{ secret, to: to! }, ...(params.more ?? [])] : [];
+				// a blank sink would take the value and drop it, with exit 0
+				if (secrets.some((x) => !x.to.trim())) throw new Error("a secret's sink (to) is blank: its value would be stored nowhere");
 				if (signin) checkSignin(signin);
 				const pane = !!(interactive || secret);
 				if (pane && !tell?.trim()) throw new Error("tell is required: what the user must do in the pane");
