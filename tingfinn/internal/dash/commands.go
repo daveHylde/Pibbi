@@ -51,6 +51,8 @@ type Commands struct {
 	fresh   time.Duration
 	walked  func(path string) // after an entry is walked
 	uid     int
+	// the inodes of the socket files that are bound
+	boundSockets func() (map[uint32]bool, error)
 }
 
 // IsCommand reports whether name is the first word of a board command.

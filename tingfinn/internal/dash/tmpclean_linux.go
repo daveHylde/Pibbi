@@ -66,6 +66,9 @@ func (c Commands) clean(dry bool) (string, error) {
 	if c.fresh == 0 {
 		c.fresh = scanFresh
 	}
+	if c.boundSockets == nil {
+		c.boundSockets = listBoundSockets
+	}
 	if c.proc == "" {
 		c.proc = "/proc"
 	}
@@ -236,7 +239,8 @@ func (r *cleaning) cache(dirfd int, name string, u *unused) error {
 			return err // coverage-ignore: /proc was just read
 		} // coverage-ignore: closes the branch above
 	}
-	if r.use.of(&st) != "" {
+	// a socket file that may be bound, for all that is known, stays
+	if r.use.of(&st) != "" || st.Mode&unix.S_IFMT == unix.S_IFSOCK && r.use.unbound != nil {
 		return nil
 	}
 	if !r.dry {
@@ -262,7 +266,7 @@ func newest(times ...unix.Timespec) time.Time {
 
 // scan reads anew what processes use.
 func (r *cleaning) scan() error {
-	u, err := scanUse(r.proc)
+	u, err := scanUse(r.proc, r.boundSockets)
 	if err != nil {
 		return fmt.Errorf("tmp-clean: removed nothing: what processes use cannot be read: %w", err)
 	}
@@ -483,6 +487,9 @@ func (t *tree) walk(dirfd int, name string) error {
 	case unix.S_IFSOCK:
 		if t.use.sockets[name] {
 			t.used("a socket")
+		}
+		if t.use.unbound != nil {
+			t.cannot(t.use.unbound)
 		}
 	case unix.S_IFREG:
 		// a lock file names its holder too, as an X server's /tmp/.X0-lock

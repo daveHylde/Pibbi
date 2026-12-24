@@ -665,10 +665,16 @@ meanwhile keeps its folder.
 
 An entry stays, however old, when something in it belongs to another user, cannot be read, or is used by a running
 process: an open or mapped file, a working or root directory, a program run from it, a path on a command line or in
-`TMPDIR` (the only variable read, never printed), a listening socket, a mount, or a pid file (`pid`, `*.pid`, or a
+`TMPDIR` (the only variable read, never printed), a bound socket, a mount, or a pid file (`pid`, `*.pid`, or a
 lock file `*lock` that starts with a process number, as an X server's) whose process runs. A file or directory
 under a file lock stays too (`/proc/locks`, matched by inode alone). A running session's folder always stays. Use is read again before a removal (a reading at most a second old). No link is followed
 and no mount crossed.
+
+A socket is told by the file it is, so one renamed since it was bound stays too (KeePassXC's, as Qt binds under a
+temporary name and renames): the kernel's socket list (`NETLINK_SOCK_DIAG`) names the file's inode, matched alone.
+That list covers the run's own network namespace; a socket of another is told by the path in `/proc/net/unix`, the
+name it was bound under. When the list cannot be read whole, every socket file stays (`cannot be checked`) and the rest
+of the run goes on.
 
 **Not seen.** A process that may not be looked into (another user's, root's, `ssh-agent`) shows only its command line,
 its file locks, and its sockets and mounts where it shares the run's namespaces. A file it merely holds open, its

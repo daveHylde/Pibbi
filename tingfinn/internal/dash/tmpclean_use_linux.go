@@ -18,13 +18,16 @@ type fileID struct{ dev, ino uint64 }
 
 // use is what processes use, each with what it is used as: paths and the
 // directories above them, files by their identity (whatever name they were
-// reached by), the inodes under a file lock, and the names of sockets bound by a
-// relative path.
+// reached by), the inodes under a file lock, the names of sockets bound by a
+// relative path, and the inodes of bound socket files, or why those are not
+// known.
 type use struct {
 	at      map[string]string
 	ids     map[fileID]string
 	locked  map[uint64]bool
 	sockets map[string]bool
+	bound   map[uint32]bool
+	unbound error
 	seen    map[string]bool
 }
 
@@ -35,6 +38,9 @@ func (u *use) of(st *unix.Stat_t) string {
 	}
 	if u.locked[st.Ino] {
 		return "a file lock"
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFSOCK && u.bound[uint32(st.Ino)] {
+		return "a socket"
 	}
 	return ""
 }
@@ -107,7 +113,7 @@ func hidden(err error) bool {
 // locks read, and its sockets and mounts where it shares this run's namespaces.
 // Its open files, working directory and environment are not seen, and keeping
 // all that it might use would keep everything for ever: there is always one.
-func scanUse(proc string) (*use, error) {
+func scanUse(proc string, boundSockets func() (map[uint32]bool, error)) (*use, error) {
 	u := &use{at: map[string]string{}, ids: map[fileID]string{}, locked: map[uint64]bool{}, sockets: map[string]bool{}, seen: map[string]bool{}}
 	for _, f := range []string{"net/unix", "mountinfo"} {
 		if _, err := os.ReadFile(filepath.Join(proc, "self", f)); err != nil {
@@ -119,6 +125,8 @@ func scanUse(proc string) (*use, error) {
 		return nil, err // coverage-ignore: self was just read in it
 	} // coverage-ignore: closes the branch above
 	u.locks(string(locks))
+	// only of this run's network namespace; the others' go by the paths below
+	u.bound, u.unbound = boundSockets()
 	dirs, err := os.ReadDir(proc)
 	if err != nil {
 		return nil, err // coverage-ignore: self was just read in it
