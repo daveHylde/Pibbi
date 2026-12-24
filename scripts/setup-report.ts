@@ -3,11 +3,12 @@
  * The setup report: where the time goes and what each check catches, for the last seven days beside the seven
  * before, counted from Pi's session logs with no model. README "Setup report" says how each number is found.
  *
- *   setup-report.ts [--json]
+ *   setup-report.ts [--json] [--repo <name|owner/name>]...
  */
+import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 import { agentDirPath } from "../extensions/settings-file.ts";
@@ -23,7 +24,8 @@ type Category = (typeof CATEGORIES)[number];
 
 type Span = [from: number, to: number];
 type Weeks<T> = { current: T; previous: T };
-type Source = "sessions" | "stats" | "heavy";
+type Source = "sessions" | "stats" | "heavy" | "github";
+type Repo = { name: string; slug?: string };
 type Block = { type?: string; id?: string; name?: string; arguments?: Record<string, unknown> };
 type Entry = {
 	type?: string;
@@ -33,7 +35,9 @@ type Entry = {
 	message?: { role?: string; content?: unknown; timestamp?: number; toolCallId?: string; durationMs?: number; isError?: boolean };
 };
 type StatsLine = { ts?: string; session?: string; kind?: string; name?: string; findings?: Array<{ reviewer?: string }> };
-type HeavyLine = { start?: string; run_s?: number; waited_s?: number; exit?: number; cwd?: string; cmd?: string[] };
+type HeavyLine = { start?: string; run_s?: number; waited_s?: number; exit?: number; repo?: string | null; cwd?: string; cmd?: string[] };
+type Pull = { updated_at: string; created_at: string; merged_at?: string | null };
+type CiRun = { name?: string; head_branch?: string; conclusion?: string | null; created_at: string; run_started_at?: string; updated_at: string };
 type Job = { queued: number; start: number; end: number; exit: number; cwd: string; command: Command };
 type Check = { name: string; key: string };
 type Command = { category: Category; checks: Check[] };
@@ -207,6 +211,57 @@ function eachLine(file: string, visit: (line: string) => void): void {
 	}
 }
 
+const run = (cmd: string, args: string[]) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024, timeout: 30_000 });
+
+const repos = new Map<string, Repo>();
+/** The repo a directory belongs to, as the verify gate names it. A removed worktree is named by its folder, `<repo>.<branch>`. */
+function repoOf(cwd: string): Repo {
+	let repo = repos.get(cwd);
+	if (repo) return repo;
+	const git = (...args: string[]) => {
+		try {
+			return run("git", ["-C", cwd, ...args]).trim();
+		} catch {
+			return "";
+		}
+	};
+	const common = existsSync(cwd) ? git("rev-parse", "--path-format=absolute", "--git-common-dir") : "";
+	const url = common ? git("remote", "get-url", "origin").replace(/\/$/, "").replace(/\.git$/, "") : "";
+	const slug = /github\.com[:/](?:\d+\/)?([^/]+\/[^/]+)$/.exec(url)?.[1];
+	const folder = /\/repos\/([^/]+)/.exec(cwd)?.[1] ?? basename(cwd);
+	const name = url ? basename(url) : common ? basename(dirname(common)) : folder.replace(/(?!^)\..*/, "");
+	repos.set(cwd, (repo = { name, slug }));
+	return repo;
+}
+
+/** The merged pull requests and finished CI runs of one repo since `since`, over REST. */
+function fromGitHub(slug: string, since: number, now: number): { pulls: Pull[]; runs: CiRun[] } {
+	const api = <T>(path: string) => JSON.parse(run("gh", ["api", `repos/${slug}/${path}`])) as T;
+	const pulls: Pull[] = [];
+	for (let page = 1; ; page++) {
+		const found = api<Pull[]>(`pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+		pulls.push(...found);
+		if (found.length < 100 || Date.parse(found[found.length - 1].updated_at) < since) break;
+	}
+	const second = (ms: number) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
+	const runs: CiRun[] = [];
+	// GitHub lists at most 1000 runs for one query, so halve the time until the runs in it fit.
+	const list = (from: number, to: number) => {
+		const path = `actions/runs?event=pull_request&created=${second(from)}..${second(to)}&per_page=100`;
+		const first = api<{ total_count: number; workflow_runs: CiRun[] }>(`${path}&page=1`);
+		if (first.total_count > 1000 && to - from > HOUR) {
+			const half = Math.floor((from + to) / 2000) * 1000;
+			list(from, half);
+			list(half + 1000, to);
+			return;
+		}
+		runs.push(...first.workflow_runs);
+		for (let page = 2; (page - 1) * 100 < Math.min(first.total_count, 1000); page++) runs.push(...api<{ workflow_runs: CiRun[] }>(`${path}&page=${page}`).workflow_runs);
+	};
+	list(since, now);
+	return { pulls, runs };
+}
+
 /** `visit` for each line of `file`; false when there is no such file. */
 function readLog(file: string, visit: (line: string) => void): boolean {
 	if (!existsSync(file)) return false;
@@ -216,6 +271,11 @@ function readLog(file: string, visit: (line: string) => void): boolean {
 
 function main(argv: string[]): void {
 	const now = Date.now();
+	const named = argv.flatMap((arg, i) => (argv[i - 1] === "--repo" ? [arg] : []));
+	const limit = new Set(named.map((repo) => basename(repo).toLowerCase()));
+	const inScope = (name: string) => !limit.size || limit.has(name.toLowerCase());
+	const slugs = new Set(named.filter((repo) => repo.includes("/")));
+	const gateRuns = new Map<string, Run[]>();
 	const periods: Weeks<Span> = { current: [now - WEEK, now], previous: [now - 2 * WEEK, now - WEEK] };
 	const since = periods.previous[0];
 	const spans = new Map<Category, Weeks<Span[]>>(CATEGORIES.map((category) => [category, { current: [], previous: [] }]));
@@ -242,7 +302,7 @@ function main(argv: string[]): void {
 		if (!(at >= since) || !event) return;
 		if (event.kind === "findings") {
 			const week = weekOf(at);
-			for (const { reviewer } of week && Array.isArray(event.findings) ? event.findings : []) {
+			for (const { reviewer } of week && inScope(String(event.name)) && Array.isArray(event.findings) ? event.findings : []) {
 				const count = reviewers.get(String(reviewer)) ?? { current: 0, previous: 0 };
 				count[week as "current" | "previous"]++;
 				reviewers.set(String(reviewer), count);
@@ -252,7 +312,7 @@ function main(argv: string[]): void {
 		if (event.kind !== "verdict") return;
 		const session = String(event.session);
 		// Hours come from the gate's time in the session, below; a gate run is one verdict.
-		runs.push({ check: "gate", key: `gate ${session}`, at, hours: 0, passed: event.name === "passed", failed: event.name === "problems found" });
+		gateRuns.set(session, [...(gateRuns.get(session) ?? []), { check: "gate", key: `gate ${session}`, at, hours: 0, passed: event.name === "passed", failed: event.name === "problems found" }]);
 		verdicts.set(session, [...(verdicts.get(session) ?? []), at]);
 	});
 
@@ -264,6 +324,7 @@ function main(argv: string[]): void {
 		startsAt("heavy", start);
 		if (!job || !Array.isArray(job.cmd) || !(start + (job.run_s ?? 0) * 1000 >= since)) return;
 		const cwd = String(job.cwd ?? "");
+		if (limit.size && !inScope(job.repo ? basename(job.repo) : repoOf(cwd).name)) return;
 		// The logged words are the arguments as given, so quote them again for the reader of command lines.
 		const text = job.cmd.map((word) => `'${String(word).replaceAll("'", `'\\''`)}'`).join(" ");
 		jobs.push({ queued: start - (job.waited_s ?? 0) * 1000, start, end: start + (job.run_s ?? 0) * 1000, exit: job.exit ?? 0, cwd, command: readCommand(text, cwd) });
@@ -281,16 +342,22 @@ function main(argv: string[]): void {
 			if (!name.endsWith(".jsonl") || statSync(file).mtimeMs < since) continue;
 			let session = "";
 			let cwd = "";
+			let skip = false;
 			const asked = new Map<string, Block>();
 			const toolGates: Span[] = [];
 			/** For each of the session's verdicts, the last thing logged before it: where a gate at a turn's end began. */
 			let turnEnds: Array<{ at: number; from: number }> = [];
 			eachLine(file, (line) => {
-				const entry = parsed<Entry>(line);
+				const entry = skip ? undefined : parsed<Entry>(line);
 				if (!entry) return;
 				if (entry.type === "session") {
 					session = String(entry.id);
 					cwd = String(entry.cwd ?? "");
+					const repo = repoOf(cwd);
+					skip = !inScope(repo.name);
+					if (skip) return;
+					if (repo.slug) slugs.add(repo.slug);
+					if (limit.size) runs.push(...(gateRuns.get(session) ?? []));
 					turnEnds = (verdicts.get(session) ?? []).map((at) => ({ at, from: 0 }));
 					return;
 				}
@@ -325,6 +392,7 @@ function main(argv: string[]): void {
 			gates.push(...toolGates);
 		}
 	for (const [from, to] of gates) add("gate", from, to);
+	if (!limit.size) runs.push(...[...gateRuns.values()].flat());
 
 	const jobRun = ({ start, end, exit }: Job, { name, key }: Check): Run => ({ check: name, key, at: start, hours: (end - start) / HOUR, passed: exit === 0, failed: exit !== 0 });
 	// Each heavy job ran inside the call that started it, unless that call went on without it (in the background).
@@ -362,6 +430,34 @@ function main(argv: string[]): void {
 		});
 	}
 
+	const merged: Weeks<number[]> = { current: [], previous: [] };
+	const githubChecks = new Set<string>();
+	const unread: string[] = [];
+	let read = 0;
+	for (const slug of slugs) {
+		try {
+			const found = fromGitHub(slug, since, now);
+			read++;
+			for (const pull of found.pulls) {
+				const at = Date.parse(pull.merged_at ?? "");
+				const week = weekOf(at);
+				if (week) merged[week].push((at - Date.parse(pull.created_at)) / HOUR);
+			}
+			for (const ci of found.runs) {
+				if (!["success", "failure", "timed_out"].includes(ci.conclusion ?? "")) continue;
+				const check = `CI ${ci.name}`;
+				githubChecks.add(check);
+				const at = Date.parse(ci.run_started_at ?? ci.created_at);
+				const failed = ci.conclusion !== "success";
+				runs.push({ check, key: `${slug} ${check} ${ci.head_branch}`, at, hours: (Date.parse(ci.updated_at) - at) / HOUR, passed: !failed, failed });
+			}
+		} catch (error) {
+			const { stderr, message } = error as { stderr?: string; message: string };
+			unread.push(`${slug} (${(stderr || message).trim().split("\n")[0].slice(0, 200)})`);
+		}
+	}
+	if (read) starts.github = since;
+
 	const checks = new Map<string, Weeks<Tally>>();
 	const tally = (check: string) => {
 		let both = checks.get(check);
@@ -390,7 +486,7 @@ function main(argv: string[]): void {
 		}
 	}
 	const round = (n: number) => Math.round(n * 100) / 100;
-	const merged = (list: Span[]) => {
+	const union = (list: Span[]) => {
 		const out: Span[] = [];
 		for (const [from, to] of [...list].sort((a, b) => a[0] - b[0])) {
 			const last = out.at(-1);
@@ -408,7 +504,7 @@ function main(argv: string[]): void {
 	});
 	const measure = (source: Source, both: Weeks<Span[]>) => ({
 		sum: sideBySide(source, both, (list) => list.reduce((sum, [from, to]) => sum + to - from, 0) / HOUR),
-		union: sideBySide(source, both, (list) => merged(list).reduce((sum, [from, to]) => sum + to - from, 0) / HOUR),
+		union: sideBySide(source, both, (list) => union(list).reduce((sum, [from, to]) => sum + to - from, 0) / HOUR),
 	});
 	const all: Weeks<Span[]> = { current: [], previous: [] };
 	for (const both of spans.values()) {
@@ -423,23 +519,115 @@ function main(argv: string[]): void {
 			.map(([check, both]) => [
 				check,
 				Object.fromEntries(
-					(["runs", "hours", "failures", "repeats", "caught"] as const).map((field) => [field, sideBySide(check === "gate" && field !== "hours" ? "stats" : "sessions", both, (count) => count[field])]),
+					(["runs", "hours", "failures", "repeats", "caught"] as const).map((field) => [field, sideBySide(githubChecks.has(check) ? "github" : check === "gate" && field !== "hours" ? "stats" : "sessions", both, (count) => count[field])]),
 				),
 			]),
 	);
 	const perReviewer =
 		starts.stats === undefined ? null : Object.fromEntries([...reviewers].map(([reviewer, both]) => [reviewer, sideBySide("stats", both, (count) => count)]));
 
-	const notes: string[] = [];
-	const named: Record<Source, string> = { sessions: "session logs", stats: "usage statistics", heavy: "heavy job log" };
-	for (const source of Object.keys(named) as Source[]) {
-		const start = starts[source];
-		if (start === undefined) notes.push(`No ${named[source]}: the numbers from them are not available.`);
-		else if (start > periods.previous[0])
-			notes.push(`The ${named[source]} start ${new Date(start).toISOString().slice(0, 10)}: the week before has ${covers(source, "previous") ? "only part of its" : "no"} data from them.`);
-	}
+	const median = (list: number[]) => {
+		const sorted = [...list].sort((a, b) => a - b);
+		return sorted.length ? (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.ceil((sorted.length - 1) / 2)]) / 2 : null;
+	};
+	const hoursToMerge = (week: "current" | "previous") => {
+		const middle = median(merged[week]);
+		return middle === null ? null : round(middle);
+	};
+	const pullRequests = read
+		? { merged: sideBySide("github", merged, (list) => list.length), hoursToMerge: { current: hoursToMerge("current"), previous: hoursToMerge("previous") } }
+		: null;
 
-	if (argv.includes("--json")) console.log(JSON.stringify({ periods, time, checks: perCheck, reviewers: perReviewer, notes }, null, 2));
+	const notes: string[] = [];
+	const logs = { sessions: "session logs", stats: "usage statistics", heavy: "heavy job log" };
+	for (const source of Object.keys(logs) as Array<keyof typeof logs>) {
+		const start = starts[source];
+		if (start === undefined) notes.push(`No ${logs[source]}: the numbers from it are not available.`);
+		else if (start > periods.previous[0])
+			notes.push(`The ${logs[source]} begins ${new Date(start).toISOString().slice(0, 10)}: the week before has ${covers(source, "previous") ? "only part of its" : "no"} data from it.`);
+	}
+	if (!slugs.size) notes.push("No repo on GitHub: no pull request or CI numbers.");
+	else if (!read) notes.push(`GitHub could not be read, so pull request and CI numbers are left out: ${unread.join("; ")}`);
+	else if (unread.length) notes.push(`GitHub could not be read for ${unread.join("; ")}: pull request and CI numbers leave it out.`);
+
+	const report = {
+		periods,
+		repos: named.length ? named : null,
+		time,
+		checks: perCheck,
+		reviewers: perReviewer,
+		pullRequests,
+		notes,
+	};
+	console.log(argv.includes("--json") ? JSON.stringify(report, null, 2) : render(report));
+}
+
+type Pair = { current: number | null; previous: number | null };
+type Report = {
+	periods: Weeks<Span>;
+	repos: string[] | null;
+	time: Record<string, { sum: Pair; union: Pair }>;
+	checks: Record<string, Record<string, Pair>>;
+	reviewers: Record<string, Pair> | null;
+	pullRequests: { merged: Pair; hoursToMerge: Pair } | null;
+	notes: string[];
+};
+
+const LABELS: Record<Category | "total", string> = {
+	model: "model",
+	checks: "tests and checks",
+	gate: "gate",
+	ci: "waiting for CI",
+	mergeTrain: "merge train",
+	heavyQueue: "heavy queue",
+	other: "other commands",
+	questions: "questions to the user",
+	total: "all of these",
+};
+/** The checks the text names; `--json` has all. */
+const TEXT_CHECKS = 30;
+
+/** Rows as columns, each as wide as its longest cell. */
+function table(rows: string[][]): string[] {
+	const widths = rows[0].map((_, i) => Math.max(...rows.map((row) => row[i].length)));
+	return rows.map((row) => row.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd());
+}
+
+/** This week's number with the week before's in brackets. */
+function beside({ current, previous }: Pair, unit = ""): string {
+	const shown = (n: number | null) => (n === null ? "n/a" : `${n}${unit}`);
+	return `${shown(current)} (${shown(previous)})`;
+}
+
+function render({ periods, repos: limit, time, checks, reviewers, pullRequests, notes }: Report): string {
+	const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+	const rows = Object.entries(checks);
+	const lines = [
+		`Setup report, ${day(periods.current[0])} to ${day(periods.current[1])}, ${limit ? limit.join(", ") : "every repo"}. In brackets: the week before.`,
+		"",
+		...table([
+			["Time", "summed", "overlaps once"],
+			...[...CATEGORIES, "total" as const].map((category) => [LABELS[category], beside(time[category].sum, " h"), beside(time[category].union, " h")]),
+		]),
+		"",
+		...table([
+			["Check", "runs", "hours", "failures", "repeats after a pass", "caught by repeats"],
+			...rows
+				.slice(0, TEXT_CHECKS)
+				.map(([check, count]) => [check, beside(count.runs), beside(count.hours, " h"), beside(count.failures), beside(count.repeats), beside(count.caught)]),
+		]),
+	];
+	if (!rows.length) lines.push("none");
+	if (rows.length > TEXT_CHECKS) lines.push(`… ${rows.length - TEXT_CHECKS} more checks in --json`);
+	const findings = reviewers && Object.entries(reviewers).sort(([, a], [, b]) => (b.current ?? 0) - (a.current ?? 0));
+	lines.push("", `Reviewer findings: ${!findings ? "n/a" : findings.map(([reviewer, count]) => `${reviewer} ${beside(count)}`).join(", ") || "none"}`);
+	lines.push(
+		pullRequests
+			? `Pull requests merged: ${beside(pullRequests.merged)}; median time to merge ${beside(pullRequests.hoursToMerge, " h")}`
+			: "Pull requests: n/a",
+	);
+	if (notes.length) lines.push("", ...notes);
+	return lines.join("\n");
 }
 
 if (import.meta.main) main(process.argv.slice(2));

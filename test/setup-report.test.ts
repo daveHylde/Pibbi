@@ -265,7 +265,7 @@ test("given named repos, when the report runs, then only their logs are counted"
 test("given no flag, when the report runs, then it prints each number beside the week before", () => {
 	const f = fixture();
 	const cwd = f.repo("app");
-	f.session("a", cwd, [model(ago(1, 3), ago(1)), model(ago(8, 2), ago(8)), ...bash("go test", ago(1), ago(1) + HOUR / 2)]);
+	f.session("a", cwd, [model(ago(8, 2), ago(8)), model(ago(1, 3), ago(1)), ...bash("go test", ago(1), ago(1) + HOUR / 2)]);
 
 	const text = f.run();
 
