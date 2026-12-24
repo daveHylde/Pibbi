@@ -4401,6 +4401,50 @@ test("CI does not count on a branch that changes a workflow file, or whose diff 
 	expect(lookupsOf(unread)).toEqual([]);
 });
 
+test("a tree that changes during the CI lookup is not verified and records no full pass", async () => {
+	const h = await targetedHost(ciBoth);
+	h.gh = ci((name, sha) => {
+		writeFileSync(join(h.dir, "late.ts"), "during the lookup\n");
+		return greenAnswer(name, sha);
+	});
+	const text = await h.verifyGate();
+	expect(text).toContain("round 1: not verified");
+	expect(text).toContain("the working tree changed during the full check");
+	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
+});
+
+test("verify_gate cancelled during the CI lookup records no full pass and gives no go ahead", async () => {
+	const h = await targetedHost(ciBoth);
+	const cancel = new AbortController();
+	h.gh = ci((name, sha) => {
+		cancel.abort();
+		return greenAnswer(name, sha);
+	});
+	const text = await h.verifyGate(cancel.signal);
+	expect(lookupsOf(h)).not.toEqual([]);
+	expect(text).not.toContain("go ahead");
+	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
+});
+
+test("CI does not count for a tree edited after the round's snapshot, before the lookup", async () => {
+	const h = await branchWith("a.ts", ciOnly);
+	h.gh = ci();
+	// the round's first `--numstat` diff follows its snapshot; HEAD's tree still equals that snapshot
+	let edited = false;
+	h.gitFails = (args) => {
+		if (!edited && args.includes("--numstat")) {
+			edited = true;
+			writeFileSync(join(h.dir, "late.ts"), "before the lookup\n");
+		}
+		return false;
+	};
+	const text = await h.verifyGate();
+	expect(edited).toBe(true);
+	expect(commands(h)).toEqual(["full"]);
+	expect(lookupsOf(h)).toEqual([]);
+	expect(text).not.toContain("CI passed");
+});
+
 test("a full pass from CI pays what a failed full check owed", async () => {
 	const full = await breakable();
 	const h = await targetedHost({ ...full.settings, ciChecks });

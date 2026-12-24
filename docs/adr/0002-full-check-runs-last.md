@@ -14,5 +14,5 @@ In the seven days to 23 December 2026, 387 gate runs were on a branch whose chec
 - A fault only the full check finds shows after the review. Its fix needs a targeted check and a review of the fix before the full check runs again.
 - A targeted pass is no permission to push, except on a branch with a recorded full pass and an open PR that is not a draft: CI runs the full check there and nothing merges until it is green. The report names which check ran.
 - A repo that names no targeted check keeps the full check in every round.
-- Where a repo names `ciChecks`, `verify_gate` does not repeat locally a full check CI passed on HEAD, on a draft PR or none too (#733): with nothing uncommitted and no workflow file changed on the branch, CI's green runs are the pass. In doubt it runs locally.
 - So does a branch in the strict group (production, databases, login and access, secrets, deletion of data), where a late fault costs more than the repeats (#616).
+- Where a repo names `ciChecks`, `verify_gate` does not repeat locally a full check CI passed on HEAD, on a draft PR or none too (#733): with nothing uncommitted and no workflow file changed on the branch, CI's green runs are the pass. In doubt it runs locally.
