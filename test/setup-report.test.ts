@@ -339,3 +339,21 @@ test("given a loop that waits for a pull request to merge, when the report runs,
 	assert.equal(time.mergeTrain.sum.current, 2);
 	assert.equal(time.other.sum.current, 1);
 });
+
+test("given heavy jobs from before the structured log, when the report runs, then the plain job log gives them", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("old", cwd, [model(ago(20), ago(20) + HOUR)]);
+	const local = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace("T", " ");
+	/** A line of `jobs.log`: written when the job ends. */
+	const line = (end: number) => `${local(end)} slot=1 others=0 waited=1800s ran=3600s exit=1 cwd=${cwd} cmd=go test ./...`;
+	f.heavy([{ start: ago(2), run: 3600, waited: 3600, cwd, cmd: ["go", "test"] }]);
+	// The second job is in both logs, and is counted once.
+	writeFileSync(join(f.home, ".local", "state", "heavy", "jobs.log"), [line(ago(9)), line(ago(2) + HOUR), "a torn li"].join("\n"));
+
+	const { time, checks } = f.report();
+
+	assert.deepEqual(time.heavyQueue.sum, { current: 1, previous: 0.5 });
+	assert.deepEqual(checks["go test"].runs, { current: 1, previous: 1 });
+	assert.deepEqual(checks["go test"].failures, { current: 0, previous: 1 });
+});
