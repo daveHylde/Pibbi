@@ -1881,8 +1881,9 @@ off, no write access, e.g. a machine without a dotfiles repo) it is a local file
 `~/.retro-notes/<repo folder or global>/<slug>.md`, deleted once built or dropped. It is written to be public whatever the repo's visibility: no
 session ids, local paths, hostnames, secrets, raw commands or another repo's
 private data. Its body holds `Kind` (check, rule, doc or tool), `Seen` and
-`Big`, then the snag and its public-safe evidence. Notes never get a triage
-label, so triage and agent queues skip them.
+`Big`, then the snag and its public-safe evidence. A note gets no other triage
+label, so agent queues skip it, until the automatic retro's suggestion from it
+gets a yes: it is then `ready-for-agent` work.
 
 - `/retro note` first prints the session's friction
   summary from the usage stats (`scripts/friction-summary.ts`, about ten lines:
@@ -1908,13 +1909,21 @@ With herr-nilsson's dispatcher running, a retro also runs by itself
 (`scripts/retro-check.ts`). Each round it looks, without a model, for new
 friction in the usage stats: the same `bash` error twice (red tests, searches
 without matches, aborted commands and timeouts are none), or, looked at hourly,
-five failed gate rounds in one session. At most one run a day, and only with a free
-agent slot and no pause: Sonnet proposes a change, Opus challenges its cause, size
-and duplicates, at most two rounds, on the active profile's provider. An agreed
-suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
-`ready-for-agent` issue in one of your repos under `~/repos`, which the
-dispatcher starts in its turn once you approve it.
-A no returns only when two more sessions hit the problem.
+five failed gate rounds in one session. It also looks, at most hourly, for an open
+retro note not yet suggested: an issue labelled `needs-triage`, not
+`ready-for-agent`, starting `**Kind:**`, in one of your repos under `~/repos`; a
+look that finds one asks for a run until one starts. A run is given at most 20
+notes, 4000 characters of each body: those offered longest ago or never first,
+then the most seen. When GitHub cannot be asked, the retro works on friction
+alone. At most one run a day, and only with a free agent slot and no pause: Sonnet proposes a change from
+the friction and the notes, Opus challenges its cause, size and duplicates, at
+most two rounds, on the active profile's provider. An agreed suggestion reaches
+you as one yes or no card (`retro-card.md`), naming the note it comes from, if
+any. A yes makes a `ready-for-agent` issue in one of your repos under `~/repos`,
+which the dispatcher starts in its turn once you approve it; for a note, the note itself becomes that
+issue, so there is no second copy. A refused friction suggestion returns only when
+two more sessions hit the problem; a note is suggested once, and stays open after
+a no.
 
 Seven days after a merged PR closed that issue, the script counts the suggestion's
 friction again, by the same rule, in the seven days before and after the merge, and

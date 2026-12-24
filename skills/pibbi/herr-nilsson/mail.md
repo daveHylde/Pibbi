@@ -30,7 +30,7 @@ Where two instructions conflict, the newest applies; where they do not, both do,
 - **A wait** reported in any mail: before you pass it on, check it as **Waits** in work.md says (What starts).
 - **`withdraw q<n>: <reason>`**: do not answer it; drop its item from `waiting`, and `withdraw` what you passed on under the same id to another session.
 - **`done: …`**: tell the user in a few lines, unasked. Drop the item from `waiting`.
-- **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): nothing to do, a yes has already made the issue.
+- **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): nothing to do, a yes has already made the issue, or turned the retro note into it.
 - **`from now on nothing new starts in <repo> without David's yes … Recorded as approved, as it was running: …`** from the dispatcher, once: tell the user that list.
 - **`starting and restarting nothing in <repo>: …`** from the dispatcher: the approval record cannot be read. It is an `incident:`; never write or repair the record by hand.
 - **A failed start** from the dispatcher (`could not start spec<n>-owner …`): it retries by itself; the same item failing twice → `incident:` to the user with its error.

@@ -102,7 +102,7 @@ esac
 	fs.writeFileSync(retro, `#!/usr/bin/env bash
 echo "$*" >>"${T}/retro.log"
 case $1 in
-  check) cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
+  check) [ ! -f "${T}/check-err" ] || cat "${T}/check-err" >&2; cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
   measure) [ ! -f "${T}/measure-fail" ] || { echo "o/x#430: HTTP 502" >&2; exit 1; } ;;
   repo-dir) [ -d "${T}/tools" ] && echo "${T}/tools" ;;
 esac
@@ -1436,11 +1436,11 @@ test("dispatch.sh mails a failed card start and tries it again later the same da
 
 const retroCalls = (o: ReturnType<typeof org>, verb: string) => (fs.existsSync(path.join(o.T, "retro.log")) ? fs.readFileSync(path.join(o.T, "retro.log"), "utf8").split("\n").filter((l) => l.startsWith(`${verb} `)) : []);
 
-test("dispatch.sh runs the retro in the background on new friction, and not while paused or with no free agent slot", async () => {
+test("dispatch.sh runs the retro in the background when the check says run, and not while paused or with no free agent slot", async () => {
 	const o = org();
 	const state = o.decisions.replace(".decisions.json", ".retro.json");
 	o.run();
-	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state}`]);
+	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state} --checkout ${o.repo}`]);
 	assert.deepEqual(retroCalls(o, "measure"), [`measure --state ${state}`]);
 	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
 	o.pause();
@@ -1462,6 +1462,17 @@ test("dispatch.sh asks for the measurements before the check, and a failing one 
 	assert.equal(r.code, 0);
 	assert.match(r.out, /retro measure: o\/x#430: HTTP 502/);
 	assert.match(fs.readFileSync(path.join(o.T, "retro.log"), "utf8"), /^measure [^\n]*\ncheck /m);
+});
+
+test("dispatch.sh says what a successful retro check wrote to stderr, and its verdict still counts", async () => {
+	const o = org();
+	fs.writeFileSync(path.join(o.T, "check-err"), "retro-check: the retro notes were not read: gh: HTTP 502\n");
+	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
+	const r = o.run();
+	assert.equal(r.code, 0);
+	assert.match(r.out, /retro check: retro-check: the retro notes were not read: gh: HTTP 502/);
+	for (let i = 0; i < 100 && !retroCalls(o, "run").length; i++) await new Promise((done) => setTimeout(done, 50));
+	assert.equal(retroCalls(o, "run").length, 1);
 });
 
 test("dispatch.sh opens one retro card session for an agreed suggestion, and none while it is open", () => {
