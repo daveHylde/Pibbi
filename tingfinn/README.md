@@ -173,7 +173,7 @@ has approved it.
   no parent on the board are grouped by their **Priority**, the issue field, else the project's
   single-select field named `Priority`: `Urgent`, `High`, `Medium`, `Low`, any other value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
   under `done`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's `short`
-  when it has one; it gets all the room the other columns leave and is cut only where they need it); its sub-issue
+  when it has one, without a leading `#<n>` that repeats the line's; it gets all the room the other columns leave and is cut only where they need it); its sub-issue
   progress as `done/total` in purple (`20/33`; done is the closed sub-issues, plus the open ones ticked
   (`- [x] #<t> …`) in the body of the spec's open PR, head `spec/<n>-…`); its session: its tab index in square
   brackets, then its agent's herdr state mark (as below, done `✓`): `[5] ●`, or `no tab` and the mark without one; its

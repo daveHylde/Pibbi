@@ -1050,6 +1050,11 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 		}
 		return "#" + strconv.Itoa(l.n) + " "
 	}
+	for i := range lines { // a short may lead with the number the line already has
+		if !snap && lines[i].n != 0 {
+			lines[i].title = strings.TrimPrefix(lines[i].title, ref(lines[i]))
+		}
+	}
 	left := func(l boardLine) string {
 		cell, _ := posCell(l)
 		before, after := markCell(l)
