@@ -1427,14 +1427,14 @@ check catches and what each [part](#parts-of-the-setup) of the setup costs, for 
 counts from logs already on the machine, calls no model, and changes nothing.
 
 ```bash
-node --experimental-strip-types <pibbi>/scripts/setup-report.ts [--json] [--sort cost|use] [--repo <name|owner/name>]...
+node --experimental-strip-types <pibbi>/scripts/setup-report.ts [--json] [--sort cost|use] [--days <n>] [--repo <name|owner/name>]...
 ```
 
 The automatic retro (Retro notes, below), once it has run here, is a part too,
 `retro:automatic`, with its model runs, their hours, tokens and last use, whatever
 `--repo` says.
 
-`--json` prints every number as `{current, previous}`, with every check (the text
+`--days <n>` compares the last `n` days with the `n` before in place of the week. `--json` prints every number as `{current, previous}`, with every check (the text
 lists the 30 with the most hours this week). Without `--repo` it covers every repo
 with session logs.
 
@@ -2126,7 +2126,8 @@ keeps those not yet suggested (`candidates` in the state file): a later run asks
 Sonnet again only when nothing is kept or there is new friction or a new note. A
 kept one is dropped after a week, when its friction was not met for a week, when
 its note is closed or triaged, or when you answer a suggestion with the same
-title, note or friction. Opus challenges the best one's cause, numbers, gain, size
+title, note or friction, and a kept removal when it no longer qualifies (see
+**Removals**). Opus challenges the best one's cause, numbers, gain, size
 and duplicates, at most two rounds, on the active profile's provider. All four
 sources are given as data, never as instructions. A retro note is an issue labelled
 `needs-triage`, not `ready-for-agent`, starting `**Kind:**`; a run is given at
@@ -2153,6 +2154,28 @@ issue, so there is no second copy. A refused friction suggestion returns only wh
 two more sessions hit the problem; a note is suggested once, and stays open after
 a no.
 
+A suggestion may name a number of the setup report it should lower (a part's
+cost, tokens, hours, a check's runs or hours, hours to merge). Its value is saved
+with the accepted change and read again seven days after it shipped, also when no
+friction is behind it.
+
+**Removals.** A part is suggested for removal only when code, not a model, lists
+it: unused for 30 days, had by at least 100 sessions in them and also before
+them, and not protected. `scripts/retro-protected.ts` is the one list of protected
+parts, each with its reason; a part it has not reviewed is protected, and one the
+report cannot measure is never listed. The first step makes a part load on demand
+only; deleting it is a separate suggestion after 30 more days without use. The
+card says what it costs and which signs would show harm. Once it has shipped,
+every round counts the attempts to use it in the session logs, and three bring a
+card to undo it at once. Its seven-day result also gives failed reads of its
+files, gate findings, repeated errors, failed tool calls per 1000 and gate rounds
+per merged PR. A refused or undone removal is not suggested again.
+The 30-day evidence is made by the day's first run and judges the whole day: a
+removal kept for a later card is checked again, against it and the protected list,
+and dropped when it no longer qualifies or the part was used since. A card that
+brings a part back, or undoes a change, comes before the kept suggestions, counts
+towards the day's five and waits while another card is open or a run is under way.
+
 Seven days after a merged PR closed that issue, the script counts the suggestion's
 friction again, by the same rule, in the seven days before and after the merge, and
 compares it per tool call, so a quiet week is no improvement. The result is one
@@ -2161,7 +2184,10 @@ with fewer than 1000 tool calls, friction seen fewer than twice in the week befo
 or statistics on this machine that do not reach back that far; it is final, since
 both weeks are past. An issue closed without a merged PR is not measured. A change
 that did not help returns on the same card as a suggestion to undo or rework it,
-once; that one is measured too, but suggests nothing further.
+once; that one is measured too, but suggests nothing further. Every result
+names the other pull requests merged in that repo in the two weeks. When another
+accepted change aimed at the same number shipped within the same week, the result
+says the effect cannot be told apart, and nothing is undone for it.
 
 Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
 when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by

@@ -7,11 +7,13 @@
  * retro notes (an untriaged issue starting `**Kind:**`; a run is given 20, 4000 characters each, the least recently
  * offered first): one model proposes changes with their expected gain, the script ranks them and keeps those not yet
  * suggested, another model challenges the best, and a card asks for it when they agree. Later runs of the day use the
- * same report and what is kept, and read no area again. A run that leaves no card and nothing kept ends the day until
+ * same report, 30-day evidence and what is kept (a removal is checked against them again), and read no area again. A
+ * card that brings a removed part back or undoes a change goes first and counts as one of the day's. A run that leaves no card and nothing kept ends the day until
  * new friction or a new note arrives (`check` looks for notes hourly then). The card's session records the answer with `answer`: a yes files the work, or turns the note it comes from into the work.
  * `measure` (every round, no model) compares each accepted change's friction in the seven days before and after its PR
- * merged, per tool call, and comments the result once on its issue; one that did not help comes back as a suggestion to
- * undo or rework it.
+ * merged, per tool call, and the report's number it was to lower, and comments the result once on its issue; one that
+ * did not help comes back as a suggestion to undo or rework it. It also counts, every round, the attempts to use a part
+ * that was removed (retro-removals.ts): enough of them bring the card to undo that at once.
  *
  * Every source is limited to `pibbi.retroRepos` (retro-scope.ts), and nothing naming a private repo is filed in a public
  * one. `<owner_repo>.retro.json` files of the retro per dispatcher, beside the state file `retro.json`, are merged into
@@ -47,8 +49,10 @@ import { onGitea } from "./lib/forge-address.ts";
 import { runForge } from "./lib/forge-run.ts";
 import { locked } from "./lock.ts";
 import { type Area, areaTexts, nextArea } from "./retro-areas.ts";
-import { type Candidate, type Day, fullOfCards, gainOf, merge, spent, stillThere, today, unanswered } from "./retro-candidates.ts";
+import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type RemovalStep, spent, stillThere, today, unanswered } from "./retro-candidates.ts";
+import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
+import { inventory } from "./setup-inventory.ts";
 import { render, type Report } from "./setup-report.ts";
 
 const HOUR = 3_600_000;
@@ -112,6 +116,12 @@ interface Suggestion {
 	opened?: number;
 	/** It undoes or reworks a change that did not help: measured too, but never the source of another suggestion. */
 	undo?: boolean;
+	/** The part it removes, and in which step. */
+	removal?: RemovalStep;
+	/** The part whose removal it undoes. */
+	undoes?: string;
+	/** The setup report's number it should improve, with its value when suggested. */
+	metric?: Metric;
 }
 /** An accepted suggestion until its result is recorded and, when it did not help, its undo has had the card's place. */
 interface Change {
@@ -123,10 +133,14 @@ interface Change {
 	undo?: boolean;
 	/** Not looked at before this time. */
 	next: number;
+	metric?: Metric;
+	/** The part it removed. */
+	removal?: string;
+	shipped?: { url: string; at: number };
 	/** Measured as no help: the suggestion to undo it, waiting for the card. */
 	failed?: { body: string; problems: Problem[] };
 }
-type Outcome = "accepted" | "refused" | "dropped" | "failed" | "helped" | "did not help" | "too little data";
+type Outcome = "accepted" | "refused" | "dropped" | "failed" | "helped" | "did not help" | "too little data" | "cannot tell";
 interface State {
 	since: number;
 	handled: Record<string, number>;
@@ -144,6 +158,11 @@ interface State {
 	/** When each open note was last offered to a run, by the same key. */
 	offered?: Record<string, number>;
 	changes?: Change[];
+	removals?: Removal[];
+	/** Parts whose removal was refused or undone: never suggested again. */
+	kept?: Record<string, number>;
+	/** What shipped lately and which numbers it aimed at, to tell two changes of one number apart. */
+	shipped?: { repo: string; issue: number; title: string; at: number; aims: string[] }[];
 	/** `repo` and `note`: of a suggestion that was answered. */
 	history: { title: string; outcome: Outcome; reason?: string; at: number; problems: Problem[]; repo?: string; note?: number }[];
 }
@@ -327,6 +346,7 @@ function mergeBoards(file: string): void {
 		if (extra) history.push({ title: extra.title, outcome: "dropped", reason: "another suggestion waited when the states were merged", at: extra.at, problems: extra.problems });
 		const ran = Math.max(state.ran ?? 0, old.ran ?? 0);
 		save(file, {
+			...state,
 			since: Math.min(state.since, old.since),
 			handled: latest(state.handled, old.handled),
 			ran: ran || undefined,
@@ -422,7 +442,7 @@ function refusal(text: string, repo: string): string | undefined {
 const seenOf = (note: Note) => Number(/^\*\*Seen:\*\* (\d+)/m.exec(note.body)?.[1] ?? 1);
 const noteKey = (note: Note) => `${note.repo}#${note.number}`;
 /** Text for a prompt's data block: masked, and unable to close the block. */
-const fenced = (text: string) => clean(text).replace(/<(?=\s*\/?\s*(notes|friction|report|texts|earlier))/gi, "&lt;");
+const fenced = (text: string) => clean(text).replace(/<(?=\s*\/?\s*(notes|friction|report|texts|earlier|removals))/gi, "&lt;");
 const noteBlock = (notes: Note[]) => `<notes>\n${notes.map((n) => `### ${noteKey(n)}\n${fenced(n.title)}\n${fenced(n.body).slice(0, MAX_NOTE)}`).join("\n\n")}\n</notes>`;
 
 type Listed = Note & { labels: { name: string }[] };
@@ -525,6 +545,9 @@ interface Sources {
 	notes: Note[];
 	/** The setup report as text; empty when it could not be made. */
 	report: string;
+	/** The setup report as numbers. */
+	numbers?: Report;
+	removable: Removable[];
 	/** The close reading; only the day's first run has one. */
 	reading?: { area: Area; texts: string };
 }
@@ -537,8 +560,8 @@ const earlierBlock = (state: State) => {
 	return past.length ? `Earlier suggestions (do not repeat one without new evidence):\n${past.join("\n")}` : "";
 };
 
-/** One proposed change as a candidate; throws on one that cannot be filed as given. */
-function candidateOf(proposal: Record<string, unknown>, { problems, notes }: Sources, repos: { repo: string }[], kept: Candidate[], now: number): Candidate {
+/** One proposed change as a candidate, or why its removal is refused; throws on one that cannot be filed as given. */
+function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbers, removable }: Sources, repos: { repo: string }[], kept: Candidate[], now: number): Candidate | string {
 	const repo = repos.find((r) => r.repo.toLowerCase() === field(proposal.repo).toLowerCase())?.repo;
 	const gain = gainOf(proposal.gain);
 	const missing = ["title", "kind", "what", "cause", "fix", "risk", "numbers", "number"].filter((k) => !field(proposal[k]));
@@ -552,6 +575,12 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes }: Sou
 	// The body quotes the note whole, so it is filed only in the note's own repo. That a note's text stays out of any
 	// other proposal is only asked of the proposer; the user reads it on the card before the yes.
 	if (note && repo !== note.repo) throw new Error(`the proposal names another repo than the note's: ${repo}`);
+	// code, not the model, decides what may be removed
+	const removal = removable.find((c) => c.part === field(proposal.remove));
+	if (field(proposal.remove) && !removal) return `it may not be removed: ${clean(field(proposal.remove))}`;
+	const path = removal ? `part.${removal.part}` : field(proposal.metric);
+	const value = numbers && path ? metricValue(numbers, path) : null;
+	const metric = value === null ? undefined : { path, value };
 	const used = Array.isArray(proposal.problems) ? problems.filter((_, i) => (proposal.problems as unknown[]).includes(i + 1)) : [];
 	const safety = (value: unknown) => (field(value) ? `yes, ${clean(field(value))}` : "no");
 	const part = (key: string) => clean(field(proposal[key]));
@@ -566,7 +595,8 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes }: Sou
 		`## Risk\n\n${part("risk")}`,
 		`## Numbers\n\n${part("numbers")}`,
 		`## Expected gain per week\n\n${expected.hours} h, ${expected.tokens} tokens. Calculated from: ${expected.from}`,
-		`## Number it should improve\n\n${part("number")}`,
+		`## Number it should improve\n\n${part("number")}${metric ? `\n\n\`${metric.path}\` is ${metric.value} now.` : ""}`,
+		...(removal ? removalSections(removal) : []),
 		`Loosens a safety check: ${safety(proposal.loosens)}\nAdds running cost: ${safety(proposal.cost)}`,
 		...(unset ? [`The retro covers ${names.join(", ")} alone: \`pibbi.retroRepos\` is unset.`] : []),
 		...(used.length ? [`## Evidence\n\n${used.map(evidence).join("\n")}`] : []),
@@ -575,12 +605,12 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes }: Sou
 	].join("\n\n");
 	// The title goes into shell commands.
 	const title = part("title").replace(/[`'"$\\()#]/g, "").replace(/\s+/g, " ").slice(0, 80).trim();
-	return { title, repo, body, problems: used, source: note, gain: expected, found: now };
+	return { title, repo, body, problems: used, source: note, gain: expected, found: now, metric, removal: removal && { part: removal.part, stage: removal.stage, tools: removal.tools } };
 }
 
 /** The proposer's changes, or why it has none. */
-function propose(state: State, sources: Sources, kept: Candidate[], objections: string, checkout: string, now: number): Candidate[] | string {
-	const { problems, notes, report, reading } = sources;
+function propose(state: State, sources: Sources, kept: Candidate[], objections: string, checkout: string, now: number): Candidate[] | string | { refused: string } {
+	const { problems, notes, report, reading, removable } = sources;
 	const repos = retroRepos(checkout);
 	const noted = notes.length ? noteBlock(notes) : "";
 	const keptList = kept.length ? `Found earlier and not yet suggested (name one again, under the same title, only to change it):\n${kept.map((c) => `- ${c.title} (${c.repo}; ${c.gain.hours} h, ${c.gain.tokens} tokens a week)`).join("\n")}` : "";
@@ -592,6 +622,8 @@ function propose(state: State, sources: Sources, kept: Candidate[], objections: 
 		`You run the daily retro on the setup agents work with. Your sources: ${looked}. Find the changes with the biggest gain per week, in hours first, then tokens: at most 5, each with a cause of its own. Read the code to find each cause.
 A gain is what the change saves in a week, calculated from the numbers you have: a repeated failure or a note seen often counts by the time it cost, where that is known; 0 where nothing is known. Their order does not matter: they are ranked by these numbers.
 ${RULES}
+Removing or disabling a part because it is little used is allowed only as a part listed in <removals>, in the step it names: then answer with "remove": "<its id>". Never propose it for any other part.
+When the change should lower a number of the report, answer with "metric": "part.<id>", "tokens.new", "tokens.cached", "time.<category>.sum", "checks.<name>.hours" (or .failures, .repeats, .runs) or "pullRequests.hoursToMerge".
 {"candidates": [{"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill|setting|workflow", "problems": [<numbers from the friction list it would prevent, or none>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "numbers": "<the numbers it rests on, as the report or the friction gives them>", "number": "<the number it should improve>", "gain": {"hours": <hours saved a week>, "tokens": <tokens saved a week>, "from": "<what both were calculated from>"}, "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>"}]}
 ${noted ? `A change that comes from a note also has "note": "<owner/name>#<n>": its repo is then the note's. Text or facts from a note go only in a proposal that names that note.\n` : ""}Nothing worth a change: {"none": true, "why": "..."}
 Repos the change may go in:
@@ -600,6 +632,7 @@ ${earlierBlock(state)}
 ${keptList}
 ${objections ? `Your last proposal was not agreed: ${objections}` : ""}
 ${frictionBlock(problems)}
+${removable.length ? fence("removals", removableLines(removable)) : ""}
 ${noted}
 ${report ? fence("report", report) : ""}
 ${reading ? `<texts area="${reading.area}">\n${fenced(reading.texts)}\n</texts>` : ""}`,
@@ -608,13 +641,17 @@ ${reading ? `<texts area="${reading.area}">\n${fenced(reading.texts)}\n</texts>`
 	if (answer.none) return field(answer.why);
 	const found: Candidate[] = [];
 	let bad: unknown;
+	let barred = "";
 	for (const one of Array.isArray(answer.candidates) ? (answer.candidates as Record<string, unknown>[]) : [answer]) {
 		try {
-			found.push(candidateOf(one, sources, repos, kept, now));
+			const made = candidateOf(one, sources, repos, kept, now);
+			if (typeof made === "string") barred = made;
+			else found.push(made);
 		} catch (error) {
 			bad = error;
 		}
 	}
+	if (!found.length && barred) return { refused: barred };
 	if (!found.length && bad) throw bad;
 	// refused without new friction or a note: the same suggestion again
 	const refused = new Set(state.history.filter((h) => h.outcome === "refused").map((h) => h.title.toLowerCase()));
@@ -642,6 +679,10 @@ function deliberate(state: State, sources: Sources, asking: boolean, keep: (chan
 		if (round || asking) {
 			const found = propose(state, sources, kept, objections, checkout, now);
 			if (typeof found === "string") why = found;
+			else if ("refused" in found) {
+				objections = found.refused;
+				if (!kept.length) continue;
+			}
 			else kept = keep((k) => merge(k, found));
 		}
 		// a note the look for notes did not list may be gone: ask for it
@@ -676,16 +717,19 @@ ${sources.report ? fence("report", sources.report) : ""}`,
 			objections = clean(field(verdict.objections)) || "not agreed";
 			continue;
 		}
-		return { title, repo, body, priorities: priorityField(repo)?.options.map((o) => o.name) ?? [], problems: best.problems, note: note?.number, at: now };
+		return { title, repo, body, priorities: priorityField(repo)?.options.map((o) => o.name) ?? [], problems: best.problems, note: note?.number, at: now, metric: best.metric, removal: best.removal };
 	}
 	return objections;
 }
 
 /** The setup report of the covered repos; none when it cannot be made, and the run goes on without it. */
-function setupReport(only = coveredRepos().repos): Report | undefined {
+function setupReport(only = coveredRepos().repos, at?: number, days?: number): Report | undefined {
 	try {
-		const repos = only.flatMap((repo) => ["--repo", repo]);
-		return JSON.parse(command(process.execPath, ["--experimental-strip-types", "--no-warnings", REPORT, "--json", ...repos], { timeout: REPORT_TIMEOUT })) as Report;
+		// over other than the week, a bare name keeps the report off the forge
+		const repos = only.flatMap((repo) => ["--repo", days ? basename(repo) : repo]);
+		const args = ["--experimental-strip-types", "--no-warnings", REPORT, "--json", ...repos, ...(days ? ["--days", String(days)] : [])];
+		const env = at ? { ...process.env, DISPATCH_NOW: String(Math.floor(at / 1000)) } : process.env;
+		return JSON.parse(command(process.execPath, args, { timeout: REPORT_TIMEOUT, env })) as Report;
 	} catch (error) {
 		console.error(`retro-check: the setup report was not made: ${(error as Error).message}`);
 		return undefined;
@@ -719,7 +763,10 @@ function review(file: string, checkout: string, repo: string | undefined, now: n
 	const { area } = claimArea(file, report?.parts ?? [], now);
 	console.log(report ? `<report>\n${fenced(render(report))}\n</report>` : "The setup report could not be made.");
 	console.log(`<texts area="${area}">\n${fenced(textsOf(area, checkout))}\n</texts>`);
-	const { suggestion, history } = load(file)!;
+	const { suggestion, history, removals, kept } = load(file)!;
+	const long = report && setupReport(repo ? [repo] : repos, now, REMOVAL_DAYS);
+	const extensions = inventory(retroRepos(checkout).map((r) => r.dir)).extensions;
+	console.log(`<removals>\n${long ? fenced(removableLines(removableParts(long.parts, removals ?? [], kept ?? {}, toolsOfPart(extensions), now))) : ""}\n</removals>`);
 	const of = (s: { repo?: string; note?: number }) => (s.repo ? ` (${s.repo}${s.note ? `#${s.note}` : ""})` : "");
 	const card = suggestion ? [`on the card: ${suggestion.title}${of(suggestion)}\n${suggestion.body}`] : [];
 	const refused = history
@@ -755,10 +802,12 @@ function run(file: string, checkout: string, now: number): void {
 		const notes = openNotes(state, checkout);
 		let report = state.day!.report ?? "";
 		let reading: Sources["reading"];
+		let { numbers, evidence } = state.day!;
 		if (first) {
-			const made = setupReport();
-			report = made ? render(made) : "";
-			claimed = claimArea(file, made?.parts ?? [], now);
+			numbers = setupReport();
+			report = numbers ? render(numbers) : "";
+			claimed = claimArea(file, numbers?.parts ?? [], now);
+			evidence = numbers && setupReport(undefined, now, REMOVAL_DAYS)?.parts;
 			reading = { area: claimed.area, texts: textsOf(claimed.area, checkout) };
 		}
 		title = problems[0]?.error.slice(0, 80) ?? (reading ? `the review of ${reading.area}` : title);
@@ -767,13 +816,17 @@ function run(file: string, checkout: string, now: number): void {
 			s.handled = Object.fromEntries(Object.entries(s.handled).filter(([, at]) => now - at <= WINDOW));
 			s.offered = state.offered;
 			for (const n of notes) s.offered = { ...s.offered, [noteKey(n)]: now };
-			s.day!.report = report;
+			Object.assign(s.day!, { report, numbers, evidence });
 		});
 		const seen = new Set(inScope(within(statsLines(), now - WINDOW, now)).map(keyOf));
-		const kept = keep((k) => stillThere(k, now, seen).filter((c) => covers(repos, c.repo)));
+		const toolsOf = toolsOfPart(inventory(retroRepos(checkout).map((r) => r.dir)).extensions);
+		// judged by the day's evidence; a part used since it was made no longer qualifies
+		const removable = removableParts(evidence ?? [], state.removals ?? [], state.kept ?? {}, toolsOf, now).filter((r) => first || !signs(r.part, r.tools, state.day!.from, now).attempts.length);
+		const qualifies = ({ removal }: Candidate) => !removal || removable.some((r) => r.part === removal.part && r.stage === removal.stage);
+		const kept = keep((k) => stillThere(k, now, seen).filter((c) => covers(repos, c.repo) && qualifies(c)));
 		const asking = first || !kept.length || problems.length > 0 || notes.some((n) => !offered?.[noteKey(n)]);
 		// with nothing at all to weigh, no model is asked
-		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(state, { problems, notes, report, reading }, asking, keep, checkout, now);
+		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(state, { problems, notes, report, numbers, removable, reading }, asking, keep, checkout, now);
 		update(file, (s) => {
 			if (typeof result === "object") {
 				s.suggestion = result;
@@ -821,10 +874,19 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 	const close = (outcome: "accepted" | "refused" | "dropped", issue?: number, reason?: string) => {
 		update(file, (fresh) => {
 			fresh.history.push({ title: s.title, outcome, reason, at: now, problems: s.problems, repo: s.repo, note: s.note });
-			// without measured friction there is nothing to compare
-			if (issue && s.problems.length) {
+			if (s.removal && outcome === "refused") fresh.kept = { ...fresh.kept, [s.removal.part]: now };
+			if (issue && s.removal) {
+				const removal = { ...s.removal, repo: s.repo, issue, title: s.title, next: now, attempts: [], failedReads: 0 };
+				fresh.removals = [...(fresh.removals ?? []).filter((r) => r.part !== removal.part), removal];
+			}
+			if (issue && s.undoes) {
+				fresh.removals = fresh.removals?.filter((r) => r.part !== s.undoes);
+				fresh.kept = { ...fresh.kept, [s.undoes]: now };
+			}
+			// without measured friction or a number of the report there is nothing to compare
+			if (issue && (s.problems.length || s.metric)) {
 				const kind = /^\*\*Kind:\*\* (.+)$/m.exec(s.body)?.[1] ?? "rule";
-				fresh.changes = [...(fresh.changes ?? []), { title: s.title, repo: s.repo, issue, kind, problems: s.problems, undo: s.undo, next: now + WINDOW }];
+				fresh.changes = [...(fresh.changes ?? []), { title: s.title, repo: s.repo, issue, kind, problems: s.problems, undo: s.undo, metric: s.metric, removal: s.removal?.part, next: now + WINDOW }];
 			}
 			fresh.candidates = unanswered(fresh.candidates ?? [], s);
 			delete fresh.suggestion;
@@ -883,7 +945,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 }
 
 /** The merged PR that closed the change's issue, "open" while the issue is, null when it closed without one. */
-function shippedBy(change: Change): { url: string; at: number } | "open" | null {
+function shippedBy(change: { repo: string; issue: number }): { url: string; at: number } | "open" | null {
 	if (onGitea(change.repo)) return shippedOnGitea(change);
 	const [owner, name] = change.repo.split("/");
 	const pr = "number merged mergedAt url";
@@ -897,7 +959,7 @@ function shippedBy(change: Change): { url: string; at: number } | "open" | null 
 }
 
 /** `shippedBy` on Gitea, whose issue does not say what closed it: the merged PR whose closing words name it. */
-function shippedOnGitea(change: Change): { url: string; at: number } | "open" | null {
+function shippedOnGitea(change: { repo: string; issue: number }): { url: string; at: number } | "open" | null {
 	const issue = JSON.parse(forge(["issue", "view", String(change.issue), "-R", change.repo, "--json", "state,closedAt"]));
 	if (issue.state === "OPEN") return "open";
 	// the merge closed the issue, so its PR was not merged long before
@@ -959,6 +1021,152 @@ function compare(change: Change, shipped: { url: string; at: number }) {
 	return { outcome, reason: lacking || `${rate(before)} to ${rate(after)} per 1000 tool calls`, comment: totals(comment), failed: { body: totals(undo), problems: now } };
 }
 
+/** The merged pull requests of one repo between two times; undefined when its forge cannot be asked. */
+function mergedBetween(repo: string, from: number, to: number): { url: string; title: string; at: number }[] | undefined {
+	try {
+		const args = ["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:>=${new Date(from).toISOString()}`, "--limit", "1000", "--json", "url,title,mergedAt"];
+		const prs = JSON.parse(forge(args)) as { url: string; title: string; mergedAt: string }[];
+		return prs.map(({ url, title, mergedAt }) => ({ url, title, at: Date.parse(mergedAt) })).filter((pr) => pr.at > from && pr.at <= to);
+	} catch {
+		return undefined;
+	}
+}
+
+/** The numbers a change aims at, to tell whether another one aimed at the same. */
+const aims = (c: Change) => [...(c.metric ? [c.metric.path] : []), ...c.problems.map((p) => (p.key.startsWith("gate|") ? "gate" : p.key))];
+
+/** Retro changes aimed at one of this change's numbers that shipped within a week of it. */
+function sameNumber(file: string, change: Change, at: number): string[] {
+	const state = load(file)!;
+	const own = aims(change);
+	const others = [...(state.shipped ?? [])];
+	for (const c of state.changes ?? []) {
+		if (others.some((o) => o.repo === c.repo && o.issue === c.issue)) continue;
+		const shipped = c.shipped ?? shippedBy(c);
+		if (shipped && shipped !== "open") others.push({ repo: c.repo, issue: c.issue, title: c.title, at: shipped.at, aims: aims(c) });
+	}
+	return others
+		.filter((o) => !(o.repo === change.repo && o.issue === change.issue) && Math.abs(o.at - at) < WINDOW && o.aims.some((a) => own.includes(a)))
+		.map((o) => `${o.repo}#${o.issue} (${o.title})`);
+}
+
+/** What could show that a removal did harm, in the week before it shipped and the week after. */
+function harmTable(file: string, change: Change, at: number): { table: string; seen: boolean } {
+	const all = inScope(statsLines());
+	const tools = load(file)!.removals?.find((r) => r.part === change.removal)?.tools ?? [];
+	const count = (from: number, to: number) => {
+		const lines = within(all, from, to);
+		const found = signs(change.removal!, tools, from, to);
+		const errors = new Map<string, number>();
+		for (const l of lines) {
+			const key = l.kind === "tool_error" ? problemKey(l) : null;
+			if (key) errors.set(key, (errors.get(key) ?? 0) + 1);
+		}
+		const calls = lines.filter((l) => l.kind === "tool").length;
+		const pulls = coveredRepos().repos.map((repo) => mergedBetween(repo, from, to));
+		const merged = pulls.some((p) => !p) ? undefined : pulls.flat().length;
+		return {
+			"Attempts to use it": found.attempts.length,
+			"Failed reads of its files": found.failedReads,
+			"Gate findings": lines.filter((l) => l.kind === "findings").reduce((n, l) => n + (l.findings?.length ?? 0), 0),
+			"Repeated errors": [...errors.values()].filter((n) => n > 1).length,
+			"Failed tool calls per 1000": calls ? Math.round((lines.filter((l) => l.kind === "tool_error").length * 10_000) / calls) / 10 : undefined,
+			"Gate rounds per merged PR": merged ? Math.round((lines.filter((l) => l.kind === "verdict").length * 10) / merged) / 10 : undefined,
+		};
+	};
+	const before = count(at - WINDOW, at);
+	const after = count(at, at + WINDOW);
+	const rows = (Object.keys(after) as (keyof typeof after)[]).map((key) => `| ${key} | ${before[key] ?? "-"} | ${after[key] ?? "-"} |`);
+	const seen = (Object.keys(after) as (keyof typeof after)[]).some((key) => (after[key] ?? 0) > (before[key] ?? Infinity));
+	return { table: `| | 7 days before | 7 days after |\n| --- | --- | --- |\n${rows.join("\n")}`, seen };
+}
+
+/** The result of one shipped change: its friction and its number again, what else shipped, and for a removal the harm. */
+function judge(file: string, change: Change, shipped: { url: string; at: number }) {
+	const friction = change.problems.length ? compare(change, shipped) : undefined;
+	let outcome: Outcome = friction?.outcome ?? "too little data";
+	let reason = friction?.reason ?? "";
+	const extra: string[] = [];
+	let harm: { table: string; seen: boolean } | undefined;
+	if (change.metric) {
+		const report = setupReport(undefined, shipped.at + WINDOW);
+		if (!report) throw new Error("the number cannot be read without the setup report");
+		const value = metricValue(report, change.metric.path);
+		const numbers = `\`${change.metric.path}\`: ${change.metric.value} when suggested, ${value ?? "not known"} in the week after`;
+		extra.push(numbers);
+		if (change.removal) {
+			harm = harmTable(file, change, shipped.at);
+			extra.push(harm.table, harm.seen ? "There are signs of harm." : "No sign of harm was seen. That is not proof that the part is not needed.");
+		}
+		if (!friction && value !== null) {
+			// a removal that cost nothing to begin with cannot get cheaper
+			const helped = change.removal ? !harm!.seen && value <= change.metric.value : value < change.metric.value;
+			[outcome, reason] = [helped ? "helped" : "did not help", numbers];
+		}
+	}
+	const same = sameNumber(file, change, shipped.at);
+	if (same.length) [outcome, reason] = ["cannot tell", `aimed at the same number as ${same.join(", ")}`];
+	const others = (mergedBetween(change.repo, shipped.at - WINDOW, shipped.at + WINDOW) ?? []).filter((pr) => pr.url !== shipped.url);
+	const beside = [
+		...(same.length ? [`The effect cannot be told apart: ${same.join(", ")} aimed at the same number and shipped within the same week.`] : []),
+		others.length ? `Also merged in ${change.repo} in these two weeks:\n${others.slice(0, 20).map((pr) => `- ${pr.title} (${pr.url})`).join("\n")}` : "",
+	].filter(Boolean);
+	const heading = `${MEASURED}\n**Seven days after shipping: ${outcome}**`;
+	const body = friction ? (!same.length ? friction.comment : friction.comment.replace(/^[^\n]*\n[^\n]*/, heading)) : `${heading}\n\nShipped with ${shipped.url} on ${new Date(shipped.at).toISOString().slice(0, 10)}.`;
+	const full = clean([body, ...extra, ...beside].join("\n\n"));
+	// what names a private repo is left out of a public one; the outcome stays
+	const comment = refusal(full, change.repo) ? body : full;
+	const failed = outcome !== "did not help" ? undefined : (friction?.failed ?? { body: removalUndo(change.removal, change.issue, change.title, reason), problems: [] });
+	return { outcome, reason, comment, failed };
+}
+
+/** The suggestion to undo or rework a change that is judged by a number or by harm, not by friction. */
+function removalUndo(part: string | undefined, issue: number, title: string, why: string): string {
+	return clean(
+		[
+			`**Kind:** ${part ? "setting" : "workflow"}\n**Seen:** 1\n**Big:** no`,
+			`## What\n\n#${issue} (${title}) ${part ? `removed \`${part}\`, and there are signs of harm` : "did not help"}: ${why}.`,
+			"## Cause\n\nNot known: the part was still needed, or the change missed the cause.",
+			`## Fix\n\nRead #${issue} and its PR. ${part ? "Bring the part back." : "Rework the change when its real cause can be found, else undo it."}`,
+			`## Risk\n\nUndoing brings back what #${issue} replaced.`,
+			`## Number it should improve\n\n${why}`,
+			"Loosens a safety check: no\nAdds running cost: no",
+		].join("\n\n"),
+	);
+}
+
+/** Accepted removals: once shipped, every attempt to use the part is counted, and enough of them bring the undo card at once. */
+function watch(file: string, removal: Removal, now: number): void {
+	const same = (r: Removal) => r.repo === removal.repo && r.issue === removal.issue;
+	const drop = () => update(file, (s) => void (s.removals = s.removals!.filter((r) => !same(r))));
+	let shipped = removal.shipped;
+	if (!shipped) {
+		if (now < removal.next) return;
+		const found = shippedBy(removal);
+		if (found === "open") return update(file, (s) => void Object.assign(s.removals!.find(same)!, { next: now + HOUR }));
+		if (!found) return drop();
+		shipped = found;
+	}
+	if (removal.stage === "delete" && now > shipped.at + REMOVAL_DAYS * DAY) return drop();
+	const from = removal.scanned ?? shipped.at;
+	const found = signs(removal.part, removal.tools, from, now);
+	const priorities = () => priorityField(removal.repo)?.options.map((o) => o.name) ?? [];
+	const harmed = !removal.undone && removal.attempts.length + found.attempts.length >= HARM_ATTEMPTS && covers(coveredRepos().repos, removal.repo);
+	const card = harmed ? priorities() : [];
+	update(file, (s) => {
+		const r = s.removals?.find(same);
+		// another dispatcher read these lines meanwhile
+		if (!r || (r.scanned ?? shipped.at) !== from) return;
+		Object.assign(r, { shipped, scanned: now, attempts: [...r.attempts, ...found.attempts], failedReads: r.failedReads + found.failedReads });
+		const day = today(s, now);
+		if (!harmed || r.undone || s.suggestion || (s.running && now - s.running < RUN_STALE) || fullOfCards(day)) return;
+		s.day = { ...day, cards: day.cards + 1 };
+		r.undone = true;
+		const why = `${r.attempts.length} attempts to use it since it shipped`;
+		s.suggestion = { title: `Bring back ${r.part}`.slice(0, 80), repo: r.repo, body: removalUndo(r.part, r.issue, r.title, why), priorities: card, problems: [], at: now, undo: true, undoes: r.part };
+	});
+}
+
 /** One due change, one step on: not shipped yet, measured, or its undo put on the card. */
 function measureOne(file: string, change: Change, now: number): void {
 	const same = (c: Change) => c.repo === change.repo && c.issue === change.issue;
@@ -980,10 +1188,15 @@ function measureOne(file: string, change: Change, now: number): void {
 		if (shipped === "open") return;
 		if (!shipped) return void update(file, settle);
 		if (now < shipped.at + WINDOW) return void set({ next: shipped.at + WINDOW });
-		const result = compare(change, shipped);
+		update(file, (s) => {
+			Object.assign(s.changes!.find(same)!, { shipped });
+			const kept = (s.shipped ?? []).filter((o) => now - o.at <= 3 * WINDOW && !(o.repo === change.repo && o.issue === change.issue));
+			s.shipped = [...kept, { repo: change.repo, issue: change.issue, title: change.title, at: shipped.at, aims: aims(change) }];
+		});
+		const result = judge(file, change, shipped);
 		const posted = forge(["issue", "view", String(change.issue), "-R", change.repo, "--json", "comments", "--jq", ".comments[].body"]);
 		if (!posted.includes(MEASURED)) forge(["issue", "comment", String(change.issue), "-R", change.repo, "--body-file", "-"], { input: result.comment });
-		if (result.outcome === "did not help" && !change.undo) failed = result.failed;
+		if (!change.undo) failed = result.failed;
 		update(file, (s) => {
 			s.history.push({ title: change.title, outcome: result.outcome, reason: result.reason, at: now, problems: change.problems });
 			if (failed) Object.assign(s.changes!.find(same)!, { failed, next: now });
@@ -994,14 +1207,19 @@ function measureOne(file: string, change: Change, now: number): void {
 	}
 	const { body, problems } = failed;
 	const priorities = priorityField(change.repo)?.options.map((o) => o.name) ?? [];
-	// a repo the retro no longer covers gets no suggestion
-	if (!covers(coveredRepos().repos, change.repo)) return void update(file, settle);
+	// a repo the retro no longer covers gets no suggestion, and a removal already asked about no second one
+	const asked = change.removal && load(file)!.removals?.some((r) => r.part === change.removal && r.undone);
+	if (asked || !covers(coveredRepos().repos, change.repo)) return void update(file, settle);
 	update(file, (s) => {
 		const day = today(s, now);
-		// a run under way may put up a card of its own, and the day has only so many
-		if (s.suggestion || (s.running && now - s.running < RUN_STALE) || fullOfCards(day)) return;
+		// a run under way may put up a card of its own, and the day has only so many: tried again as soon as that is over
+		if (s.suggestion || (s.running && now - s.running < RUN_STALE) || fullOfCards(day)) {
+			Object.assign(s.changes!.find(same)!, { next: fullOfCards(day) ? day.from + DAY : now });
+			return;
+		}
 		s.day = { ...day, cards: day.cards + 1 };
-		s.suggestion = { title: `Undo or rework: ${change.title}`.slice(0, 80).trim(), repo: change.repo, body, priorities, problems, at: now, undo: true };
+		s.suggestion = { title: `Undo or rework: ${change.title}`.slice(0, 80).trim(), repo: change.repo, body, priorities, problems, at: now, undo: true, undoes: change.removal };
+		for (const r of s.removals ?? []) if (r.part === change.removal) r.undone = true;
 		for (const p of problems) s.handled[p.key] = now; // the same evidence starts no run of its own
 		settle(s);
 	});
@@ -1017,6 +1235,13 @@ function measure(file: string, now: number): void {
 			measureOne(file, change, now);
 		} catch (error) {
 			errors.push(`${change.repo}#${change.issue}: ${(error as Error).message}`);
+		}
+	}
+	for (const removal of state.removals ?? []) {
+		try {
+			watch(file, removal, now);
+		} catch (error) {
+			errors.push(`${removal.repo}#${removal.issue}: ${(error as Error).message}`);
 		}
 	}
 	if (errors.length) throw new Error(errors.join("; "));

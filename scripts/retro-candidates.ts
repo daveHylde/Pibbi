@@ -3,6 +3,9 @@
  * the day's first run, with at most MAX_CARDS suggestions and MAX_RUNS proposing runs.
  */
 import type { Note, Problem } from "./retro-check.ts";
+import type { Removable } from "./retro-removals.ts";
+import type { Part } from "./setup-parts.ts";
+import type { Report } from "./setup-report.ts";
 
 const DAY = 24 * 3_600_000;
 const MAX_CARDS = 5;
@@ -16,6 +19,11 @@ export interface Gain {
 	from: string;
 }
 
+/** The part a change removes, and in which step. */
+export type RemovalStep = Pick<Removable, "part" | "stage" | "tools">;
+/** The setup report's number a change should lower, with its value when found. */
+export type Metric = { path: string; value: number };
+
 /** A change found and not yet suggested: `candidates` in the state file, the biggest gain first. */
 export interface Candidate {
 	title: string;
@@ -27,6 +35,8 @@ export interface Candidate {
 	/** The retro note it comes from. */
 	source?: Note;
 	gain: Gain;
+	removal?: RemovalStep;
+	metric?: Metric;
 	/** When a run found it. */
 	found: number;
 }
@@ -42,6 +52,9 @@ export interface Day {
 	over?: boolean;
 	/** The setup report of the day's first run, as text; later runs read it. */
 	report?: string;
+	/** That report's numbers, and the parts of the 30-day one: what may be removed is judged by them all day. */
+	numbers?: Report;
+	evidence?: Part[];
 	/** When `check` last looked for a new note. */
 	looked?: number;
 }
@@ -63,19 +76,20 @@ export function gainOf(value: unknown): Gain | undefined {
 }
 
 const sameNote = (a: Candidate, repo: string, note: number | undefined) => note !== undefined && a.repo === repo && a.source?.number === note;
+const samePart = (a: Candidate, part: string | undefined) => part !== undefined && a.removal?.part === part;
 const sameTitle = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** What was kept with what a run found, which replaces its like; ranked by hours, then tokens. */
 export function merge(kept: Candidate[], found: Candidate[]): Candidate[] {
 	const all = [...found, ...kept];
-	const first = all.filter((c, i) => all.findIndex((o) => sameTitle(o.title, c.title) || sameNote(o, c.repo, c.source?.number)) === i);
+	const first = all.filter((c, i) => all.findIndex((o) => sameTitle(o.title, c.title) || sameNote(o, c.repo, c.source?.number) || samePart(o, c.removal?.part)) === i);
 	return first.sort((a, b) => b.gain.hours - a.gain.hours || b.gain.tokens - a.gain.tokens).slice(0, MAX_KEPT);
 }
 
-/** Without those the answered suggestion settles: its title, its note or a cause of its. */
-export function unanswered(kept: Candidate[], answered: { title: string; repo: string; note?: number; problems: Problem[] }): Candidate[] {
+/** Without those the answered suggestion settles: its title, its note, its removed part or a cause of its. */
+export function unanswered(kept: Candidate[], answered: { title: string; repo: string; note?: number; removal?: RemovalStep; problems: Problem[] }): Candidate[] {
 	const causes = new Set(answered.problems.map((p) => p.key));
-	return kept.filter((c) => !sameTitle(c.title, answered.title) && !sameNote(c, answered.repo, answered.note) && !c.problems.some((p) => causes.has(p.key)));
+	return kept.filter((c) => !sameTitle(c.title, answered.title) && !sameNote(c, answered.repo, answered.note) && !samePart(c, answered.removal?.part) && !c.problems.some((p) => causes.has(p.key)));
 }
 
 /** Without those a week old, and those whose friction was not met for a week. */

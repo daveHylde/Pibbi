@@ -1,7 +1,8 @@
 # The retro card
 
 The automatic retro (`scripts/retro-check.ts`), one per machine, has one suggestion: one two models agreed on, or, with `undo` true, to
-undo or rework an accepted change whose friction did not fall in the seven days after it shipped. You put it to the user as one
+undo or rework an accepted change whose friction or number did not fall in the seven days after it shipped, or bring back
+a removed part that shows signs of harm. You put it to the user as one
 yes or no card. Build nothing and file nothing before their yes. Your kickoff names the state file, the retro script,
 your inbox command and herr-nilsson.
 
@@ -18,7 +19,7 @@ with one `ask_user_question` call:
 - **The suggestion**, its preview the whole `body`, `repo`, title, numbers, the expected gain with what it was calculated from (when the body has one) and the number it should improve in the
   question. When the body says it loosens a
   safety check or adds running cost, the question says so first. With a `note`, the question names it (`#<n>`) and says
-  that a yes turns that note into the work and a no leaves it open, not suggested again. For an `undo` it also gives the before and after rates. Options `Yes, build it` and `No`, your recommendation
+  that a yes turns that note into the work and a no leaves it open, not suggested again. For an `undo` it also gives the before and after rates, or the signs of harm. Options `Yes, build it` and `No`, your recommendation
   first and marked.
 - **Its Priority**, only when `priorities` is not empty: one option per value (at most 4, your recommendation first),
   to be read only with a yes.
