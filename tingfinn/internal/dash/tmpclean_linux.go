@@ -39,6 +39,8 @@ type cleaning struct {
 	use     *use
 	scanned time.Time
 	removed int
+	cached  int            // shared caches a dry run would remove files of
+	going   int64          // the size of what a dry run would remove
 	stay    map[string]int // why entries stay → how many
 	failed  []error
 }
@@ -53,7 +55,9 @@ type verdict struct {
 
 func init() { runClean = Commands.clean }
 
-func (c Commands) clean(dry bool) (string, error) {
+// off is a run that was to remove and may not: it goes as a dry one and says in
+// one line what that found.
+func (c Commands) clean(dry, off bool) (string, error) {
 	if c.statTmp == nil {
 		c.statTmp = statFS // coverage-ignore: the tests give made-up fullness, main.go none
 	} // coverage-ignore: closes the branch above
@@ -75,8 +79,8 @@ func (c Commands) clean(dry bool) (string, error) {
 	if _, err := os.Stat(filepath.Join(c.proc, "self", "stat")); err != nil {
 		return "", fmt.Errorf("tmp-clean: removed nothing: what processes use cannot be read: %w", err)
 	}
-	r := &cleaning{Commands: c, dry: dry, stay: map[string]int{}}
-	if !dry {
+	r := &cleaning{Commands: c, dry: dry || off, stay: map[string]int{}}
+	if !r.dry {
 		lock, err := r.lock()
 		if errors.Is(err, unix.EWOULDBLOCK) {
 			return "tmp-clean: another run is going", nil
@@ -100,6 +104,10 @@ func (c Commands) clean(dry bool) (string, error) {
 	} // coverage-ignore: closes the branch above
 	r.inCache("tmp", r.sessions)
 	r.inCache("shared", r.caches)
+	if off {
+		return fmt.Sprintf("tmp-clean: deleting is off (\"pibbi\": {\"tmpClean\": true} in %s turns it on): %d entries, %s, would be removed; -n lists them",
+			cleanSettings(), r.removed+r.cached, byteSize(r.going)), nil
+	}
 	return r.report()
 }
 
@@ -193,6 +201,8 @@ func (r *cleaning) caches(dir *os.File, path string, names []string) {
 		why := fmt.Sprintf("%d files unused for %s", u.files, span(cacheUnused))
 		switch {
 		case u.files > 0 && r.dry:
+			r.cached++
+			r.going += u.size
 			r.out = append(r.out, fmt.Sprintf("remove %s  %s  %s  %s", p, byteSize(u.size), span(u.oldest), why))
 		case u.files > 0:
 			r.log(fmt.Sprintf("removed %s  %s  %s  %s", p, byteSize(u.size), span(u.oldest), why))
@@ -336,6 +346,7 @@ func (r *cleaning) entry(dirfd int, name, path string, session bool) {
 		}
 	case r.dry:
 		r.removed++
+		r.going += v.size
 		r.out = append(r.out, line("remove"))
 	default:
 		if err := r.remove(dirfd, name); err != nil {

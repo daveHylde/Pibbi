@@ -1,6 +1,7 @@
 package dash
 
-// The board's run of tmp-clean when the temp directory is nearly full.
+// The board's run of tmp-clean when the temp directory is nearly full, none
+// while deleting is off.
 
 import (
 	"os/exec"
@@ -16,7 +17,7 @@ const cleanEvery = 10 * time.Minute
 // one.
 func (m *Model) cleanTmpCmd(pct int) tea.Cmd {
 	now := m.now()
-	if m.CleanTmp == nil || pct < tmpWarn || !m.cleanedAt.IsZero() && now.Sub(m.cleanedAt) < cleanEvery {
+	if m.CleanTmp == nil || pct < tmpWarn || !m.cleanedAt.IsZero() && now.Sub(m.cleanedAt) < cleanEvery || !cleanOn() {
 		return nil
 	}
 	m.cleanedAt = now

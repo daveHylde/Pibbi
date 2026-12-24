@@ -3,7 +3,7 @@ package dash
 // How full the temp directory's file system is: read every few seconds, always
 // shown in the slots card and mailed by the watch from tmpWarn, as is a disk
 // with little room left for the session folders. From tmpWarn the board also
-// starts tmp-clean (tmpclean_board.go). A command that fills either is warned,
+// starts tmp-clean, when its deleting is on (tmpclean_board.go). A command that fills either is warned,
 // then stopped (runaway.go). One of the watching boards acts.
 
 import (

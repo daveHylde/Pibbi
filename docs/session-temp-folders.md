@@ -41,7 +41,8 @@ written at the end. So:
 - A process can outlive its session with a `TMPDIR` inside the folder (a background merge train, a dev server).
 - `jiti` in a folder is a link into the shared caches; never follow it.
 
-**Removal.** `tingfinn tmp-clean` ([rules](../tingfinn/README.md#cleaning-tmp)) removes an ended session's folder 24
+**Removal.** Nothing removes a folder unless `pibbi.tmpClean` is `true` in Pi's `settings.json`; it is off by default.
+With it on, `tingfinn tmp-clean` ([rules](../tingfinn/README.md#cleaning-tmp)) removes an ended session's folder 24
 hours after it first saw the session gone, and keeps one whose record is there and cannot be read. It notes when it
 saw that in `<folder>/.ended`, one line: `<pid> <started> <Unix time>`.
 A note whose `pid` and `started` are not the record's counts for nothing, so a resumed session voids it.

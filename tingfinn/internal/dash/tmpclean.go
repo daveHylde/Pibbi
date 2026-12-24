@@ -2,19 +2,22 @@ package dash
 
 // `tingfinn tmp-clean` removes old leftovers in the temp directory; README.md
 // ("Cleaning /tmp") has the rules. The command knows no directory of its own:
-// main.go gives it both roots.
+// main.go gives it both roots. It removes only when Pi's settings say so
+// (cleanOn); every caller passes through the command, so the check is here.
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 )
 
 // runClean does the run. Only Linux says what processes use, so only there is
 // anything removed (tmpclean_linux.go).
-var runClean = func(Commands, bool) (string, error) { // coverage-ignore: replaced on Linux, where the tests run
+var runClean = func(Commands, bool, bool) (string, error) { // coverage-ignore: replaced on Linux, where the tests run
 	return "", errors.New("tmp-clean: removed nothing: only Linux says what processes use") // coverage-ignore: replaced on Linux, where the tests run
 } // coverage-ignore: closes the default above
 
@@ -37,7 +40,23 @@ func (c Commands) tmpClean(args []string) (string, error) {
 			return "", fmt.Errorf("tmp-clean: %w", err)
 		}
 	}
-	return runClean(c, dry)
+	return runClean(c, dry, !dry && !cleanOn())
+}
+
+// cleanSettings is Pi's settings file.
+func cleanSettings() string { return filepath.Join(agentDir(), "settings.json") }
+
+// cleanOn reports whether deleting is switched on: pibbi.tmpClean is the JSON
+// boolean true. Anything else, a file that cannot be read included, is off.
+func cleanOn() bool {
+	b, err := os.ReadFile(cleanSettings())
+	// a map: a struct's fields would take any spelling of the names
+	var all map[string]any
+	if err != nil || json.Unmarshal(b, &all) != nil {
+		return false
+	}
+	pibbi, _ := all["pibbi"].(map[string]any)
+	return pibbi["tmpClean"] == true
 }
 
 // cleanRoot is dir with its links resolved, when it is one tmp-clean may work

@@ -357,8 +357,9 @@ it). A command run through `heavy` is one too, in its systemd scope.
   herr-nilsson is mailed once with what is known, also over a restart of the board. When it turns unclear after a
   warning, he is mailed at the time the command would have been stopped.
 
-From 80% each open board, watching or not, also starts [`tmp-clean`](#cleaning-tmp), at once and then at most every
-10 minutes, as a process of its own that it does not wait for; a snapshot starts none. The watch itself deletes no
+From 80% each open board, watching or not, also starts [`tmp-clean`](#cleaning-tmp) while its deleting is switched on
+(off by default), at once and then at most every 10 minutes, as a process of its own that it does not wait for; a
+snapshot starts none. The watch itself deletes no
 files and holds no work back. Where the quota cannot be read (no quota,
 no `quotactl_fd`, no permission), the file system alone counts. On a system where the file system cannot be read
 (neither Linux nor macOS), the line says `not readable` and nothing is mailed.
@@ -644,9 +645,19 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
 
 ## Cleaning /tmp
 
-`tingfinn tmp-clean` removes, by itself and without a board, what nothing needs any more. `tingfinn tmp-clean -n` (or
-`--dry-run`) removes and writes nothing and lists each entry with its size, age and reason. It works on `/tmp` (always,
-whatever `TMPDIR` says) and on `<cache>/pibbi/` ([session temp folders](../docs/session-temp-folders.md)):
+`tingfinn tmp-clean` removes, without a board, what nothing needs any more, once deleting is switched on. `tingfinn
+tmp-clean -n` (or `--dry-run`) removes and writes nothing and lists each entry with its size, age and reason. It works
+on `/tmp` (always, whatever `TMPDIR` says) and on `<cache>/pibbi/`
+([session temp folders](../docs/session-temp-folders.md)).
+
+**Deleting is off** until Pi's `settings.json` (in `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) has
+`"pibbi": {"tmpClean": true}`, the JSON boolean; a missing or unreadable file, invalid JSON or any other value is off.
+While off, a run without `-n` removes and writes nothing (no `.ended` note, log or lock), prints one line (that deleting
+is off, the setting, how many entries and how much would go; a shared cache counts as one entry) and exits 0, and no
+board starts a run. `-n` is the same either way. A session's 24 hours therefore count from the first run after switching
+on, however long ago it crashed.
+
+When on:
 
 | What | Goes when |
 | --- | --- |
@@ -686,8 +697,8 @@ one kept as `tmp-clean.log.old`). One run removes at a time: a second says `anot
 that could not remove something goes on with the rest and exits 1. Without Linux's `/proc` it removes nothing, says so
 and exits 1.
 
-Each open board starts a run while `/tmp` is 80% full or more. Pibbi installs no timer, so with no board open nothing
-runs it: run it every 10 minutes from a timer of your own. `build.sh` prints the binary's path:
+While deleting is on, each open board starts a run while `/tmp` is 80% full or more. Pibbi installs no timer, so with
+no board open nothing runs it: run it every 10 minutes from a timer of your own. `build.sh` prints the binary's path:
 `"$(<Pibbi>/tingfinn/build.sh)" tmp-clean`.
 
 ## Board commands

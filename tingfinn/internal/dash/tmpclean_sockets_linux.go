@@ -88,12 +88,12 @@ func readBound(recv func([]byte) (n, flags int, err error)) (map[uint32]bool, er
 				}
 				if m.Header.Type == unix.NLMSG_ERROR {
 					return short("an error without a number") // coverage-ignore: the kernel's errors have one
-				}
+				} // coverage-ignore: closes the branch above
 				return bound, nil
 			}
 			if len(m.Data) < sizeofUnixMsg {
 				return short("a socket is not whole") // coverage-ignore: the kernel sends the whole struct
-			}
+			} // coverage-ignore: closes the branch above
 			// attributes: length, type, data, padded to 4 bytes
 			for a := m.Data[sizeofUnixMsg:]; len(a) > 0; {
 				size := 0
