@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -733,10 +734,27 @@ func TestADraftIsJudgedOnAListThatCameWithALabelError(t *testing.T) {
 }
 
 func TestAParkedSessionsStaleDraftIsRaised(t *testing.T) {
-	o := newOrg(t)
-	o.m.ov.doc.Kids = nil
-	o.m.ov.doc.Parked = []nilsson.Parked{{Name: "spec7-owner", Reason: "waits for the user"}}
-	o.round.Sessions = []sessions.Session{worker("idle", o.now)}
-	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", IsDraft: true, Moved: o.now.Add(-24 * time.Hour)}}
-	o.tells(0, "draft PR #42 (", "has not moved for 1 day(s)")
+	stray := sessions.Session{Name: "stray-fix", Pane: "x:p2", Tab: "stray", Status: "idle", Branch: "feat/7-x"}
+	for name, c := range map[string]struct {
+		parked   string
+		kids     []nilsson.Kid
+		sessions []sessions.Session
+	}{
+		"in the sessions file":           {parked: "stray-fix", kids: []nilsson.Kid{{Name: "stray-fix", Issue: 7, State: "working"}}},
+		"live, in no file":               {parked: "stray-fix", sessions: []sessions.Session{stray}},
+		"a spec session, gone, no entry": {parked: "spec7-owner"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newOrg(t)
+			o.m.ov.doc.Kids = c.kids
+			o.m.ov.doc.Parked = []nilsson.Parked{{Name: c.parked, Reason: "waits for the user"}}
+			o.round.Sessions = c.sessions
+			o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", IsDraft: true, Moved: o.now.Add(-24 * time.Hour)}}
+			got := o.after(0)
+			want := "draft PR #42 (" + c.parked + ", parked) has not moved for 1 day(s)"
+			if !slices.ContainsFunc(got, func(mail string) bool { return strings.Contains(mail, want) }) {
+				t.Errorf("mails = %q, want %q", got, want)
+			}
+		})
+	}
 }
