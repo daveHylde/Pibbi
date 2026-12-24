@@ -6,13 +6,11 @@
 
 ## State
 
-- In progress: #565 (stopped before any code or test, on herr-nilsson's instruction i731250: David wants fewer sessions at once)
-
-Only this file is on the branch. No subagent or job runs. Start nothing until herr-nilsson mails.
+- In progress: #565 (released 24 Dec, main merged in; one Implementer builds it on this worktree)
 
 ## Next
 
-1. On herr-nilsson's mail: merge origin/main in, start one fresh `Implementer` on this worktree with this file as its brief.
+1. The Implementer builds the design below, on this branch directly.
 2. Then the draft PR (closes #565), one verify_gate, CI, ready gate. Delete docs/wip/ in the finishing commit.
 
 ## Design (decided)
@@ -27,7 +25,7 @@ Only this file is on the branch. No subagent or job runs. Start nothing until he
 2. `extensions/nilsson-inbox.ts`: it closes every open card, with any id or none, through the event path of `withdraw q<n>`
    (event id `all`, emitted until refused); the first closed card carries the whole mail. No card open: ordinary mail.
 3. `vendor/rpiv-ask-user-question`: event id `all` matches any unsettled card; the result text reads right without an id;
-   patch note P14 in THIRD-PARTY.md.
+   extend patch note P14 in THIRD-PARTY.md.
 4. `extensions/wizard`: event id `all` holds the open wizard, with or without a question id, as a withdrawal of its own id
    does. Mind `plan.withdrawn.question` where there was no id (texts, and the card-id comparison near index.ts line 490).
    Remember the mail's `requestId`: the inbox announces an unread mail each second, and a repeat must not hold a newly
@@ -36,16 +34,18 @@ Only this file is on the branch. No subagent or job runs. Start nothing until he
 6. `dispatch.sh`: look for dropped work in each cycle and every 60 s between rounds (seam DISPATCH_DROPPED_S; SIGUSR1 still
    ends the wait at once), whether or not the round succeeded.
    - Sessions: `kids` with role implementation and an issue, and `adopted` with an issue; alive here, or with a `machine`.
-   - One GraphQL query per repo, an alias per issue: state, stateReason, subIssues(first:100){number state stateReason
-     closedAt}. An unreadable alias is skipped (idiom: merge-train/pr-lib.sh work_issues).
-   - Dropped: the issue is closed NOT_PLANNED, or a sub-issue is, closed within the last hour.
-   - Mail `inbox` (else `name`) with MAIL_FROM_CODE=1, once per session and issue, kept in `$state/$notify.dropped`. Failed
-     send: logged, retried. Reopened: forgotten. Unreadable: nothing forgotten. Two lines:
+   - Over REST, never GraphQL (#688): one call per repo, `gh api repos/<r>/issues?state=closed&since=<t>&per_page=100` (paginated),
+     whose items carry `number`, `state_reason`, `closed_at`, `parent_issue_url` (a sub-issue's parent) and `pull_request`
+     (skip those). <t> is an hour ago, or the last successful look when that is older. A failed call: logged, looked again.
+   - Dropped: `state_reason` not_planned, and the item is the session's issue or its parent is.
+   - Mail `inbox` (else `name`) with MAIL_FROM_CODE=1, once per session, issue and `closed_at` (so reopened and dropped again is told again), kept in `$state/$notify.dropped`. Failed
+     send: logged, retried, also once its issue is out of the window. Two lines:
      `from dispatcher: urgent: withdraw all: #565 was closed as not planned`
      `instruction: stop all work on #565, because it was closed as not planned: run no further step of it, stop its subagents and background jobs, leave its branch and PR as they are, and mail <notify> done: #565 dropped: <what had already run on a live system, else nothing>`
      For a sub-issue: names that ticket and adds to go on with the rest of the spec and ask again only what is about that.
      Another repo's issue is `owner/repo#n`.
-   - In the round: a dead session whose issue is closed NOT_PLANNED is dropped, not restarted, even with an open spec PR.
+   - In the round: main already drops a dead session whose issue is closed (`.over`), open spec PR or not. Add the test if
+     none covers it; no code.
 7. Docs: mail.md (Withdrawing), work.md (To cancel work), SKILL.md of herr-nilsson (the `done:` forms), wizard SKILL.md,
    GLOSSARY.md, tingfinn/README.md, file headers, changelog with "Verified by". Search for every claim this makes wrong.
 
