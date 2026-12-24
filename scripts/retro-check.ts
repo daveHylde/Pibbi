@@ -101,6 +101,8 @@ interface State {
 	running?: number;
 	/** When the last run started: at most one a day. */
 	ran?: number;
+	/** The last look found notes: `check` keeps printing `run` until a run starts, which the dispatcher may put off. */
+	noted?: boolean;
 	suggestion?: Suggestion;
 	/** The notes a suggestion was made from, by `owner/name#n`: each is suggested once, so this is never pruned. */
 	notes?: Record<string, number>;
@@ -414,6 +416,7 @@ function run(file: string, state: State, checkout: string, now: number): void {
 	if (state.suggestion || (state.running && now - state.running < HOUR) || now - (state.ran ?? 0) < DAY) return;
 	const problems = friction(state, now);
 	state.running = now;
+	delete state.noted;
 	save(file, state); // no second run while GitHub answers
 	const notes = openNotes(state, checkout);
 	if (!problems.length && !notes.length) return update(file, (s) => delete s.running);
@@ -659,10 +662,17 @@ function main(argv: string[]): number {
 		else if (card) console.log(card.opened && now - card.opened < DAY ? "none" : "card");
 		else if (now - (state.ran ?? 0) >= DAY && friction(state, now).length) console.log("run");
 		else {
-			const hourly = now - state.hourly >= HOUR;
-			if (hourly) save(file, { ...state, hourly: now });
-			// GitHub is asked at most hourly, and only when a run may start.
-			console.log(hourly && now - (state.ran ?? 0) >= DAY && openNotes(state, flags.checkout).length ? "run" : "none");
+			const due = now - (state.ran ?? 0) >= DAY;
+			let noted = state.noted;
+			if (now - state.hourly >= HOUR) {
+				save(file, { ...state, hourly: now });
+				// GitHub is asked at most hourly, and only when a run may start.
+				if (due) {
+					noted = openNotes(state, flags.checkout).length > 0;
+					update(file, (s) => (s.noted = noted));
+				}
+			}
+			console.log(due && noted ? "run" : "none");
 		}
 	} else if (verb === "opened") {
 		if (state.suggestion) save(file, { ...state, suggestion: { ...state.suggestion, opened: now } });
