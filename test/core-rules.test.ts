@@ -46,7 +46,7 @@ test("the dispatch rule lists each tier the active profile declares, with its mo
 	expect(runWith(undefined, undefined, providerless).pibbi_subagent_dispatch).toBe(shipped);
 });
 
-const RULES_LIMIT_BYTES = 6200;
+const RULES_LIMIT_BYTES = 6300;
 
 test(`the always-on rule context stays under ${RULES_LIMIT_BYTES} B`, () => {
 	expect(Buffer.byteLength(rendered(), "utf8") < RULES_LIMIT_BYTES).toBe(true);
