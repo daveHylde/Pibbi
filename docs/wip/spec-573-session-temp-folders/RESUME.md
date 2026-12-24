@@ -15,13 +15,13 @@
 ## Notes from 24 December 2026
 
 - #574, #575 and #577 are landed. Fixed after a dry run: a running X server's `/tmp/.X0-lock` was listed for removal.
-- **Blocks the merge, not started:** the dry run of 02:14 lists `/tmp/keepassxc-david.socket` while KeePassXC listens on it. Qt binds under a temporary name and renames, so `/proc/net/unix` has the old path. Fix in `tingfinn/internal/dash/tmpclean_use_linux.go`: read bound sockets by file inode and device through NETLINK_SOCK_DIAG (AF_UNIX, all states, UDIAG_SHOW_VFS; its device is the kernel's encoding, major<<20|minor, not `st_dev`), with `golang.org/x/sys/unix` only. A failed read: socket files stay. Red test first, on sockets the test binds and renames under `t.TempDir()`; README § Cleaning /tmp to match. One fresh `Implementer`, in this worktree.
+- Done at 02:27 (135a69f): renamed live sockets are kept (matched by inode, NETLINK_SOCK_DIAG), and `tmp-clean` deletes only with `pibbi.tmpClean: true`.
 - **Order i731623 (herr-nilsson), binding:** no timer or tingfinn run of the cleaner deletes, on either machine, until he has answered a `decide:` from us with each machine's dry-run list, taken after the socket fix with the desktop apps, Jobbi's sessions and heavy jobs running. Merging or installing must start no deletion.
-- **Blocks the merge, not started:** deleting off by default. Only `pibbi.tmpClean: true` (a JSON boolean) in Pi's settings.json (`$PI_CODING_AGENT_DIR` or `~/.pi/agent`) lets `tmp-clean` remove; missing, unreadable, invalid or any other value is off. Checked in the command itself, which every caller passes through. Off: a run without `-n` removes and writes nothing (no `.ended` mark, log or lock), prints one line (off, the setting, how many and how much would go, `-n` lists them) and exits 0; the board starts none. Red tests first with a made-up agent directory; README.md's settings, `tingfinn/README.md`, `docs/session-temp-folders.md`, `changelog.d/575-tmp-clean.md` and #577's texts to match.
 - Done in dotfiles: `tmp-sweep` hands over to the cleaner only with `pibbi.tmpClean` true, else keeps its old rule (day-old mkdtemp folders).
-- The other machine is `laptop` in `herdr machine list`; the ssh name `omarchy` does not resolve. Its dry run needs a way in, or a session there.
-- Then: a new dry run (`tmp-clean -n` from a binary built outside the repo), read for files a live process uses, sockets by inode too (`ss -xle`). The rest of the 02:14 list was read and is fine.
-- Then `origin/main` merged in, this folder deleted, and `verify_gate`, not before 05:15 (standing order: no L, XL or XXL heavy job and no `verify_gate` from 03:15 to 05:15, none put in line after 02:55).
+- Dry run, desktop, 02:27, KeePassXC, 28 Pi and 9 Claude processes and heavy jobs running: 4637 would go, 3379 stay. Checked with `~/.cache/573-dry/check.py`: no live process refers to an entry, none of its 58 sockets is bound. List: `~/.cache/573-dry/desktop.txt`.
+- Dry run, laptop (`ssh laptop`, binary in `~/.cache/573-dry/` there), 02:27: 0 would go, 386 stay, but it booted at 22:34, so nothing could be 6 hours old. Run again after 04:45, list to `~/.cache/573-dry/laptop.txt`, and check it with `check.py` on the laptop. It drops off the network at times.
+- Then the `decide:` to herr-nilsson-pibbi with both lists. The merge does not wait for the answer: deleting is off.
+- `origin/main` was merged in at 02:29. After 05:15: merge it again, delete this folder, `verify_gate` (standing order: no L, XL or XXL heavy job and no `verify_gate` until then).
 
 ## Open decisions
 
@@ -29,7 +29,7 @@ None.
 
 ## Next step
 
-The two changes below, by one fresh `Implementer` in this worktree (refused twice at 02:16, before a restart).
+After 05:15: the laptop's second dry run, the `decide:`, `verify_gate`, then the ready gate for PR #679.
 
 ## Settled
 
