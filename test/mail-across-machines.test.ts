@@ -140,6 +140,15 @@ test("mail passes a mailbox whose pane is gone to the machine its name is live o
 	assert.deepEqual(more, []);
 });
 
+test("a withdrawal forwarded past a dead mailbox records only the sender's reason", (t) => {
+	const m = machines(t, { here: [], desktop: ["spec1-owner"] });
+	m.claim("here", "spec1-owner", GONE);
+	const id = m.send("spec1-owner", "from me: decide: A?").stdout.trim();
+	const r = m.send("spec1-owner", `from me: withdraw ${id}: found it`);
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(m.read("desktop.internal/state/herr-nilsson/mail-ids/withdrawn"), `${id}\tme\tfound it\n`);
+});
+
 test("an agent live here in another pane is prompted past its dead mailbox", (t) => {
 	const m = machines(t, { here: ["spec1-owner"], desktop: ["spec1-owner"] });
 	m.claim("here", "spec1-owner", GONE);
