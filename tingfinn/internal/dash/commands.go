@@ -66,10 +66,20 @@ type cmdArgs struct {
 	label, goal, mergeMode, priorityAt, reason            string
 	issue, pr, at, to, sessionsMax                        int
 	parallelWith, also, after                             list
+	incident                                              *bool // --production-incident; nil = not named
 }
 
 func strFlag(fs *flag.FlagSet, p *string, name string) { fs.StringVar(p, name, "", "") }
 func intFlag(fs *flag.FlagSet, p *int, name string)    { fs.IntVar(p, name, 0, "") }
+
+// incidentFlag is --production-incident, =false to take the mark off.
+func incidentFlag(fs *flag.FlagSet, a *cmdArgs) {
+	fs.BoolFunc("production-incident", "", func(s string) error {
+		v, err := strconv.ParseBool(s)
+		a.incident = &v
+		return err
+	})
+}
 
 func itemFlags(fs *flag.FlagSet, a *cmdArgs) {
 	strFlag(fs, &a.tab, "tab")
@@ -87,12 +97,14 @@ var commands = map[string]command{
 		strFlag(fs, &a.mail, "mail")
 		intFlag(fs, &a.pr, "pr")
 		intFlag(fs, &a.at, "at")
+		incidentFlag(fs, a)
 	}, Commands.waitingAdd},
 	"waiting done": {itemFlags, Commands.waitingDone},
 	"waiting move": {func(fs *flag.FlagSet, a *cmdArgs) {
 		itemFlags(fs, a)
 		intFlag(fs, &a.to, "to")
 		strFlag(fs, &a.urgency, "urgency")
+		incidentFlag(fs, a)
 	}, Commands.waitingMove},
 	"upcoming add": {func(fs *flag.FlagSet, a *cmdArgs) {
 		strFlag(fs, &a.what, "what")
@@ -351,7 +363,8 @@ func checkUrgency(u string) error {
 
 func (c Commands) waitingAdd(cx context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
 	w := nilsson.Waiting{Machine: a.machine, Tab: nilsson.TabLabel(a.tab), Action: a.action, What: a.what, Urgency: a.urgency,
-		Issue: a.issue, Unblocks: a.unblocks, PR: a.pr, Mail: a.mail, Since: c.Now().UTC().Truncate(time.Second)}
+		Issue: a.issue, Unblocks: a.unblocks, PR: a.pr, Mail: a.mail, Since: c.Now().UTC().Truncate(time.Second),
+		ProductionIncident: a.incident != nil && *a.incident}
 	switch {
 	case w.Tab == "":
 		return nil, errors.New("needs --tab, where the user acts")
@@ -452,17 +465,26 @@ func (c Commands) waitingDone(cx context.Context, a cmdArgs) (func(nilsson.Field
 }
 
 func (c Commands) waitingMove(cx context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
-	if a.to <= 0 && a.urgency == "" {
-		return nil, errors.New("needs --to or --urgency")
+	if a.to <= 0 && a.urgency == "" && a.incident == nil {
+		return nil, errors.New("needs --to, --urgency or --production-incident")
 	}
 	if err := checkUrgency(a.urgency); err != nil {
 		return nil, err
 	}
 	match, err := c.waitingMatch(cx, a)
 	return pick("waiting", match, func(l []json.RawMessage, i int) []json.RawMessage {
-		if a.urgency != "" {
+		if a.urgency != "" || a.incident != nil {
 			it := decode[nilsson.Fields](l[i])
-			it["urgency"] = nilsson.Raw(a.urgency)
+			if a.urgency != "" {
+				it["urgency"] = nilsson.Raw(a.urgency)
+			}
+			switch {
+			case a.incident == nil:
+			case *a.incident:
+				it["production_incident"] = nilsson.Raw(true)
+			default:
+				delete(it, "production_incident")
+			}
 			l[i] = nilsson.Raw(it)
 		}
 		return moveTo(l, i, a.to)

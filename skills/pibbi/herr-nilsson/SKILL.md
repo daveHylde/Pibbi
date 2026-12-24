@@ -65,7 +65,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in it
 - From the merge train, `merged #N`, `pulled #N` and `your turn #N` for a PR no session owns: its owner is you.
 - From your own background commands, `bg: <step> exit <code>, log <path>` (You never block): read the log and go on with the step.
 - From a peer: `hello: …` → record it in the ledger, send no reply; whether a wizard is open → answer, and mail it again once that one closes.
-- `incident:` from anyone: a production incident or risk, or something breaking the org.
+- `incident:` from anyone: trouble or risk in production, or something breaking the org.
 
 Routine events (merges, starts, restarts, cleanups) stay with the code and on the board; nobody mails them to you.
 

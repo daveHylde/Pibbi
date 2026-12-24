@@ -151,3 +151,10 @@ test("pi 1.7.0 judges the merged 1.7.0 coverage, requiring Go's, then the Verifi
 	assert.match(runs(final), /scripts\/diff-coverage\.ts --require-go coverage\/go\.cover /);
 	assert.match(runs(final), /scripts\/changelog-verified\.ts/);
 });
+
+test("every CI check the verify gate takes as the full check is a job of the workflow", () => {
+	const names: string[] = JSON.parse(readFileSync(join(ROOT, ".pi/settings.json"), "utf8")).pibbi.verifyGate.ciChecks;
+	assert.ok(names.length > 0);
+	const jobs = Object.values(workflow.jobs).map((j) => (j as { name?: string }).name);
+	for (const name of names) assert.ok(jobs.includes(name), `no job named ${name}`);
+});
