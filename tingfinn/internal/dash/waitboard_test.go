@@ -535,9 +535,9 @@ func TestBoardBlockedSessionOnATriageIssue(t *testing.T) {
 // enter goes to no session tab of another machine than the item's: it says
 // where the item is, or does nothing when the item is on this one.
 func TestBoardItemOnAnotherMachineThanItsLine(t *testing.T) {
-	for _, c := range []struct{ item, session, status string }{
-		{item: "box", status: "on box: tab nowhere"},
-		{session: "box"},
+	for _, c := range []struct{ item, session, status, ref string }{
+		{item: "box", status: "on box: tab nowhere", ref: "waiting item ▶ nowhere on box ("},
+		{session: "box", ref: "waiting item ▶ nowhere ("},
 	} {
 		m, h := boardWaitTest(t, 160)
 		if err := os.WriteFile(m.ov.sessions, []byte(`{"version":1,"repo":"o/r","kids":[{"name":"kid-a","tab":"[2] kid-a","issue":3317,"state":"working","machine":"`+c.session+`"}]}`), 0o600); err != nil {
@@ -550,6 +550,10 @@ func TestBoardItemOnAnotherMachineThanItsLine(t *testing.T) {
 		}
 		if r := boardRowOf(t, m, "#3317"); r.tab == nil || r.tab.Machine != c.session || r.wait == nil {
 			t.Fatalf("item %q: row = %+v\n%s", c.item, r, screenText(m))
+		}
+		// A message about the line names the item's machine, not the session's.
+		if ref := rowRef(boardRowOf(t, m, "#3317")); !strings.HasPrefix(ref, c.ref) {
+			t.Errorf("item %q, session %q: rowRef = %q", c.item, c.session, ref)
 		}
 		m.status = ""
 		selectRow(t, m, "#3317")
