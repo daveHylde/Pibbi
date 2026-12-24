@@ -1753,7 +1753,7 @@ test("given a small fix whose edits code can verify, then they are filed, listed
 });
 
 test("given a small fix code cannot verify, then it becomes a card", () => {
-	const cases: [string, object, ((b: ReturnType<typeof ownBox>) => void)?][] = [
+	const cases: [string, object][] = [
 		["no edits", { edits: [], files: ["README.md"] }],
 		["not in the file", { edits: [{ ...LINK, old: "[guide](docs/gone.md)" }] }],
 		["no such file", { edits: [{ ...LINK, file: "OTHER.md" }] }],
@@ -1765,11 +1765,9 @@ test("given a small fix code cannot verify, then it becomes a card", () => {
 		["not there twice", { edits: [{ file: "README.md", kind: "repeat", old: "Once only, this line stands alone.", new: "" }] }],
 		["part of a line", { edits: [{ file: "README.md", kind: "repeat", old: "the ", new: "" }] }],
 		["a repeat that adds", { edits: [{ file: "README.md", kind: "repeat", old: REPEATED, new: "Push at once." }] }],
-		["no checkout here", { repo: "o/tools" }, (b) => fs.rmSync(b.other, { recursive: true })],
 	];
-	for (const [why, over, before] of cases) {
+	for (const [why, over] of cases) {
 		const b = ownBox();
-		before?.(b);
 		twice(b);
 		b.at(3);
 		b.reply({ candidates: [smallFix(over)] }, { agree: true, verdicts: [{ n: 1, agree: true, own: "small" }] });

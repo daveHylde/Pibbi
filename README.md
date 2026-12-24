@@ -2162,8 +2162,9 @@ friction is behind it.
 
 **Without asking.** Two kinds of change need no card, when Sonnet proposes them
 so and Opus agrees to the change and to its kind: a small text fix in
-documentation (a dead link, a wrong file or command name, an exact repeat),
-gathered in one issue per repo until a session starts on it, and an urgent fix of
+documentation, given as exact edits that code checks against the repo's checkout
+(a dead relative link, a wrong path or package script, or one copy of lines that
+stand twice; the issue says to make only those), gathered in one issue per repo until a session starts on it, and an urgent fix of
 a clear configuration mistake, or a loop or loophole using excessive resources.
 Each is a `ready-for-agent` issue with no Priority that says it is the retro's own
 decision, is approved for the dispatcher where the repo has an approval record,
@@ -2172,13 +2173,18 @@ turns out to need a yes. An urgent one is marked next and herr-nilsson is mailed
 what was found, what is changed and how to undo it. The next card lists them all.
 Code keeps a card for what the proposal shows to need one: removing or switching
 off a part, loosening a safety check or a protected part, the retro itself,
-production, access, secrets, accounts, stored data or a running cost. At most two
+production, access, secrets, accounts, stored data or a running cost. An urgent
+one whose title, what, cause or fix uses a word of those (drop, skip, raise,
+allow, paid and so on) gets a card too. At most two
 urgent fixes are filed a day, and a title or friction fixed that way once gets a
 card the next time. They are measured after seven days like any other change.
 
 Each round also looks, with no model, for a runaway loop in the session logs of
 covered repos: the same tool call with the same result 20 times within 15 minutes
-(in the 30 days before 23 December 2026 that would have fired three times). A
+(in the 30 days before 24 December 2026 that would have fired three times across
+all repos and never in a covered one). Subagents count too, those that keep no
+session through their transcripts in the temporary directory, which a reboot
+empties. A
 loop is weighed at once, alone, also when the day is over or a card is open, and
 once a week at most.
 
@@ -2187,7 +2193,9 @@ it: unused for 30 days, had by at least 100 sessions in them and also before
 them, and not protected. `scripts/retro-protected.ts` is the one list of protected
 parts, each with its reason; a part it has not reviewed is protected, and one the
 report cannot measure is never listed. The first step makes a part load on demand
-only; deleting it is a separate suggestion after 30 more days without use. The
+only; deleting it is a separate suggestion after 30 more days without use. A
+proposal that words the removal of a part without naming it as a removal is
+refused. The
 card says what it costs and which signs would show harm. Once it has shipped,
 every round counts the attempts to use it in the session logs, and three bring a
 card to undo it at once. Its seven-day result also gives failed reads of its

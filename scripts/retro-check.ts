@@ -53,8 +53,9 @@ import { locked } from "./lock.ts";
 import { type Area, areaTexts, nextArea } from "./retro-areas.ts";
 import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type RemovalStep, spent, stillThere, today, unanswered } from "./retro-candidates.ts";
 import { loops } from "./retro-loops.ts";
-import { fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred } from "./retro-own.ts";
-import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
+import { editSection } from "./retro-edits.ts";
+import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred } from "./retro-own.ts";
+import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, freeRemoval, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
 import { render, type Report } from "./setup-report.ts";
@@ -551,6 +552,8 @@ interface Sources {
 	report: string;
 	/** The setup report as numbers. */
 	numbers?: Report;
+	/** When the report was made. */
+	measured?: number;
 	removable: Removable[];
 	/** The close reading; only the day's first run has one. */
 	reading?: { area: Area; texts: string };
@@ -564,8 +567,15 @@ const earlierBlock = (state: State) => {
 	return past.length ? `Earlier suggestions (do not repeat one without new evidence):\n${past.join("\n")}` : "";
 };
 
+/** The names of the parts the setup report lists. */
+function knownParts(): string[] {
+	const covered = coveredRepos().repos;
+	const { skills, prompts, agents, extensions, guards } = inventory(primaryCheckouts().filter((c) => covers(covered, c.repo)).map((c) => c.dir));
+	return [...skills.keys(), ...prompts.keys(), ...agents.keys(), ...extensions.keys(), ...guards, ...[...extensions.values()].flatMap((e) => e.tools)];
+}
+
 /** One proposed change as a candidate, or why its removal is refused; throws on one that cannot be filed as given. */
-function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbers, removable }: Sources, repos: { repo: string }[], kept: Candidate[], now: number): Candidate | string {
+function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbers, measured, removable }: Sources, repos: { repo: string }[], kept: Candidate[], now: number): Candidate | string {
 	const repo = repos.find((r) => r.repo.toLowerCase() === field(proposal.repo).toLowerCase())?.repo;
 	const gain = gainOf(proposal.gain);
 	const missing = ["title", "kind", "what", "cause", "fix", "risk", "numbers", "number"].filter((k) => !field(proposal[k]));
@@ -582,6 +592,9 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbe
 	// code, not the model, decides what may be removed
 	const removal = removable.find((c) => c.part === field(proposal.remove));
 	if (field(proposal.remove) && !removal) return `it may not be removed: ${clean(field(proposal.remove))}`;
+	// a removal worded without `remove` would pass the list above
+	const worded = removal ? undefined : freeRemoval([proposal.title, proposal.fix].map(field), knownParts());
+	if (worded) return `it may not be removed: ${worded}, worded as a removal without \`remove\``;
 	const path = removal ? `part.${removal.part}` : field(proposal.metric);
 	const value = numbers && path ? metricValue(numbers, path) : null;
 	const metric = value === null ? undefined : { path, value };
@@ -599,7 +612,7 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbe
 		`## Risk\n\n${part("risk")}`,
 		`## Numbers\n\n${part("numbers")}`,
 		`## Expected gain per week\n\n${expected.hours} h, ${expected.tokens} tokens. Calculated from: ${expected.from}`,
-		`## Number it should improve\n\n${part("number")}${metric ? `\n\n\`${metric.path}\` is ${metric.value} now.` : ""}`,
+		`## Number it should improve\n\n${part("number")}${metric ? `\n\n\`${metric.path}\` was ${metric.value} on ${new Date(measured ?? now).toISOString().slice(0, 10)}.` : ""}`,
 		...(removal ? removalSections(removal) : []),
 		`Loosens a safety check: ${safety(proposal.loosens)}\nAdds running cost: ${safety(proposal.cost)}`,
 		...(unset ? [`The retro covers ${names.join(", ")} alone: \`pibbi.retroRepos\` is unset.`] : []),
@@ -607,9 +620,10 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbe
 		// Whole and last: on a yes this body replaces the note's.
 		...(note ? [`${noteHeading(note.number)}\n\n${note.body}`] : []),
 	].join("\n\n");
+	const own = ownFix(proposal, repo, !!note || !!removal);
 	// The title goes into shell commands.
 	const title = part("title").replace(/[`'"$\\()#]/g, "").replace(/\s+/g, " ").slice(0, 80).trim();
-	return { title, repo, body, problems: used, source: note, gain: expected, found: now, metric, own: ownFix(proposal, repo, !!note || !!removal), removal: removal && { part: removal.part, stage: removal.stage, tools: removal.tools } };
+	return { title, repo, body: own?.edits ? `${body}\n\n${editSection(own.edits)}` : body, problems: used, source: note, gain: expected, found: now, metric, own, removal: removal && { part: removal.part, stage: removal.stage, tools: removal.tools } };
 }
 
 /** The proposer's changes, or why it has none. */
@@ -628,7 +642,7 @@ A gain is what the change saves in a week, calculated from the numbers you have:
 ${RULES}
 Removing or disabling a part because it is little used is allowed only as a part listed in <removals>, in the step it names: then answer with "remove": "<its id>". Never propose it for any other part.
 When the change should lower a number of the report, answer with "metric": "part.<id>", "tokens.new", "tokens.cached", "time.<category>.sum", "checks.<name>.hours" (or .failures, .repeats, .runs) or "pullRequests.hoursToMerge".
-{"candidates": [{"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill|setting|workflow", "problems": [<numbers from the friction list it would prevent, or none>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "numbers": "<the numbers it rests on, as the report or the friction gives them>", "number": "<the number it should improve>", "gain": {"hours": <hours saved a week>, "tokens": <tokens saved a week>, "from": "<what both were calculated from>"}, "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>", "own": "<small or urgent, else empty>", "files": []}]}
+{"candidates": [{"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill|setting|workflow", "problems": [<numbers from the friction list it would prevent, or none>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "numbers": "<the numbers it rests on, as the report or the friction gives them>", "number": "<the number it should improve>", "gain": {"hours": <hours saved a week>, "tokens": <tokens saved a week>, "from": "<what both were calculated from>"}, "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>", "own": "<small or urgent, else empty>", "files": [], "edits": []}]}
 ${OWN_RULES}
 ${noted ? `A change that comes from a note also has "note": "<owner/name>#<n>": its repo is then the note's. Text or facts from a note go only in a proposal that names that note.\n` : ""}Nothing worth a change: {"none": true, "why": "..."}
 Repos the change may go in:
@@ -679,7 +693,8 @@ function takeOwn(file: string, state: State, kept: Candidate[], checkout: string
 	const keys = (c: Candidate) => c.problems.map((p) => p.key);
 	const mine = kept.filter((c) => {
 		if (!c.own) return false;
-		const barred = c.own.kind === "urgent" && urgentBarred(load(file)!, c.title, keys(c), now);
+		// the checkout may have changed since the edits were verified
+		const barred = c.own.edits ? !editsStand(c.own.edits, c.repo) : urgentBarred(load(file)!, c.title, keys(c), now);
 		if (barred) carded.add(c.title);
 		return !barred;
 	});
@@ -944,7 +959,7 @@ function run(file: string, checkout: string, now: number, notify: string): void 
 		const kept = keep((k) => stillThere(k, now, seen).filter((c) => covers(repos, c.repo) && qualifies(c)));
 		const asking = first || !kept.length || problems.length > 0 || notes.some((n) => !offered?.[noteKey(n)]);
 		// with nothing at all to weigh, no model is asked
-		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(file, state, { problems, notes, report, numbers, removable, reading }, asking, keep, checkout, now, notify);
+		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(file, state, { problems, notes, report, numbers, measured: state.day!.from, removable, reading }, asking, keep, checkout, now, notify);
 		update(file, (s) => {
 			if (typeof result === "object") {
 				s.suggestion = result;

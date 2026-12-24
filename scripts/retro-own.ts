@@ -1,14 +1,17 @@
 /**
  * What the automatic retro may do without a card (spec #603): a small text fix in documentation, and an urgent fix of a
  * clear configuration mistake or a loop or loophole using excessive resources. Both models must call a change so, and
- * the code here refuses what the change itself shows to need a yes.
+ * the code here refuses what the change itself shows to need a yes, and a small fix whose edits it cannot verify
+ * (retro-edits.ts).
  */
 import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { active, approvalsFile, main as approvals, readApprovals } from "./approvals.ts";
+import { type Edit, editsOf, verified } from "./retro-edits.ts";
 import { protectedReason } from "./retro-protected.ts";
+import { primaryCheckouts } from "./retro-scope.ts";
 import { addMark, marksFile } from "./work-order.ts";
 
 const DAY = 24 * 3_600_000;
@@ -18,6 +21,8 @@ const MAIL = fileURLToPath(new URL("../skills/pibbi/herr-nilsson/mail.sh", impor
 
 export type OwnKind = "small" | "urgent";
 export interface OwnFix {
+	/** A small fix's edits, which code has verified. */
+	edits?: Edit[];
 	kind: OwnKind;
 	what: string;
 	fix: string;
@@ -30,14 +35,26 @@ export interface Ledger {
 	small?: { repo: string; issue: number }[];
 }
 
-export const OWN_RULES = `A change may also be made without asking, and only then has "own" and "files" (every path it changes, from the repo's root): "own": "small" for a text fix in documentation that changes no rule's meaning (a dead link, a wrong file or command name, an exact repeat), or "urgent" for a clear and obvious configuration mistake, or a loop or loophole using excessive resources. Never own: removing or switching off a part, loosening a safety check or changing a protected part, changing what the retro may do, its limits or scope, production, access, secrets, accounts or stored data, or adding a running cost.`;
+export const OWN_RULES = `A change may also be made without asking, and only then has "own": "small" for a text fix in documentation that changes no rule's meaning, with "edits": [{"file": "<path from the repo's root>", "kind": "link|name|repeat", "old": "<the exact text now>", "new": "<the text after>"}] (link: a dead relative link; name: a wrong path or package script; either differs in that alone, and old stands once in the file; repeat: whole lines that stand twice in the file, new empty), or "urgent" for a clear and obvious configuration mistake, or a loop or loophole using excessive resources, with "files" (every path it changes, from the repo's root). Never own: removing or switching off a part, loosening a safety check or changing a protected part, changing what the retro may do, its limits or scope, production, access, secrets, accounts or stored data, or adding a running cost.`;
 
 const BOUNDS = `## The retro's own decision
 
 The automatic retro decided this without asking the user (spec #603). It is limited: if the work turns out to need removing or switching off a part, loosening a safety check or changing a protected part, changing what the retro may do, its limits or scope, production, access, secrets, accounts or stored data, or a running cost, stop and ask before doing it.`;
 
 const NEEDS_YES_FILE = /(^|\/)(\.github|\.gitea|\.env)|secret|credential|auth|settings[^/]*\.json$|migrat|deploy|retro|guard|approvals|dispatch\.sh/i;
-const NEEDS_YES_TEXT = /\b(remov\w*|delet\w*|disabl\w*|switch\w* off|turn\w* off|bypass\w*|loosen\w*|production|secret|token|credential\w*|password|permissions?|database|migration|billing|subscription)\b/i;
+/** Words an urgent fix may not use: in doubt it is a card. */
+const NEEDS_YES_TEXT = new RegExp(
+	[
+		String.raw`\b(remov|delet|drop|disabl|uninstall|unload|skip|ignor|allow|relax|loosen|weaken|bypass|rais|lift|increas|exempt|exclud|suppress|silenc|omit)\w*`,
+		String.raw`\b(switch|turn|shut)\w*\b[^.]{0,60}?\boff\b`,
+		String.raw`\b(no longer|stops?|stopped) (check|requir|ask|run|block|refus|verif|review|enforc)\w*`,
+		String.raw`\bwithout (a |an |the |any )?(review|ask|approv|card|confirm|check|test|gate|verif)\w*`,
+		String.raw`\b(paid|pay|pays|billing|subscription|licen[sc]e|running cost|monthly|fee)\b`,
+		String.raw`\b(production|secrets?|token|credentials?|password|permissions?|database|migrat\w*|accounts?|deploy\w*)\b`,
+		String.raw`\b(access|auth|api|bearer|refresh)[ -](tokens?|keys?)\b`,
+	].join("|"),
+	"i",
+);
 
 /** The part a path belongs to, as the setup report names it. */
 function partOf(repo: string, file: string): string | undefined {
@@ -51,20 +68,24 @@ function partOf(repo: string, file: string): string | undefined {
 	return skill ? `skill:${skill}` : undefined;
 }
 
+/** Whether a small fix's edits still stand in the repo's checkout here. */
+export const editsStand = (edits: Edit[], repo: string): boolean => verified(edits, primaryCheckouts().find((c) => c.repo.toLowerCase() === repo.toLowerCase())?.dir);
+
 /** The proposal as a fix of the retro's own; undefined when it needs a card. */
 export function ownFix(proposal: Record<string, unknown>, repo: string, fromCard: boolean): OwnFix | undefined {
 	const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 	const kind = text(proposal.own);
-	const files = Array.isArray(proposal.files) ? proposal.files.map(text).filter(Boolean) : [];
+	const edits = kind === "small" ? editsOf(proposal.edits) : undefined;
+	const files = edits ? edits.map((e) => e.file) : Array.isArray(proposal.files) ? proposal.files.map(text).filter(Boolean) : [];
 	const [what, fix] = [text(proposal.what), text(proposal.fix)];
 	if ((kind !== "small" && kind !== "urgent") || fromCard || !files.length) return undefined;
 	if (text(proposal.loosens) || text(proposal.cost) || text(proposal.remove)) return undefined;
-	if (kind === "small" ? !files.every((f) => f.endsWith(".md")) : NEEDS_YES_TEXT.test(`${what} ${fix}`)) return undefined;
+	if (kind === "small" ? !edits || !editsStand(edits, repo) : NEEDS_YES_TEXT.test([proposal.title, what, proposal.cause, fix].map(text).join("\n"))) return undefined;
 	const barred = (file: string) => {
 		const part = partOf(repo, file);
 		return NEEDS_YES_FILE.test(file) || file.includes("..") || (part !== undefined && protectedReason(part) !== undefined);
 	};
-	return files.some(barred) ? undefined : { kind, what, fix, files };
+	return files.some(barred) ? undefined : { kind, what, fix, files, edits };
 }
 
 /** Whether an urgent fix may not be filed: the day's two are filed, or this one was tried before. */

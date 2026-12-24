@@ -75,16 +75,12 @@ function firstLine(file: string): string {
 	}
 }
 
-/**
- * Which of these sessions ran in a covered repo. A directory that is gone is a removed worktree, named `<repo>.<branch>`.
- * A session with no log is in none, and so are the retro's own.
- */
-export function coveredSessions(ids: Set<string>): Set<string> {
+/** Whether a working directory is a covered repo's. A directory that is gone is a removed worktree, named `<repo>.<branch>`. */
+export function coveredCwd(): (cwd: string) => boolean {
 	const { repos } = coveredRepos();
 	const names = new Set(repos.map(nameOf));
-	const found = new Set<string>();
 	const known = new Map<string, boolean>();
-	const inScope = (cwd: string) => {
+	return (cwd) => {
 		let is = known.get(cwd);
 		if (is === undefined) {
 			const origin = existsSync(cwd) ? originOf(cwd) : undefined;
@@ -94,6 +90,12 @@ export function coveredSessions(ids: Set<string>): Set<string> {
 		}
 		return is;
 	};
+}
+
+/** Which of these sessions ran in a covered repo. A session with no log is in none, and so are the retro's own. */
+export function coveredSessions(ids: Set<string>): Set<string> {
+	const inScope = coveredCwd();
+	const found = new Set<string>();
 	const root = join(agentDir(), "sessions");
 	for (const dir of existsSync(root) ? readdirSync(root) : []) {
 		if (dir === RETRO_SESSIONS) continue;
