@@ -133,6 +133,15 @@ export const DEPENDENCIES: Dependency[] = [
 			{ manager: "pacman", requires: "pacman", argv: ["pacman", "-S", "--noconfirm", "bash-language-server"] },
 		],
 	},
+	{
+		id: "agent-browser",
+		purpose: "wizard sign-in and hidden browser",
+		program: "agent-browser",
+		recipes: [
+			{ manager: "npm", requires: "npm", argv: ["npm", "install", "-g", "agent-browser"] },
+			{ manager: "brew", requires: "brew", argv: ["brew", "install", "agent-browser"] },
+		],
+	},
 ];
 
 /** Seams the unit test replaces; production runs every default. */

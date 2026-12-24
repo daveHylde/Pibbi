@@ -3,21 +3,26 @@ package dash
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
 
-// The board's Rollout section: what rollout.sh wrote in pibbi/rollout.json when
-// it stopped, and the live pi sessions that run another Pibbi than the installed
-// one (pibbi/sessions/<pid>.json), each with why it waits.
+// The rollout: what rollout.sh wrote in pibbi/rollout.json when it stopped, and
+// the live pi sessions that run another Pibbi than the installed one
+// (pibbi/sessions/<pid>.json), each with why it waits. The screen marks them on
+// the Priority board (marks.go); the snapshot has its Rollout section.
 
 // rolloutStopped are rollout.json's phases that end a rollout with an error.
 var rolloutStopped = []string{"failed", "update-failed", "ci-red", "ci-timeout"}
@@ -27,9 +32,15 @@ type rollout struct {
 	failed string // the version whose restarts stopped it, which herr-nilsson is mailed about too
 	why    string // what failed there, without how to resume it
 	old    []oldSession
+	// stopped is the sessions the rollout stopped at.
+	stopped []oldSession
 }
 
-type oldSession struct{ name, why string }
+type oldSession struct {
+	name, why   string // as the snapshot names it, and why it waits
+	agent, pane string // by which the board finds its line
+	stopped     string // why the rollout stopped at it; "" = it did not
+}
 
 // loadRollout reads both; a file that is missing or unreadable adds nothing.
 func loadRollout() (r rollout) {
@@ -46,6 +57,11 @@ func loadRollout() (r rollout) {
 	b, err := os.ReadFile(filepath.Join(stateDir(), "rollout.json"))
 	if err == nil && json.Unmarshal(b, &status) == nil && slices.Contains(rolloutStopped, status.Phase) {
 		r.err = fmt.Sprintf("rollout of %.7s stopped: %s", status.Version, status.Error)
+		for _, name := range slices.Sorted(maps.Keys(status.Sessions)) {
+			if s := status.Sessions[name]; s.Status == "failed" {
+				r.stopped = append(r.stopped, oldSession{agent: name, pane: s.Pane, stopped: clean1(s.Error)})
+			}
+		}
 		if status.Phase == "failed" {
 			var why []string
 			for line := range strings.Lines(status.Error) {
@@ -91,28 +107,47 @@ func loadRollout() (r rollout) {
 				}
 			}
 		}
-		r.old = append(r.old, oldSession{name, why})
+		old := oldSession{name: name, why: why, agent: s.Name, pane: s.Pane}
+		for _, x := range r.stopped {
+			if s.Pane != "" && x.pane == s.Pane || s.Name != "" && x.agent == s.Name {
+				old.stopped = x.stopped
+			}
+		}
+		r.old = append(r.old, old)
 	}
 	slices.SortFunc(r.old, func(a, b oldSession) int { return strings.Compare(a.name, b.name) })
 	return r
 }
 
 // startedAt is when pid's process started (/proc/<pid>/stat's 22nd field), as
-// a pid is used again; "" = no such process.
+// a pid is used again; "" = no such process, or one that cannot be read.
 func startedAt(pid int) string {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	started, _ := processStart("/proc", strconv.Itoa(pid))
+	return started
+}
+
+// processStart is startedAt under proc, telling a process that is gone ("" and
+// no error; a zombie is) from one that cannot be read.
+func processStart(proc, pid string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(proc, pid, "stat"))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	// `pid (comm) state …`, where comm may hold spaces and parentheses.
 	f := strings.Fields(string(b)[strings.LastIndexByte(string(b), ')')+1:])
-	if len(f) < 20 || f[0] == "Z" {
-		return ""
+	switch {
+	case len(f) > 0 && (f[0] == "Z" || f[0] == "X"):
+		return "", nil
+	case len(f) < 20:
+		return "", fmt.Errorf("the stat of process %s is cut off", pid)
 	}
-	return f[19]
+	return f[19], nil
 }
 
-// rolloutRows is the section; nothing to show adds no row.
+// rolloutRows is the snapshot's section; nothing to show adds no row.
 func (m *Model) rolloutRows(b *ovBuilder) {
 	r := m.ov.rollout
 	if r.err == "" && len(r.old) == 0 {

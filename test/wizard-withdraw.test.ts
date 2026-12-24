@@ -52,12 +52,12 @@ const theme = new Proxy({}, { get: () => (...args: string[]) => args.at(-1) }) a
 
 type Card = { render(width: number): string[]; handleInput(key: string): void };
 
-const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r", ...more });
+const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", intro: `We need step ${id}.`, ...((more as { actor?: string }).actor === "you" ? { clicks: ["Do it"] } : {}), verify: "v", ...more });
 
 /** A session in pane w1:p1 reading mailbox spec1-owner, with the wizard, the inbox and the card; busy until `idle()`. */
 function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> = async () => "o/r") {
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PIBBI_WIZARD_STATE: path.join(state, "wizards"), PI_CODING_AGENT_DIR: path.join(state, "agent") };
-	const mail = (args: string[], pane = "") => execFileSync("bash", [MAIL, ...args], { env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: pane }, encoding: "utf8" });
+	const mail = (args: string[], pane = "", more: Record<string, string> = {}) => execFileSync("bash", [MAIL, ...args], { env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: pane, ...more }, encoding: "utf8" });
 	mail(["claim", "spec1-owner"], "w1:p1");
 	// The tests withdraw ids they never sent: record them as asked, with no asker.
 	fs.mkdirSync(path.join(state, "herr-nilsson/mail-ids"), { recursive: true });
@@ -100,7 +100,7 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 		isIdle: () => !busy,
 		hasPendingMessages: () => false,
 		sessionManager: { getSessionId: () => "s1", getBranch: () => [] },
-		ui: { custom, notify: (m: string) => notes.push(m) },
+		ui: { custom, notify: (m: string) => notes.push(m), setWidget: () => {} },
 		executeTool: async (_name: string, args: any) => {
 			todoState = applyTaskMutation(todoState, args.action, args).state;
 			return { isError: false, result: { details: todoState } };
@@ -129,7 +129,7 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 		await until(() => cards > before);
 		return { done, press: (...keys: string[]) => keys.forEach((k) => card!.handleInput(k)), shown: () => card!.render(100).join("\n") };
 	};
-	/** Calls `name` and takes the card's first option: Yes. */
+	/** Calls `name` and takes the card's first option: Go or Done. */
 	const yes = async (name: string, params: object) => {
 		const asked = await asking(name, params);
 		asked.press(DOWN, ENTER);
@@ -143,6 +143,8 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 		plan,
 		sent,
 		notes,
+		events,
+		withdrawAll: () => mail(["send", "spec1-owner", ALL], "", { MAIL_FROM_CODE: "1" }),
 		cards: () => cards,
 		todos: () => todoState.tasks.filter((t: any) => t.status !== "deleted").map((t: any) => `${t.subject}: ${t.status}`),
 		withdraw: (id = "q17", reason = "the plan changed") => mail(["send", "spec1-owner", `from herr-nilsson: withdraw ${id}: ${reason}`]),
@@ -155,12 +157,11 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 	};
 }
 
-/** A session whose wizard "goal" has an approved plan and carries `question`. */
+/** A session whose wizard "goal" has a drafted plan and carries `question`. */
 async function running(steps: object[] = [step("1"), step("2")], question: string | undefined = "q17") {
 	const s = session();
 	await s.call("wizard_start", { goal: "Goal", question });
 	await s.call("wizard_plan", { op: "set", steps });
-	await s.yes("wizard_plan", { op: "approve" });
 	return s;
 }
 
@@ -169,7 +170,7 @@ const status = (s: { call(n: string, p: object): Promise<string> }, id: string, 
 const REFUSED = /withdrawn by herr-nilsson: the plan changed[\s\S]*new plan[\s\S]*approv/i;
 
 /** Every way of running a step, or of getting one run. */
-async function allRefused(s: ReturnType<typeof session>) {
+async function allRefused(s: ReturnType<typeof session>, refused = REFUSED) {
 	const cards = s.cards();
 	for (const [name, params] of [
 		["wizard_plan", { op: "status", id: "1", status: "running" }],
@@ -182,13 +183,13 @@ async function allRefused(s: ReturnType<typeof session>) {
 		["wizard_run", { id: "1", command: "touch ran" }],
 		["wizard_done", { outcome: "ok" }],
 	] as const)
-		await assert.rejects(() => s.call(name, params), REFUSED, `${name} ${JSON.stringify(params)}`);
+		await assert.rejects(() => s.call(name, params), refused, `${name} ${JSON.stringify(params)}`);
 	assert.equal(s.cards(), cards, "David is asked nothing");
 	assert.ok(!existsSync(path.join(s.state, "ran")));
 }
 
 test("given an open wizard question, when it is withdrawn, then no step runs until a new plan is approved", async () => {
-	const s = await running([step("1", { risky: true, target: "t", undo: "no" }), step("2")]);
+	const s = await running([step("1", { signoff: "production", target: "t", undo: "no" }), step("2")]);
 	await status(s, "1", "running");
 	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
 	s.withdraw();
@@ -203,7 +204,7 @@ test("given an open wizard question, when it is withdrawn, then no step runs unt
 	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
 	await assert.rejects(() => status(s, "1", "running"), REFUSED);
 	const approval = await s.asking("wizard_plan", { op: "approve" });
-	assert.match(approval.shown(), /Withdrawn before by herr-nilsson: the plan changed/);
+	assert.match(approval.shown(), /herr-nilsson withdrew this wizard: the plan changed/);
 	approval.press(DOWN, ENTER);
 	await approval.done;
 	assert.equal(s.plan().withdrawn, undefined);
@@ -215,7 +216,7 @@ test("given an open wizard question, when it is withdrawn, then no step runs unt
 });
 
 test("a yes given as the withdrawal arrives counts for nothing, and the mail reaches the session once", async () => {
-	const s = await running([step("1", { risky: true, target: "t", undo: "no" })]);
+	const s = await running([step("1", { signoff: "production", target: "t", undo: "no" })]);
 	await status(s, "1", "running");
 	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
 	s.withdraw();
@@ -229,16 +230,21 @@ test("a yes given as the withdrawal arrives counts for nothing, and the mail rea
 	s.stop();
 });
 
-test("an approval half given when the plan's question is withdrawn approves nothing", async () => {
-	const s = session();
-	await s.call("wizard_start", { goal: "Goal", question: "q17" });
-	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
-	const asked = await s.asking("wizard_plan", { op: "approve" });
-	asked.press(DOWN); // Yes is marked, not yet taken
+test("given a withdrawn wizard with a new draft, when a step is run, then it is refused until a yes or a new question id", async () => {
+	const s = await running();
 	s.withdraw();
-	await assert.rejects(asked.done, /did not answer/);
-	assert.equal(s.plan().approved, undefined);
-	await assert.rejects(() => s.call("wizard_plan", { op: "approve" }), REFUSED, "the draft from before is no new plan");
+	await until(() => s.plan().withdrawn);
+	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
+	await assert.rejects(() => status(s, "1", "running"), REFUSED);
+	// an id taken back earlier releases nothing
+	await s.call("wizard_plan", { op: "question", question: "q17" });
+	await assert.rejects(() => status(s, "1", "running"), REFUSED);
+	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
+	await s.call("wizard_plan", { op: "question", question: "q20" });
+	assert.equal(s.plan().withdrawn, undefined);
+	assert.ok(!s.todos().some((t: string) => t.startsWith("Withdrawn")));
+	await status(s, "1", "running");
+	assert.match(await s.call("wizard_run", { id: "1", command: "echo fine" }), /exit 0/);
 	s.stop();
 });
 
@@ -306,12 +312,13 @@ test("a withdrawal read while the wizard is closed holds it when another session
 test("the question's id can be given later; its cards carry it, and a withdrawal of another id changes nothing", async () => {
 	const s = session();
 	await s.call("wizard_start", { goal: "Goal" });
-	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+	await s.call("wizard_plan", { op: "set", steps: [step("1", { signoff: "irreversible", target: "t", undo: "no" })] });
 	await assert.rejects(() => s.call("wizard_plan", { op: "question", question: "17" }), /q17/);
 	await assert.rejects(() => s.call("wizard_plan", { op: "question" }), /q17/);
 	await s.call("wizard_plan", { op: "question", question: "q20" });
 	assert.equal(s.plan().question, "q20");
-	const asked = await s.asking("wizard_plan", { op: "approve" });
+	await status(s, "1", "running");
+	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
 	s.withdraw("q17");
 	await tick();
 	assert.equal(s.plan().withdrawn, undefined);
@@ -345,13 +352,12 @@ const records = (s: { state: string }) => {
 };
 
 /** A wizard whose first step, which applies #7 to prod, is running. */
-async function applying(gh?: () => Promise<string>, first: object = step("1", { applies: [{ issue: 7, stage: "prod" }] })) {
+async function applying(gh?: () => Promise<string>, first: object = step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] })) {
 	const s = session(undefined, gh);
 	fs.mkdirSync(ledger(s), { recursive: true });
 	writeFileSync(path.join(ledger(s), "o_r.decisions.json"), "{}\n");
 	await s.call("wizard_start", { goal: "Goal", question: "q17" });
 	await s.call("wizard_plan", { op: "set", steps: [first, step("2")] });
-	await s.yes("wizard_plan", { op: "approve" });
 	await status(s, "1", "running");
 	return s;
 }
@@ -368,7 +374,10 @@ async function withdrawDuring(s: ReturnType<typeof session>, run: Promise<string
 
 test("given an apply running, when the wizard is withdrawn, then its verify and done record it, and nothing else runs", async () => {
 	const s = await applying();
-	const result = await withdrawDuring(s, s.call("wizard_run", { id: "1", command: "sleep 0.5; echo applied" }));
+	// a step that applies to prod asks before it runs
+	const apply = await s.asking("wizard_run", { id: "1", command: "sleep 0.5; echo applied" });
+	apply.press(DOWN, ENTER);
+	const result = await withdrawDuring(s, apply.done);
 	assert.match(result, /exit 0[\s\S]*^applied$/m);
 	assert.match(result, REFUSED);
 	assert.match(result, STILL);
@@ -412,8 +421,9 @@ test("a verify that fails after one that passed, the wizard withdrawn, records n
 	const s = await applying();
 	await verify(s);
 	s.withdraw();
-	assert.match(await verify(s, "false"), /step 1 failed/);
-	await assert.rejects(() => status(s, "1", "done"), REFUSED);
+	assert.match(await verify(s, "false"), /verify failed and step 1 is still running/);
+	await assert.rejects(() => status(s, "1", "done"), /run its verify/);
+	await status(s, "1", "failed");
 	await assert.rejects(() => verify(s), REFUSED);
 	assert.deepEqual(records(s), []);
 	s.stop();
@@ -429,7 +439,7 @@ test("an apply that cannot be recorded while the wizard is withdrawn is left to 
 	s.stop();
 });
 
-const risky = step("1", { applies: [{ issue: 7, stage: "prod" }], risky: true, target: "t", undo: "no" });
+const risky = step("1", { applies: [{ issue: 7, stage: "prod" }], signoff: "production", target: "t", undo: "no" });
 
 test("a risky apply whose Start card is withdrawn never ran: no verify, no done, no record", async () => {
 	const s = await applying(undefined, risky);
@@ -455,7 +465,7 @@ test("a risky apply whose Start card is withdrawn never ran: no verify, no done,
 test("the mail that withdraws an apply the user declined to start offers no verify", async () => {
 	const s = await applying(undefined, risky);
 	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
-	asked.press(DOWN, DOWN, ENTER);
+	asked.press(..."not now", ENTER);
 	await asked.done;
 	s.withdraw();
 	await s.idle();
@@ -507,7 +517,6 @@ test("an apply that ran before a redraft does not count for the redraft's step o
 	await until(() => s.plan().withdrawn);
 	await s.call("wizard_plan", { op: "question", question: "q20" });
 	await s.call("wizard_plan", { op: "set", steps: [risky, step("2")] });
-	await s.yes("wizard_plan", { op: "approve" });
 	await status(s, "1", "running");
 	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
 	s.withdraw("q20");
@@ -517,5 +526,83 @@ test("an apply that ran before a redraft does not count for the redraft's step o
 	assert.equal(s.plan().steps[0].status, "running");
 	assert.ok(!existsSync(path.join(s.state, "ran")));
 	assert.deepEqual(records(s), []);
+	s.stop();
+});
+
+const ALL = "from dispatcher: urgent: withdraw all: #565 was closed as not planned\ninstruction: stop all work on #565, because it was closed as not planned";
+const DROPPED = /withdrawn by dispatcher: #565 was closed as not planned[\s\S]*new plan[\s\S]*approv/i;
+const HELD = { by: "dispatcher", reason: "#565 was closed as not planned" };
+const heldBy = (s: ReturnType<typeof session>) => {
+	const { by, reason } = s.plan().withdrawn ?? {};
+	return { by, reason };
+};
+
+for (const [which, question] of [["with a question id", "q17"], ["without a question id", ""]] as const) {
+	test(`a withdraw all holds a wizard ${which} between steps, and the session gets the mail once`, async () => {
+		const s = await running(undefined, question);
+		s.withdrawAll();
+		await tick();
+		assert.deepEqual(heldBy(s), HELD);
+		await s.idle();
+		await tick();
+		const delivered = s.sent.filter((m) => m.includes("withdraw all"));
+		assert.equal(delivered.length, 1);
+		assert.match(delivered[0], /stop all work on #565[\s\S]*\n\nWizard goal [^\n]*No step of it runs/);
+		await allRefused(s, DROPPED);
+		s.stop();
+	});
+
+	test(`a withdraw all lets the running step of a wizard ${which} finish and refuses the next`, async () => {
+		const s = await running(undefined, question);
+		await status(s, "1", "running");
+		const run = s.call("wizard_run", { id: "1", command: "sleep 0.5; echo through" });
+		await new Promise((r) => setTimeout(r, 100));
+		s.withdrawAll();
+		assert.match(await run, /through[\s\S]*withdrawn by dispatcher/);
+		await assert.rejects(() => status(s, "2", "running"), DROPPED);
+		s.stop();
+	});
+
+	test(`a withdraw all closes the card of a wizard ${which}, which then takes a new plan`, async () => {
+		const s = await running([step("1", { signoff: "production", target: "t", undo: "no" })], question);
+		await status(s, "1", "running");
+		const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
+		s.withdrawAll();
+		await assert.rejects(asked.done, /withdrawn by dispatcher: #565/);
+		assert.deepEqual(heldBy(s), HELD);
+		assert.ok(s.todos().includes("Withdrawn by dispatcher: #565 was closed as not planned: pending"), s.todos().join("\n"));
+		await s.idle();
+		await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+		await s.yes("wizard_plan", { op: "approve" });
+		assert.equal(s.plan().withdrawn, undefined);
+		s.stop();
+	});
+}
+
+test("a new question id lifts the hold of a withdraw all from a redrafted plan", async () => {
+	const s = await running(undefined, "");
+	s.withdrawAll();
+	await tick();
+	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+	await assert.rejects(() => status(s, "1", "running"), DROPPED);
+	// asked after the withdraw all, which took back q17 and q20
+	await s.call("wizard_plan", { op: "question", question: "q21" });
+	assert.equal(s.plan().withdrawn, undefined);
+	await status(s, "1", "running");
+	s.stop();
+});
+
+test("a withdraw all announced again does not hold the plan approved after it", async () => {
+	const s = await running(undefined, "");
+	let announced: unknown;
+	s.events.on("rpiv:ask-user:answer", (e) => void (announced = { ...(e as object) }));
+	s.withdrawAll();
+	await tick();
+	s.mail(["take", "spec1-owner"]);
+	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
+	await s.yes("wizard_plan", { op: "approve" });
+	s.events.emit("rpiv:ask-user:answer", announced);
+	assert.equal(s.plan().withdrawn, undefined);
+	await status(s, "1", "running");
 	s.stop();
 });

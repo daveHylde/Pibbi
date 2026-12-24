@@ -318,7 +318,7 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		assert.deepEqual(latest.map((j: any) => [j.name, j.conclusion]).sort(), [["deploy", "success"], ["never", "skipped"]]);
 		assert.ok(latest.find((j: any) => j.name === "deploy").steps[0].started_at);
 		assert.deepEqual(jobs(`${deployed}/attempts/1`).map((j: any) => j.run_attempt), [1, 1]);
-		assert.match(fails("api", runs), /actions\/runs` is not covered on Gitea/);
+		assert.match(fails("api", "repos/{owner}/{repo}/actions/workflows"), /actions\/workflows` is not covered on Gitea/);
 		assert.match(fails("api", `${runs}/${deployed}`, "--paginate"), /--paginate is not covered/);
 		assert.match(fails("api", "zen", "--jq", "."), /--jq is not covered/);
 	});

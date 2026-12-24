@@ -77,7 +77,7 @@ During triage (Step 1: Gather context), read all files in `.out-of-scope/`. When
 
 The maintainer may:
 
-- **Confirm**: the new issue gets added to the existing file's "Prior requests" list, then closed
+- **Confirm**: the new issue gets added to the existing file's "Prior requests" list, then closed as not planned
 - **Reconsider**: the out-of-scope file gets deleted or updated, and the issue proceeds through normal triage
 - **Disagree**: the issues are related but distinct, proceed with normal triage
 
@@ -94,7 +94,7 @@ The flow:
 3. If yes: append the new issue to the "Prior requests" list
 4. If no: create a new file with the concept name, decision, reason, and first prior request
 5. Post a comment on the issue explaining the decision and mentioning the `.out-of-scope/` file
-6. Close the issue with the `wontfix` label
+6. Close the issue with the `wontfix` label, as not planned (`--reason "not planned"`, which Gitea does not have)
 
 ## Updating or removing out-of-scope files
 
