@@ -503,19 +503,17 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	}
 	var items []waitItem
 	ready := 0
+	var triage map[int]bool
 	if !snap {
+		board, triage = m.withTriage(board)
 		items, ready = m.waitItems(d, ps)
-		m.sessionIssues(items, d, ps, act)
+		m.sessionIssues(items, d, ps, act, board)
 	}
 	byIssue := map[int][]*waitItem{}
 	for i := range items {
 		if n := items[i].issue; n != 0 {
 			byIssue[n] = append(byIssue[n], &items[i])
 		}
-	}
-	var triage map[int]bool
-	if !snap {
-		board, triage = m.withTriage(board)
 	}
 	var alerts []alert
 	if !snap {
@@ -762,11 +760,11 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 }
 
 // sessionIssues gives what tingfinn found itself, in a tab naming no issue,
-// the issue its tab's session works on.
-func (m *Model) sessionIssues(items []waitItem, d *nilsson.Doc, ps *prSet, act []actLine) {
+// the issue of board its tab's session works on.
+func (m *Model) sessionIssues(items []waitItem, d *nilsson.Doc, ps *prSet, act []actLine, board []forge.Issue) {
 	bd := &boardData{d: d, ps: ps, screen: true, by: map[int]*forge.Issue{}}
-	for i := range m.ov.board {
-		bd.by[m.ov.board[i].Number] = &m.ov.board[i]
+	for i := range board {
+		bd.by[board[i].Number] = &board[i]
 	}
 	for i := range items {
 		it := &items[i]
