@@ -63,12 +63,22 @@ request`), so herdr's settings decide how it reaches you; tingfinn never changes
   already waits shares one too.
 - While something waits, it reminds you about the **top** ready item only (`▶1`), every 2 hours since
   the last notification that named it, a red one every 15 minutes (`--remind`).
+- A notification about several items names the first three in the list's order and ends with `and <n> more`.
 - Never more than one notification a minute. One herdr refused is not counted as sent and is tried again.
 - An item is the same while its machine, tab and text are; one herr-nilsson lists for a tab tingfinn already showed
   takes over its times. One that leaves the list and returns is new.
 
 A rollout that stopped on a session or on tingfinn (`pibbi/rollout.json`) is pinged once per version, naming what
 failed; all boards of a machine share that one ping (`pibbi/rollout.pinged-<version>`).
+
+**Quiet hours.** `"pibbi": { "quietHours": "23:00-08:00" }` in pi's `settings.json`
+(`~/.pi/agent`, or `$PI_CODING_AGENT_DIR`) holds every notification above, popup and sound, from the start (included)
+to the end (not included), in the machine's local time, every day; the window may cross midnight. Cards, the list and
+the rest of the board go on as ever, and nothing held counts as pinged. When the window ends, every ready item not
+pinged since shares one notification, those pinged before it began too, and reminders count from it; a rollout still
+stopped gets its own. A board restarted, or not running at the end, does the same. It reads the setting as it runs, so
+a change applies at once. Unset, nothing is held. A value that cannot be read, or whose start equals its end, holds
+nothing either, and the status line says so.
 
 The board keeps when it first saw each item and last named it in `<owner_repo>.pings.json` beside the decisions
 file, so a restart neither repeats nor silences a reminder; without `--decisions` it forgets on quit.
