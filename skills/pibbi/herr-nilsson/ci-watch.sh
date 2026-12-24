@@ -206,11 +206,18 @@ watch() {
       # gh passes a cancelled check, but it proved nothing, unless a later run of its workflow replaced it.
       if [ "$rc" = 0 ] && [ -n "$cancelled" ] && [ "$running" = 0 ]; then
         timeout 60 "$green" --look "$head" "$pr" >/dev/null 2>"$try"
-        case $? in 0) ;; 1) rc=1 why="cancelled: $cancelled" ;; *) failed=$(cat "$try") running="" ;; esac
+        case $? in
+          0) ;;
+          1) rc=1 why="cancelled: $cancelled" ;;
+          # Killed: it says nothing.
+          124) failed="ci-watch: ci-green.sh --look timed out" running="" ;;
+          # forge's error comes first, ci-green's own line last.
+          *) failed=$(grep -m 1 '[^[:space:]]' "$try") running="" ;;
+        esac
       fi
       lookup || return 75
       if current; then
-        # 8: still pending; 124: the look timed out.
+        # 8: still pending; 124: the look timed out or failed.
         [ "$rc" = 0 ] || [ "$rc" = 8 ] || [ "$rc" = 124 ] || break
         [ "$rc" = 0 ] && [ "$running" = 0 ] && break
       fi

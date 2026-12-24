@@ -353,7 +353,7 @@ test("ci-watch.sh outside herdr writes only the exit and error files, no mailbox
 	assert.equal(fs.existsSync(r.mailRoot), false);
 });
 
-test("ci-watch.sh retries 'no checks reported' for about a minute, and nothing else (Pibbi #226)", () => {
+test("ci-watch.sh retries 'no checks reported' for about a minute, but never a failed check (Pibbi #226)", () => {
 	// Checks register a little after the run: the watch rides it out and reports green, with no stale error.
 	const late = run("none none ok");
 	assert.deepEqual([late.exit, late.calls, late.err], ["0", 3, ""]);
