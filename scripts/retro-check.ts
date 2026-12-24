@@ -10,6 +10,8 @@
  * same report, 30-day evidence and what is kept (a removal is checked against them again), and read no area again. A
  * card that brings a removed part back or undoes a change goes first and counts as one of the day's. A run that leaves no card and nothing kept ends the day until
  * new friction or a new note arrives (`check` looks for notes hourly then). The card's session records the answer with `answer`: a yes files the work, or turns the note it comes from into the work.
+ * A change both models call a small text fix or an urgent fix is filed without a card (retro-own.ts). `check` also
+ * prints `run` for a runaway loop (retro-loops.ts), and that run weighs the loop alone, whatever the day's limits.
  * `measure` (every round, no model) compares each accepted change's friction in the seven days before and after its PR
  * merged, per tool call, and the report's number it was to lower, and comments the result once on its issue; one that
  * did not help comes back as a suggestion to undo or rework it. It also counts, every round, the attempts to use a part
@@ -50,6 +52,8 @@ import { runForge } from "./lib/forge-run.ts";
 import { locked } from "./lock.ts";
 import { type Area, areaTexts, nextArea } from "./retro-areas.ts";
 import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type RemovalStep, spent, stillThere, today, unanswered } from "./retro-candidates.ts";
+import { loops } from "./retro-loops.ts";
+import { fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred } from "./retro-own.ts";
 import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
@@ -141,7 +145,7 @@ interface Change {
 	failed?: { body: string; problems: Problem[] };
 }
 type Outcome = "accepted" | "refused" | "dropped" | "failed" | "helped" | "did not help" | "too little data" | "cannot tell";
-interface State {
+interface State extends Ledger {
 	since: number;
 	handled: Record<string, number>;
 	running?: number;
@@ -605,7 +609,7 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbe
 	].join("\n\n");
 	// The title goes into shell commands.
 	const title = part("title").replace(/[`'"$\\()#]/g, "").replace(/\s+/g, " ").slice(0, 80).trim();
-	return { title, repo, body, problems: used, source: note, gain: expected, found: now, metric, removal: removal && { part: removal.part, stage: removal.stage, tools: removal.tools } };
+	return { title, repo, body, problems: used, source: note, gain: expected, found: now, metric, own: ownFix(proposal, repo, !!note || !!removal), removal: removal && { part: removal.part, stage: removal.stage, tools: removal.tools } };
 }
 
 /** The proposer's changes, or why it has none. */
@@ -624,7 +628,8 @@ A gain is what the change saves in a week, calculated from the numbers you have:
 ${RULES}
 Removing or disabling a part because it is little used is allowed only as a part listed in <removals>, in the step it names: then answer with "remove": "<its id>". Never propose it for any other part.
 When the change should lower a number of the report, answer with "metric": "part.<id>", "tokens.new", "tokens.cached", "time.<category>.sum", "checks.<name>.hours" (or .failures, .repeats, .runs) or "pullRequests.hoursToMerge".
-{"candidates": [{"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill|setting|workflow", "problems": [<numbers from the friction list it would prevent, or none>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "numbers": "<the numbers it rests on, as the report or the friction gives them>", "number": "<the number it should improve>", "gain": {"hours": <hours saved a week>, "tokens": <tokens saved a week>, "from": "<what both were calculated from>"}, "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>"}]}
+{"candidates": [{"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill|setting|workflow", "problems": [<numbers from the friction list it would prevent, or none>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "numbers": "<the numbers it rests on, as the report or the friction gives them>", "number": "<the number it should improve>", "gain": {"hours": <hours saved a week>, "tokens": <tokens saved a week>, "from": "<what both were calculated from>"}, "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>", "own": "<small or urgent, else empty>", "files": []}]}
+${OWN_RULES}
 ${noted ? `A change that comes from a note also has "note": "<owner/name>#<n>": its repo is then the note's. Text or facts from a note go only in a proposal that names that note.\n` : ""}Nothing worth a change: {"none": true, "why": "..."}
 Repos the change may go in:
 ${repos.map((r) => `- ${r.repo} (${r.dir.replace(homedir(), "~")})`).join("\n")}
@@ -665,10 +670,110 @@ function noteGone(c: Candidate): boolean {
 }
 
 /**
+ * Files the kept changes both models call the retro's own, without a card. Returns those gone from the candidates, filed
+ * or not agreed, and the titles of those that need a card after all.
+ */
+function takeOwn(file: string, state: State, kept: Candidate[], checkout: string, now: number, notify: string): { gone: Candidate[]; carded: Set<string> } {
+	const gone: Candidate[] = [];
+	const carded = new Set<string>();
+	const keys = (c: Candidate) => c.problems.map((p) => p.key);
+	const mine = kept.filter((c) => {
+		if (!c.own) return false;
+		const barred = c.own.kind === "urgent" && urgentBarred(load(file)!, c.title, keys(c), now);
+		if (barred) carded.add(c.title);
+		return !barred;
+	});
+	if (!mine.length) return { gone, carded };
+	const open = [...new Set(mine.map((c) => c.repo))].map((repo) => `Open issues of ${repo}:\n${forge(["issue", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,title"])}`);
+	const answered = ask(
+		CHALLENGER,
+		`Challenge these changes, which would be made without asking the user. For each, check its cause against the code, that the cause is still there, that it is no duplicate of an open issue or an earlier suggestion, and whether it is what it is called.
+${OWN_RULES}
+${RULES}
+{"verdicts": [{"n": <number>, "agree": true or false, "own": "small", "urgent" or "" when it needs the user's yes}]}
+Changes:
+${mine.map((c, i) => `${i + 1}. ${clean(JSON.stringify({ title: c.title, repo: c.repo, own: c.own!.kind, files: c.own!.files, body: c.body }))}`).join("\n")}
+${clean(open.join("\n"))}
+${earlierBlock(state)}
+${frictionBlock(mine.flatMap((c) => c.problems))}`,
+		checkout,
+	);
+	const verdicts = (Array.isArray(answered.verdicts) ? answered.verdicts : []) as { n?: unknown; agree?: unknown; own?: unknown }[];
+	for (const [i, c] of mine.entries()) {
+		const verdict = verdicts.find((v) => v.n === i + 1);
+		const ledger = load(file)!;
+		if (verdict?.agree === false) gone.push(c);
+		else if (verdict?.agree !== true || verdict.own !== c.own!.kind || (c.own!.kind === "urgent" && urgentBarred(ledger, c.title, keys(c), now))) carded.add(c.title);
+		else if (refusal(`${c.title}\n${c.body}`, c.repo)) gone.push(c);
+		else {
+			const own = c.own!;
+			const { issue, url, created } = fileOwn(ledger, c, own, forge, now);
+			update(file, (s) => {
+				s.history.push({ title: c.title, outcome: "accepted", at: now, problems: c.problems, repo: c.repo });
+				s.own = [...(s.own ?? []), { at: now, repo: c.repo, issue, kind: own.kind, what: own.what }];
+				if (own.kind === "urgent") s.urgent = [...(s.urgent ?? []), { at: now, title: c.title, keys: keys(c) }].slice(-200);
+				else s.small = [...(s.small ?? []).filter((o) => o.repo !== c.repo), { repo: c.repo, issue }];
+				if (created && (c.problems.length || c.metric)) {
+					const kind = /^\*\*Kind:\*\* (.+)$/m.exec(c.body)?.[1] ?? "rule";
+					s.changes = [...(s.changes ?? []), { title: c.title, repo: c.repo, issue, kind, problems: c.problems, metric: c.metric, next: now + WINDOW }];
+				}
+			});
+			if (own.kind === "urgent") tellUrgent(notify, own, url);
+			console.log(`retro-check: without a card, ${own.kind}: ${url}`);
+			gone.push(c);
+		}
+	}
+	return { gone, carded };
+}
+
+/**
+ * A runaway loop is weighed at once, alone: no report, no notes, none of the day's runs. A change that needs a card takes
+ * it when it is free, and waits among the candidates otherwise.
+ */
+function urgentRun(file: string, state: State, problems: Problem[], checkout: string, now: number, notify: string): void {
+	let kept: Candidate[] = [];
+	let chosen: Candidate | undefined;
+	const keep = (change: (kept: Candidate[]) => Candidate[]) => {
+		const before = kept;
+		kept = change(kept);
+		// deliberate drops its choice last
+		chosen = before.find((c) => !kept.includes(c)) ?? chosen;
+		return kept;
+	};
+	update(file, (s) => {
+		for (const p of problems) s.handled[p.key] = now;
+	});
+	try {
+		const sources = { problems, notes: [], report: "", numbers: undefined, removable: [], reading: undefined };
+		const result = deliberate(file, state, sources, true, keep, checkout, now, notify);
+		update(file, (s) => {
+			if (typeof result !== "object") {
+				if (result) s.history.push({ title: "a runaway loop", outcome: "dropped", reason: result, at: now, problems });
+				return;
+			}
+			const day = today(s, now);
+			if (!s.suggestion && !fullOfCards(day)) {
+				s.suggestion = result;
+				s.day = { ...day, cards: day.cards + 1 };
+			// a loop is no friction of the statistics, which would drop it from the candidates
+			} else s.candidates = merge(s.candidates ?? [], [{ ...chosen!, problems: [] }]);
+		});
+	} finally {
+		update(file, (s) => {
+			delete s.running;
+			s.history = s.history.slice(-200);
+		});
+	}
+}
+
+/** The loops no run has seen this week. */
+const newLoops = (state: State, now: number) => loops(now).filter((p) => !(now - state.handled[p.key] <= WINDOW));
+
+/**
  * The best candidate the challenger agrees to, after at most two rounds, or why there is none. `keep` changes the saved
  * candidates; `asking` is false when what is kept is all there is to weigh.
  */
-function deliberate(state: State, sources: Sources, asking: boolean, keep: (change: (kept: Candidate[]) => Candidate[]) => Candidate[], checkout: string, now: number): Suggestion | string {
+function deliberate(file: string, state: State, sources: Sources, asking: boolean, keep: (change: (kept: Candidate[]) => Candidate[]) => Candidate[], checkout: string, now: number, notify: string): Suggestion | string {
 	let kept = keep((k) => k);
 	let objections = "";
 	let why = "";
@@ -685,6 +790,10 @@ function deliberate(state: State, sources: Sources, asking: boolean, keep: (chan
 			}
 			else kept = keep((k) => merge(k, found));
 		}
+		const own = takeOwn(file, state, kept, checkout, now, notify);
+		for (const c of own.gone) drop(c);
+		kept = keep((k) => k.map((c) => (own.carded.has(c.title) ? { ...c, own: undefined } : c)));
+		if (own.gone.length && !kept.length) return "";
 		// a note the look for notes did not list may be gone: ask for it
 		while (kept[0]?.source && !sources.notes.some((n) => noteKey(n) === noteKey(kept[0].source!)) && noteGone(kept[0])) drop(kept[0]);
 		const best = kept[0];
@@ -775,7 +884,16 @@ function review(file: string, checkout: string, repo: string | undefined, now: n
 	console.log(`<earlier>\n${fenced([...card, ...refused].join("\n"))}\n</earlier>`);
 }
 
-function run(file: string, checkout: string, now: number): void {
+function run(file: string, checkout: string, now: number, notify: string): void {
+	const looping = update(file, (s) => {
+		if (s.running && now - s.running < RUN_STALE) return undefined;
+		const problems = newLoops(s, now);
+		if (!problems.length) return undefined;
+		const before = structuredClone(s);
+		s.running = now;
+		return { before, problems };
+	});
+	if (looping) return urgentRun(file, looping.before, looping.problems, checkout, now, notify);
 	// claimed under the lock: of two dispatchers one runs
 	const state = update(file, (s) => {
 		if (!due(s, now)) return undefined;
@@ -826,7 +944,7 @@ function run(file: string, checkout: string, now: number): void {
 		const kept = keep((k) => stillThere(k, now, seen).filter((c) => covers(repos, c.repo) && qualifies(c)));
 		const asking = first || !kept.length || problems.length > 0 || notes.some((n) => !offered?.[noteKey(n)]);
 		// with nothing at all to weigh, no model is asked
-		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(state, { problems, notes, report, numbers, removable, reading }, asking, keep, checkout, now);
+		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(file, state, { problems, notes, report, numbers, removable, reading }, asking, keep, checkout, now, notify);
 		update(file, (s) => {
 			if (typeof result === "object") {
 				s.suggestion = result;
@@ -889,6 +1007,8 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 				fresh.changes = [...(fresh.changes ?? []), { title: s.title, repo: s.repo, issue, kind, problems: s.problems, undo: s.undo, metric: s.metric, removal: s.removal?.part, next: now + WINDOW }];
 			}
 			fresh.candidates = unanswered(fresh.candidates ?? [], s);
+			// the card listed the retro's own fixes made before it opened
+			fresh.own = fresh.own?.filter((o) => o.at > (s.opened ?? s.at));
 			delete fresh.suggestion;
 		});
 	};
@@ -1304,6 +1424,7 @@ function main(argv: string[]): number {
 	if (verb === "check") {
 		const card = state.suggestion;
 		if (state.running && now - state.running < RUN_STALE) console.log("none");
+		else if (!first && newLoops(state, now).length) console.log("run");
 		else if (card) console.log(card.opened && now - card.opened < DAY ? "none" : "card");
 		else console.log(!first && (due(state, now) || reopened(file, flags.checkout, now)) ? "run" : "none");
 		return 0;
@@ -1318,7 +1439,7 @@ function main(argv: string[]): number {
 		return claimed ? 0 : 1;
 	}
 	if (verb === "release") update(file, ({ suggestion }) => delete suggestion?.opened);
-	else if (verb === "run") run(file, flags.checkout, now);
+	else if (verb === "run") run(file, flags.checkout, now, flags.notify || "herr-nilsson");
 	else answer(file, state, words[0] as "yes" | "no", flags.home, flags.priority, now);
 	return 0;
 }

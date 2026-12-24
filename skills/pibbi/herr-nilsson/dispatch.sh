@@ -37,7 +37,8 @@
 #     herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file), if any, then claims its own
 #     inbox, spec<n>-owner. The round's starts run side by side. A failed one is mailed to herr-nilsson and retried
 #     after DISPATCH_RETRY_S (600).
-#   - Nothing starts that David has not approved (below); the Priority card and the retro need no approval. With the
+#   - Nothing starts that David has not approved (below); the Priority card and the retro need no approval (the retro
+#     approves its own small and urgent fixes itself). With the
 #     approval record missing or unreadable nothing starts or restarts, and herr-nilsson is mailed that once.
 #   - With room for a new spec and nothing approved ready to start, one proposal opens: the session of the first
 #     unapproved issue of the order, spec<n>-owner, which asks David and builds only after his recorded yes
@@ -70,8 +71,8 @@
 #     repo's checkout under ~/repos (none: mailed, retried). New work of another repo is its own dispatcher's.
 #   - The automatic retro (scripts/retro-check.ts, one per machine, state in retro.json beside the decisions file): each
 #     round asks it, without a model, what is due (a day's first review when agents have worked, the next when the card
-#     is answered, at most five a day). `run` starts it in the background with a free agent slot and no
-#     pause; `card` claims the card and starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
+#     is answered, at most five a day). `run` (also for a runaway loop) starts it in the background with a free
+#     agent slot and no pause; `card` claims the card and starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
 #     the script measure each accepted change whose PR merged seven days ago (`measure`).
 #   - Before and after each round, and every 60 s (DISPATCH_DROPPED_S) between rounds and while a round waits for its
 #     session starts (not while it starts a proposal or a card), work closed as not planned is looked for (REST, the
@@ -877,7 +878,7 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
     run)
       may_start || return 0
       # In the background, without the lock: the models take minutes, and the script runs one at a time.
-      "$retro" run --state "$retro_state" --checkout "$checkout" </dev/null >>"$state/$notify.retro.log" 2>&1 9>&- &
+      "$retro" run --state "$retro_state" --checkout "$checkout" --notify "$notify" </dev/null >>"$state/$notify.retro.log" 2>&1 9>&- &
       ;;
     card)
       [ "$1" = 0 ] && [ -n "$ws" ] || return 0

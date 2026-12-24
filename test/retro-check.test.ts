@@ -1578,9 +1578,14 @@ function ownBox() {
 	fs.mkdirSync(path.dirname(approvals), { recursive: true });
 	fs.writeFileSync(approvals, JSON.stringify({ version: 1, repo: "o/x", entries: [] }));
 	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", labels: [], body: "" }));
+	// herr-nilsson's claimed inbox, and no real herdr
+	const inbox = path.join(state, "herr-nilsson", "mail", "herr-nilsson");
+	for (const dir of ["tmp", "new", "cur", "read"]) fs.mkdirSync(path.join(inbox, dir), { recursive: true });
+	fs.writeFileSync(path.join(inbox, "pane"), "w9:p9\n");
+	fs.writeFileSync(path.join(b.bin, "herdr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 	const json = (file: string) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
 	const mail = () => {
-		const dir = path.join(state, "herr-nilsson", "mail", "herr-nilsson", "new");
+		const dir = path.join(inbox, "new");
 		return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n") : "";
 	};
 	const gh = () => (fs.existsSync(path.join(b.T, "gh.log")) ? fs.readFileSync(path.join(b.T, "gh.log"), "utf8") : "");
@@ -1696,7 +1701,7 @@ function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1") {
 	}
 	const file = path.join(dir, `2026-12-22_${id}.jsonl`);
 	fs.writeFileSync(file, `${lines.join("\n")}\n`);
-	fs.utimesSync(file, new Date(later(4)), new Date(later(4)));
+	fs.utimesSync(file, new Date(later(10)), new Date(later(10)));
 }
 
 test("given a loop past the limit, when check runs, then an urgent run starts without waiting for the daily one", () => {
@@ -1705,10 +1710,10 @@ test("given a loop past the limit, when check runs, then an urgent run starts wi
 	b.at(2);
 	b.reply({ none: true, why: "ordinary" });
 	b.retro();
-	b.at(5);
-	looping(b, 7);
-	assert.equal(b.check(), "none", "seven are no loop");
-	looping(b, 8);
+	b.at(11);
+	looping(b, 19);
+	assert.equal(b.check(), "none", "nineteen are no loop");
+	looping(b, 20);
 	assert.equal(b.check(), "run", "the day is over, a loop does not wait");
 	b.reply({ candidates: [urgentFix()] }, verdicts("urgent"));
 	const r = b.run("run", "--state", b.state, "--checkout", b.repo);

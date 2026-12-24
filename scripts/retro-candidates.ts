@@ -3,6 +3,7 @@
  * the day's first run, with at most MAX_CARDS suggestions and MAX_RUNS proposing runs.
  */
 import type { Note, Problem } from "./retro-check.ts";
+import type { OwnFix } from "./retro-own.ts";
 import type { Removable } from "./retro-removals.ts";
 import type { Part } from "./setup-parts.ts";
 import type { Report } from "./setup-report.ts";
@@ -39,6 +40,8 @@ export interface Candidate {
 	metric?: Metric;
 	/** When a run found it. */
 	found: number;
+	/** May be made without a card. */
+	own?: OwnFix;
 }
 
 export interface Day {

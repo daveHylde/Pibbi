@@ -1220,7 +1220,8 @@ on (`- pause:`), so a pause needs no mail. The dispatcher starts work straight f
 while this machine has free slots, but no spec and no standalone ticket before
 you have approved that one (`dispatch.sh --list` shows what waits for a yes,
 `--approve <n>…` records it, `--withdraw <n>…` takes it back, `--finish <n>` ends
-one done without a PR). When there is room for a new spec and nothing approved is
+one done without a PR; the retro approves its own small and urgent fixes, see
+Retro notes). When there is room for a new spec and nothing approved is
 ready, the session of the best unapproved one opens and asks you in one card,
 with what it does, estimates, what it may collide with and alternatives; it
 builds only after your yes, and you pick the alternatives there too
@@ -2158,6 +2159,28 @@ A suggestion may name a number of the setup report it should lower (a part's
 cost, tokens, hours, a check's runs or hours, hours to merge). Its value is saved
 with the accepted change and read again seven days after it shipped, also when no
 friction is behind it.
+
+**Without asking.** Two kinds of change need no card, when Sonnet proposes them
+so and Opus agrees to the change and to its kind: a small text fix in
+documentation (a dead link, a wrong file or command name, an exact repeat),
+gathered in one issue per repo until a session starts on it, and an urgent fix of
+a clear configuration mistake, or a loop or loophole using excessive resources.
+Each is a `ready-for-agent` issue with no Priority that says it is the retro's own
+decision, is approved for the dispatcher where the repo has an approval record,
+and is built and shipped like any other; its builder stops and asks when the work
+turns out to need a yes. An urgent one is marked next and herr-nilsson is mailed
+what was found, what is changed and how to undo it. The next card lists them all.
+Code keeps a card for what the proposal shows to need one: removing or switching
+off a part, loosening a safety check or a protected part, the retro itself,
+production, access, secrets, accounts, stored data or a running cost. At most two
+urgent fixes are filed a day, and a title or friction fixed that way once gets a
+card the next time. They are measured after seven days like any other change.
+
+Each round also looks, with no model, for a runaway loop in the session logs of
+covered repos: the same tool call with the same result 20 times within 15 minutes
+(in the 30 days before 23 December 2026 that would have fired three times). A
+loop is weighed at once, alone, also when the day is over or a card is open, and
+once a week at most.
 
 **Removals.** A part is suggested for removal only when code, not a model, lists
 it: unused for 30 days, had by at least 100 sessions in them and also before
