@@ -970,6 +970,10 @@ async function runSmoke(): Promise<void> {
 	// not slim's lean loadout (test/slim-lean.test.ts covers that).
 	process.env.PI_PIBBI_HOST = path.join(root, "pibbi-host.json");
 	await fs.writeFile(process.env.PI_PIBBI_HOST, JSON.stringify({ lazyGroups: [] }));
+	// A state folder of their own: with the machine's, these agents wait in its line for an agent place and time out.
+	// It hides the machine's named locks too, slim-sync's among them, so no slim-sync may start from here.
+	process.env.XDG_STATE_HOME = path.join(root, "state");
+	process.env.SLIM_SYNC_RUN = "1";
 	const defaultAgentDir = path.join(root, "agent-default");
 	const toggledAgentDir = path.join(root, "agent-toggled");
 	const userAgentDir = path.join(root, "agent-user");
