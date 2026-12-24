@@ -18,6 +18,7 @@ type cleanOrg struct {
 	t          *testing.T
 	tmp, cache string
 	ahead      time.Duration
+	settings   string // of the made-up agent directory
 	c          Commands
 }
 
@@ -29,6 +30,9 @@ func newCleanOrg(t *testing.T) *cleanOrg {
 			t.Fatal(err)
 		}
 	}
+	agent := filepath.Join(root, "agent")
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	o.settings = o.file(filepath.Join(agent, "settings.json"), `{"pibbi":{"tmpClean":true}}`)
 	o.c = Commands{TmpRoot: o.tmp, CacheDir: o.cache, Now: func() time.Time { return time.Now().Add(o.ahead) },
 		statTmp: func(string) (fsUse, error) { return inodes(10), nil }}
 	return o

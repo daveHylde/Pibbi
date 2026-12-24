@@ -13,6 +13,17 @@ func TestTheBoardStartsACleanFromEightyPercent(t *testing.T) {
 	started := 0
 	var fail error
 	o.m.CleanTmp = func() error { started++; return fail }
+	// switched off, the board starts none, and switching on tells at once
+	agent := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	o.use = inodes(99)
+	o.later(time.Minute)
+	if started != 0 {
+		t.Fatalf("switched off: started %d times", started)
+	}
+	if err := os.WriteFile(filepath.Join(agent, "settings.json"), []byte(`{"pibbi":{"tmpClean":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, step := range []struct {
 		after time.Duration
 		pct   uint64
