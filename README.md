@@ -2094,7 +2094,9 @@ gets a yes: it is then `ready-for-agent` work.
   was refused without new evidence, is left out. A removal, or a change with a
   number of the report to improve, that you confirm there is recorded
   (`scripts/retro-check.ts accept`), so it is watched for harm and measured as a
-  card's is; a protected part is refused. It then turns repeated reviewer findings and failure-memory entries
+  card's is; a removal the automatic retro could not suggest now (protected,
+  used, too little data, refused before) is refused, and the same confirmation
+  recorded again changes nothing. It then turns repeated reviewer findings and failure-memory entries
   since the last flush into notes (the cutoff is per repo and per machine, in
   `<agent dir>/retro-last-flush`, since the stats are), closes what main
   already has, merges duplicates, ranks by expected gain (hours, then tokens;
@@ -2178,9 +2180,15 @@ Code keeps a card for what the proposal shows to need one: removing or switching
 off a part, loosening a safety check or a protected part, the retro itself,
 production, access, secrets, accounts, stored data or a running cost. Each file
 it names counts as every part a change to it can change, with the tools and
-guards an extension registers; one protected part is enough, and a file that
-belongs to no part (a repo's own code among them) or a path not written plainly
-takes a card. An urgent
+guards an extension registers; one protected part is enough. A file that belongs
+to no part, a plain script or a configuration file, may be changed, but takes a
+card when it is check, CI or lint configuration (workflows, `package.json`, lock
+files, `tsconfig`, eslint and the like), lies loose in a folder of parts
+(`skills/`, `extensions/` and so on), is tingfinn, or is run, imported or named
+by a protected part, those checks or the retro's limits, directly or through
+other files (read from the repo's files by name, so it cannot see a name built
+while running, a module imported without a path, a whole directory, or a part
+kept outside that repo). A path not written plainly takes a card too. An urgent
 one whose title, what, cause or fix uses a word of those (drop, skip, raise,
 allow, paid and so on) gets a card too. At most two
 urgent fixes are filed a day, and a title or friction fixed that way once gets a

@@ -59,7 +59,7 @@ import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type
 import { loops } from "./retro-loops.ts";
 import { editSection } from "./retro-edits.ts";
 import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred, createLabel } from "./retro-own.ts";
-import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, ownPurpose, removalBarred, freeRemoval, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
+import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, ownPurpose, removalBarred, notRemovable, freeRemoval, signs, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
 import { render, type Report } from "./setup-report.ts";
@@ -183,7 +183,7 @@ interface State extends Ledger {
 	/** What shipped lately and which numbers it aimed at, to tell two changes of one number apart. */
 	shipped?: { repo: string; issue: number; title: string; at: number; aims: string[] }[];
 	/** `repo` and `note`: of a suggestion that was answered. */
-	history: { title: string; outcome: Outcome; reason?: string; at: number; problems: Problem[]; repo?: string; note?: number }[];
+	history: { title: string; outcome: Outcome; reason?: string; at: number; problems: Problem[]; repo?: string; note?: number; followed?: string }[];
 }
 
 const RUNNER =
@@ -913,6 +913,11 @@ function textsOf(area: Area, checkout: string): string {
 	return areaTexts(area, retroRepos(checkout).map((r) => r.dir), pibbi);
 }
 
+/** What may be removed now, by the setup report's `parts` over `REMOVAL_DAYS` days: what a run, `review` and `accept` allow. */
+function removableBy({ removals, kept }: State, parts: Report["parts"], now: number): Removable[] {
+	return removableParts(parts, removals ?? [], kept ?? {}, toolsOfPart(installedParts().extensions), now);
+}
+
 /** What `/retro` by hand starts from: the report of `repo` or of every covered repo, the next area, and the card's past. */
 async function review(file: string, checkout: string, repo: string | undefined, now: number): Promise<void> {
 	const { repos, unset } = coveredRepos();
@@ -922,9 +927,9 @@ async function review(file: string, checkout: string, repo: string | undefined, 
 	const { area } = claimArea(file, report?.parts ?? [], now);
 	console.log(report ? `<report>\n${fenced(render(report))}\n</report>` : "The setup report could not be made.");
 	console.log(`<texts area="${area}">\n${fenced(textsOf(area, checkout))}\n</texts>`);
-	const { suggestion, history, removals, kept } = load(file)!;
-	const extensions = inventory(retroRepos(checkout).map((r) => r.dir)).extensions;
-	console.log(`<removals>\n${report && long ? fenced(removableLines(removableParts(long.parts, removals ?? [], kept ?? {}, toolsOfPart(extensions), now))) : ""}\n</removals>`);
+	const state = load(file)!;
+	const { suggestion, history } = state;
+	console.log(`<removals>\n${report && long ? fenced(removableLines(removableBy(state, long.parts, now))) : ""}\n</removals>`);
 	const of = (s: { repo?: string; note?: number }) => (s.repo ? ` (${s.repo}${s.note ? `#${s.note}` : ""})` : "");
 	const card = suggestion ? [`on the card: ${suggestion.title}${of(suggestion)}\n${suggestion.body}`] : [];
 	const refused = history
@@ -987,9 +992,8 @@ async function run(file: string, checkout: string, now: number, notify: string):
 			Object.assign(s.day!, { report, numbers, evidence });
 		});
 		const seen = new Set(inScope(within(statsLines(), now - WINDOW, now)).map(keyOf));
-		const toolsOf = toolsOfPart(inventory(retroRepos(checkout).map((r) => r.dir)).extensions);
 		// judged by the day's evidence; a part used since it was made no longer qualifies
-		const removable = removableParts(evidence ?? [], state.removals ?? [], state.kept ?? {}, toolsOf, now).filter((r) => first || !signs(r.part, r.tools, state.day!.from, now).attempts.length);
+		const removable = removableBy(state, evidence ?? [], now).filter((r) => first || !signs(r.part, r.tools, state.day!.from, now).attempts.length);
 		const qualifies = ({ removal }: Candidate) => !removal || removable.some((r) => r.part === removal.part && r.stage === removal.stage);
 		const kept = keep((k) => stillThere(k, now, seen).filter((c) => covers(repos, c.repo) && qualifies(c)));
 		const asking = first || !kept.length || problems.length > 0 || notes.some((n) => !offered?.[noteKey(n)]);
@@ -1059,24 +1063,39 @@ function follow(state: State, done: Done, issue: number, now: number): void {
 /** Records a change the user accepted through `/retro` by hand, its note's issue `issue`, so it is followed as a card's is. */
 async function accept(file: string, repo: string, issue: number, part: string | undefined, metricPath: string | undefined, now: number): Promise<void> {
 	if (!covers(coveredRepos().repos, repo)) throw new Error(`the retro does not cover ${repo}`);
-	const barred = part && removalBarred(part);
-	if (barred) throw new Error(`it may not be removed: ${part}: ${barred}`);
 	const path = part ? `part.${part}` : metricPath;
 	if (!path) throw new Error("nothing to follow: name --remove <part id> or --metric <path>");
+	// a session retries a command that takes minutes: the same one again changes nothing
+	const followed = part ?? path;
+	const same = (a: { repo?: string; issue?: number }) => a.repo?.toLowerCase() === repo.toLowerCase() && a.issue === issue;
+	const recorded = (s: State) =>
+		s.history.some((h) => h.followed === followed && same({ repo: h.repo, issue: h.note })) ||
+		(!!part && [...(s.removals ?? []), ...(s.changes ?? []).map((c) => ({ ...c, part: c.removal }))].some((r) => r.part === part && same(r)));
+	const already = () => console.log(`${repo}#${issue}: ${followed} is recorded already`);
+	if (recorded(load(file)!)) return already();
+	const barred = part && removalBarred(part);
+	if (barred) throw new Error(`it may not be removed: ${part}: ${barred}`);
 	const { title, body } = JSON.parse(forge(["issue", "view", String(issue), "-R", repo, "--json", "title,body,state"])) as { title: string; body: string };
 	const worded = part ? undefined : freeRemoval([title], knownParts());
 	if (worded) throw new Error(`it may not be removed: ${worded}, worded as a removal without --remove`);
-	const report = await setupReport();
+	const [report, long] = await Promise.all([setupReport(), part ? setupReport(undefined, now, REMOVAL_DAYS) : undefined]);
+	let removal: Removable | undefined;
+	if (part) {
+		if (!long) throw new Error(`it may not be removed: ${part}: the setup report could not be made`);
+		const state = load(file)!;
+		removal = removableBy(state, long.parts, now).find((c) => c.part === part);
+		if (!removal) throw new Error(`it may not be removed: ${part}: ${notRemovable(part, long.parts, state.removals ?? [], state.kept ?? {}, now)}`);
+	}
 	const unknown = path.startsWith("part.") && !report?.parts.some((p) => `part.${p.id}` === path);
 	const value = report && !unknown ? metricValue(report, path) : null;
 	if (value === null) throw new Error(`the setup report has no number ${path}`);
-	const tools = part ? toolsOfPart(installedParts().extensions)(part) : [];
-	update(file, (s) => {
-		// the second step of a removal: it loads on demand already
-		const stage: Stage = s.removals?.some((r) => r.part === part && r.stage === "on-demand" && r.shipped) ? "delete" : "on-demand";
-		follow(s, { title, repo, body, problems: [], metric: { path, value }, removal: part ? { part, stage, tools } : undefined }, issue, now);
-		s.history.push({ title, outcome: "accepted", at: now, problems: [], repo, note: issue });
+	const added = update(file, (s) => {
+		if (recorded(s)) return false;
+		follow(s, { title, repo, body, problems: [], metric: { path, value }, removal: removal && { part: removal.part, stage: removal.stage, tools: removal.tools } }, issue, now);
+		s.history.push({ title, outcome: "accepted", at: now, problems: [], repo, note: issue, followed });
+		return true;
 	});
+	if (!added) return already();
 	console.log(`recorded ${repo}#${issue}: ${part ? `the removal of ${part}` : path} is followed once its PR has merged`);
 }
 

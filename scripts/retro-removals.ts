@@ -54,6 +54,26 @@ export const removalBarred = (part: string): string | undefined => (REMOVABLE_KI
 /** What a part's tokens cost: a cached one costs about a tenth of a new one. */
 const cost = ({ tokens }: Part) => (tokens.new.current ?? 0) + (tokens.cached.current ?? 0) / 10;
 
+/** Why the report's part is not offered for the first step, over the days since `since`. */
+function unoffered(p: Part, since: number): string | undefined {
+	if (!p.measured) return "its use is not measured";
+	if (p.uses?.current !== 0 || (p.lastUsed && Date.parse(p.lastUsed) > since)) return `it was used in the last ${REMOVAL_DAYS} days`;
+	if ((p.sessions.current ?? 0) < MIN_SESSIONS) return `fewer than ${MIN_SESSIONS} sessions had it in the last ${REMOVAL_DAYS} days`;
+	if (!p.sessions.previous) return `there is no data on it from before the last ${REMOVAL_DAYS} days`;
+}
+
+/** Why `part`, which `removableParts` does not list, may not be removed. */
+export function notRemovable(part: string, parts: Part[], removals: Removal[], kept: Record<string, number>, now: number): string {
+	const barred = removalBarred(part);
+	if (barred) return barred;
+	if (part in kept) return "its removal was refused before";
+	const removal = removals.find((r) => r.part === part);
+	if (removal?.stage === "delete") return "its deletion is recorded already";
+	if (removal) return `it is made to load on demand: deleting it takes ${REMOVAL_DAYS} more days, after its PR merged, without use`;
+	const found = parts.find((p) => p.id === part);
+	return (found ? unoffered(found, now - REMOVAL_DAYS * DAY) : undefined) ?? "the setup report does not offer it";
+}
+
 /**
  * What may be removed now, costliest first; `removableLines` lists the first of them. `parts` are the report's over `REMOVAL_DAYS` days: unused in them, had by
  * enough sessions, and had before them too, so there is that much data on the part. A part that was made to load on
@@ -64,10 +84,8 @@ export function removableParts(parts: Part[], removals: Removal[], kept: Record<
 	const found: Removable[] = [];
 	for (const p of parts) {
 		if (!REMOVABLE_KINDS.has(p.kind) || protectedReason(p.id) || p.id in kept || removals.some((r) => r.part === p.id)) continue;
-		if (!p.measured || p.uses?.current !== 0 || (p.lastUsed && Date.parse(p.lastUsed) > since)) continue;
-		const sessions = p.sessions.current ?? 0;
-		if (sessions < MIN_SESSIONS || !p.sessions.previous) continue;
-		found.push({ part: p.id, stage: "on-demand", tools: toolsOf(p.id), sessions, tokens: Math.round(cost(p)) });
+		if (unoffered(p, since)) continue;
+		found.push({ part: p.id, stage: "on-demand", tools: toolsOf(p.id), sessions: p.sessions.current!, tokens: Math.round(cost(p)) });
 	}
 	for (const r of removals) {
 		if (r.stage !== "on-demand" || !r.shipped || r.shipped.at > since || r.attempts.length || r.failedReads || r.part in kept || protectedReason(r.part)) continue;

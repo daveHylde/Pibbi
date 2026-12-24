@@ -364,13 +364,31 @@ test("given a protected part, when a fix names any path that can change it, then
 	assert.deepEqual(allowed, []);
 });
 
-test("given a path that is disguised or belongs to no part, then the fix is a card", () => {
+test("given a disguised path, or a loose file among the parts, then the fix is a card", () => {
 	const paths = [
 		"./extensions/jev.ts", "/extensions/jev.ts", "extensions/jev/../verify-gate/index.ts", "../README.md", "docs//guide.md", "~/notes.md", "docs\\guide.md",
 		"Extensions/Verify-Gate/index.ts", "SKILLS/Engineering/TDD/notes.md", "Agents/SpecReviewer.MD",
-		"scripts/poll.sh", "themes/matte-black.json", "skills/LICENSE", "extensions/tool-rows.ts", "extensions/settings-file.ts", ".pi/skills/misc/SKILL.md",
+		"./scripts/poll.sh", "scripts/../package.json", "Scripts/Slots.ts", "Package.JSON", "skills/LICENSE", "extensions/tool-rows.ts", "extensions/settings-file.ts", ".pi/skills/misc/SKILL.md",
 	];
 	assert.deepEqual(paths.filter(urgentFor), []);
+});
+
+test("given a file of no part that a protected part, the checks or the retro's limits rest on, then the fix is a card", () => {
+	const paths = [
+		// run or imported by a protected extension, skill or agent, or by what those run
+		"scripts/slots.ts", "scripts/slot-line.ts", "scripts/named-locks.ts", "scripts/approvals.ts", "scripts/work-order.ts", "scripts/agent-mail.ts",
+		"scripts/bin/forge", "scripts/lib/forge-run.ts", "scripts/pibbi-setup", "scripts/setup-report.ts", "scripts/lock.ts",
+		// checks, CI and lint configuration, and what they run
+		"package.json", "package-lock.json", "tsconfig.json", "eslint.config.js", "biome.json", ".github/workflows/smoke.yml", ".pi/settings.json",
+		"smoke.ts", "scripts/targeted-check.ts", "scripts/diff-coverage.ts", "scripts/changelog-verified.ts", "scripts/own-tmp.ts", "scripts/vendor-drift.ts",
+		"tingfinn/main.go",
+	];
+	assert.deepEqual(paths.filter(urgentFor), []);
+});
+
+test("given a plain script or an ordinary configuration file, then an urgent fix may change it", () => {
+	const paths = ["scripts/poll.sh", "themes/matte-black.json", "poll.toml", "config/poll.yaml", "config/poll.json"];
+	assert.deepEqual(paths.filter((file) => !urgentFor(file)), []);
 });
 
 test("a removable part and a plain document may be changed", () => {

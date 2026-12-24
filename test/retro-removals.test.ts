@@ -122,6 +122,33 @@ test("a part made to load on demand is measured by its cost, and offered for del
 	assert.match(removable(b.calls().at(-1)!.at(-1)!), /^- skill:wait-what: delete it/m);
 });
 
+test("a rise in a week of few tool calls is no harm, and gate rounds are judged only when both weeks had a merged PR", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(removal("skill:wait-what"), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.answer("yes").code, 0);
+	ship(b, 60);
+	week(b, 30, 0, 100);
+	week(b, 120, 20, 100);
+	b.record(...Array.from({ length: 6 }, () => ({ at: 120, kind: "verdict" })));
+	const merged = (...minutes: number[]) => fs.writeFileSync(path.join(b.T, "prs.json"), JSON.stringify(minutes.map((m) => ({ url: `https://github.com/o/x/pull/${m}`, title: "t", mergedAt: later(m) }))));
+	b.at(60 + 7 * DAY);
+	const unmeasured = fs.readFileSync(b.state, "utf8");
+	merged(30);
+	assert.equal(b.measure().code, 0);
+	assert.match(comments(b), /no evidence either way/);
+	assert.match(comments(b), /No sign of harm/);
+	assert.equal(b.read().suggestion, undefined);
+	fs.writeFileSync(b.state, unmeasured);
+	fs.rmSync(path.join(b.T, "comments"));
+	merged(30, 120);
+	assert.equal(b.measure().code, 0);
+	assert.match(comments(b), /\| Gate rounds per merged PR \| 0 \| 3 \|[\s\S]*There are signs of harm/);
+	assert.equal(b.read().suggestion.undoes, "skill:wait-what");
+});
+
 // Where removals meet the kept candidates and the day.
 /** The day's first run over unused parts: "Ranked first" gets the card, the removal of wait-what is kept. */
 function keptRemoval() {
@@ -284,4 +311,85 @@ test("a removal accepted through /retro by hand is recorded as a yes on the card
 	b.at(110);
 	assert.equal(b.measure().code, 0);
 	assert.equal(b.read().suggestion.undoes, "skill:wait-what");
+});
+
+/** `accept` run by hand on issue `issue` of `repo`, which GitHub titles `title`. */
+function byHand(b: Box, issue: number, what: string[], { repo = "o/x", title = "Load wait-what on demand" } = {}) {
+	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", title, body: "**Kind:** skill\n" }));
+	return b.run("accept", "--repo", repo, "--issue", String(issue), ...what, "--state", b.state);
+}
+
+test("a removal by hand follows the suggested removals' rule and step, and a repeat of it changes nothing", () => {
+	const wait = ["--remove", "skill:wait-what"];
+	const refusals: [string, number, object, RegExp][] = [
+		["too few sessions", 99, {}, /may not be removed: skill:wait-what: fewer than 100 sessions/],
+		["refused on a card", 100, { kept: { "skill:wait-what": 1 } }, /refused before/],
+	];
+	for (const [why, sessions, state, said] of refusals) {
+		const b = box();
+		unused(b, sessions);
+		b.at(5);
+		fs.writeFileSync(b.state, JSON.stringify({ ...b.read(), ...state }));
+		const before = fs.readFileSync(b.state, "utf8");
+		const r = byHand(b, 430, wait);
+		assert.equal(r.code, 1, why);
+		assert.match(r.err, said);
+		assert.equal(fs.readFileSync(b.state, "utf8"), before, why);
+	}
+
+	const b = box();
+	unused(b);
+	b.at(5);
+	assert.equal(byHand(b, 430, wait).code, 0);
+	/** Repeating `accept` of `issue` leaves the state as it is. */
+	const repeat = (issue: number) => {
+		const before = fs.readFileSync(b.state, "utf8");
+		const r = byHand(b, issue, wait);
+		assert.equal(r.code, 0, r.err);
+		assert.match(r.out, /recorded already/);
+		assert.equal(fs.readFileSync(b.state, "utf8"), before, `repeat of ${issue}`);
+	};
+	repeat(430);
+	ship(b, 60);
+	b.at(90);
+	assert.equal(b.measure().code, 0);
+	assert.ok(b.read().removals[0].shipped);
+	repeat(430);
+	const soon = byHand(b, 431, wait);
+	assert.equal(soon.code, 1);
+	assert.match(soon.err, /30 more days/);
+	for (let i = 0; i < 100; i++) log(b, `later${i}`, day(25));
+	b.at(31 * DAY);
+	const deleted = byHand(b, 431, wait);
+	assert.equal(deleted.code, 0, deleted.err);
+	const [removal] = b.read().removals;
+	assert.deepEqual([removal.stage, removal.issue], ["delete", 431]);
+	repeat(431);
+	repeat(430);
+});
+
+test("accept by hand refuses what it cannot follow, and records a number to measure", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	const number = ["--metric", "part.skill:wait-what"];
+	const refusals: [ReturnType<typeof byHand>, RegExp][] = [];
+	const before = fs.readFileSync(b.state, "utf8");
+	refusals.push([byHand(b, 430, number, { repo: "o/other" }), /does not cover o\/other/]);
+	refusals.push([byHand(b, 430, []), /nothing to follow/]);
+	refusals.push([byHand(b, 430, number, { title: "Remove the wait-what skill" }), /worded as a removal without --remove/]);
+	refusals.push([byHand(b, 430, ["--metric", "part.skill:nothing"]), /has no number part\.skill:nothing/]);
+	for (const [r, said] of refusals) {
+		assert.equal(r.code, 1, String(said));
+		assert.match(r.err, said);
+	}
+	assert.equal(fs.readFileSync(b.state, "utf8"), before);
+	const r = byHand(b, 430, number);
+	assert.equal(r.code, 0, r.err);
+	const { removals = [], changes, history } = b.read();
+	assert.deepEqual(removals, []);
+	assert.deepEqual([changes[0].issue, changes[0].metric.path, typeof changes[0].metric.value], [430, "part.skill:wait-what", "number"]);
+	assert.equal(history.length, 1);
+	assert.equal(byHand(b, 430, number).code, 0);
+	assert.equal(b.read().history.length, 1);
 });
