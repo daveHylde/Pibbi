@@ -1,0 +1,367 @@
+/** The setup report's command line, run with a temporary home: written session logs, statistics and heavy log, and a fake `gh`. */
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+const SCRIPT = join(import.meta.dirname, "..", "scripts", "setup-report.ts");
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const NOW = Date.now();
+/** A time `days` days and `hours` hours before now. */
+const ago = (days: number, hours = 0) => NOW - days * DAY - hours * HOUR;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const dirs: string[] = [];
+after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+type Entry = Record<string, unknown>;
+let ids = 0;
+
+/** A model request from `from` to `to`, asking for `calls`. */
+const model = (from: number, to: number, ...calls: Entry[]): Entry => ({
+	type: "message",
+	id: `e${++ids}`,
+	timestamp: iso(to),
+	message: { role: "assistant", timestamp: from, content: calls },
+});
+const call = (id: string, name: string, args: Entry = {}): Entry => ({ type: "toolCall", id, name, arguments: args });
+const result = (id: string, name: string, from: number, to: number, isError = false): Entry => ({
+	type: "message",
+	id: `e${++ids}`,
+	timestamp: iso(to),
+	message: { role: "toolResult", toolCallId: id, toolName: name, content: [], isError, durationMs: to - from, timestamp: to },
+});
+/** One tool call that ran from `from` to `to`: the request for it and its result. */
+const ran = (name: string, args: Entry, from: number, to: number, isError = false): Entry[] => {
+	const id = `c${++ids}`;
+	return [model(from, from, call(id, name, args)), result(id, name, from, to, isError)];
+};
+const bash = (command: string, from: number, to: number, isError = false) => ran("bash", { command }, from, to, isError);
+
+function fixture() {
+	const home = mkdtempSync(join(tmpdir(), "setup-report-"));
+	dirs.push(home);
+	const agent = join(home, ".pi", "agent");
+	const bin = join(home, "bin");
+	for (const dir of [agent, bin]) mkdirSync(dir, { recursive: true });
+	const gh = (script: string) => {
+		writeFileSync(join(bin, "gh"), `#!/usr/bin/env node\n${script}`);
+		chmodSync(join(bin, "gh"), 0o755);
+	};
+	gh('console.error("gh: offline"); process.exit(1);');
+	/** A checkout under the home, with an `origin` on GitHub. */
+	const repo = (name: string, origin: string | null = `https://github.com/me/${name}.git`) => {
+		const dir = join(home, "repos", name);
+		mkdirSync(dir, { recursive: true });
+		execFileSync("git", ["init", "-q", dir]);
+		if (origin) execFileSync("git", ["-C", dir, "remote", "add", "origin", origin]);
+		return dir;
+	};
+	const session = (id: string, cwd: string, entries: Array<Entry | string>, parentSession?: string) => {
+		const dir = join(agent, "sessions", cwd.replaceAll("/", "-"));
+		mkdirSync(dir, { recursive: true });
+		const first = entries.find((entry) => typeof entry !== "string") as Entry | undefined;
+		const started = String(first?.timestamp ?? iso(NOW));
+		const header = { type: "session", id, timestamp: started, cwd, ...(parentSession && { parentSession }) };
+		const lines = [header, ...entries].map((entry) => (typeof entry === "string" ? entry : JSON.stringify(entry)));
+		writeFileSync(join(dir, `${started.replace(/[:.]/g, "-")}_${id}.jsonl`), lines.join("\n"));
+	};
+	const stats = (lines: Array<{ at: number; session: string; kind: string; name: string; findings?: unknown[] } | string>) =>
+		writeFileSync(
+			join(agent, "pibbi-stats.jsonl"),
+			lines.map((line) => (typeof line === "string" ? line : JSON.stringify({ ts: iso(line.at), ...line, at: undefined }))).join("\n"),
+		);
+	/** Heavy jobs: `start` is when the job began, after `waited` seconds in line. */
+	const heavy = (jobs: Array<{ start: number; run: number; waited?: number; exit?: number; repo?: string; cwd: string; cmd: string[] } | string>) => {
+		mkdirSync(join(home, ".local", "state", "heavy"), { recursive: true });
+		writeFileSync(
+			join(home, ".local", "state", "heavy", "runs.jsonl"),
+			jobs
+				.map((job) =>
+					typeof job === "string"
+						? job
+						: JSON.stringify({ start: iso(job.start), run_s: job.run, waited_s: job.waited ?? 0, exit: job.exit ?? 0, repo: job.repo ?? null, cwd: job.cwd, cmd: job.cmd }),
+				)
+				.join("\n"),
+		);
+	};
+	const run = (...args: string[]) => {
+		const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
+		const r = spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], { env, encoding: "utf8" });
+		assert.equal(r.status, 0, r.stderr);
+		return r.stdout;
+	};
+	const report = (...args: string[]) => JSON.parse(run("--json", ...args));
+	return { home, agent, repo, session, stats, heavy, gh, run, report };
+}
+
+test("given two sessions working at the same time, when the report runs, then it gives summed and overlap-free hours", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(1, 5), ago(1, 3))]);
+	f.session("b", cwd, [model(ago(1, 4), ago(1, 2))]);
+	f.session("c", cwd, [model(ago(8, 2), ago(8, 1))]);
+
+	const { time } = f.report();
+
+	assert.deepEqual(time.model, { sum: { current: 4, previous: 1 }, union: { current: 3, previous: 1 } });
+	assert.deepEqual(time.total, { sum: { current: 4, previous: 1 }, union: { current: 3, previous: 1 } });
+});
+
+test("given each kind of tool call, when the report runs, then its hours land in one category", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const day = ago(1);
+	const at = (from: number, to: number) => [day + from * HOUR, day + to * HOUR] as const;
+	f.session("a", cwd, [
+		...ran("ask_user_question", { questions: [] }, ...at(0, 1)),
+		...ran("verify_gate", { path: cwd }, ...at(1, 3)),
+		...bash("gh pr checks 12 --watch", ...at(3, 6)),
+		...bash("while ! gh api repos/me/app/commits/abc/check-runs | grep -q completed; do sleep 60; done", ...at(6, 7)),
+		...bash("bash ~/skills/merge-train/merge-train.sh 12", ...at(7, 11)),
+		...bash("cd /tmp && FOO=1 timeout 600 heavy node --test test/a.test.ts 2>&1 | tail -5", ...at(11, 16)),
+		...bash("bun run typecheck", ...at(16, 16.5)),
+		...bash('grep -rn "bun test" docs && sleep 1', ...at(17, 18)),
+		...ran("mcp__custom-tools__bash", { command: "ls" }, ...at(18, 19)),
+		// Not a command and not a question: in no category.
+		...ran("Agent", { prompt: "go" }, ...at(19, 23)),
+	]);
+	// Said "no" by the gate at the end of a turn: the gate ran from the turn's end to the verdict.
+	f.session("b", cwd, [model(ago(2, 3), ago(2, 2))]);
+	f.stats([{ at: ago(2, 0.5), session: "b", kind: "verdict", name: "passed" }]);
+	// A queued job: 0.25 h in line before it ran, inside the typecheck call.
+	f.heavy([{ start: day + 16.25 * HOUR, run: 900, waited: 900, cwd, cmd: ["bun", "run", "typecheck"] }]);
+
+	const { time } = f.report();
+
+	const current = (name: string) => time[name].sum.current;
+	assert.deepEqual(
+		Object.fromEntries(["questions", "gate", "ci", "mergeTrain", "checks", "heavyQueue", "other"].map((name) => [name, current(name)])),
+		{ questions: 1, gate: 3.5, ci: 4, mergeTrain: 4, checks: 5.25, heavyQueue: 0.25, other: 2 },
+	);
+});
+
+test("given a check that passed and ran again, when the report runs, then the repeat and what it caught are counted", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const at = (hours: number) => ago(1) + hours * HOUR;
+	const unit = "heavy node --test test/a.test.ts";
+	f.session("main", cwd, [
+		...bash(unit, at(0), at(1), true),
+		...bash(unit, at(2), at(3)),
+		// Another file is another run of the check, not a repeat of this one.
+		...bash("heavy node --test test/b.test.ts", at(3), at(4)),
+		// The pipe hides the exit code from the call; the heavy log has it.
+		...bash(`${unit} | tail -3`, at(9), at(10)),
+		...ran("verify_gate", { path: cwd }, at(11), at(12)),
+		...ran("verify_gate", { path: cwd }, at(13), at(14)),
+	]);
+	// The subagent repeats it after the main session's pass, in the same checkout.
+	f.session("sub", cwd, [...bash(unit, at(5), at(6), true)], "main.jsonl");
+	// Run in the background: in no call, so only the heavy log knows it.
+	f.heavy([
+		{ start: at(9), run: 3600, exit: 1, cwd, cmd: ["node", "--test", "test/a.test.ts"] },
+		{ start: at(20), run: 1800, cwd, cmd: ["bun", "run", "typecheck"] },
+	]);
+	f.stats([
+		{ at: at(12), session: "main", kind: "verdict", name: "passed" },
+		{ at: at(14), session: "main", kind: "verdict", name: "problems found" },
+		{ at: at(14), session: "main", kind: "findings", name: "app", findings: [{ reviewer: "Bugs", text: "x" }, { reviewer: "Bugs", text: "y" }] },
+		{ at: ago(9), session: "old", kind: "findings", name: "app", findings: [{ reviewer: "Spec", text: "z" }] },
+	]);
+
+	const { checks, reviewers } = f.report();
+
+	const current = (name: string) => Object.fromEntries(Object.entries(checks[name]).map(([key, value]: [string, any]) => [key, value.current]));
+	assert.deepEqual(current("node --test"), { runs: 5, hours: 5, failures: 3, repeats: 2, caught: 2 });
+	assert.deepEqual(current("bun run typecheck"), { runs: 1, hours: 0.5, failures: 0, repeats: 0, caught: 0 });
+	assert.deepEqual(current("gate"), { runs: 2, hours: 2, failures: 1, repeats: 1, caught: 1 });
+	assert.deepEqual(reviewers, { Bugs: { current: 2, previous: 0 }, Spec: { current: 0, previous: 1 } });
+});
+
+test("given a torn or unknown log line, when the report runs, then the rest is still counted", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const [asked, answered] = bash("go test ./...", ago(1, 2), ago(1, 1));
+	const unknown = ["null", "[1]", '"text"', "7", JSON.stringify({ type: "from_the_future", message: { role: "oracle" } }), JSON.stringify({ type: "message", message: { role: "assistant", content: "text" } })];
+	f.session("a", cwd, [...unknown, asked, answered, '{"type":"message","mess']);
+	f.stats(['{"ts":', "null", { at: ago(1), session: "a", kind: "findings", name: "app", findings: [{ reviewer: "Bugs" }] }, { at: ago(1), session: "a", kind: "from_the_future", name: "x" }]);
+	f.heavy(["{", JSON.stringify({ start: "never" }), { start: ago(2), run: 3600, waited: 3600, cwd, cmd: ["cargo", "test"] }]);
+
+	const { time, checks, reviewers } = f.report();
+
+	assert.equal(time.checks.sum.current, 2);
+	assert.equal(time.heavyQueue.sum.current, 1);
+	assert.equal(checks["go test"].runs.current, 1);
+	assert.equal(checks["cargo test"].runs.current, 1);
+	assert.equal(reviewers.Bugs.current, 1);
+});
+
+test("given a source that is missing or starts this week, when the report runs, then its numbers are not available and never 0", () => {
+	const none = fixture().report();
+	assert.deepEqual(none.time.model.sum, { current: null, previous: null });
+	assert.deepEqual(none.time.heavyQueue.sum, { current: null, previous: null });
+	assert.equal(none.reviewers, null);
+	assert.deepEqual(none.checks, {});
+
+	const f = fixture();
+	const cwd = f.repo("app");
+	// Session logs cover both weeks, the statistics only this one, and there is no heavy log.
+	f.session("old", cwd, [model(ago(20), ago(20) + HOUR)]);
+	f.session("a", cwd, [model(ago(1, 2), ago(1, 1)), ...ran("verify_gate", {}, ago(1, 1), ago(1))]);
+	f.stats([{ at: ago(1), session: "a", kind: "verdict", name: "passed" }]);
+
+	const { time, checks, reviewers, notes } = f.report();
+
+	assert.deepEqual(time.model.sum, { current: 1, previous: 0 });
+	assert.deepEqual(time.heavyQueue.sum, { current: null, previous: null });
+	assert.deepEqual(checks.gate.runs, { current: 1, previous: null });
+	assert.deepEqual(reviewers, {});
+	assert.ok(notes.some((note: string) => /heavy/i.test(note)));
+	assert.ok(notes.some((note: string) => /week before/i.test(note)));
+});
+
+/** Two repos, with a session each in the main checkout or a removed worktree of it, and what each left in the logs. */
+function twoRepos() {
+	const f = fixture();
+	const app = f.repo("app");
+	const lib = f.repo("lib");
+	f.session("a", app, [...bash("go test", ago(1, 1), ago(1))]);
+	f.session("w", `${app}.12-gone`, [model(ago(2, 1), ago(2))]);
+	f.session("b", lib, [...bash("cargo test", ago(1, 4), ago(1, 1))]);
+	f.heavy([
+		{ start: ago(3), run: 3600, waited: 3600, repo: "me/app", cwd: app, cmd: ["true"] },
+		{ start: ago(3), run: 3600, waited: 7200, repo: "me/lib", cwd: lib, cmd: ["true"] },
+	]);
+	f.stats([
+		{ at: ago(1), session: "a", kind: "verdict", name: "passed" },
+		{ at: ago(1), session: "b", kind: "verdict", name: "passed" },
+		{ at: ago(1), session: "a", kind: "findings", name: "app", findings: [{ reviewer: "Bugs" }] },
+		{ at: ago(1), session: "b", kind: "findings", name: "lib", findings: [{ reviewer: "Spec" }] },
+	]);
+	return f;
+}
+
+test("given named repos, when the report runs, then only their logs are counted", () => {
+	const f = twoRepos();
+
+	const only = f.report("--repo", "app");
+	assert.equal(only.time.model.sum.current > 0, true);
+	assert.equal(only.time.heavyQueue.sum.current, 1);
+	assert.equal(only.checks["go test"].runs.current, 1);
+	assert.equal(only.checks["cargo test"], undefined);
+	assert.equal(only.checks.gate.runs.current, 1);
+	assert.deepEqual(Object.keys(only.reviewers), ["Bugs"]);
+	assert.deepEqual(only.repos, ["app"]);
+
+	const both = f.report("--repo", "me/app", "--repo", "lib");
+	assert.equal(both.checks["cargo test"].runs.current, 1);
+	assert.equal(f.report().checks["cargo test"].runs.current, 1);
+});
+
+test("given no flag, when the report runs, then it prints each number beside the week before", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(8, 2), ago(8)), model(ago(1, 3), ago(1)), ...bash("go test", ago(1), ago(1) + HOUR / 2)]);
+
+	const text = f.run();
+
+	assert.match(text, /^model +3 h \(2 h\) +3 h \(2 h\)$/m);
+	assert.match(text, /^heavy queue +n\/a \(n\/a\) +n\/a \(n\/a\)$/m);
+	assert.match(text, /^go test +1 \(0\) +0\.5 h \(0 h\) +0 \(0\) +0 \(0\) +0 \(0\)$/m);
+});
+
+/** A `gh` that answers the two lists with `pulls` and CI `runs`, and notes each call in `gh.log`. */
+const answering = (pulls: unknown[], runs: unknown[]) => `
+const { appendFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+appendFileSync(process.env.HOME + "/gh.log", args.join(" ") + "\\n");
+const page = Number(/[?&]page=(\\d+)/.exec(args[1])?.[1] ?? 1);
+if (args[1].includes("/pulls?")) console.log(JSON.stringify(page === 1 ? ${JSON.stringify(pulls)} : []));
+else if (args[1].includes("/actions/runs?")) {
+	const [from, to] = /created=([^&]+)/.exec(args[1])[1].split("..").map((day) => Date.parse(day));
+	const within = ${JSON.stringify(runs)}.filter((r) => Date.parse(r.created_at) >= from && Date.parse(r.created_at) <= to);
+	console.log(JSON.stringify({ total_count: within.length, workflow_runs: page === 1 ? within : [] }));
+} else process.exit(1);
+`;
+
+test("given pull requests and CI runs on GitHub, when the report runs, then it counts them over REST", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(1, 1), ago(1))]);
+	const pull = (created: number, merged: number | null) => ({ created_at: iso(created), merged_at: merged && iso(merged), updated_at: iso(merged ?? created) });
+	const ci = (at: number, conclusion: string, head_branch = "feat") => ({
+		name: "smoke", head_branch, conclusion, created_at: iso(at), run_started_at: iso(at), updated_at: iso(at + HOUR / 2),
+	});
+	f.gh(answering([pull(ago(3), ago(1)), pull(ago(2), null), pull(ago(10), ago(9))], [ci(ago(3), "success"), ci(ago(2), "failure"), ci(ago(2), "cancelled"), ci(ago(10), "success", "other")]));
+
+	const { pullRequests, checks } = f.report();
+
+	assert.deepEqual(pullRequests, { merged: { current: 1, previous: 1 }, hoursToMerge: { current: 48, previous: 24 } });
+	assert.deepEqual(checks["CI smoke"], {
+		runs: { current: 2, previous: 1 },
+		hours: { current: 1, previous: 0.5 },
+		failures: { current: 1, previous: 0 },
+		repeats: { current: 1, previous: 0 },
+		caught: { current: 1, previous: 0 },
+	});
+	for (const line of readFileSync(join(f.home, "gh.log"), "utf8").trim().split("\n")) assert.match(line, /^api repos\/me\/app\//);
+});
+
+test("given GitHub down, when the report runs, then only its numbers are left out, and it says so", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [model(ago(1, 1), ago(1)), ...bash("go test", ago(1), ago(1) + HOUR)]);
+
+	const report = f.report();
+
+	assert.equal(report.pullRequests, null);
+	assert.equal(report.time.model.sum.current, 1);
+	assert.equal(report.checks["go test"].runs.current, 1);
+	assert.ok(report.notes.some((note: string) => /GitHub/.test(note) && /offline/.test(note)));
+	assert.match(f.run(), /GitHub/);
+});
+
+test("given a loop that waits for a pull request to merge, when the report runs, then it counts as merge train", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [
+		...bash('until [ "$(gh api repos/me/app/pulls/7 --jq .merged)" = true ]; do sleep 60; done', ago(1, 3), ago(1, 1)),
+		// Reading a pull request once waits for nothing.
+		...bash("gh api repos/me/app/pulls/7 --jq .merged", ago(1, 1), ago(1)),
+	]);
+
+	const { time } = f.report();
+
+	assert.equal(time.mergeTrain.sum.current, 2);
+	assert.equal(time.other.sum.current, 1);
+});
+
+test("given heavy jobs from before the structured log, when the report runs, then the plain job log gives them", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("old", cwd, [model(ago(20), ago(20) + HOUR)]);
+	const local = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace("T", " ");
+	/** A line of `jobs.log`: written when the job ends. */
+	const line = (end: number) => `${local(end)} slot=1 others=0 waited=1800s ran=3600s exit=1 cwd=${cwd} cmd=go test ./...`;
+	f.heavy([{ start: ago(2), run: 3600, waited: 3600, cwd, cmd: ["go", "test"] }]);
+	// The second job is in both logs, and is counted once.
+	writeFileSync(join(f.home, ".local", "state", "heavy", "jobs.log"), [line(ago(9)), line(ago(2) + HOUR), "a torn li"].join("\n"));
+
+	const { time, checks } = f.report();
+
+	assert.deepEqual(time.heavyQueue.sum, { current: 1, previous: 0.5 });
+	assert.deepEqual(checks["go test"].runs, { current: 1, previous: 1 });
+	assert.deepEqual(checks["go test"].failures, { current: 0, previous: 1 });
+});
+
+test("given a wait through forge or ci-watch.sh, when the report runs, then it counts as waiting for CI", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [...bash("forge pr checks 7 --watch", ago(1, 3), ago(1, 2)), ...bash("bash ~/skills/herr-nilsson/ci-watch.sh --wait 7", ago(1, 2), ago(1))]);
+
+	assert.equal(f.report().time.ci.sum.current, 3);
+});
