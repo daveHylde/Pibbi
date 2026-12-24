@@ -433,6 +433,19 @@ func TestQuietHoursWithinOneDay(t *testing.T) {
 	b.want(bothPing)
 }
 
+// Before the start of a daytime window the last end was yesterday's: a ping of
+// this morning is not due again.
+func TestQuietHoursEndedYesterday(t *testing.T) {
+	b := newPingBoard(t, schema)
+	b.quiet(`"12:00-13:00"`)
+	b.at(10, "08:58:00")
+	b.at(10, "09:00:00")
+	b.want(schemaPing)
+	b.at(10, "09:05:00")
+	b.at(10, "10:59:00")
+	b.want()
+}
+
 func TestQuietHoursMorningPingLeavesOutTheAnswered(t *testing.T) {
 	b := newPingBoard(t, schema, login)
 	b.quiet(`"23:00-08:00"`)
@@ -524,6 +537,28 @@ func TestQuietHoursUnreadableSettingHoldsNothing(t *testing.T) {
 		if strings.Contains(b.m.status, "pibbi.quietHours") {
 			t.Errorf("%s: status = %q after the setting was fixed", settings, b.m.status)
 		}
+	}
+}
+
+// The setting's error takes the status line from neither another error nor a
+// running action.
+func TestQuietHoursUnreadableSettingKeepsTheStatus(t *testing.T) {
+	b := newPingBoard(t, schema)
+	b.quiet(`"23-8"`)
+	b.h.fail = "notification show"
+	b.at(11, "02:00:00")
+	b.at(11, "02:02:00") // the notification fails
+	b.at(11, "02:02:01")
+	if !b.m.statusErr || !strings.Contains(b.m.status, "herdr failed") {
+		t.Errorf("status = %q, want the other error kept", b.m.status)
+	}
+
+	b = newPingBoard(t, schema)
+	b.quiet(`"23-8"`)
+	b.m.act(confirmAct{busy: "queueing #43"}) // not run: still running
+	b.at(11, "02:00:00")
+	if b.m.status != "queueing #43…" {
+		t.Errorf("status = %q, want the running action's", b.m.status)
 	}
 }
 
@@ -630,6 +665,21 @@ func TestQuietHoursProductionIncidentNotReady(t *testing.T) {
 	b := nightBoard(t, gone)
 	b.at(10, "23:45:00")
 	b.want()
+}
+
+// One marked before its tab asks anything still waits, once it is ready, the 2
+// minutes in which new ones share a ping.
+func TestQuietHoursProductionIncidentReadyLater(t *testing.T) {
+	b := newPingBoard(t, restore)
+	b.quiet(`"23:00-08:00"`)
+	b.m.ov.tabs[""][1].Prompt = nilsson.PromptNone
+	b.at(10, "23:30:00")
+	b.m.ov.tabs[""][1].Prompt = nilsson.PromptOpen
+	b.at(10, "23:40:00")
+	b.at(10, "23:41:59")
+	b.want()
+	b.at(10, "23:42:00")
+	b.want(restorePing)
 }
 
 // Outside quiet hours, or with none set, the mark changes nothing: a grey item
