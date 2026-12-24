@@ -24,7 +24,7 @@ function box() {
 	const bin = path.join(T, "bin");
 	const agent = path.join(T, "agent");
 	const home = path.join(T, "home");
-	const board = path.join(T, "board");
+	const board = path.join(agent, "herr-nilsson");
 	const replies = path.join(T, "replies");
 	for (const d of [bin, agent, board, replies, path.join(home, "repos")]) fs.mkdirSync(d, { recursive: true });
 	const checkout = (dir: string, origin: string) => {
@@ -100,13 +100,23 @@ esac
 		);
 	};
 	let minute = 0;
-	const run = (...args: string[]) => {
-		const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, ...args], {
+	const spawn = (program: string, args: string[]) => {
+		const r = spawnSync(program, args, {
 			cwd: repo,
 			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, PI_CODING_AGENT_DIR: agent, HERDR_PANE_ID: "w1:p2", DISPATCH_NOW: String(Date.parse(later(minute)) / 1000) },
 			encoding: "utf8",
 		});
 		return { code: r.status, out: r.stdout.trim(), err: r.stderr };
+	};
+	const run = (...args: string[]) => spawn("node", ["--experimental-strip-types", SCRIPT, ...args]);
+	/** The command of `prompts/retro.md` that starts so, its placeholders filled in, run in a shell as the session does. */
+	const prompted = (start: string, values: Record<string, string> = {}) => {
+		const text = fs.readFileSync(path.resolve(HERE, "../prompts/retro.md"), "utf8");
+		const script = "node --experimental-strip-types <retro skill dir>/../../../scripts/retro-check.ts ";
+		const found = [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]).find((c) => c.startsWith(script + start));
+		assert.ok(found, `no command in prompts/retro.md starts \`${script}${start}\``);
+		const filled = { "<retro skill dir>": path.resolve(HERE, "../skills/engineering/retro"), ...values };
+		return spawn("bash", ["-c", Object.entries(filled).reduce((c, [key, value]) => c.replaceAll(key, value), found)]);
 	};
 	const at = (m: number) => {
 		minute = m;
@@ -136,7 +146,7 @@ esac
 			.map((f) => fs.readFileSync(path.join(T, f), "utf8").split("\0").slice(0, -1));
 	const gh = () => (fs.existsSync(path.join(T, "gh.log")) ? fs.readFileSync(path.join(T, "gh.log"), "utf8") : "");
 	check(); // the first check only sets the high-water mark
-	return { T, repo, other, state, session, record, run, at, check, retro, answer, measure, read, reply, calls, gh };
+	return { T, bin, repo, other, state, session, record, run, prompted, at, check, retro, answer, measure, read, reply, calls, gh };
 }
 
 const suggestion = (over: object = {}) => ({
@@ -1265,4 +1275,95 @@ test("an undo card waits when the day has had its five suggestions", () => {
 	b.at(DUE + DAY);
 	assert.equal(b.measure().code, 0);
 	assert.equal(b.read().suggestion.title, "Undo or rework: Say that a branch lock is stale");
+});
+
+/** What `/retro` (`repo`) or `/retro all` reads first. */
+function review(b: ReturnType<typeof box>, repo?: string) {
+	const file = path.join(b.T, "review.txt");
+	const r = repo ? b.prompted("review --checkout . --repo", { "<repo>": repo, "<file>": file }) : b.prompted("review --checkout . >", { "<file>": file });
+	assert.equal(r.code, 0, r.err);
+	const text = fs.readFileSync(file, "utf8");
+	return { text, area: /<texts area="([^"]+)">/.exec(text)?.[1] };
+}
+const areaOfRun = (b: ReturnType<typeof box>) => /<texts area="([^"]+)">\n/.exec(b.calls().at(-1)!.at(-1)!)?.[1];
+
+test("/retro shows its repo's report and records the area it reads, so the automatic retro takes the next", () => {
+	const b = box();
+	b.record({ kind: "tool" });
+	b.at(3);
+	const read = review(b, "o/x");
+	assert.match(read.text, /<report>\nSetup report, .*, o\/x\. /);
+	assert.equal(read.area, "workflow");
+	assert.deepEqual(Object.keys(b.read().read), ["workflow"]);
+	assert.equal(b.calls().length, 0, "no model");
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.equal(areaOfRun(b), "rules and system prompts");
+});
+
+test("/retro all reports every covered repo and reads another area than the automatic retro did", () => {
+	const b = box();
+	b.reply({ none: true, why: "ordinary" });
+	b.at(3);
+	assert.equal(b.retro().code, 0);
+	assert.equal(areaOfRun(b), "workflow");
+	const read = review(b);
+	assert.match(read.text, /<report>\nSetup report, .*, o\/x, o\/tools\. /);
+	assert.equal(read.area, "rules and system prompts");
+	assert.equal(review(b).area, "MD files");
+});
+
+test("the automatic retro claims its area before the models run, and frees it when the run fails", () => {
+	const b = box();
+	b.at(3);
+	assert.equal(b.retro().code, 1, "no model answers");
+	assert.equal(review(b).area, "workflow");
+
+	const during = path.join(b.T, "state-during-the-run");
+	fs.writeFileSync(path.join(b.bin, "pi"), `#!/bin/sh\ncp "${b.state}" "${during}"\necho '{"none":true,"why":"ordinary"}'\n`);
+	b.at(3 + DAY);
+	assert.equal(b.retro().code, 0);
+	assert.equal(JSON.parse(fs.readFileSync(during, "utf8")).read["rules and system prompts"], Date.parse(later(3 + DAY)));
+});
+
+test("the review of /retro lists what is on the automatic retro's card and what was refused, with its evidence", () => {
+	const b = box();
+	assert.doesNotMatch(review(b).text, /on the card:|refused /);
+	twice(b);
+	b.at(3);
+	b.reply(suggestion(), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.match(review(b).text, /on the card: Say that a branch lock is stale \(o\/x\)/);
+	assert.equal(b.answer("no").code, 0);
+	const after = review(b).text;
+	assert.doesNotMatch(after, /on the card:/);
+	assert.match(after, /refused 2026-12-22: Say that a branch lock is stale \(o\/x\)\n- bash `wt switch`: .*2 sessions/);
+});
+
+test("a refused suggestion from a note names the note", () => {
+	const b = box();
+	b.record({ kind: "tool" });
+	fs.writeFileSync(path.join(b.T, "notes.json"), JSON.stringify([{ repository: { nameWithOwner: "o/x" }, number: 7, title: "Locks", body: "**Kind:** doc\n**Seen:** 1\n", labels: [] }]));
+	b.at(3);
+	b.reply(suggestion({ problems: [], note: "o/x#7" }), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.match(review(b).text, /on the card: .*\(o\/x#7\)/);
+	assert.equal(b.answer("no").code, 0);
+	assert.match(review(b).text, /refused .*\(o\/x#7\)/);
+});
+
+test("/retro may not file text that names a private repo in a public one", () => {
+	const b = box();
+	fs.writeFileSync(path.join(b.T, "private"), "o/tools\n");
+	const body = path.join(b.T, "finding.md");
+	const mayFile = (repo: string, text: string, title = "A stale lock blocks wt") => {
+		fs.writeFileSync(body, text);
+		return b.prompted("may-file", { "<repo>": repo, "<one line naming the snag>": title, "<body file>": body });
+	};
+	assert.equal(mayFile("o/x", "Two failures in two sessions.").code, 0);
+	const refused = mayFile("o/x", "Do as o/tools does.");
+	assert.equal(refused.code, 1);
+	assert.match(refused.err, /names o\/tools, which is private/);
+	assert.equal(mayFile("o/x", "Two failures.", "The o/tools lock").code, 1);
+	assert.equal(mayFile("o/tools", "Do as o/tools does.").code, 0);
 });
