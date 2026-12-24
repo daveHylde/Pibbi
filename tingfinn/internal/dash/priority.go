@@ -519,8 +519,14 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	if !snap {
 		alerts = m.alerts()
 		for i := range act { // its ! is first on the line: the mark shows its state
-			if a, ok := m.parked(act[i].r.machine, act[i].r.agent); ok && act[i].r.agent != "" {
-				act[i].g, act[i].parked = parkedGlyph, parkedNote(a)
+			var notes []string
+			for _, p := range d.Parked {
+				if parkedIs(act[i].r, p) {
+					notes = append(notes, parkedNote(p))
+				}
+			}
+			if len(notes) > 0 {
+				act[i].g, act[i].parked = parkedGlyph, joinNote(notes...)
 			}
 			if act[i].own == ownNone && act[i].r.tab != nil {
 				act[i].g = agentGlyph(act[i].r.tab.Status)

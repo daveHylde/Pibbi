@@ -106,12 +106,17 @@ func parkedNote(p nilsson.Parked) string {
 // parkedTabKey is the tab of a session's row, on its machine.
 func parkedTabKey(r ovRow) string { return rowMachine(r) + "\x00" + r.tab.ID }
 
+// parkedIs reports whether the session of r, or another agent in its tab, is p.
+func parkedIs(r ovRow, p nilsson.Parked) bool {
+	return isNamed(r, about{Machine: p.Machine, Session: p.Name})
+}
+
 // parkedUnseen is a session line for each parked session that no tab and no
 // board file shows.
 func (m *Model) parkedUnseen(d *nilsson.Doc, act []actLine) []actLine {
 	var out []actLine
 	for _, p := range d.Parked {
-		if !slices.ContainsFunc(act, func(a actLine) bool { return a.r.machine == p.Machine && strings.EqualFold(a.r.agent, p.Name) }) {
+		if !slices.ContainsFunc(act, func(a actLine) bool { return parkedIs(a.r, p) }) {
 			out = append(out, actLine{r: ovRow{key: "parked:" + p.Machine + "/" + p.Name, agent: p.Name, machine: p.Machine},
 				g: parkedGlyph, title: clean1(p.Name + onMachine(p.Machine)), place: "no tab", parked: parkedNote(p)})
 		}
