@@ -24,11 +24,13 @@
  * `/retro` by hand (prompts/retro.md) shares the areas' turn: `review` claims the next area in the same state file (the
  * one beside the dispatchers', unless `--state` names another) and prints the setup report, its texts and what is on the
  * card or was refused. `may-file` refuses, exit 1, text that names a private repo in a public one.
+ * `accept` records a removal or a numbered change the user accepted there, so it is watched and measured as a card's is.
  *
  *   retro-check.ts check --state <file> --checkout <dir>        prints none, run or card
  *   retro-check.ts run --state <file> --checkout <dir>
  *   retro-check.ts review --checkout <dir> [--repo <repo>]    no --repo: the report of every covered repo
  *   retro-check.ts may-file --repo <repo> --title <title> --body-file <file>
+ *   retro-check.ts accept --repo <repo> --issue <n> (--remove <part id> | --metric <path>) [--state <file>]
  *   retro-check.ts measure --state <file>                       shipped changes whose seven days are up
  *   retro-check.ts opened --state <file>                        claims the card; exit 1 when it is taken
  *   retro-check.ts release --state <file>                       no card session started after all
@@ -38,6 +40,7 @@
  * A repository on Gitea is `host/owner/name` here (forge-address.ts). Its forge is asked through `forge`, never this
  * checkout's.
  */
+import { createHash } from "node:crypto";
 import { execFile, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -55,8 +58,8 @@ import { type Area, areaTexts, nextArea } from "./retro-areas.ts";
 import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type RemovalStep, spent, stillThere, today, unanswered } from "./retro-candidates.ts";
 import { loops } from "./retro-loops.ts";
 import { editSection } from "./retro-edits.ts";
-import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred } from "./retro-own.ts";
-import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, freeRemoval, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
+import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred, createLabel } from "./retro-own.ts";
+import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, ownPurpose, removalBarred, freeRemoval, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
 import { render, type Report } from "./setup-report.ts";
@@ -68,16 +71,24 @@ const GATE_ROUNDS = 5;
 /** What each of the two measured weeks needs to say anything: this much work, and before the change a real repeat. */
 const MIN_CALLS = 1000;
 const MIN_SEEN = 2;
-/** Marks the result comment, so a crash before the state is saved cannot post it twice. */
-const MEASURED = "<!-- retro-measured -->";
+/** One accepted change: the retro's small fixes share one issue per repo, so its title is part of which. */
+const sameChange = (a: { repo: string; issue: number; title: string }) => (b: { repo: string; issue: number; title: string }) =>
+	a.repo === b.repo && a.issue === b.issue && a.title === b.title;
+/** Marks a change's result comment, so a crash before the state is saved cannot post it twice. */
+const measuredMark = (title: string) => `<!-- retro-measured:${createHash("sha256").update(title).digest("hex").slice(0, 8)} -->`;
 const MAX_PROBLEMS = 10;
-/** A prompt is one argument, at most 128 KB. */
 const MAX_NOTES = 20;
 const MAX_NOTE = 4000;
 const RUN_TIMEOUT = 15 * 60_000;
-/** A run that has not ended by then died: longer than its report and four model runs. */
-const RUN_STALE = 70 * 60_000;
+const LOOP_RETRY = 3_600_000;
 const REPORT_TIMEOUT = 5 * 60_000;
+/** A run proposes at most twice; each round asks to propose, about the fixes without a card, and to challenge. */
+const ROUNDS = 2;
+const ASKS_PER_ROUND = 3;
+/** A run that has not ended by then died: its reports, made side by side, every model run, and a margin for the forge. */
+const RUN_STALE = REPORT_TIMEOUT + ROUNDS * ASKS_PER_ROUND * RUN_TIMEOUT + RUN_TIMEOUT;
+/** A measure marks each change it starts, which takes a report and a few calls of the forge; dead when silent longer. */
+const MEASURE_STALE = REPORT_TIMEOUT + RUN_TIMEOUT;
 const REPORT = fileURLToPath(new URL("setup-report.ts", import.meta.url));
 /** All one forge may cost a look for retro notes: `check` runs in the dispatcher's round. */
 const NOTES_TIMEOUT = 15_000;
@@ -151,6 +162,8 @@ interface State extends Ledger {
 	since: number;
 	handled: Record<string, number>;
 	running?: number;
+	/** When a measure last reached its next change; no run starts beside it. */
+	measuring?: number;
 	/** When the last day's first run started. */
 	ran?: number;
 	day?: Day;
@@ -255,6 +268,9 @@ function inScope(lines: Dated[]): Dated[] {
 const worked = (state: State, now: number) =>
 	inScope(within(statsLines(), state.ran ?? state.since, now)).length > 0;
 
+/** A run or a measure has the state. */
+const busy = (s: State, now: number) => (!!s.running && now - s.running < RUN_STALE) || (!!s.measuring && now - s.measuring < MEASURE_STALE);
+
 /** The problems that have become friction since each was last handled. */
 function friction(state: State, now: number): Problem[] {
 	const lines = inScope(within(statsLines(), Math.max(state.since, now - WINDOW), now));
@@ -291,7 +307,7 @@ function friction(state: State, now: number): Problem[] {
 
 /** Whether a run may start now. */
 function due(state: State, now: number): boolean {
-	if (state.suggestion || (state.running && now - state.running < RUN_STALE)) return false;
+	if (state.suggestion || busy(state, now)) return false;
 	const day = today(state, now);
 	if (spent(day)) return false;
 	if (!day.runs) return worked(state, now);
@@ -363,7 +379,7 @@ function mergeBoards(file: string): void {
 			suggestion: kept,
 			notes: latest(state.notes, old.notes),
 			offered: latest(state.offered, old.offered),
-			changes: changes.filter((c, i) => changes.findIndex((o) => o.repo === c.repo && o.issue === c.issue) === i),
+			changes: changes.filter((c, i) => changes.findIndex(sameChange(c)) === i),
 			history: history.sort((a, b) => a.at - b.at),
 		});
 		renameSync(path, `${path}.merged`);
@@ -374,7 +390,7 @@ function output(cmd: string, r: SpawnSyncReturns<string>): string {
 	if (r.status !== 0) throw new Error(clean((r.stderr || r.error?.message || `${cmd} exited ${r.status}`).trim()).slice(-300));
 	return r.stdout.trim();
 }
-function command(cmd: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {}): string {
+function command(cmd: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; timeout?: number } = {}): string {
 	return output(cmd, spawnSync(cmd, args, { encoding: "utf8", input: "", maxBuffer: 16 * 1024 * 1024, timeout: 60_000, ...options }));
 }
 /** `forge` on the repository the arguments or `repo` name, from `/` (forge-run.ts): this checkout's remote picks none. */
@@ -382,15 +398,6 @@ function forge(args: string[], options: { input?: string; repo?: string; timeout
 	const { input = "", repo = "", timeout = 60_000 } = options;
 	return output("forge", runForge(args, { input, timeout, env: { ...process.env, GH_REPO: repo } }));
 }
-/** A label that is already there is fine. */
-function createLabel(repo: string, label: string): void {
-	try {
-		forge(["label", "create", label, "-R", repo]);
-	} catch {
-		// it exists; a real failure shows at the label's use
-	}
-}
-
 /**
  * The primary checkouts of the user's own repos, on every forge: those of `checkout`'s owner, and of the user and the
  * orgs of that forge's login.
@@ -523,8 +530,9 @@ function ask(model: string, prompt: string, checkout: string): Record<string, un
 	delete env.HERDR_PANE_ID; // a model run is no session of the dispatcher's tab
 	// its session log is what the setup report counts the retro's own tokens and hours from
 	const sessions = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions", RETRO_SESSIONS);
-	const args = [...(provider ? ["--provider", provider] : []), "--model", model, "--session-dir", sessions, "--tools", "read,grep,find,ls", "-p", prompt];
-	const out = command("pi", args, { cwd: checkout, env, timeout: RUN_TIMEOUT });
+	const args = [...(provider ? ["--provider", provider] : []), "--model", model, "--session-dir", sessions, "--tools", "read,grep,find,ls", "-p"];
+	// on stdin: one argument holds at most 128 KB, and the prompt can be more
+	const out = command("pi", args, { cwd: checkout, env, input: prompt, timeout: RUN_TIMEOUT });
 	return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
 }
 
@@ -568,12 +576,19 @@ const earlierBlock = (state: State) => {
 	return past.length ? `Earlier suggestions (do not repeat one without new evidence):\n${past.join("\n")}` : "";
 };
 
+let installed: ReturnType<typeof inventory> | undefined;
+/** The parts in the setup's files, read once per process: every proposed change asks for them. */
+function installedParts() {
+	const covered = coveredRepos().repos;
+	installed ??= inventory(primaryCheckouts().filter((c) => covers(covered, c.repo)).map((c) => c.dir));
+	return installed;
+}
+
 let parts: string[] | undefined;
 /** The names of the parts the setup report lists, read once per process: every proposed change asks for them. */
 function knownParts(): string[] {
 	if (parts) return parts;
-	const covered = coveredRepos().repos;
-	const { skills, prompts, agents, extensions, guards } = inventory(primaryCheckouts().filter((c) => covers(covered, c.repo)).map((c) => c.dir));
+	const { skills, prompts, agents, extensions, guards } = installedParts();
 	parts = [...skills.keys(), ...prompts.keys(), ...agents.keys(), ...extensions.keys(), ...guards, ...[...extensions.values()].flatMap((e) => e.tools)];
 	return parts;
 }
@@ -599,8 +614,12 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbe
 	// a removal worded without `remove` would pass the list above
 	const worded = removal ? undefined : freeRemoval([proposal.title, proposal.fix].map(field), knownParts());
 	if (worded) return `it may not be removed: ${worded}, worded as a removal without \`remove\``;
+	const purpose = removal ? clean(ownPurpose(removal.part, installedParts()) || field(proposal.purpose)) : "";
+	if (removal && !purpose) throw new Error("the proposal lacks purpose");
 	const path = removal ? `part.${removal.part}` : field(proposal.metric);
-	const value = numbers && path ? metricValue(numbers, path) : null;
+	// a part id the model mistyped is in no report; one removed later counts as 0
+	const unknown = path.startsWith("part.") && !numbers?.parts.some((p) => `part.${p.id}` === path);
+	const value = numbers && path && !unknown ? metricValue(numbers, path) : null;
 	const metric = value === null ? undefined : { path, value };
 	const used = Array.isArray(proposal.problems) ? problems.filter((_, i) => (proposal.problems as unknown[]).includes(i + 1)) : [];
 	const safety = (value: unknown) => (field(value) ? `yes, ${clean(field(value))}` : "no");
@@ -617,7 +636,7 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbe
 		`## Numbers\n\n${part("numbers")}`,
 		`## Expected gain per week\n\n${expected.hours} h, ${expected.tokens} tokens. Calculated from: ${expected.from}`,
 		`## Number it should improve\n\n${part("number")}${metric ? `\n\n\`${metric.path}\` was ${metric.value} on ${new Date(measured ?? now).toISOString().slice(0, 10)}.` : ""}`,
-		...(removal ? removalSections(removal) : []),
+		...(removal ? removalSections(removal, purpose) : []),
 		`Loosens a safety check: ${safety(proposal.loosens)}\nAdds running cost: ${safety(proposal.cost)}`,
 		...(unset ? [`The retro covers ${names.join(", ")} alone: \`pibbi.retroRepos\` is unset.`] : []),
 		...(used.length ? [`## Evidence\n\n${used.map(evidence).join("\n")}`] : []),
@@ -644,7 +663,7 @@ function propose(state: State, sources: Sources, kept: Candidate[], objections: 
 		`You run the daily retro on the setup agents work with. Your sources: ${looked}. Find the changes with the biggest gain per week, in hours first, then tokens: at most 5, each with a cause of its own. Read the code to find each cause.
 A gain is what the change saves in a week, calculated from the numbers you have: a repeated failure or a note seen often counts by the time it cost, where that is known; 0 where nothing is known. Their order does not matter: they are ranked by these numbers.
 ${RULES}
-Removing or disabling a part because it is little used is allowed only as a part listed in <removals>, in the step it names: then answer with "remove": "<its id>". Never propose it for any other part.
+Removing or disabling a part because it is little used is allowed only as a part listed in <removals>, in the step it names: then answer with "remove": "<its id>", and "purpose": "<what the part is for>", which the card quotes when the part has no description of its own. Never propose it for any other part.
 When the change should lower a number of the report, answer with "metric": "part.<id>", "tokens.new", "tokens.cached", "time.<category>.sum", "checks.<name>.hours" (or .failures, .repeats, .runs) or "pullRequests.hoursToMerge".
 {"candidates": [{"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill|setting|workflow", "problems": [<numbers from the friction list it would prevent, or none>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "numbers": "<the numbers it rests on, as the report or the friction gives them>", "number": "<the number it should improve>", "gain": {"hours": <hours saved a week>, "tokens": <tokens saved a week>, "from": "<what both were calculated from>"}, "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>", "own": "<small or urgent, else empty>", "files": [], "edits": []}]}
 ${OWN_RULES}
@@ -726,13 +745,13 @@ ${frictionBlock(mine.flatMap((c) => c.problems))}`,
 		else if (refusal(`${c.title}\n${c.body}`, c.repo)) gone.push(c);
 		else {
 			const own = c.own!;
-			const { issue, url, created } = fileOwn(ledger, c, own, forge, now);
+			const { issue, url } = fileOwn(ledger, c, own, forge, now);
 			update(file, (s) => {
 				s.history.push({ title: c.title, outcome: "accepted", at: now, problems: c.problems, repo: c.repo });
 				s.own = [...(s.own ?? []), { at: now, repo: c.repo, issue, kind: own.kind, what: own.what }];
 				if (own.kind === "urgent") s.urgent = [...(s.urgent ?? []), { at: now, title: c.title, keys: keys(c) }].slice(-200);
 				else s.small = [...(s.small ?? []).filter((o) => o.repo !== c.repo), { repo: c.repo, issue }];
-				if (created && (c.problems.length || c.metric)) {
+				if (c.problems.length || c.metric) {
 					const kind = /^\*\*Kind:\*\* (.+)$/m.exec(c.body)?.[1] ?? "rule";
 					s.changes = [...(s.changes ?? []), { title: c.title, repo: c.repo, issue, kind, problems: c.problems, metric: c.metric, next: now + WINDOW }];
 				}
@@ -777,15 +796,21 @@ function urgentRun(file: string, state: State, problems: Problem[], checkout: st
 			// a loop is no friction of the statistics, which would drop it from the candidates
 			} else s.candidates = merge(s.candidates ?? [], [{ ...chosen!, problems: [] }]);
 		});
+	} catch (error) {
+		update(file, (s) => {
+			for (const p of problems) s.handled[p.key] = now - WINDOW + LOOP_RETRY;
+			s.history.push({ title: "a runaway loop", outcome: "failed", reason: (error as Error).message, at: now, problems });
+		});
+		throw error;
 	} finally {
 		update(file, (s) => {
-			delete s.running;
+			if (s.running === now) delete s.running;
 			s.history = s.history.slice(-200);
 		});
 	}
 }
 
-/** The loops no run has seen this week. */
+/** The loops no run has weighed this week; one whose run failed comes back after LOOP_RETRY. */
 const newLoops = (state: State, now: number) => loops(now).filter((p) => !(now - state.handled[p.key] <= WINDOW));
 
 /**
@@ -799,7 +824,7 @@ function deliberate(file: string, state: State, sources: Sources, asking: boolea
 	const drop = (gone: Candidate) => {
 		kept = keep((k) => k.filter((c) => c.title !== gone.title));
 	};
-	for (let round = 0; round < 2; round++) {
+	for (let round = 0; round < ROUNDS; round++) {
 		if (round || asking) {
 			const found = propose(state, sources, kept, objections, checkout, now);
 			if (typeof found === "string") why = found;
@@ -910,7 +935,7 @@ async function review(file: string, checkout: string, repo: string | undefined, 
 
 async function run(file: string, checkout: string, now: number, notify: string): Promise<void> {
 	const looping = update(file, (s) => {
-		if (s.running && now - s.running < RUN_STALE) return undefined;
+		if (busy(s, now)) return undefined;
 		const problems = newLoops(s, now);
 		if (!problems.length) return undefined;
 		const before = structuredClone(s);
@@ -993,7 +1018,7 @@ async function run(file: string, checkout: string, now: number, notify: string):
 		throw error;
 	} finally {
 		update(file, (s) => {
-			delete s.running;
+			if (s.running === now) delete s.running;
 			s.history = s.history.slice(-200);
 		});
 	}
@@ -1011,6 +1036,50 @@ function readNote(repo: string, number: number, own: string): { body: string; ur
 	return has("ready-for-agent") && body.startsWith(own) ? { body, url, done: true } : `${repo}#${number} is no longer needs-triage`;
 }
 
+type Done = Pick<NonNullable<State["suggestion"]>, "title" | "repo" | "body" | "problems" | "metric" | "removal" | "undo" | "undoes">;
+
+/** What accepted work leaves to follow: the removal to watch and the change to measure. `answer` and `accept` record both here. */
+function follow(state: State, done: Done, issue: number, now: number): void {
+	const { title, repo, problems, metric, undo, undoes } = done;
+	if (done.removal) {
+		const removal = { ...done.removal, repo, issue, title, next: now, attempts: [], failedReads: 0 };
+		state.removals = [...(state.removals ?? []).filter((r) => r.part !== removal.part), removal];
+	}
+	if (undoes) {
+		state.removals = state.removals?.filter((r) => r.part !== undoes);
+		state.kept = { ...state.kept, [undoes]: now };
+	}
+	// without measured friction or a number of the report there is nothing to compare
+	if (!problems.length && !metric) return;
+	const kind = /^\*\*Kind:\*\* (.+)$/m.exec(done.body)?.[1] ?? "rule";
+	const change = { title, repo, issue, kind, problems, undo, metric, removal: done.removal?.part, next: now + WINDOW };
+	state.changes = [...(state.changes ?? []).filter((c) => !sameChange(change)(c)), change];
+}
+
+/** Records a change the user accepted through `/retro` by hand, its note's issue `issue`, so it is followed as a card's is. */
+async function accept(file: string, repo: string, issue: number, part: string | undefined, metricPath: string | undefined, now: number): Promise<void> {
+	if (!covers(coveredRepos().repos, repo)) throw new Error(`the retro does not cover ${repo}`);
+	const barred = part && removalBarred(part);
+	if (barred) throw new Error(`it may not be removed: ${part}: ${barred}`);
+	const path = part ? `part.${part}` : metricPath;
+	if (!path) throw new Error("nothing to follow: name --remove <part id> or --metric <path>");
+	const { title, body } = JSON.parse(forge(["issue", "view", String(issue), "-R", repo, "--json", "title,body,state"])) as { title: string; body: string };
+	const worded = part ? undefined : freeRemoval([title], knownParts());
+	if (worded) throw new Error(`it may not be removed: ${worded}, worded as a removal without --remove`);
+	const report = await setupReport();
+	const unknown = path.startsWith("part.") && !report?.parts.some((p) => `part.${p.id}` === path);
+	const value = report && !unknown ? metricValue(report, path) : null;
+	if (value === null) throw new Error(`the setup report has no number ${path}`);
+	const tools = part ? toolsOfPart(installedParts().extensions)(part) : [];
+	update(file, (s) => {
+		// the second step of a removal: it loads on demand already
+		const stage: Stage = s.removals?.some((r) => r.part === part && r.stage === "on-demand" && r.shipped) ? "delete" : "on-demand";
+		follow(s, { title, repo, body, problems: [], metric: { path, value }, removal: part ? { part, stage, tools } : undefined }, issue, now);
+		s.history.push({ title, outcome: "accepted", at: now, problems: [], repo, note: issue });
+	});
+	console.log(`recorded ${repo}#${issue}: ${part ? `the removal of ${part}` : path} is followed once its PR has merged`);
+}
+
 function answer(file: string, state: State, verb: "yes" | "no", home: string, priority: string | undefined, now: number): void {
 	const s = state.suggestion;
 	if (!s) throw new Error("no suggestion waits for an answer");
@@ -1018,19 +1087,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 		update(file, (fresh) => {
 			fresh.history.push({ title: s.title, outcome, reason, at: now, problems: s.problems, repo: s.repo, note: s.note });
 			if (s.removal && outcome === "refused") fresh.kept = { ...fresh.kept, [s.removal.part]: now };
-			if (issue && s.removal) {
-				const removal = { ...s.removal, repo: s.repo, issue, title: s.title, next: now, attempts: [], failedReads: 0 };
-				fresh.removals = [...(fresh.removals ?? []).filter((r) => r.part !== removal.part), removal];
-			}
-			if (issue && s.undoes) {
-				fresh.removals = fresh.removals?.filter((r) => r.part !== s.undoes);
-				fresh.kept = { ...fresh.kept, [s.undoes]: now };
-			}
-			// without measured friction or a number of the report there is nothing to compare
-			if (issue && (s.problems.length || s.metric)) {
-				const kind = /^\*\*Kind:\*\* (.+)$/m.exec(s.body)?.[1] ?? "rule";
-				fresh.changes = [...(fresh.changes ?? []), { title: s.title, repo: s.repo, issue, kind, problems: s.problems, undo: s.undo, metric: s.metric, removal: s.removal?.part, next: now + WINDOW }];
-			}
+			if (issue) follow(fresh, s, issue, now);
 			fresh.candidates = unanswered(fresh.candidates ?? [], s);
 			// the card listed the retro's own fixes made before it opened
 			fresh.own = fresh.own?.filter((o) => o.at > (s.opened ?? s.at));
@@ -1056,7 +1113,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 		console.log(`nothing filed: ${refused}`);
 		return;
 	}
-	createLabel(s.repo, "ready-for-agent");
+	createLabel(forge, s.repo, "ready-for-agent");
 	const url = note ? note.url : forge(["issue", "create", "-R", s.repo, "--title", s.title, "--label", "ready-for-agent", "--body-file", "-"], { input: s.body });
 	if (note && !note.done) {
 		// A retry finds the body this command wrote: the note's text is what follows the heading.
@@ -1073,7 +1130,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 	if (option) {
 		try {
 			if (onGitea(s.repo)) {
-				createLabel(s.repo, option.id);
+				createLabel(forge, s.repo, option.id);
 				forge(["issue", "edit", n, "-R", s.repo, "--add-label", option.id]);
 			} else {
 				const id = JSON.parse(forge(["issue", "view", n, "-R", s.repo, "--json", "id"])).id;
@@ -1148,7 +1205,7 @@ function compare(change: Change, shipped: { url: string; at: number }) {
 		return { ...p, count: found.length, sessions: new Set(found.map((l) => l.session)).size };
 	});
 	const intro = `Shipped with ${shipped.url} on ${new Date(shipped.at).toISOString().slice(0, 10)}.`;
-	const comment = clean(`${MEASURED}\n**Seven days after shipping: ${outcome}**${lacking ? ` (${lacking})` : ""}\n\n${intro}\n\n${table}\n\nCounted, in the week after:\n${now.map(evidence).join("\n")}`);
+	const comment = clean(`${measuredMark(change.title)}\n**Seven days after shipping: ${outcome}**${lacking ? ` (${lacking})` : ""}\n\n${intro}\n\n${table}\n\nCounted, in the week after:\n${now.map(evidence).join("\n")}`);
 	const undo = clean(
 		[
 			`**Kind:** ${change.kind}\n**Seen:** ${after.seen}\n**Big:** no`,
@@ -1186,13 +1243,25 @@ function sameNumber(file: string, change: Change, at: number): string[] {
 	const own = aims(change);
 	const others = [...(state.shipped ?? [])];
 	for (const c of state.changes ?? []) {
-		if (others.some((o) => o.repo === c.repo && o.issue === c.issue)) continue;
+		if (others.some(sameChange(c))) continue;
 		const shipped = c.shipped ?? shippedBy(c);
 		if (shipped && shipped !== "open") others.push({ repo: c.repo, issue: c.issue, title: c.title, at: shipped.at, aims: aims(c) });
 	}
 	return others
-		.filter((o) => !(o.repo === change.repo && o.issue === change.issue) && Math.abs(o.at - at) < WINDOW && o.aims.some((a) => own.includes(a)))
+		.filter((o) => !sameChange(change)(o) && Math.abs(o.at - at) < WINDOW && o.aims.some((a) => own.includes(a)))
 		.map((o) => `${o.repo}#${o.issue} (${o.title})`);
+}
+
+/** One week of a signal: how often it was seen, in how much work. */
+type Sample = { seen: number; of: number };
+
+/**
+ * A rise that is more than noise: more than the week before's rate gives in the week after's work, by more than twice the
+ * square root of that number plus one. So from nothing it takes three, and a busier week alone is no rise.
+ */
+function rose(before: Sample, after: Sample): boolean {
+	const expected = (before.seen / before.of) * after.of;
+	return after.seen - expected > 2 * Math.sqrt(expected + 1);
 }
 
 /** What could show that a removal did harm, in the week before it shipped and the week after. */
@@ -1209,32 +1278,52 @@ function harmTable(file: string, change: Change, at: number): { table: string; s
 		}
 		const calls = lines.filter((l) => l.kind === "tool").length;
 		const pulls = coveredRepos().repos.map((repo) => mergedBetween(repo, from, to));
-		const merged = pulls.some((p) => !p) ? undefined : pulls.flat().length;
 		return {
-			"Attempts to use it": found.attempts.length,
-			"Failed reads of its files": found.failedReads,
-			"Gate findings": lines.filter((l) => l.kind === "findings").reduce((n, l) => n + (l.findings?.length ?? 0), 0),
-			"Repeated errors": [...errors.values()].filter((n) => n > 1).length,
-			"Failed tool calls per 1000": calls ? Math.round((lines.filter((l) => l.kind === "tool_error").length * 10_000) / calls) / 10 : undefined,
-			"Gate rounds per merged PR": merged ? Math.round((lines.filter((l) => l.kind === "verdict").length * 10) / merged) / 10 : undefined,
+			// these two are about the part itself, so any rise in them counts
+			part: { "Attempts to use it": found.attempts.length, "Failed reads of its files": found.failedReads },
+			calls,
+			merged: pulls.some((p) => !p) ? 0 : pulls.flat().length,
+			perCall: {
+				"Gate findings": lines.filter((l) => l.kind === "findings").reduce((n, l) => n + (l.findings?.length ?? 0), 0),
+				"Repeated errors": [...errors.values()].filter((n) => n > 1).length,
+				"Failed tool calls": lines.filter((l) => l.kind === "tool_error").length,
+			},
+			verdicts: lines.filter((l) => l.kind === "verdict").length,
 		};
 	};
 	const before = count(at - WINDOW, at);
 	const after = count(at, at + WINDOW);
-	const rows = (Object.keys(after) as (keyof typeof after)[]).map((key) => `| ${key} | ${before[key] ?? "-"} | ${after[key] ?? "-"} |`);
-	const seen = (Object.keys(after) as (keyof typeof after)[]).some((key) => (after[key] ?? 0) > (before[key] ?? Infinity));
-	return { table: `| | 7 days before | 7 days after |\n| --- | --- | --- |\n${rows.join("\n")}`, seen };
+	const enough = Math.min(before.calls, after.calls) >= MIN_CALLS;
+	const rate = (n: number, of: number, scale: number) => (of ? Math.round((n * scale * 10) / of) / 10 : "-");
+	let seen = false;
+	const rows: string[] = [];
+	const row = (label: string, a: number | string, b: number | string, harm: boolean) => {
+		rows.push(`| ${label} | ${a} | ${b} |`);
+		seen ||= harm;
+	};
+	for (const key of Object.keys(after.part) as (keyof typeof after.part)[]) row(key, before.part[key], after.part[key], after.part[key] > before.part[key]);
+	for (const key of Object.keys(after.perCall) as (keyof typeof after.perCall)[]) {
+		const harm = enough && rose({ seen: before.perCall[key], of: before.calls }, { seen: after.perCall[key], of: after.calls });
+		row(`${key} per 1000 calls`, rate(before.perCall[key], before.calls, 1000), rate(after.perCall[key], after.calls, 1000), harm);
+	}
+	const gated = before.merged > 0 && after.merged > 0 && rose({ seen: before.verdicts, of: before.merged }, { seen: after.verdicts, of: after.merged });
+	row("Gate rounds per merged PR", rate(before.verdicts, before.merged, 1), rate(after.verdicts, after.merged, 1), gated);
+	const few = enough ? "" : `\n\nA week has fewer than ${MIN_CALLS} tool calls, so the rows per 1000 calls are no evidence either way.`;
+	return { table: `| | 7 days before | 7 days after |\n| --- | --- | --- |\n${rows.join("\n")}${few}`, seen };
 }
 
+/** The setup report over the week that ends at about `end`. */
+type ReportAt = (end: number) => Promise<Report | undefined>;
+
 /** The result of one shipped change: its friction and its number again, what else shipped, and for a removal the harm. */
-async function judge(file: string, change: Change, shipped: { url: string; at: number }) {
+async function judge(file: string, change: Change, shipped: { url: string; at: number }, reportAt: ReportAt) {
 	const friction = change.problems.length ? compare(change, shipped) : undefined;
 	let outcome: Outcome = friction?.outcome ?? "too little data";
 	let reason = friction?.reason ?? "";
 	const extra: string[] = [];
 	let harm: { table: string; seen: boolean } | undefined;
 	if (change.metric) {
-		const report = await setupReport(undefined, shipped.at + WINDOW);
+		const report = await reportAt(shipped.at + WINDOW);
 		if (!report) throw new Error("the number cannot be read without the setup report");
 		const value = metricValue(report, change.metric.path);
 		const numbers = `\`${change.metric.path}\`: ${change.metric.value} when suggested, ${value ?? "not known"} in the week after`;
@@ -1256,7 +1345,7 @@ async function judge(file: string, change: Change, shipped: { url: string; at: n
 		...(same.length ? [`The effect cannot be told apart: ${same.join(", ")} aimed at the same number and shipped within the same week.`] : []),
 		others.length ? `Also merged in ${change.repo} in these two weeks:\n${others.slice(0, 20).map((pr) => `- ${pr.title} (${pr.url})`).join("\n")}` : "",
 	].filter(Boolean);
-	const heading = `${MEASURED}\n**Seven days after shipping: ${outcome}**`;
+	const heading = `${measuredMark(change.title)}\n**Seven days after shipping: ${outcome}**`;
 	const body = friction ? (!same.length ? friction.comment : friction.comment.replace(/^[^\n]*\n[^\n]*/, heading)) : `${heading}\n\nShipped with ${shipped.url} on ${new Date(shipped.at).toISOString().slice(0, 10)}.`;
 	const full = clean([body, ...extra, ...beside].join("\n\n"));
 	// what names a private repo is left out of a public one; the outcome stays
@@ -1313,8 +1402,8 @@ function watch(file: string, removal: Removal, now: number): void {
 }
 
 /** One due change, one step on: not shipped yet, measured, or its undo put on the card. */
-async function measureOne(file: string, change: Change, now: number): Promise<void> {
-	const same = (c: Change) => c.repo === change.repo && c.issue === change.issue;
+async function measureOne(file: string, change: Change, now: number, reportAt: ReportAt): Promise<void> {
+	const same = sameChange(change);
 	const set = (values: Partial<Change>) => update(file, (s) => Object.assign(s.changes!.find(same)!, values));
 	const settle = (s: State) => {
 		s.changes = s.changes!.filter((c) => !same(c));
@@ -1335,12 +1424,12 @@ async function measureOne(file: string, change: Change, now: number): Promise<vo
 		if (now < shipped.at + WINDOW) return void set({ next: shipped.at + WINDOW });
 		update(file, (s) => {
 			Object.assign(s.changes!.find(same)!, { shipped });
-			const kept = (s.shipped ?? []).filter((o) => now - o.at <= 3 * WINDOW && !(o.repo === change.repo && o.issue === change.issue));
+			const kept = (s.shipped ?? []).filter((o) => now - o.at <= 3 * WINDOW && !sameChange(change)(o));
 			s.shipped = [...kept, { repo: change.repo, issue: change.issue, title: change.title, at: shipped.at, aims: aims(change) }];
 		});
-		const result = await judge(file, change, shipped);
+		const result = await judge(file, change, shipped, reportAt);
 		const posted = forge(["issue", "view", String(change.issue), "-R", change.repo, "--json", "comments", "--jq", ".comments[].body"]);
-		if (!posted.includes(MEASURED)) forge(["issue", "comment", String(change.issue), "-R", change.repo, "--body-file", "-"], { input: result.comment });
+		if (!posted.includes(measuredMark(change.title))) forge(["issue", "comment", String(change.issue), "-R", change.repo, "--body-file", "-"], { input: result.comment });
 		if (!change.undo) failed = result.failed;
 		update(file, (s) => {
 			s.history.push({ title: change.title, outcome: result.outcome, reason: result.reason, at: now, problems: change.problems });
@@ -1371,13 +1460,34 @@ async function measureOne(file: string, change: Change, now: number): Promise<vo
 }
 
 async function measure(file: string, now: number): Promise<void> {
-	const state = load(file);
-	if (!state || (state.running && now - state.running < RUN_STALE)) return;
+	if (!load(file)) return;
+	const due = (c: Change) => c.next <= now;
+	const state = update(file, (s) => {
+		if (busy(s, now)) return undefined;
+		// removals alone need no mark: whoever reads a log's lines first counts them
+		if (s.changes?.some(due)) s.measuring = now;
+		return structuredClone(s);
+	});
+	if (!state) return;
+	const started = Date.now();
+	let mark = state.measuring === now ? now : undefined;
+	// changes whose measured week ends on the same day share a report, which ends with that day and so starts after each merge
+	const reports = new Map<number, Promise<Report | undefined>>();
+	const reportAt: ReportAt = (end) => {
+		const at = Math.min(Math.ceil(end / DAY) * DAY, now);
+		if (!reports.has(at)) reports.set(at, setupReport(undefined, at));
+		return reports.get(at)!;
+	};
 	const errors: string[] = [];
 	for (const change of state.changes ?? []) {
 		if (now < change.next || (change.failed && load(file)!.suggestion)) continue;
+		if (mark && due(change)) {
+			const next = now + Date.now() - started;
+			update(file, (s) => void (s.measuring = next));
+			mark = next;
+		}
 		try {
-			await measureOne(file, change, now);
+			await measureOne(file, change, now, reportAt);
 		} catch (error) {
 			errors.push(`${change.repo}#${change.issue}: ${(error as Error).message}`);
 		}
@@ -1388,6 +1498,11 @@ async function measure(file: string, now: number): Promise<void> {
 		} catch (error) {
 			errors.push(`${removal.repo}#${removal.issue}: ${(error as Error).message}`);
 		}
+	}
+	if (mark) {
+		update(file, (s) => {
+			if (s.measuring === mark) delete s.measuring;
+		});
 	}
 	if (errors.length) throw new Error(errors.join("; "));
 }
@@ -1418,11 +1533,11 @@ async function main(argv: string[]): Promise<number> {
 		return refused ? 1 : 0;
 	}
 	let file = flags.state;
-	if (verb === "review" && !file) {
+	if ((verb === "review" || verb === "accept") && !file) {
 		file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "herr-nilsson", "retro.json");
 		mkdirSync(dirname(file), { recursive: true });
 	}
-	if (!file || !["check", "run", "review", "measure", "opened", "release", "answer"].includes(verb)) return usage();
+	if (!file || !["check", "run", "review", "accept", "measure", "opened", "release", "answer"].includes(verb)) return usage();
 	if ((verb === "check" || verb === "run" || verb === "review") && !flags.checkout) return usage();
 	if (verb === "answer" && (!flags.home || (words[0] !== "yes" && words[0] !== "no"))) return usage();
 	// a card opened before the states were merged still names its dispatcher's own
@@ -1441,6 +1556,11 @@ async function main(argv: string[]): Promise<number> {
 		await measure(file, now);
 		return 0;
 	}
+	if (verb === "accept") {
+		if (!flags.repo || !/^\d+$/.test(flags.issue ?? "")) return usage();
+		await accept(file, flags.repo, Number(flags.issue), flags.remove, flags.metric, now);
+		return 0;
+	}
 	if (verb === "review") {
 		await review(file, flags.checkout, flags.repo, now);
 		return 0;
@@ -1449,7 +1569,7 @@ async function main(argv: string[]): Promise<number> {
 	if (verb === "check") {
 		const card = state.suggestion;
 		if (state.running && now - state.running < RUN_STALE) console.log("none");
-		else if (!first && newLoops(state, now).length) console.log("run");
+		else if (!first && !busy(state, now) && newLoops(state, now).length) console.log("run");
 		else if (card) console.log(card.opened && now - card.opened < DAY ? "none" : "card");
 		else console.log(!first && (due(state, now) || reopened(file, flags.checkout, now)) ? "run" : "none");
 		return 0;

@@ -869,8 +869,14 @@ list_ask() { # list_ask NAME TAB TITLE: a card session is listed at once, so its
 }
 
 retro_step() { # retro_step RC: the automatic retro. Measuring and the check call no model; RC is the round's status
-  local verdict prompt
-  "$retro" measure --state "$retro_state" >/dev/null 2>"$state/$notify.retro-err" || say "retro measure: $(cat "$state/$notify.retro-err")"
+  local verdict prompt out failures=$state/$notify.retro-measure-err
+  # In the background, without the lock, as the run below: a measurement may wait minutes for a setup report. Its
+  # failure is said by the next round.
+  if [ -s "$failures" ]; then
+    say "retro measure: $(cat "$failures")"
+    : >"$failures"
+  fi
+  (out=$("$retro" measure --state "$retro_state" 2>&1 >/dev/null) || printf '%s\n' "$out" >>"$failures") </dev/null >/dev/null 2>&1 9>&- &
   verdict=$("$retro" check --state "$retro_state" --checkout "$checkout" 2>"$state/$notify.retro-err") || { say "retro check: $(cat "$state/$notify.retro-err")"; return 0; }
   # it succeeds without the retro notes when GitHub cannot list them
   [ ! -s "$state/$notify.retro-err" ] || say "retro check: $(cat "$state/$notify.retro-err")"

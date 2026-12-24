@@ -419,8 +419,11 @@ test("a suggestion that names a report number keeps it, with what it was", () =>
 	log(b, "used", later(-DAY));
 	twice(b);
 	b.at(3);
-	b.reply(suggestion({ metric: "tokens.new" }), { agree: true });
+	// a part the report does not have gives no metric: "was 0" would be judged as not helping
+	const typo = suggestion({ title: "Mistyped", metric: "part.skill:wait-wat", gain: { hours: 0.5, tokens: 0, from: "once" } });
+	b.reply({ candidates: [suggestion({ metric: "tokens.new" }), typo] }, { agree: true });
 	assert.equal(b.retro().code, 0);
+	assert.deepEqual(b.read().candidates.map((c: { title: string; metric?: object }) => [c.title, c.metric]), [["Mistyped", undefined]]);
 	const s = b.read().suggestion;
 	assert.equal(s.metric.path, "tokens.new");
 	assert.match(s.body, /`tokens\.new` was \d+ on 2026-12-22/);
@@ -434,4 +437,19 @@ test("the first check takes work from before it as history, and starts no run", 
 	assert.equal(b.check(), "none");
 	assert.equal(b.read().since, Date.parse(later(3)));
 	assert.equal(b.calls().length, 0);
+});
+
+test("a run is taken for dead only after all its reports and model runs could have ended, and clears only its own mark", () => {
+	const b = box();
+	twice(b);
+	// six model runs of 15 minutes and a report of 5
+	fs.writeFileSync(b.state, JSON.stringify({ ...b.read(), running: Date.parse(later(0)) }));
+	b.at(95);
+	assert.equal(b.check(), "none");
+	b.at(200);
+	// a later run has taken over while this one still asks
+	fs.writeFileSync(path.join(b.T, "during"), `jq '.running = 5' "${b.state}" >"${b.state}.new" && mv "${b.state}.new" "${b.state}"\n`);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.read().running, 5);
 });

@@ -4,11 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { REPEATED, START, box, later, ownBox, suggestion, twice } from "./retro-box.ts";
+import { ownFix } from "../scripts/retro-own.ts";
+import { PROTECTED } from "../scripts/retro-protected.ts";
+import { ROOT } from "../scripts/setup-inventory.ts";
+import { DUE, REPEATED, START, box, later, ownBox, posts, ship, suggestion, twice } from "./retro-box.ts";
 
 const LINK = { file: "README.md", kind: "link", old: "[guide](docs/old.md)", new: "[guide](docs/new.md)" };
 const smallFix = (over: object = {}) => suggestion({ title: "Fix a dead link in the README", what: "A link in the README is dead.", fix: "Point it at the new page.", own: "small", edits: [LINK], ...over });
-const urgentFix = (over: object = {}) => suggestion({ title: "Stop the poll that never ends", what: "A poll repeats without end.", fix: "Give the poll a limit of tries.", kind: "tool", own: "urgent", files: ["scripts/poll.sh"], ...over });
+const urgentFix = (over: object = {}) => suggestion({ title: "Stop the poll that never ends", what: "A poll repeats without end.", fix: "Give the poll a limit of tries.", kind: "tool", own: "urgent", files: [".pi/skills/teach/poll.sh"], ...over });
 const verdicts = (own: string) => ({ verdicts: [{ n: 1, agree: true, own }] });
 
 test("given a dead link both models call a small fix, when the run ends, then an issue is filed without a card and listed on the next one", () => {
@@ -63,7 +66,7 @@ test("given a change the models call urgent that removes a part or loosens a che
 		{ files: ["extensions/guard.ts"] },
 		{ files: ["scripts/retro-check.ts"] },
 		{ files: [] },
-		{ own: "small", files: ["scripts/poll.sh"] },
+		{ own: "small", files: [".pi/skills/teach/poll.sh"] },
 	].map((over, i) => urgentFix({ title: `Stop poll ${i}`, ...over }));
 	const b = ownBox();
 	const cards = proposeAll(b, list, "urgent");
@@ -94,11 +97,11 @@ test("at most two urgent fixes a day, and one tried before is not tried again wi
 });
 
 /** A session in a covered repo that made the same call with the same result `times`, a minute apart at most. */
-function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", transcript = false, command = "curl -s localhost/ready") {
+function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", transcript = false, command = "curl -s localhost/ready", from = 0) {
 	// a subagent that keeps no session has only its transcript, under the temp directory
 	const dir = transcript ? path.join(b.T, "tmp", `pi-subagents-${process.getuid!()}`, "x", "parent1", "tasks") : path.join(b.T, "agent", "sessions", "--x--");
 	fs.mkdirSync(dir, { recursive: true });
-	const line = (seconds: number, message: object) => JSON.stringify({ type: "message", timestamp: new Date(Date.parse(START) + seconds * 1000).toISOString(), message });
+	const line = (seconds: number, message: object) => JSON.stringify({ type: "message", timestamp: new Date(Date.parse(START) + from * 60_000 + seconds * 1000).toISOString(), message });
 	const cwd = path.join(b.T, "home", "repos", "x.1-gone");
 	const lines = [JSON.stringify(transcript ? { type: "user", agentId: id, cwd, message: { role: "user", content: "go" } } : { type: "session", id, cwd })];
 	for (let i = 0; i < times; i++) {
@@ -107,7 +110,7 @@ function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", tran
 	}
 	const file = path.join(dir, transcript ? `${id}.output` : `2026-12-22_${id}.jsonl`);
 	fs.writeFileSync(file, `${lines.join("\n")}\n`);
-	fs.utimesSync(file, new Date(later(10)), new Date(later(10)));
+	fs.utimesSync(file, new Date(later(from + 10)), new Date(later(from + 10)));
 }
 
 test("given a loop past the limit, when check runs, then an urgent run starts without waiting for the daily one", () => {
@@ -121,10 +124,18 @@ test("given a loop past the limit, when check runs, then an urgent run starts wi
 	assert.equal(b.check(), "none", "nineteen are no loop");
 	looping(b, 20);
 	assert.equal(b.check(), "run", "the day is over, a loop does not wait");
+	// no reply: the model call fails
+	assert.equal(b.run("run", "--state", b.state, "--checkout", b.repo).code, 1);
+	assert.equal(b.read().history.at(-1).outcome, "failed");
+	assert.match(b.read().history.at(-1).reason, /usage limit/);
+	assert.equal(b.check(), "none", "not tried again every round");
+	b.at(75);
+	looping(b, 20, "loop1", false, "curl -s localhost/ready", 64);
+	assert.equal(b.check(), "run", "the loop goes on and was never weighed");
 	b.reply({ candidates: [urgentFix()] }, verdicts("urgent"));
 	const r = b.run("run", "--state", b.state, "--checkout", b.repo);
 	assert.equal(r.code, 0, r.err);
-	assert.match(b.calls()[1].at(-1)!, /curl -s localhost\/ready/);
+	assert.match(b.calls()[2].at(-1)!, /curl -s localhost\/ready/);
 	assert.equal(b.filed(), 1);
 	assert.equal(b.check(), "none", "the same loop starts no second run");
 });
@@ -289,6 +300,15 @@ test("a second small fix joins the issue no session has started on", () => {
 	assert.equal(r.code, 0, r.err);
 	assert.equal(b.filed(), 1);
 	assert.match(b.body(), /^The first fix\.\n\n---\n\n# Also: Name the right script\n/);
+	// each fix on the one issue is measured, and says its own result
+	const titles = ["Fix a dead link in the README", "Name the right script"];
+	assert.deepEqual(b.read().changes.map((c: { title: string }) => c.title), titles);
+	ship(b);
+	b.at(DUE);
+	assert.equal(b.measure().code, 0);
+	assert.equal(posts(b), 2);
+	assert.deepEqual(b.read().changes, []);
+	assert.deepEqual(b.read().history.slice(-2).map((h: { title: string }) => h.title), titles);
 });
 
 test("given a repo whose approval record cannot be read, then a fix is filed and said to be unapproved", () => {
@@ -314,4 +334,46 @@ test("given a name fix in a checkout whose package.json cannot be read, then it 
 	assert.equal(r.code, 0, r.err);
 	assert.equal(b.filed(), 0);
 	assert.ok(b.read().suggestion);
+});
+
+/** Every path through which a protected entry can be changed. */
+function pathsTo(pattern: string): string[] {
+	const [kind, name] = [pattern.slice(0, pattern.indexOf(":")), pattern.slice(pattern.indexOf(":") + 1)];
+	if (kind === "extension") return [`extensions/${name}.ts`, `extensions/${name}/index.ts`, `extensions/${name}/deep/lib.ts`, `vendor/${name}/index.ts`, `vendor/${name}/README.md`];
+	if (kind === "skill") return [`skills/engineering/${name}/SKILL.md`, `skills/pibbi/${name}/reference.md`, `skills/misc/${name}/scripts/run.sh`, `.pi/skills/${name}/SKILL.md`];
+	if (kind === "agent" || kind === "prompt") return [`${kind}s/${name}.md`, `.pi/${kind}s/${name}.md`];
+	if (kind === "md") return [name.replace(/^\*/, "").replace(/\*$/, ".md"), `docs/${name.replace(/^\*/, "x-").replace(/\*$/, "-y.md")}`];
+	if (kind === "setting") return ["settings.json", ".pi/settings.json"];
+	if (kind === "rule") return ["AGENTS.md", "extensions/core-rules.ts"];
+	// tools and guards: the code in this repo that registers them
+	const registers = kind === "guard" ? /\b(?:recordGuard|blockCall|refuse)\(\s*(?:pi,\s*)?"[a-z0-9-]+"/ : new RegExp(`\\bregisterTool\\(\\s*\\{\\s*name:\\s*"${name}"`);
+	return ["extensions", "vendor"].flatMap((top) =>
+		fs
+			.readdirSync(path.join(ROOT, top), { recursive: true, encoding: "utf8" })
+			.filter((file) => file.endsWith(".ts") && !file.includes("node_modules") && registers.test(fs.readFileSync(path.join(ROOT, top, file), "utf8")))
+			.map((file) => `${top}/${file}`),
+	);
+}
+
+const urgentFor = (file: string) => ownFix({ ...urgentFix({ files: [file] }) }, "o/Pibbi", false);
+
+test("given a protected part, when a fix names any path that can change it, then it is a card", () => {
+	const allowed = PROTECTED.flatMap((group) => group.parts)
+		.flatMap(pathsTo)
+		.filter((file) => urgentFor(file));
+	assert.deepEqual(allowed, []);
+});
+
+test("given a path that is disguised or belongs to no part, then the fix is a card", () => {
+	const paths = [
+		"./extensions/jev.ts", "/extensions/jev.ts", "extensions/jev/../verify-gate/index.ts", "../README.md", "docs//guide.md", "~/notes.md", "docs\\guide.md",
+		"Extensions/Verify-Gate/index.ts", "SKILLS/Engineering/TDD/notes.md", "Agents/SpecReviewer.MD",
+		"scripts/poll.sh", "themes/matte-black.json", "skills/LICENSE", "extensions/tool-rows.ts", "extensions/settings-file.ts", ".pi/skills/misc/SKILL.md",
+	];
+	assert.deepEqual(paths.filter(urgentFor), []);
+});
+
+test("a removable part and a plain document may be changed", () => {
+	const paths = ["extensions/jev.ts", "skills/productivity/teach/SKILL.md", "agents/Researcher.md", "prompts/to-spec.md", "vendor/pi-starship/index.ts", "docs/guide.md", "skills/productivity/README.md"];
+	assert.deepEqual(paths.filter((file) => !urgentFor(file)), []);
 });

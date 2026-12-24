@@ -5,13 +5,15 @@
  * (retro-edits.ts).
  */
 import { spawnSync } from "node:child_process";
-import { basename } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { active, approvalsFile, main as approvals, readApprovals } from "./approvals.ts";
 import { type Edit, editsOf, verified } from "./retro-edits.ts";
 import { protectedReason } from "./retro-protected.ts";
 import { primaryCheckouts } from "./retro-scope.ts";
+import { readExtension, ROOT } from "./setup-inventory.ts";
 import { addMark, marksFile } from "./work-order.ts";
 
 const DAY = 24 * 3_600_000;
@@ -56,16 +58,42 @@ const NEEDS_YES_TEXT = new RegExp(
 	"i",
 );
 
-/** The part a path belongs to, as the setup report names it. */
-function partOf(repo: string, file: string): string | undefined {
-	const extension = /(?:^|\/)extensions\/([^/]+?)(?:\.ts)?(?:\/|$)/.exec(file)?.[1];
-	if (extension) return `extension:${extension}`;
-	if (file.endsWith(".md")) {
-		const prompt = /(?:^|\/)prompts\/([^/]+)\.md$/.exec(file)?.[1];
-		return prompt ? `prompt:${prompt}` : `md:${basename(repo)}/${file}`;
+const names = (dir: string) => (existsSync(dir) ? readdirSync(dir, { recursive: true, encoding: "utf8" }) : []);
+const SUITES = new Set(readdirSync(join(ROOT, "skills"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name));
+
+/** The tools and guards the extension `name` of this Pibbi registers: a change to its code changes them too. */
+function registeredBy(name: string): string[] {
+	const files = ["extensions", "vendor"].flatMap((top) => [
+		join(ROOT, top, `${name}.ts`),
+		...names(join(ROOT, top, name)).filter((f) => /\.(ts|js|mjs)$/.test(f) && !f.includes("node_modules")).map((f) => join(ROOT, top, name, f)),
+	]);
+	const { tools, guards } = readExtension(files);
+	return [...tools.map((t) => `tool:${t}`), ...guards.map((g) => `guard:${g}`)];
+}
+
+/** Every part a change to this path can change, as the setup report names them; none when it belongs to no part. */
+function partsOf(repo: string, file: string): string[] {
+	const path = file.toLowerCase();
+	const all = (pattern: RegExp) => [...path.matchAll(pattern)];
+	const parts: string[] = [];
+	for (const [, name] of all(/(?<=^|\/)(?:extensions|vendor)\/([^/]+?)(?:\.ts)?(?=\/|$)/g)) parts.push(`extension:${name}`, ...registeredBy(name));
+	for (const [, first, second] of all(/(?<=^|\/)skills\/([^/]+)\/(?:([^/]+)(?=\/))?/g)) {
+		const name = SUITES.has(first) ? second : first;
+		if (name) parts.push(`skill:${name}`);
+		else if (!path.endsWith("/readme.md")) parts.push(`skill:${first}`);
 	}
-	const skill = /(?:^|\/)skills\/(?:.*\/)?([^/]+)\/[^/]+$/.exec(file)?.[1];
-	return skill ? `skill:${skill}` : undefined;
+	for (const [, kind, name] of all(/(?<=^|\/)(agent|prompt)s\/(.+)\.md$/g)) parts.push(`${kind}:${name}`);
+	if (path.endsWith(".md")) parts.push(`md:${basename(repo)}/${file}`);
+	return parts;
+}
+
+/** A path that says plainly which file of the repo it is. */
+const plain = (file: string) => posix.normalize(file) === file && !/^[/~]|^\.\.(\/|$)|\\/.test(file);
+
+/** Whether a fix may not change this file without a card: in doubt, it may not. */
+function barred(repo: string, file: string): boolean {
+	const parts = plain(file) ? partsOf(repo, file) : [];
+	return !parts.length || NEEDS_YES_FILE.test(file) || parts.some((part) => protectedReason(part) !== undefined);
 }
 
 /** Whether a small fix's edits still stand in the repo's checkout here. */
@@ -81,11 +109,7 @@ export function ownFix(proposal: Record<string, unknown>, repo: string, fromCard
 	if ((kind !== "small" && kind !== "urgent") || fromCard || !files.length) return undefined;
 	if (text(proposal.loosens) || text(proposal.cost) || text(proposal.remove)) return undefined;
 	if (kind === "small" ? !edits || !editsStand(edits, repo) : NEEDS_YES_TEXT.test([proposal.title, what, proposal.cause, fix].map(text).join("\n"))) return undefined;
-	const barred = (file: string) => {
-		const part = partOf(repo, file);
-		return NEEDS_YES_FILE.test(file) || file.includes("..") || (part !== undefined && protectedReason(part) !== undefined);
-	};
-	return files.some(barred) ? undefined : { kind, what, fix, files, edits };
+	return files.some((file) => barred(repo, file)) ? undefined : { kind, what, fix, files, edits };
 }
 
 /** Whether an urgent fix may not be filed: the day's two are filed, or this one was tried before. */
@@ -96,6 +120,15 @@ export function urgentBarred(ledger: Ledger, title: string, keys: string[], now:
 }
 
 type Forge = (args: string[], options?: { input?: string }) => string;
+
+/** A label that is already there is fine. */
+export function createLabel(forge: Forge, repo: string, label: string): void {
+	try {
+		forge(["label", "create", label, "-R", repo]);
+	} catch {
+		// it exists; a real failure shows at the label's use
+	}
+}
 
 /** Lets the dispatcher start it: the user's decision approves these fixes. A repo with no approval record gets none. */
 function approve(repo: string, issue: number): void {
@@ -127,6 +160,7 @@ export function fileOwn(ledger: Ledger, change: { title: string; repo: string; b
 		return { issue: open.issue, url: `#${open.issue} of ${repo}`, created: false };
 	}
 	const title = own.kind === "small" ? SMALL_TITLE : change.title;
+	createLabel(forge, repo, "ready-for-agent");
 	const url = forge(["issue", "create", "-R", repo, "--title", title, "--label", "ready-for-agent", "--body-file", "-"], { input: `${change.body}\n\n${BOUNDS}` });
 	const issue = Number(url.split("/").pop());
 	approve(repo, issue);

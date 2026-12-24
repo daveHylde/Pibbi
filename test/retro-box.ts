@@ -42,7 +42,9 @@ export function box() {
 		`#!/usr/bin/env bash
 n=$(ls "${T}"/call-* 2>/dev/null | wc -l); n=$((n + 1))
 printf '%s\\0' "$@" >"${T}/call-$n"
+[ -t 0 ] || cat >"${T}/stdin-\$n"
 echo "\${HERDR_PANE_ID:-none}" >"${T}/pane-$n"
+[ -f "${T}/during" ] && . "${T}/during"
 [ -f "${replies}/$n" ] || { echo "usage limit" >&2; exit 1; }
 cat "${replies}/$n"
 `,
@@ -52,6 +54,10 @@ cat "${replies}/$n"
 		path.join(bin, "gh"),
 		`#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${T}/gh.log"
+# like GitHub, only a label that was created can be put on an issue
+repo= label= prev=
+for a in "$@"; do case "$prev" in -R) repo=$a ;; --label|--add-label) label=$a ;; esac; prev=$a; done
+[ -z "$label" ] || [ "$1" != issue ] || [ "$2" = list ] || grep -qxF "label create $label -R $repo" "${T}/gh.log" || { echo "could not add label: '$label' not found" >&2; exit 1; }
 case "$1 $2" in
   "issue list") echo '[{"number":7,"title":"An open issue about locks"}]' ;;
   "label create") ;;
@@ -141,7 +147,8 @@ esac
 			.readdirSync(T)
 			.filter((f) => f.startsWith("call-"))
 			.sort()
-			.map((f) => fs.readFileSync(path.join(T, f), "utf8").split("\0").slice(0, -1));
+			// the arguments, and last the prompt from stdin
+			.map((f) => [...fs.readFileSync(path.join(T, f), "utf8").split("\0").slice(0, -1), fs.readFileSync(path.join(T, f.replace("call", "stdin")), "utf8")]);
 	const gh = () => (fs.existsSync(path.join(T, "gh.log")) ? fs.readFileSync(path.join(T, "gh.log"), "utf8") : "");
 	// what the first check saves, without a process for it: the high-water mark
 	fs.writeFileSync(state, JSON.stringify({ since: Date.parse(START), handled: {}, history: [] }));

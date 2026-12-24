@@ -2091,7 +2091,10 @@ gets a yes: it is then `ready-for-agent` work.
   file): neither reads the other's area again that week. What it finds becomes
   notes, their numbers in them, filed in a public repo only after the script's
   check for private names (`may-file`); what is on the automatic retro's card, or
-  was refused without new evidence, is left out. It then turns repeated reviewer findings and failure-memory entries
+  was refused without new evidence, is left out. A removal, or a change with a
+  number of the report to improve, that you confirm there is recorded
+  (`scripts/retro-check.ts accept`), so it is watched for harm and measured as a
+  card's is; a protected part is refused. It then turns repeated reviewer findings and failure-memory entries
   since the last flush into notes (the cutoff is per repo and per machine, in
   `<agent dir>/retro-last-flush`, since the stats are), closes what main
   already has, merges duplicates, ranks by expected gain (hours, then tokens;
@@ -2173,7 +2176,11 @@ turns out to need a yes. An urgent one is marked next and herr-nilsson is mailed
 what was found, what is changed and how to undo it. The next card lists them all.
 Code keeps a card for what the proposal shows to need one: removing or switching
 off a part, loosening a safety check or a protected part, the retro itself,
-production, access, secrets, accounts, stored data or a running cost. An urgent
+production, access, secrets, accounts, stored data or a running cost. Each file
+it names counts as every part a change to it can change, with the tools and
+guards an extension registers; one protected part is enough, and a file that
+belongs to no part (a repo's own code among them) or a path not written plainly
+takes a card. An urgent
 one whose title, what, cause or fix uses a word of those (drop, skip, raise,
 allow, paid and so on) gets a card too. At most two
 urgent fixes are filed a day, and a title or friction fixed that way once gets a
@@ -2196,11 +2203,17 @@ report cannot measure is never listed. The first step makes a part load on deman
 only; deleting it is a separate suggestion after 30 more days without use. A
 proposal that words the removal of a part without naming it as a removal is
 refused. The
-card says what it costs and which signs would show harm. Once it has shipped,
+card says what the part is for, from its own description or else the proposer's
+words, what it costs and which signs would show harm. Once it has shipped,
 every round counts the attempts to use it in the session logs, and three bring a
-card to undo it at once. Its seven-day result also gives failed reads of its
-files, gate findings, repeated errors, failed tool calls per 1000 and gate rounds
-per merged PR. A refused or undone removal is not suggested again.
+card to undo it at once. Its seven-day result compares the week before with the
+week after and also counts as harm: any rise in attempts to use it or failed reads
+of its files, and a rise that is more than noise in gate findings, repeated errors
+or failed tool calls per 1000 tool calls, or in gate rounds per merged PR. More
+than noise means above what the week before's rate gives for the week after's
+work, by more than twice the square root of that number plus one; the rows per
+1000 calls say nothing when a week has fewer than 1000 tool calls. A refused or
+undone removal is not suggested again.
 The 30-day evidence is made by the day's first run and judges the whole day: a
 removal kept for a later card is checked again, against it and the protected list,
 and dropped when it no longer qualifies or the part was used since. A card that
@@ -2219,6 +2232,9 @@ once; that one is measured too, but suggests nothing further. Every result
 names the other pull requests merged in that repo in the two weeks. When another
 accepted change aimed at the same number shipped within the same week, the result
 says the effect cannot be told apart, and nothing is undone for it.
+The dispatcher measures in the background. One measure runs at a time, no run
+starts beside it, and changes whose week after ends on the same day share one
+setup report. A measure that fails is said by the next round.
 
 Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
 when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by

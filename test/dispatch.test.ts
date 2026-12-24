@@ -104,7 +104,7 @@ esac
 echo "$*" >>"${T}/retro.log"
 case $1 in
   check) [ ! -f "${T}/check-err" ] || cat "${T}/check-err" >&2; cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
-  measure) [ ! -f "${T}/measure-fail" ] || { echo "o/x#430: HTTP 502" >&2; exit 1; } ;;
+  measure) while [ -f "${T}/measure-slow" ]; do sleep 0.05; done; [ ! -f "${T}/measure-fail" ] || { echo "o/x#430: HTTP 502" >&2; exit 1; } ;;
   opened) [ ! -f "${T}/card-taken" ] || exit 1 ;;
   repo-dir) [ -d "${T}/tools" ] && echo "${T}/tools" ;;
 esac
@@ -1613,6 +1613,7 @@ test("dispatch.sh runs the retro in the background when the check says run, and 
 	const state = path.join(path.dirname(o.decisions), "retro.json");
 	o.run();
 	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state} --checkout ${o.repo}`]);
+	await until(() => retroCalls(o, "measure").length > 0);
 	assert.deepEqual(retroCalls(o, "measure"), [`measure --state ${state}`]);
 	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
 	o.pause();
@@ -1628,13 +1629,18 @@ test("dispatch.sh runs the retro in the background when the check says run, and 
 	assert.deepEqual(o.herdr(), [], "no tab for the models");
 });
 
-test("dispatch.sh asks for the measurements before the check, and a failing one does not hold the check back", () => {
+test("dispatch.sh measures in the background, holds neither the round nor the check, and says a failure the next round", async () => {
 	const o = org();
 	fs.writeFileSync(path.join(o.T, "measure-fail"), "");
+	// the measure ends only once the round has
+	fs.writeFileSync(path.join(o.T, "measure-slow"), "");
 	const r = o.run();
 	assert.equal(r.code, 0);
-	assert.match(r.out, /retro measure: o\/x#430: HTTP 502/);
-	assert.match(fs.readFileSync(path.join(o.T, "retro.log"), "utf8"), /^measure [^\n]*\ncheck /m);
+	assert.doesNotMatch(r.out, /retro measure/);
+	assert.equal(retroCalls(o, "check").length, 1);
+	fs.rmSync(path.join(o.T, "measure-slow"));
+	await until(() => fs.readdirSync(o.T, { recursive: true }).some((f) => String(f).endsWith("retro-measure-err") && fs.statSync(path.join(o.T, String(f))).size > 0));
+	assert.match(o.run().out, /retro measure: o\/x#430: HTTP 502/);
 });
 
 test("dispatch.sh says what a successful retro check wrote to stderr, and its verdict still counts", async () => {

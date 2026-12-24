@@ -48,7 +48,7 @@ test("given an accepted removal, when agents try to use the part three times, th
 	b.at(5);
 	b.reply(removal("skill:wait-what"), { agree: true });
 	assert.equal(b.retro().code, 0);
-	assert.match(b.read().suggestion.body, /## What it costs[\s\S]*## Signals of harm/);
+	assert.match(b.read().suggestion.body, /## What it is for\n\nStop\. That last message did not land: re-pitch it\.\n\n[\s\S]*## What it costs[\s\S]*## Signals of harm/);
 	assert.equal(b.answer("yes").code, 0);
 	assert.equal(b.read().changes[0].metric.path, "part.skill:wait-what");
 	ship(b, 60);
@@ -94,12 +94,28 @@ test("a part made to load on demand is measured by its cost, and offered for del
 	assert.equal(b.retro().code, 0);
 	assert.equal(b.answer("yes").code, 0);
 	ship(b, 60);
+	// twice as busy after: twice the findings and failures at the same rate are no harm
+	const findings = (at: number, n: number) => b.record({ at, kind: "findings", findings: Array.from({ length: n }, () => ({})) });
+	week(b, 30, 4, 1000);
+	findings(30, 6);
+	week(b, 120, 8, 2000);
+	findings(120, 12);
 	b.at(60 + 7 * DAY);
+	const unmeasured = fs.readFileSync(b.state, "utf8");
 	assert.equal(b.measure().code, 0);
 	assert.match(comments(b), /Seven days after shipping: helped/);
+	assert.match(comments(b), /\| Failed tool calls per 1000 calls \| 4 \| 4 \|/);
 	assert.match(comments(b), /`part\.skill:wait-what`: \d+ when suggested, \d+ in the week after/);
 	assert.match(comments(b), /\| Attempts to use it \| 0 \| 0 \|/);
 	assert.match(comments(b), /not proof/);
+	const measured = fs.readFileSync(b.state, "utf8");
+	// more than noise: 20 more failures in the same week
+	fs.writeFileSync(b.state, unmeasured);
+	fs.rmSync(path.join(b.T, "comments"));
+	week(b, 130, 20, 0);
+	assert.equal(b.measure().code, 0);
+	assert.match(comments(b), /did not help[\s\S]*There are signs of harm/);
+	fs.writeFileSync(b.state, measured);
 	b.at(31 * DAY);
 	b.reply({ none: true, why: "ordinary" });
 	assert.equal(b.retro().code, 0);
@@ -225,4 +241,47 @@ test("a typed command is an attempt to use a removed skill, a failed read of its
 	const [watched] = b.read().removals;
 	assert.equal(watched.attempts.length, 2);
 	assert.equal(watched.failedReads, 1);
+});
+
+test("a removal of a part without a description of its own says what it is for, or it is not filed", () => {
+	const b = box();
+	unused(b);
+	const own = path.join(b.T, "agent", "skills", "wait-what");
+	fs.mkdirSync(own, { recursive: true });
+	fs.writeFileSync(path.join(own, "SKILL.md"), "Recap.\n");
+	b.at(5);
+	b.reply(removal("skill:wait-what"), { agree: true });
+	const r = b.retro();
+	assert.equal(r.code, 1);
+	assert.match(r.err, /lacks purpose/);
+	const by = box();
+	unused(by);
+	fs.cpSync(path.join(b.T, "agent", "skills"), path.join(by.T, "agent", "skills"), { recursive: true });
+	by.at(5);
+	by.reply({ ...removal("skill:wait-what"), purpose: "Has the last answer put again, for /home/david." }, { agree: true });
+	assert.equal(by.retro().code, 0);
+	assert.match(by.read().suggestion.body, /## What it is for\n\nHas the last answer put again/);
+	assert.doesNotMatch(by.read().suggestion.body, /\/home\/david/);
+});
+
+test("a removal accepted through /retro by hand is recorded as a yes on the card is, and a protected part is not", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", title: "Load wait-what on demand", body: "**Kind:** skill\n**Seen:** 1\n" }));
+	const accept = (part: string) => b.prompted("accept", { "<repo>": "o/x", "<n>": "430", "--remove <part id>": `--remove ${part} --state ${b.state}` });
+	const refused = accept("tool:verify_gate");
+	assert.equal(refused.code, 1);
+	assert.match(refused.err, /may not be removed: tool:verify_gate/);
+	for (const _ of [1, 2]) assert.equal(accept("skill:wait-what").code, 0);
+	const { removals, changes } = b.read();
+	assert.equal(removals.length, 1);
+	assert.deepEqual([removals[0].part, removals[0].stage, removals[0].repo, removals[0].issue], ["skill:wait-what", "on-demand", "o/x", 430]);
+	assert.equal(changes.length, 1);
+	assert.deepEqual([changes[0].removal, changes[0].metric.path, changes[0].kind], ["skill:wait-what", "part.skill:wait-what", "skill"]);
+	ship(b, 60);
+	for (const minute of [70, 80, 100]) log(b, `t${minute}`, later(minute), [{ name: "read", arguments: { path: "/s/skills/wait-what/SKILL.md" } }]);
+	b.at(110);
+	assert.equal(b.measure().code, 0);
+	assert.equal(b.read().suggestion.undoes, "skill:wait-what");
 });

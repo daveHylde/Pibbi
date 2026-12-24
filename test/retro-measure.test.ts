@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { mergedPr, BROKEN, type Box, DAY, DUE, SHIPPED, accepted, box, comments, issueIs, last, later, posts, ship, suggestion, week } from "./retro-box.ts";
+import { mergedPr, BROKEN, type Box, DAY, DUE, SHIPPED, accepted, box, comments, issueIs, last, later, log, posts, ship, suggestion, twice, week } from "./retro-box.ts";
 
 test("seven days after its PR merged, a change is compared per tool call and the result is one comment on its issue", () => {
 	const b = accepted();
@@ -233,13 +233,55 @@ test("the comment and the undo are masked", () => {
 	for (const text of [comments(b), title, body]) assert.doesNotMatch(text, /ghp_abc|naia@|\/home\/david/);
 });
 
-test("nothing is measured before the first check or while a run has the state", () => {
+test("changes that shipped the same day are measured with one setup report", () => {
+	const b = box();
+	// a session the report can count tokens in
+	log(b, "used", later(-DAY));
+	twice(b);
+	b.at(3);
+	b.reply(suggestion({ metric: "tokens.new" }), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.answer("yes").code, 0);
+	const state = b.read();
+	state.changes.push({ ...state.changes[0], issue: 431, title: "Clear stale locks in wt" });
+	fs.writeFileSync(b.state, JSON.stringify(state));
+	ship(b);
+	b.at(DUE);
+	const reports = path.join(b.T, "reports");
+	const hook = path.join(b.T, "reports.cjs");
+	fs.writeFileSync(hook, `if (process.argv[1]?.endsWith("setup-report.ts")) require("node:fs").appendFileSync(${JSON.stringify(reports)}, "made\\n");`);
+	const options = process.env.NODE_OPTIONS;
+	process.env.NODE_OPTIONS = `--require ${hook}`;
+	try {
+		assert.equal(b.measure().code, 0);
+	} finally {
+		if (options === undefined) delete process.env.NODE_OPTIONS;
+		else process.env.NODE_OPTIONS = options;
+	}
+	assert.equal(posts(b), 2);
+	assert.equal(fs.readFileSync(reports, "utf8"), "made\n");
+	assert.equal(b.read().measuring, undefined);
+});
+
+test("nothing is measured before the first check or while a run or another measure has the state, and no run starts beside a measure", () => {
 	const b = accepted();
 	ship(b);
 	b.at(DUE);
 	fs.writeFileSync(b.state, JSON.stringify({ ...b.read(), running: Date.parse(later(DUE - 5)) }));
 	assert.equal(b.measure().code, 0);
 	assert.equal(posts(b), 0);
+	const { running, ...idle } = b.read();
+	fs.writeFileSync(b.state, JSON.stringify({ ...idle, measuring: running }));
+	assert.equal(b.measure().code, 0);
+	assert.equal(posts(b), 0);
+	// new friction would start a run
+	week(b, DUE - 3, 2, 0);
+	b.at(DUE);
+	assert.equal(b.check(), "none");
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.read().running, undefined);
+	assert.equal(b.read().suggestion, undefined);
+	assert.equal(b.calls().length, 2, "no model beyond the accepted suggestion's two");
 	fs.rmSync(b.state);
 	assert.equal(b.measure().code, 0);
 	assert.ok(!fs.existsSync(b.state));

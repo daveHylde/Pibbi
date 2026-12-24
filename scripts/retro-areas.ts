@@ -12,7 +12,7 @@ import { AREAS, type Part } from "./setup-parts.ts";
 export type Area = (typeof AREAS)[number];
 
 const WEEK = 7 * 24 * 3_600_000;
-/** A prompt is one argument, at most 128 KB, and the report, friction and notes share it. */
+/** Keeps the texts from crowding the report, friction and notes out of the model's context. */
 const MAX_TEXTS = 50_000;
 const MAX_TEXT = 6_000;
 

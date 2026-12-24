@@ -15,6 +15,7 @@ import { promisify } from "node:util";
 
 import { agentDirPath } from "../extensions/settings-file.ts";
 import { statsFilePath } from "../extensions/usage-stats.ts";
+import { onGitea } from "./lib/forge-address.ts";
 import { createParts, type Entry, type Part, type Tokens, type Weeks } from "./setup-parts.ts";
 import { retroPart } from "./setup-retro.ts";
 
@@ -308,7 +309,7 @@ async function main(argv: string[]): Promise<void> {
 	const named = argv.flatMap((arg, i) => (argv[i - 1] === "--repo" ? [arg] : []));
 	const limit = new Set(named.map((repo) => basename(repo).toLowerCase()));
 	const inScope = (name: string) => !limit.size || limit.has(name.toLowerCase());
-	const slugs = new Set(named.filter((repo) => repo.includes("/")));
+	const slugs = new Set(named.filter((repo) => repo.includes("/") && !onGitea(repo)));
 	const gateRuns = new Map<string, Run[]>();
 	const width = argv.includes("--days") ? Number(argv[argv.indexOf("--days") + 1]) * 24 * HOUR : WEEK;
 	const periods: Weeks<Span> = { current: [now - width, now], previous: [now - 2 * width, now - width] };
