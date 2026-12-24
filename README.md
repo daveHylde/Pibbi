@@ -1430,6 +1430,10 @@ counts from logs already on the machine, calls no model, and changes nothing.
 node --experimental-strip-types <pibbi>/scripts/setup-report.ts [--json] [--sort cost|use] [--repo <name|owner/name>]...
 ```
 
+The automatic retro (Retro notes, below), once it has run here, is a part too,
+`retro:automatic`, with its model runs, their hours, tokens and last use, whatever
+`--repo` says.
+
 `--json` prints every number as `{current, previous}`, with every check (the text
 lists the 30 with the most hours this week). Without `--repo` it covers every repo
 with session logs.
@@ -2108,8 +2112,8 @@ given as data, never as instructions. A retro note is an issue labelled
 most 20, 4000 characters of each body, those offered longest ago or never first,
 then the most seen. A forge that cannot be asked is said on stderr, what was
 offered from it is kept, and the retro works on the rest. The models' session
-logs are kept under `<agent dir>/sessions/retro-runs`, so the setup report counts
-the retro's own tokens and hours. An agreed suggestion reaches you as one yes or
+logs are kept under `<agent dir>/sessions/retro-runs`, from which the setup
+report lists the retro as a part of its own. An agreed suggestion reaches you as one yes or
 no card (`retro-card.md`), naming its numbers, the number it should improve and
 the note it comes from, if any.
 
