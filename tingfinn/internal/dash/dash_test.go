@@ -228,6 +228,24 @@ func TestDashActions(t *testing.T) {
 	}
 }
 
+// A forge that does not answer leaves the runs last read on the card, under the error.
+func TestActionsKeepsTheLastRunsUnderAnError(t *testing.T) {
+	m, f, _ := overviewTest(t)
+	f.fail = "api repos/o/r/actions/runs"
+	drive(t, m, m.ovLoad(false, true))
+	s := screenText(m)
+	for _, want := range []string{"ACTIONS  ✘ error", "gh failed", " CI #42"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("screen lacks %q:\n%s", want, s)
+		}
+	}
+	f.fail = ""
+	drive(t, m, m.ovLoad(false, true))
+	if s := screenText(m); !strings.Contains(s, "ACTIONS  ●1") || strings.Contains(s, "gh failed") {
+		t.Errorf("the error stays after an answer:\n%s", s)
+	}
+}
+
 func TestDashWithoutNilsson(t *testing.T) {
 	f := &fakeRunner{empty: true}
 	h := &fakeHerdr{}
