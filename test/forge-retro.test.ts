@@ -22,7 +22,7 @@ const START = "2026-12-22T08:00:00Z";
 const later = (minutes: number) => new Date(Date.parse(START) + minutes * 60_000).toISOString();
 const BROKEN = { detail: "wt switch --create x", error: "error: cannot lock ref refs/heads/x Command exited with code 1" };
 const HUB_NOTE = { number: 7, title: "The hub snag", body: "**Kind:** doc\n**Seen:** 1\n\nFrom GitHub.", labels: [{ name: "needs-triage" }] };
-const PROPOSAL = { title: "Refresh the lock", kind: "tool", problems: [], what: "Remove stale locks.", cause: "A killed run leaves it.", fix: "Check the age.", risk: "A live lock.", number: "lock failures" };
+const PROPOSAL = { title: "Refresh the lock", kind: "tool", problems: [], what: "Remove stale locks.", cause: "A killed run leaves it.", fix: "Check the age.", risk: "A live lock.", numbers: "2 failed calls", number: "lock failures" };
 
 interface Issue {
 	number: number;
@@ -99,6 +99,11 @@ esac
 		app = checkout("app", `${gitea.url}/tester/app.git`);
 		hub = checkout("x", "git@github.com:o/x.git");
 		checkout("tool", `${gitea.url}/acme/tool.git`);
+		fs.writeFileSync(path.join(dir, "agent", "settings.json"), JSON.stringify({ pibbi: { retroRepos: [name, `${new URL(gitea.url).host}/acme/tool`, "o/x"] } }));
+		// Where the sessions the stats name ran: one that only worked, and one that failed.
+		const logs = path.join(dir, "agent", "sessions", "app");
+		fs.mkdirSync(logs, { recursive: true });
+		for (const id of ["w", "s1"]) fs.writeFileSync(path.join(logs, `2026-12-22T08-00-00-000Z_${id}.jsonl`), `${JSON.stringify({ type: "session", id, cwd: app })}\n`);
 	});
 	after(() => gitea?.stop());
 
@@ -113,8 +118,9 @@ esac
 		run(process.execPath, ["--experimental-strip-types", SCRIPT, "answer", "--state", path.join(dir, "retro.json"), "--home", name, ...words], "/", at(minutes));
 	const state = () => JSON.parse(fs.readFileSync(path.join(dir, "retro.json"), "utf8"));
 	const fresh = (values: object = {}) => {
-		fs.writeFileSync(path.join(dir, "retro.json"), JSON.stringify({ since: Date.parse(START), hourly: Date.parse(START), handled: {}, history: [], ...values }));
+		fs.writeFileSync(path.join(dir, "retro.json"), JSON.stringify({ since: Date.parse(START), handled: {}, history: [], ...values }));
 		for (const f of fs.readdirSync(dir)) if (/^(call|reply)-|^gh\.log$/.test(f)) fs.rmSync(path.join(dir, f));
+		fs.writeFileSync(path.join(dir, "agent", "pibbi-stats.jsonl"), `${JSON.stringify({ ts: later(1), session: "w", kind: "tool", name: "bash" })}\n`);
 	};
 	const reply = (...answers: object[]) => answers.forEach((a, i) => fs.writeFileSync(path.join(dir, `reply-${i + 1}`), JSON.stringify(a)));
 	const prompts = () => fs.readdirSync(dir).filter((f) => f.startsWith("call-")).sort().map((f) => fs.readFileSync(path.join(dir, f), "utf8"));
@@ -229,7 +235,6 @@ esac
 		fs.writeFileSync(path.join(dir, "notes.json"), JSON.stringify([{ ...HUB_NOTE, repository: { nameWithOwner: "o/x" } }]));
 		fresh();
 		reply({ ...PROPOSAL, repo: "o/x", note: "o/x#7" }, { agree: true });
-		fs.rmSync(path.join(dir, "agent", "pibbi-stats.jsonl"));
 		const before = (await issues()).length;
 		assert.equal(retro(3, "run", app).code, 0);
 		const hubSaid = answer(4, "yes");
@@ -289,19 +294,16 @@ esac
 	test("a Gitea that cannot be reached is said, and what was offered of its notes is kept", () => {
 		spawnSync("docker", ["stop", "-t", "1", gitea.container], { env: { ...process.env, HOME: os.userInfo().homedir }, timeout: 60_000 });
 		const kept = `${name}#1`;
-		// GitHub has none: no run is promised, and nothing about Gitea's notes is forgotten.
+		// GitHub has none: nothing about Gitea's notes is forgotten.
 		fs.writeFileSync(path.join(dir, "notes.json"), "[]");
-		fresh({ noted: true, offered: { [kept]: 5 } });
-		const checked = retro(61, "check", app);
-		assert.equal(checked.out, "none", checked.err);
-		assert.match(checked.err, /the retro notes were not read: /);
+		fresh({ offered: { [kept]: 5 } });
+		reply({ none: true, why: "ordinary" });
+		const ran = retro(61, "run", app);
+		assert.equal(ran.code, 0, ran.err);
+		assert.match(ran.err, /the retro notes were not read: /);
 		assert.deepEqual(state().offered, { [kept]: 5 });
-		// From a GitHub checkout, GitHub's note is still read, and Gitea's failure said.
+		// From a GitHub checkout, GitHub's note is still read.
 		fs.writeFileSync(path.join(dir, "notes.json"), JSON.stringify([{ ...HUB_NOTE, repository: { nameWithOwner: "o/x" } }]));
-		fresh();
-		const both = retro(61, "check", hub);
-		assert.equal(both.out, "run", both.err);
-		assert.match(both.err, /the retro notes were not read: /);
 		fresh({ offered: { [kept]: 5 } });
 		retro(62, "run", hub); // no model reply: the run fails, after it saved what it offered
 		assert.deepEqual(Object.keys(state().offered).sort(), ["o/x#7", kept].sort());

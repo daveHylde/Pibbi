@@ -218,18 +218,30 @@ test("work in a repo that is not covered starts no run and is in no friction", (
 	assert.doesNotMatch(b.calls()[0].at(-1)!, /cannot lock/);
 });
 
-test("each run reads the next area, one not read for a week first", () => {
+test("given six areas, when seven days pass, then each has been read and the oldest is next", () => {
 	const b = box();
 	const read: string[] = [];
-	for (let day = 0; day < 3; day++) {
+	for (let day = 0; day < 8; day++) {
 		b.record({ kind: "tool", at: day * DAY + 1 });
 		b.at(day * DAY + 2);
 		b.reply({ none: true, why: "ordinary" });
 		assert.equal(b.retro().code, 0);
 		read.push(/<texts area="([^"]+)">/.exec(b.calls().at(-1)!.at(-1)!)?.[1] ?? "");
 	}
-	assert.deepEqual(read, ["workflow", "rules and system prompts", "MD files"]);
-	assert.equal(Object.keys(b.read().read).length, 3);
+	assert.equal(new Set(read.slice(0, 7)).size, 6);
+	assert.equal(read[7], "rules and system prompts");
+});
+
+test("given two dispatchers, when both check, then one run starts and one card opens", () => {
+	const b = box();
+	twice(b);
+	b.at(3);
+	assert.deepEqual([b.check(), b.check()], ["run", "run"]);
+	b.reply(suggestion(), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.calls().length, 2, "one run");
+	assert.deepEqual([b.run("opened", "--state", b.state).code, b.run("opened", "--state", b.state).code], [0, 1]);
 });
 
 test("a suggestion naming a private repo is not filed in a public one", () => {
@@ -244,6 +256,21 @@ test("a suggestion naming a private repo is not filed in a public one", () => {
 	assert.equal(b.read().history[0].outcome, "dropped");
 	assert.match(b.read().history[0].reason, /names o\/tools, which is private/);
 	assert.match(b.calls()[1].at(-1)!, /it may not be filed/);
+});
+
+test("given a suggestion for a public repo that names a private file, when it is filed, then it is refused", () => {
+	const b = box();
+	fs.writeFileSync(path.join(b.T, "private"), "o/tools\n");
+	fs.mkdirSync(path.join(b.other, "ops"));
+	fs.writeFileSync(path.join(b.other, "ops", "payroll.md"), "x\n");
+	spawnSync("git", ["-C", b.other, "add", "-A"]);
+	twice(b);
+	b.at(3);
+	const leaky = suggestion({ fix: "Do as ops/payroll.md does." });
+	b.reply(leaky, leaky);
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.read().suggestion, undefined);
+	assert.match(b.read().history[0].reason, /ops\/payroll\.md of o\/tools, which is private/);
 });
 
 test("the states each dispatcher kept are merged into one, keeping changes, refusals and history", () => {
