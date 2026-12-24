@@ -547,6 +547,10 @@ a waiting subagent in its row. Esc stops waiting. When the slot command or its
 files cannot be used, the agent works on without a slot and says so once.
 `PIBBI_AGENT_SLOTS=off` turns the whole thing off.
 
+Not counted: a subagent run with `isolated: true` or `extensions: false`, one
+whose definition's `extensions:` list leaves out `agent-slots`, and any pi
+started with `--no-extensions`.
+
 ### Heavy jobs
 
 On a machine with dotfiles' `heavy`, every test run and build goes through it,
@@ -579,14 +583,10 @@ but room: cores and memory, by its size.
 waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
 number of jobs at once.
 
-Not counted: a subagent run with `isolated: true` or `extensions: false`, one
-whose definition's `extensions:` list leaves out `agent-slots`, and any pi
-started with `--no-extensions`.
-
 ## Heavy jobs on another machine
 
 A heavy job that waits for room here can run on a second machine instead. Set
-`"away": "<ssh host>"` in the machine file (`~/.config/slots/machine.json`, or
+`"away": "<ssh host>"` in the machine file (`~/.config/slots/<hostname>.json`, or
 `SLOTS_MACHINE_FILE`); without it nothing changes. It also needs the `heavy`
 script that calls `scripts/heavy-away.ts`, and Pibbi installed on the other
 machine.
