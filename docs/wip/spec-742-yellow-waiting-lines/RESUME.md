@@ -4,11 +4,11 @@
 - Integration worktree: `/home/david/repos/Pibbi.spec-742-yellow-waiting-lines`
 - Ticket worktree: `/home/david/repos/Pibbi.742-yellow-waiting-lines` (branch `742-yellow-waiting-lines`)
 - Decided: `n` jumps, `f` puts next in the order, `tab` stays.
-- Next step: merge the ticket branch here, open the draft PR, merge `origin/main`, then `verify_gate` on herr-nilsson's turn mail.
+- Next step: ask herr-nilsson for the gate turn, merge `origin/main`, delete this note, run `verify_gate`.
 - Open decisions: none
-- Last local check: none
+- Last local check: green at 49a7a87 (dash Go tests, vet, typecheck)
 - Draft PR CI: none
 
 ## State
 
-- In progress: #742 (building)
+- Done: #742 (merged here)
