@@ -626,7 +626,7 @@ func TestQuietHoursRemindLimitsProductionIncidents(t *testing.T) {
 
 func TestQuietHoursProductionIncidentNotReady(t *testing.T) {
 	gone := restore
-	gone.Tab = "nowhere"
+	gone.Tab = "" // names no tab: not ready
 	b := nightBoard(t, gone)
 	b.at(10, "23:45:00")
 	b.want()

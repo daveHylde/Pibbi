@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +22,7 @@ const DefaultRemind = 2 * time.Hour
 
 const (
 	// redRemind is how often it reminds about a red one.
-	redRemind = 15 * time.Minute
+	redRemind = 15 * time.Minute // and about a production incident in quiet hours
 	// pingWindow is how long a new item waits for others to share its notification.
 	pingWindow = 2 * time.Minute
 	// pingGap is the least time between two notifications, a failed one too.
@@ -35,6 +36,9 @@ type pingItem struct {
 	Seen   time.Time `json:"seen"`   // when the board first saw it: its wait when herr-nilsson gave no since
 	Ready  time.Time `json:"ready"`  // when it was first ready for the user
 	Pinged time.Time `json:"pinged"` // the last notification that named it; zero = none
+	// Marked is when it was first ready and marked a production incident; zero =
+	// it is not marked, or not yet ready.
+	Marked time.Time `json:"marked"`
 }
 
 // pings is the board's memory of what it told the user, kept in the ping file.
@@ -190,6 +194,12 @@ func (m *Model) trackPings(entries []pingEntry, now time.Time) {
 		if e.ready && it.Ready.IsZero() {
 			it.Ready, changed = now, true
 		}
+		switch {
+		case !e.w.ProductionIncident && !it.Marked.IsZero():
+			it.Marked, changed = time.Time{}, true
+		case e.w.ProductionIncident && e.ready && it.Marked.IsZero():
+			it.Marked, changed = now, true
+		}
 	}
 	for k := range items {
 		if here[k] {
@@ -215,8 +225,10 @@ func (m *Model) trackPings(entries []pingEntry, now time.Time) {
 // pingCmd tells the user, through herdr's notification, about what started
 // waiting on them: once for all that did within pingWindow. Else it reminds them
 // about the top item, sooner when it is red. A notification counts as sent only
-// once herdr took it. Quiet hours hold all of it; when they end, what was not
-// pinged since shares one notification.
+// once herdr took it. Quiet hours hold all of it but the production incidents: a
+// marked item is pinged when it was not since it got the mark, and the first one
+// is reminded about as a red item is. When they end, what was not pinged since
+// shares one notification.
 func (m *Model) pingCmd() tea.Cmd {
 	now := m.now()
 	held, ended := m.quietHours(now)
@@ -232,8 +244,11 @@ func (m *Model) pingCmd() tea.Cmd {
 	m.loadPings()
 	entries := m.pingEntries()
 	m.trackPings(entries, now)
-	if held || m.pings.sending || now.Sub(m.pings.tried) < pingGap {
+	if m.pings.sending || now.Sub(m.pings.tried) < pingGap {
 		return nil
+	}
+	if held {
+		entries = slices.DeleteFunc(entries, func(e pingEntry) bool { return !e.w.ProductionIncident })
 	}
 
 	var due []pingEntry
@@ -248,13 +263,18 @@ func (m *Model) pingCmd() tea.Cmd {
 			top = &entries[i]
 		}
 		it := m.pings.items[e.key]
-		if !it.Pinged.IsZero() && !it.Pinged.Before(ended) || seen[e.key] {
+		// after is what the last ping must not be before; since, how long e has waited for one.
+		after, since := ended, it.Ready
+		if held {
+			after, since = it.Marked, it.Marked
+		}
+		if !it.Pinged.IsZero() && !it.Pinged.Before(after) || seen[e.key] {
 			continue
 		}
 		seen[e.key] = true
 		due = append(due, e)
-		if oldest.IsZero() || it.Ready.Before(oldest) {
-			oldest = it.Ready
+		if oldest.IsZero() || since.Before(oldest) {
+			oldest = since
 		}
 	}
 
@@ -267,10 +287,11 @@ func (m *Model) pingCmd() tea.Cmd {
 		}
 	case top != nil && m.Remind > 0:
 		every := m.Remind
-		if u, _, _ := urgency(top.w); u == "red" {
+		if u, _, _ := urgency(top.w); u == "red" || held {
 			every = min(every, redRemind)
 		}
-		if it := m.pings.items[top.key]; it.Pinged.IsZero() || now.Sub(it.Pinged) < every {
+		// In quiet hours one not pinged since its mark gets that ping first.
+		if it := m.pings.items[top.key]; it.Pinged.IsZero() || held && it.Pinged.Before(it.Marked) || now.Sub(it.Pinged) < every {
 			return nil
 		}
 		title, due = agent+": still waiting on you", []pingEntry{*top}
