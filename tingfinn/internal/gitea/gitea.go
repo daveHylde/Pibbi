@@ -142,7 +142,8 @@ func (i closingIssue) repo() string { return i.Repository.Owner.Login + "/" + i.
 // detail is what only changes with the PR, read once until it does.
 type detail struct {
 	at        string // the PR's updatedAt and head when it was read
-	threads   int
+	threads   int    // the unresolved ones
+	threaded  bool   // it has review threads, resolved or not
 	AutoMerge *struct {
 		EnabledAt time.Time `json:"enabledAt"`
 	} `json:"autoMergeRequest"`
@@ -154,31 +155,53 @@ type detail struct {
 	Commits []struct {
 		CommittedDate time.Time `json:"committedDate"`
 	} `json:"commits"`
-	TimelineItems []struct {
-		CreatedAt time.Time `json:"createdAt"`
+	timeline []struct {
+		CreatedAt time.Time `json:"created_at"`
 		Label     *label    `json:"label"`
-	} `json:"timelineItems"`
+	}
 	Closing []closingIssue `json:"closingIssuesReferences"`
 }
 
-const detailFields = "autoMergeRequest,reviewDecision,changedFiles,files,commits,timelineItems,closingIssuesReferences"
+const detailFields = "autoMergeRequest,reviewDecision,changedFiles,files,commits,closingIssuesReferences"
+
+// threads reads d's review threads. Resolving one does not change the PR, so
+// those of a PR that has any are read at every refresh.
+func (c *Client) threads(ctx context.Context, n string, d *detail) error {
+	var all []struct {
+		IsResolved bool `json:"isResolved"`
+	}
+	if err := c.read(ctx, &all, "pr", "threads", n, "--all"); err != nil {
+		return err
+	}
+	d.threads, d.threaded = 0, len(all) > 0
+	for _, t := range all {
+		if !t.IsResolved {
+			d.threads++
+		}
+	}
+	return nil
+}
 
 // detail returns what was kept of p, read anew when p changed since.
 func (c *Client) detail(ctx context.Context, p listedPR) (detail, error) {
 	at := p.UpdatedAt.Format(time.RFC3339Nano) + " " + p.HeadRefOid
+	n := strconv.Itoa(p.Number)
 	if d, ok := c.prs[p.Number]; ok && d.at == at {
+		if d.threaded {
+			return d, c.threads(ctx, n, &d)
+		}
 		return d, nil
 	}
 	d := detail{at: at}
-	n := strconv.Itoa(p.Number)
 	if err := c.read(ctx, &d, "pr", "view", n, "--json", detailFields); err != nil {
 		return d, err
 	}
-	// The unresolved ones only.
-	if err := c.read(ctx, &d.threads, "pr", "threads", n, "--jq", "length"); err != nil {
+	// When labels were added and when it became a draft or ready: gh's pr view
+	// does not say.
+	if err := c.read(ctx, &d.timeline, "api", "repos/{owner}/{repo}/issues/"+n+"/timeline", "--paginate"); err != nil {
 		return d, err
 	}
-	return d, nil
+	return d, c.threads(ctx, n, &d)
 }
 
 // OpenPRs lists up to 100 open pull requests, oldest first, and when the last
@@ -292,7 +315,7 @@ func (c *Client) openPR(n listedPR, d detail) gh.OpenPR {
 	if len(d.Commits) > 0 {
 		moved(d.Commits[len(d.Commits)-1].CommittedDate)
 	}
-	for _, e := range d.TimelineItems {
+	for _, e := range d.timeline {
 		if e.Label == nil || strings.EqualFold(e.Label.Name, gh.NeedsHuman) && p.HasLabel(gh.NeedsHuman) {
 			moved(e.CreatedAt)
 		}

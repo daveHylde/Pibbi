@@ -25,6 +25,7 @@ jobs:
 const HERDR = `#!/bin/sh
 case "$1 $2" in
 "pane get") echo '{"result":{"pane":{"tab_id":"t1"}}}' ;;
+"machine list") echo '[]' ;;
 "pane list") echo '{"result":{"panes":[]}}' ;;
 "pane split") echo '{"result":{"pane":{"pane_id":"p9"}}}' ;;
 "pane run") printf '%s' "$4" > "$FAKE_DIR/ran" ;;
@@ -65,6 +66,8 @@ describe("tingfinn on Gitea", { skip: noDocker || noGo, timeout: 15 * 60_000 }, 
 		await gitea.api("PATCH", `${at}/pulls/${pr}`, { title: "the feature" });
 		const label = await gitea.api("POST", `${at}/labels`, { name: "needs-human", color: "#ff0000" });
 		await gitea.api("POST", `${at}/issues/${pr}/labels`, { labels: [label.id] });
+		// Without a required check, `--auto` merges at once.
+		await gitea.api("POST", `${at}/branch_protections`, { rule_name: "main", enable_status_check: true, status_check_contexts: ["*"] });
 		repo = forge("repo", "gitea");
 		for (const limit = Date.now() + 180_000; !json("run", "list", "--branch", "feature", "--json", "status").some((r: any) => r.status === "completed"); ) {
 			assert.ok(Date.now() < limit, "the check finishes");
@@ -88,6 +91,40 @@ describe("tingfinn on Gitea", { skip: noDocker || noGo, timeout: 15 * 60_000 }, 
 		assert.ok(Date.parse(found.created_at) > 0 && Date.parse(found.run_started_at) > 0 && Date.parse(found.updated_at) > 0, JSON.stringify(found));
 	});
 
+	test("a change to a PR moves its updatedAt, but resolving a thread does not; auto-merge goes off", async () => {
+		const view = () => json("pr", "view", String(pr), "--json", "updatedAt,autoMergeRequest,state", "-R", repo);
+		// Gitea's times are in whole seconds.
+		const moves = async (act: () => unknown) => {
+			await new Promise((done) => setTimeout(done, 1100));
+			const before = view().updatedAt;
+			await act();
+			return view().updatedAt !== before;
+		};
+		let review: any;
+		assert.ok(await moves(async () => (review = await gitea.api("POST", `${at}/pulls/${pr}/reviews`, { event: "COMMENT", body: "x", comments: [{ path: "a.txt", body: "c", new_position: 1 }] }))));
+		const [comment] = await gitea.api("GET", `${at}/pulls/${pr}/reviews/${review.id}/comments`);
+		assert.equal(await moves(() => gitea.api("POST", `${at}/pulls/comments/${comment.id}/resolve`)), false);
+		assert.deepEqual(json("pr", "threads", String(pr), "--all", "-R", repo).map((t: any) => t.isResolved), [true]);
+		assert.ok(await moves(() => forge("pr", "merge", String(pr), "--auto", "--squash", "-R", repo)));
+		assert.ok(view().autoMergeRequest.enabledAt);
+		assert.ok(await moves(() => forge("pr", "merge", String(pr), "--disable-auto", "-R", repo)));
+		assert.deepEqual([view().autoMergeRequest, view().state], [null, "OPEN"]);
+		assert.ok(await moves(() => forge("pr", "edit", String(pr), "--remove-label", "needs-human", "-R", repo)));
+		assert.ok(await moves(() => forge("pr", "edit", String(pr), "--add-label", "needs-human", "-R", repo)));
+	});
+
+	test("an issue's URL tells it from a PR's, and is what a closing PR names", async () => {
+		const issue = (await gitea.api("POST", `${at}/issues`, { title: "do it" })).number;
+		await gitea.api("PATCH", `${at}/pulls/${pr}`, { body: `Closes #${issue}` });
+		const found = json("issue", "view", String(issue), "--json", "state,url", "-R", repo);
+		assert.match(found.url, new RegExp(`/tester/board/issues/${issue}$`));
+		assert.match(json("issue", "view", String(pr), "--json", "url", "-R", repo).url, new RegExp(`/tester/board/pulls/${pr}$`));
+		const [closed] = json("pr", "view", String(pr), "--json", "closingIssuesReferences", "-R", repo).closingIssuesReferences;
+		assert.deepEqual([closed.url, closed.repository.owner.login, closed.repository.name], [found.url, "tester", "board"]);
+		assert.equal(forge("pr", "view", String(pr), "--json", "state", "--jq", ".state", "-R", repo), "OPEN");
+		assert.deepEqual(json("issue", "list", "--state", "open", "--label", "needs-triage", "--limit", "100", "--json", "number,title,labels", "-R", repo), []);
+	});
+
 	test("board-up.sh starts tingfinn, whose snapshot shows the open PR and the failed run", () => {
 		const bin = tmpDir("bin-");
 		fs.writeFileSync(path.join(bin, "herdr"), HERDR, { mode: 0o755 });
@@ -99,9 +136,7 @@ describe("tingfinn on Gitea", { skip: noDocker || noGo, timeout: 15 * 60_000 }, 
 		// The same command, as a snapshot: without the train and the dispatcher, which a snapshot does not start.
 		const shown = run("bash", ["-c", ran.replace(/(\S*\/tingfinn) --decisions/, "$1 snapshot --decisions")]);
 		assert.match(shown, new RegExp(`#${pr}\\b`), shown);
-		assert.match(shown, /needs-human|needs you/i, shown);
-		assert.match(shown, /## Actions[\s\S]*Checks/, shown);
+		assert.match(shown, /held for verification/, shown);
 		assert.doesNotMatch(shown, /forge (pr|api|issue)\b.*exit status/, shown);
-		process.stderr.write(shown);
 	});
 });

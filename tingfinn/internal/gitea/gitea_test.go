@@ -59,20 +59,21 @@ const listed = `[{"number":7,"title":"two","body":"","author":{"login":"ann"},"h
 
 const detail5 = `{"autoMergeRequest":{"enabledAt":"2026-01-03T00:00:00Z"},"reviewDecision":"APPROVED","changedFiles":2,
 "files":[{"path":"a.go"}],"commits":[{"committedDate":"2026-01-04T00:00:00Z"}],
-"timelineItems":[{"createdAt":"2026-01-05T00:00:00Z","label":{"name":"needs-human"}},{"createdAt":"2026-01-06T00:00:00Z","label":{"name":"bug"}}],
 "closingIssuesReferences":[{"number":3,"url":"http://git.test/o/r/issues/3","repository":{"name":"r","owner":{"login":"o"}}},
 {"number":1,"url":"http://git.test/o/other/issues/1","repository":{"name":"other","owner":{"login":"o"}}}]}`
 
-const detail7 = `{"autoMergeRequest":null,"reviewDecision":"","changedFiles":0,"files":[],"commits":[],"timelineItems":[{"createdAt":"2026-01-07T00:00:00Z"}],"closingIssuesReferences":[]}`
+const detail7 = `{"autoMergeRequest":null,"reviewDecision":"","changedFiles":0,"files":[],"commits":[],"closingIssuesReferences":[]}`
 
 func forge() *fake {
 	return &fake{fail: map[string]bool{}, out: map[string]string{
-		"pr list --state open":                                  listed,
-		"pr list --state merged --limit 100 --json mergedAt":    `[{"mergedAt":"2026-01-01T10:00:00Z"}]`,
-		"pr view 5 --json autoMergeRequest":                     detail5,
-		"pr view 7 --json autoMergeRequest":                     detail7,
-		"pr threads 5":                                          "2\n",
-		"pr threads 7":                                          "0\n",
+		"pr list --state open":                               listed,
+		"pr list --state merged --limit 100 --json mergedAt": `[{"mergedAt":"2026-01-01T10:00:00Z"}]`,
+		"pr view 5 --json autoMergeRequest":                  detail5,
+		"pr view 7 --json autoMergeRequest":                  detail7,
+		"api repos/{owner}/{repo}/issues/5/timeline":         `[{"event":"labeled","created_at":"2026-01-05T00:00:00Z","label":{"name":"needs-human"}},{"event":"labeled","created_at":"2026-01-06T00:00:00Z","label":{"name":"bug"}}]`,
+		"api repos/{owner}/{repo}/issues/7/timeline":         `[{"event":"ready_for_review","created_at":"2026-01-07T00:00:00Z"}]`,
+		"pr threads 5": `[{"isResolved":false},{"isResolved":true},{"isResolved":false}]`,
+		"pr threads 7": `[]`,
 		"issue list --state all --label needs-human":            `[{"number":9}]`,
 		"issue view http://git.test/o/other/issues/1 --json la": `{"labels":[{"name":"needs-human"}]}`,
 	}}
@@ -142,7 +143,8 @@ func TestRefreshReadsOnlyWhatChanged(t *testing.T) {
 	}
 	read()
 	read()
-	if f.asked("pr view 5") != 1 || f.asked("pr threads 5") != 1 || f.asked("pr list --state merged") != 1 || f.asked("pr list --state open") != 2 {
+	// Resolving a thread does not change the PR: one that has threads is asked for them again.
+	if f.asked("pr view 5") != 1 || f.asked("pr threads 5") != 2 || f.asked("pr threads 7") != 1 || f.asked("pr list --state merged") != 1 || f.asked("pr list --state open") != 2 {
 		t.Errorf("unchanged PRs are not read again: %q", f.calls)
 	}
 	f.out["pr list --state open"] = strings.Replace(listed, `"updatedAt":"2026-01-01T00:00:00Z"`, `"updatedAt":"2026-01-08T00:00:00Z"`, 1)
@@ -158,8 +160,25 @@ func TestRefreshReadsOnlyWhatChanged(t *testing.T) {
 	}
 }
 
+func TestThreadsAreReadAgain(t *testing.T) {
+	f := forge()
+	c := gitea.New(f, repo)
+	if _, _, err := c.OpenPRs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.out["pr threads 5"] = `[{"isResolved":true}]`
+	prs, _, err := c.OpenPRs(context.Background())
+	if err != nil || prs[0].OpenThreads != 0 {
+		t.Errorf("resolved: %+v %v", prs, err)
+	}
+	f.fail["pr threads 5"] = true
+	if prs, _, err := c.OpenPRs(context.Background()); err == nil || prs != nil {
+		t.Errorf("the threads cannot be read: %v %v", prs, err)
+	}
+}
+
 func TestOpenPRsFails(t *testing.T) {
-	for _, call := range []string{"pr list --state open", "pr view 5", "pr threads 5", "issue list", "pr list --state merged"} {
+	for _, call := range []string{"pr list --state open", "pr view 5", "api repos/{owner}/{repo}/issues/5/timeline", "pr threads 5", "issue list", "pr list --state merged"} {
 		f := forge()
 		f.fail[call] = true
 		prs, merged, err := gitea.New(f, repo).OpenPRs(context.Background())
