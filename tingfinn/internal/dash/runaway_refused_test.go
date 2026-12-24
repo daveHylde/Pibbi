@@ -96,3 +96,14 @@ func TestWhatOutlivesTheGraceIsNotReportedAsStopped(t *testing.T) {
 	has(t, mails, "could not be stopped", "session that has ended")
 	o.stopped("TERM 200", "TERM 201")
 }
+
+// A process that ended and was not reaped is in no process table, though its
+// start time can still be read: it is stopped.
+func TestAnUnreapedProcessIsStopped(t *testing.T) {
+	o := newRunOrg(t)
+	o.pct = 96
+	o.level()
+	o.reused[201] = "s201" // read by pid even once it is gone from the table
+	mails := o.write(15*time.Second, 5*time.Second)
+	has(t, mails, "stopped `bash -c make leak`")
+}
