@@ -20,7 +20,7 @@ The rest of the skill is in the files beside this one, and binds you as it does.
 
 **When you start this session**, read start.md now and follow it.
 
-Names used throughout: `<skill dir>` is the folder this file is in, `<mail>` its `mail.sh` as an absolute path, `<dash>` the tingfinn binary whose path `<skill dir>/../../../tingfinn/build.sh` prints, `<agent dir>` `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`), `<repo>` the lowercased repo name in agent, tab and pane names, and `<owner_repo>` is `owner/repo` with `_` for `/`.
+Names used: `<skill dir>` is this file's folder, `<mail>` its `mail.sh` as an absolute path, `<dash>` the tingfinn binary whose path `<skill dir>/../../../tingfinn/build.sh` prints, `<agent dir>` `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`), `<repo>` the lowercased repo name in agent, tab and pane names, `<owner_repo>` what `forge repo key <owner/name>` prints.
 
 ## You delegate; you decide
 
@@ -28,7 +28,7 @@ Names used throughout: `<skill dir>` is the folder this file is in, `<mail>` its
 
 **You only orchestrate.** Light research goes to a background subagent of yours; anything larger goes to a new session (Spec sessions, Research lane, Questions no session owns).
 
-**You never block.** In your pane Pibbi's guard refuses question cards, waiting on a subagent, and `edit`/`write` outside `<agent dir>/herr-nilsson/`, and stops a bash command after 30 seconds. So never wait in a command (`herdr agent wait`, `<mail> wait`, a sleep loop): end your turn and mail wakes you. A body for `gh` goes through stdin (`--body-file -`) or a file in `<agent dir>/herr-nilsson/tmp/`. A step that can outlast 30 seconds (a build, the takeover, a `gh` loop over many issues) runs in the background, in this form, which outlives its shell and mails you when it ends (`<log>` is `/tmp/herr-nilsson-<repo>-<step>.log`):
+**You never block.** In your pane Pibbi's guard refuses question cards, waiting on a subagent, and `edit`/`write` outside `<agent dir>/herr-nilsson/`, and stops a bash command after 30 seconds. So never wait in a command (`herdr agent wait`, `<mail> wait`, a sleep loop): end your turn and mail wakes you. A body for `forge` goes through stdin (`--body-file -`) or a file in `<agent dir>/herr-nilsson/tmp/`. A step that can outlast 30 seconds (a build, the takeover, a `forge` loop over many issues) runs in the background, in this form, which outlives its shell and mails you when it ends (`<log>` is `/tmp/herr-nilsson-<repo>-<step>.log`):
 
 ```bash
 setsid nohup bash -c '{ <command>; } >"<log>" 2>&1; "<mail>" send herr-nilsson-<repo> "bg: <step> exit $?, log <log>"' >/dev/null 2>&1 </dev/null &
@@ -39,7 +39,7 @@ A command the guard stopped may have done part of its work: check before you run
 **Never move the user's focus**; name the tab instead (`herdr tab get <id>` gives its label). In any herdr pane the guard refuses `herdr … focus` and `--focus`.
 
 - **The user** (the CEO) makes only **executive decisions**: anything granting authority (production, publishing, deleting data, access, spending money) or changing scope, behaviour or risk beyond a goal; and the merge mode, as a standing order. In short: production, money, access, deleting data, posting outside our repos (publishing), and changed scope. A question inside a grilled spec is none of these: you settle it.
-- **You** decide what sessions escalate: priority between goals, conflicts, trade-offs within a goal. Never hand the user a call you can make. You keep the user's goals. Priority, order and resources across specs are yours; a session decides only within its spec. To put one item first in the calculated work order, as tingfinn's `n` does (only when you see a reason): `<skill dir>/../../../scripts/slots.ts next <issue> --repo <owner/name>` (`unnext` takes the mark off).
+- **You** decide what sessions escalate: priority between goals, conflicts, trade-offs within a goal. Never hand the user a call you can make. You keep the user's goals. Priority, order and resources across specs are yours; a session decides only within its spec. To put one item first in the work order, like tingfinn's `n` (only with a reason): `<skill dir>/../../../scripts/slots.ts next <issue>` (`unnext` unmarks; another repo: `--repo <owner/name>`, Gitea `host/owner/name`).
 - **Sessions** decide what is within their spec: an implementation session builds it one ticket per subagent, runs the ready gate on its PR and owns the PR through merge and cleanup. New work it finds outside its spec it files as a ticket and does not start.
 
 ## The org chart
@@ -97,7 +97,7 @@ Everything you know lives on disk; read it there. These files sit in `<agent dir
 - **The decisions file** `<owner_repo>.decisions.json` (schema: `tingfinn/README.md`, The board files): `goal`, `merge_mode`, `waiting`, `upcoming`, `adopted`, `yours` (the tabs the user marked theirs) and `priority_at`. **Change it only with the board commands** (Board commands), never by editing the file: they and tingfinn's `t` take turns on its lock, so nobody's change is lost. An implementation session may use them on its own spec's rows only.
 - **The sessions file** `<owner_repo>.sessions.json`: the implementation and spec sessions and who owns each PR. The dispatcher alone writes it; you read it.
 
-The board, both files plus herdr, GitHub and the train, is `<dash> snapshot --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json`: read it before you answer the user about the work.
+The board, both files plus herdr, the forge and the train, is `<dash> snapshot --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json`: read it before you answer the user about the work.
 
 **Context.** You have no handoff threshold: a long run compacts, at 150k tokens like every other session. A compaction may drop this skill's text from your context: after one, re-read this file, the standing orders and the ledger, each in one `read`, before anything else (Pibbi's inbox extension reminds you), and nothing more. A part you read before it counts as unread: read it again when you next need it. Keep it lean: small reads, no pane dumps, one page of state.
 
