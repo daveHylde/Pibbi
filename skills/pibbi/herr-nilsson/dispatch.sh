@@ -68,9 +68,9 @@
 #     <owner_repo>.priority-card.json beside the decisions file.
 #   - A session of another repo (`repo` in the sessions file) has its issue and spec PR read there and restarts in that
 #     repo's checkout under ~/repos (none: mailed, retried). New work of another repo is its own dispatcher's.
-#   - The automatic retro (scripts/retro-check.ts, state in <owner_repo>.retro.json beside the decisions file): each
-#     round asks it, without a model, what is due (new friction or an open retro note). `run` starts it in the background with a free agent slot and no
-#     pause; `card` starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
+#   - The automatic retro (scripts/retro-check.ts, one per machine, state in retro.json beside the decisions file): each
+#     round asks it, without a model, what is due (once a day when agents have worked). `run` starts it in the background with a free agent slot and no
+#     pause; `card` claims the card and starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
 #     the script measure each accepted change whose PR merged seven days ago (`measure`).
 #   - Before and after each round, and every 60 s (DISPATCH_DROPPED_S) between rounds and while a round waits for its
 #     session starts (not while it starts a proposal or a card), work closed as not planned is looked for (REST, the
@@ -184,7 +184,7 @@ addfailed=$state/$notify.add-failed # "<n> <epoch>" per failed add to the projec
 card=${decisions%.decisions.json}.priority-card.json # the day of the last Priority card, and its issues
 card_agent=ask-priorities-${notify#herr-nilsson-}
 card_tab='ask priorities'
-retro_state=${decisions%.decisions.json}.retro.json
+retro_state=$(dirname "$decisions")/retro.json # one per machine
 retro_agent=ask-retro-${notify#herr-nilsson-}
 # An issue's Priority is its issue field named Priority, else the Priority field of its item on the board shown (the
 # rule of tingfinn/internal/gh/board.go); its parent's the same way. Fragment v fetches both.
@@ -884,12 +884,13 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
       ! jq -e --arg n "$retro_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 0
       may_start || return 0
       prompt="Run $mail claim $retro_agent, your inbox. Then read $here/retro-card.md and follow it: the automatic retro has one suggestion for the user, in $retro_state. The retro script is $retro. You report to $notify with $mail send $notify 'from $retro_agent: …'. First read the standing orders in ${decisions%.decisions.json}.orders.md if it exists; its rules bind you"
+      "$retro" opened --state "$retro_state" || return 0 # claimed before the tab: another dispatcher opens none
       if ! start "$retro_agent" "$ws" 'ask retro' "$prompt" "for the retro card"; then
+        "$retro" release --state "$retro_state"
         remember_failure "$failed" retro
         return 0
       fi
       free=$((free - 1))
-      "$retro" opened --state "$retro_state"
       list_ask "$retro_agent" 'ask retro' 'retro suggestion'
       ;;
   esac

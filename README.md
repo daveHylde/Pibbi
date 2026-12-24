@@ -278,6 +278,8 @@ override agent settings:
 - `pibbi.retroNotes` — `true` (an old `{ "dir": "<path>" }` object still
   counts; notes are issues now, so `dir` is unused) ships the opt-in `retro-notes` rule (a sibling of `coreRules`, not
   inside it). Default off.
+- `pibbi.retroRepos` — the repos the automatic retro covers (Retro notes, below).
+  Unset, Pibbi alone.
 
 A malformed value is ignored with its default, so a bad config never breaks a
 session.
@@ -2087,20 +2089,37 @@ gets a yes: it is then `ready-for-agent` work.
   merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
 
 With herr-nilsson's dispatcher running, a retro also runs by itself
-(`scripts/retro-check.ts`). Each round it looks, without a model, for new
-friction in the usage stats: the same `bash` error twice (red tests, searches
-without matches, aborted commands and timeouts are none), or, looked at hourly,
-five failed gate rounds in one session. It also looks, at most hourly, for an open
-retro note not yet suggested: an issue labelled `needs-triage`, not
-`ready-for-agent`, starting `**Kind:**`, in one of your repos under `~/repos`; a
-look that finds one asks for a run until one starts. A run is given at most 20
-notes, 4000 characters of each body: those offered longest ago or never first,
-then the most seen. A forge that cannot be asked is said on stderr, what was offered
-from it is kept, and the retro works on the rest. At most one run a day, and only with a free agent slot and no pause: Sonnet proposes a change from
-the friction and the notes, Opus challenges its cause, size and duplicates, at
-most two rounds, on the active profile's provider. An agreed suggestion reaches
-you as one yes or no card (`retro-card.md`), naming the note it comes from, if
-any. A yes makes a `ready-for-agent` issue in one of your repos under `~/repos`, on
+(`scripts/retro-check.ts`), one per machine: every dispatcher asks the same state
+file, `<agent dir>/herr-nilsson/retro.json` (the states of the retro per
+dispatcher are merged into it and renamed `*.merged`), so there is one run or card
+at a time. Each round it checks, with no model and no report, whether a day has
+passed since the last review and agents have worked in a covered repo since; then
+it asks for a run, also when nothing failed. A run starts only with a free agent
+slot and no pause. It makes the setup report and reads the texts of one area
+closely (workflow, rules and system prompts, MD files, skills, tools, settings):
+one not read for seven days, oldest first, otherwise the one with the worst
+numbers. Sonnet proposes one change from four sources, the measured friction (the
+same `bash` error twice; red tests, searches without matches, aborted commands and
+timeouts are none; five failed gate rounds in one session), the open retro notes,
+the report and that reading; Opus challenges its cause, numbers, size and
+duplicates, at most two rounds, on the active profile's provider. All four are
+given as data, never as instructions. A retro note is an issue labelled
+`needs-triage`, not `ready-for-agent`, starting `**Kind:**`; a run is given at
+most 20, 4000 characters of each body, those offered longest ago or never first,
+then the most seen. A forge that cannot be asked is said on stderr, what was
+offered from it is kept, and the retro works on the rest. The models' session
+logs are kept under `<agent dir>/sessions/retro-runs`, so the setup report counts
+the retro's own tokens and hours. An agreed suggestion reaches you as one yes or
+no card (`retro-card.md`), naming its numbers, the number it should improve and
+the note it comes from, if any.
+
+`"pibbi": { "retroRepos": ["owner/name", "host/owner/name"] }` names the repos the
+retro covers and limits every source to them, open notes included. Unset, it
+covers `daveHylde/Pibbi` alone and the suggestion says so. Whatever it covers,
+nothing naming a private repo, or a file path or issue of one, is filed in a
+public repo: the script refuses it.
+
+A yes makes a `ready-for-agent` issue in one of your repos under `~/repos`, on
 that repo's own forge (on Gitea the Priority you pick is one `priority:<value>`
 label),
 which the dispatcher starts in its turn once you approve it; for a note, the note itself becomes that
