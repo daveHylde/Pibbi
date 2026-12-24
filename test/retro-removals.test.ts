@@ -48,7 +48,7 @@ test("given an accepted removal, when agents try to use the part three times, th
 	b.at(5);
 	b.reply(removal("skill:wait-what"), { agree: true });
 	assert.equal(b.retro().code, 0);
-	assert.match(b.read().suggestion.body, /## What it costs[\s\S]*## Signals of harm/);
+	assert.match(b.read().suggestion.body, /## What it is for\n\nStop\. That last message did not land: re-pitch it\.\n\n[\s\S]*## What it costs[\s\S]*## Signals of harm/);
 	assert.equal(b.answer("yes").code, 0);
 	assert.equal(b.read().changes[0].metric.path, "part.skill:wait-what");
 	ship(b, 60);
@@ -241,4 +241,25 @@ test("a typed command is an attempt to use a removed skill, a failed read of its
 	const [watched] = b.read().removals;
 	assert.equal(watched.attempts.length, 2);
 	assert.equal(watched.failedReads, 1);
+});
+
+test("a removal of a part without a description of its own says what it is for, or it is not filed", () => {
+	const b = box();
+	unused(b);
+	const own = path.join(b.T, "agent", "skills", "wait-what");
+	fs.mkdirSync(own, { recursive: true });
+	fs.writeFileSync(path.join(own, "SKILL.md"), "Recap.\n");
+	b.at(5);
+	b.reply(removal("skill:wait-what"), { agree: true });
+	const r = b.retro();
+	assert.equal(r.code, 1);
+	assert.match(r.err, /lacks purpose/);
+	const by = box();
+	unused(by);
+	fs.cpSync(path.join(b.T, "agent", "skills"), path.join(by.T, "agent", "skills"), { recursive: true });
+	by.at(5);
+	by.reply({ ...removal("skill:wait-what"), purpose: "Has the last answer put again, for /home/david." }, { agree: true });
+	assert.equal(by.retro().code, 0);
+	assert.match(by.read().suggestion.body, /## What it is for\n\nHas the last answer put again/);
+	assert.doesNotMatch(by.read().suggestion.body, /\/home\/david/);
 });

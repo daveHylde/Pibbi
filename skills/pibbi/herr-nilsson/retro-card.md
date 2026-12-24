@@ -21,7 +21,7 @@ last card, list them first in the question, one line each: `repo#issue`, `kind`,
 - **The suggestion**, its preview the whole `body`, `repo`, title, numbers, the expected gain with what it was calculated from (when the body has one) and the number it should improve in the
   question. When the body says it loosens a
   safety check or adds running cost, the question says so first. With a `note`, the question names it (`#<n>`) and says
-  that a yes turns that note into the work and a no leaves it open, not suggested again. For an `undo` it also gives the before and after rates, or the signs of harm. Options `Yes, build it` and `No`, your recommendation
+  that a yes turns that note into the work and a no leaves it open, not suggested again. For a removal it also says what the part is for, what it costs and which signs would show harm, as the body gives them. For an `undo` it also gives the before and after rates, or the signs of harm. Options `Yes, build it` and `No`, your recommendation
   first and marked.
 - **Its Priority**, only when `priorities` is not empty: one option per value (at most 4, your recommendation first),
   to be read only with a yes.

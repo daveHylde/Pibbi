@@ -82,8 +82,19 @@ const STEP: Record<Stage, string> = {
 
 export const removableLines = (list: Removable[]) => list.slice(0, MAX_LISTED).map((c) => `- ${c.part}: ${STEP[c.stage]} (no use in ${REMOVAL_DAYS} days; had by ${c.sessions} sessions, about ${c.tokens} tokens)`).join("\n");
 
-/** The card's part of a removal that code writes: the step, the cost and the signs of harm. */
-export const removalSections = (c: Removable) => [
+/** What a skill, prompt or agent type says it is for, in its file's frontmatter; other parts have no such text. */
+export function ownPurpose(part: string, { skills, prompts, agents }: { skills: Map<string, string>; prompts: Map<string, string>; agents: Map<string, string> }): string {
+	const [kind, name] = [part.slice(0, part.indexOf(":")), part.slice(part.indexOf(":") + 1)];
+	const file = { skill: skills, prompt: prompts, agent: agents }[kind]?.get(name);
+	const head = file ? /^---\n([\s\S]*?)\n---/.exec(readFileSync(file, "utf8"))?.[1] : undefined;
+	// the value on its line, or the indented lines of a block below it
+	const found = head && /^description:[ \t]*(?:[>|][+-]?[ \t]*)?(.*(?:\n[ \t]+.*)*)/m.exec(head)?.[1];
+	return found ? found.replace(/\s+/g, " ").trim().replace(/^(["'])([\s\S]*)\1$/, "$2") : "";
+}
+
+/** The card's part of a removal that code writes: what the part is for, the step, the cost and the signs of harm. */
+export const removalSections = (c: Removable, purpose: string) => [
+	`## What it is for\n\n${purpose}`,
 	`## The step\n\n\`${c.part}\`: ${STEP[c.stage]}. This binds the work, whatever the fix says.`,
 	`## What it costs\n\nIn the last ${REMOVAL_DAYS} days ${c.sessions} sessions had it and none used it: about ${c.tokens} tokens (a cached token counted as a tenth).`,
 	`## Signals of harm\n\nAn attempt to use it (${HARM_ATTEMPTS} bring the card to undo this at once), a failed read of its files, or, seven days after shipping, a rise that is more than noise in gate findings, repeated errors or failed tool calls per 1000 tool calls, or in gate rounds per merged pull request (noise: at most twice the square root of what the week before predicts, plus one).`,

@@ -2200,7 +2200,8 @@ report cannot measure is never listed. The first step makes a part load on deman
 only; deleting it is a separate suggestion after 30 more days without use. A
 proposal that words the removal of a part without naming it as a removal is
 refused. The
-card says what it costs and which signs would show harm. Once it has shipped,
+card says what the part is for, from its own description or else the proposer's
+words, what it costs and which signs would show harm. Once it has shipped,
 every round counts the attempts to use it in the session logs, and three bring a
 card to undo it at once. Its seven-day result compares the week before with the
 week after and also counts as harm: any rise in attempts to use it or failed reads

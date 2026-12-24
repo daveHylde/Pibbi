@@ -57,7 +57,7 @@ import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type
 import { loops } from "./retro-loops.ts";
 import { editSection } from "./retro-edits.ts";
 import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred, createLabel } from "./retro-own.ts";
-import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, freeRemoval, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
+import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, ownPurpose, freeRemoval, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
 import { render, type Report } from "./setup-report.ts";
@@ -574,12 +574,19 @@ const earlierBlock = (state: State) => {
 	return past.length ? `Earlier suggestions (do not repeat one without new evidence):\n${past.join("\n")}` : "";
 };
 
+let installed: ReturnType<typeof inventory> | undefined;
+/** The parts in the setup's files, read once per process: every proposed change asks for them. */
+function installedParts() {
+	const covered = coveredRepos().repos;
+	installed ??= inventory(primaryCheckouts().filter((c) => covers(covered, c.repo)).map((c) => c.dir));
+	return installed;
+}
+
 let parts: string[] | undefined;
 /** The names of the parts the setup report lists, read once per process: every proposed change asks for them. */
 function knownParts(): string[] {
 	if (parts) return parts;
-	const covered = coveredRepos().repos;
-	const { skills, prompts, agents, extensions, guards } = inventory(primaryCheckouts().filter((c) => covers(covered, c.repo)).map((c) => c.dir));
+	const { skills, prompts, agents, extensions, guards } = installedParts();
 	parts = [...skills.keys(), ...prompts.keys(), ...agents.keys(), ...extensions.keys(), ...guards, ...[...extensions.values()].flatMap((e) => e.tools)];
 	return parts;
 }
@@ -605,6 +612,8 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbe
 	// a removal worded without `remove` would pass the list above
 	const worded = removal ? undefined : freeRemoval([proposal.title, proposal.fix].map(field), knownParts());
 	if (worded) return `it may not be removed: ${worded}, worded as a removal without \`remove\``;
+	const purpose = removal ? clean(ownPurpose(removal.part, installedParts()) || field(proposal.purpose)) : "";
+	if (removal && !purpose) throw new Error("the proposal lacks purpose");
 	const path = removal ? `part.${removal.part}` : field(proposal.metric);
 	// a part id the model mistyped is in no report; one removed later counts as 0
 	const unknown = path.startsWith("part.") && !numbers?.parts.some((p) => `part.${p.id}` === path);
@@ -625,7 +634,7 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbe
 		`## Numbers\n\n${part("numbers")}`,
 		`## Expected gain per week\n\n${expected.hours} h, ${expected.tokens} tokens. Calculated from: ${expected.from}`,
 		`## Number it should improve\n\n${part("number")}${metric ? `\n\n\`${metric.path}\` was ${metric.value} on ${new Date(measured ?? now).toISOString().slice(0, 10)}.` : ""}`,
-		...(removal ? removalSections(removal) : []),
+		...(removal ? removalSections(removal, purpose) : []),
 		`Loosens a safety check: ${safety(proposal.loosens)}\nAdds running cost: ${safety(proposal.cost)}`,
 		...(unset ? [`The retro covers ${names.join(", ")} alone: \`pibbi.retroRepos\` is unset.`] : []),
 		...(used.length ? [`## Evidence\n\n${used.map(evidence).join("\n")}`] : []),
@@ -652,7 +661,7 @@ function propose(state: State, sources: Sources, kept: Candidate[], objections: 
 		`You run the daily retro on the setup agents work with. Your sources: ${looked}. Find the changes with the biggest gain per week, in hours first, then tokens: at most 5, each with a cause of its own. Read the code to find each cause.
 A gain is what the change saves in a week, calculated from the numbers you have: a repeated failure or a note seen often counts by the time it cost, where that is known; 0 where nothing is known. Their order does not matter: they are ranked by these numbers.
 ${RULES}
-Removing or disabling a part because it is little used is allowed only as a part listed in <removals>, in the step it names: then answer with "remove": "<its id>". Never propose it for any other part.
+Removing or disabling a part because it is little used is allowed only as a part listed in <removals>, in the step it names: then answer with "remove": "<its id>", and "purpose": "<what the part is for>", which the card quotes when the part has no description of its own. Never propose it for any other part.
 When the change should lower a number of the report, answer with "metric": "part.<id>", "tokens.new", "tokens.cached", "time.<category>.sum", "checks.<name>.hours" (or .failures, .repeats, .runs) or "pullRequests.hoursToMerge".
 {"candidates": [{"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill|setting|workflow", "problems": [<numbers from the friction list it would prevent, or none>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "numbers": "<the numbers it rests on, as the report or the friction gives them>", "number": "<the number it should improve>", "gain": {"hours": <hours saved a week>, "tokens": <tokens saved a week>, "from": "<what both were calculated from>"}, "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>", "own": "<small or urgent, else empty>", "files": [], "edits": []}]}
 ${OWN_RULES}
