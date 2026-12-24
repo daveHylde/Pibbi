@@ -372,27 +372,36 @@ func TestATicketsParkedSessionIsOnItsSpecsLine(t *testing.T) {
 }
 
 // A parked session that is one of several agents in a tab marks that tab's
-// line, and gets no "no tab" line of its own.
+// line, and gets no "no tab" line of its own, also when the sessions file has
+// both agents; the snapshot still lists it.
 func TestAParkedSecondAgentOfATabMarksItsLine(t *testing.T) {
-	m := boardModel(t)
-	before := priorityText(m)
-	l := linesWith(before, "#3117")
-	for mc, tabs := range m.ov.tabs {
-		for i := range tabs {
-			if strings.Contains(l, fmt.Sprintf("[%d]", tabs[i].Pos)) && mc == "" {
-				tabs[i].Agents = append([]string{"grill-second"}, tabs[i].Agents...)
+	for _, listed := range []bool{false, true} {
+		m := boardModel(t)
+		before := priorityText(m)
+		l := linesWith(before, "#3117")
+		for mc, tabs := range m.ov.tabs {
+			for i := range tabs {
+				if strings.Contains(l, fmt.Sprintf("[%d]", tabs[i].Pos)) && mc == "" {
+					tabs[i].Agents = append(tabs[i].Agents, "grill-second")
+				}
 			}
 		}
-	}
-	m.ov.doc.Parked = []nilsson.Parked{{Name: "grill-second", Reason: "waits for Monday"}}
-	got := priorityText(m)
-	if l := linesWith(got, "#3117"); !strings.Contains(l, "⏸") {
-		t.Errorf("#3117 lacks ⏸: %q\n%s", l, got)
-	}
-	if strings.Contains(got, "grill-second") || strings.Contains(got, "no tab ⏸") {
-		t.Errorf("a line of its own:\n%s", got)
-	}
-	if s := iText(t, m, 3117); !strings.Contains(s, "grill-second: waits for Monday") {
-		t.Errorf("i lacks the reason: %s", s)
+		if listed {
+			m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "grill-second", State: "working"})
+		}
+		m.ov.doc.Parked = []nilsson.Parked{{Name: "grill-second", Reason: "waits for Monday"}}
+		got := priorityText(m)
+		if l := linesWith(got, "#3117"); !strings.Contains(l, "⏸") {
+			t.Errorf("listed %v: #3117 lacks ⏸: %q\n%s", listed, l, got)
+		}
+		if strings.Contains(got, "grill-second") || strings.Contains(got, "no tab ⏸") {
+			t.Errorf("listed %v: a line of its own:\n%s", listed, got)
+		}
+		if s := iText(t, m, 3117); !strings.Contains(s, "grill-second: waits for Monday") {
+			t.Errorf("listed %v: i lacks the reason: %s", listed, s)
+		}
+		if s := snapshotText(m); listed && !strings.Contains(s, "grill-second (no tab)") {
+			t.Errorf("the snapshot lost the session:\n%s", s)
+		}
 	}
 }
