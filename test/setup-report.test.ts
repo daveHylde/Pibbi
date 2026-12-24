@@ -454,6 +454,7 @@ test("given skills, MD files, prompts, agent types and extensions, when the repo
 	f.session("a", cwd, [
 		loads(day, { project_context: `<project_instructions path="${cwd}/AGENTS.md">\n${"r".repeat(400)}\n</project_instructions>`, skills: catalog }, "read"),
 		says(day, "Ship the branch that is checked out: now"),
+		used(model(day, day + 1000), { input: 10 }),
 		...ran("read", { path: mine }, day, day + 1000),
 		...ran("read", { path: `${cwd}.7-gone/docs/GUIDE.md` }, day, day + 1000),
 		...bash("cd docs && head -20 LOGGED.md; bash ~/.agents/skills/scripted/run.sh", day, day + 1000),

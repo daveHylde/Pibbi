@@ -31,7 +31,7 @@ const FORGE = fileURLToPath(new URL("forge.mjs", import.meta.url));
 
 type Span = [from: number, to: number];
 type Source = "sessions" | "stats" | "heavy" | "github";
-type Repo = { name: string; slug?: string };
+type Repo = { name: string; slug?: string; root?: string };
 type Block = { type?: string; id?: string; name?: string; arguments?: Record<string, unknown> };
 type StatsLine = { ts?: string; session?: string; kind?: string; name?: string; findings?: Array<{ reviewer?: string }> };
 type HeavyLine = { start?: string; run_s?: number; waited_s?: number; exit?: number; repo?: string | null; cwd?: string; cmd?: string[] };
@@ -257,7 +257,7 @@ function repoOf(cwd: string): Repo {
 	const slug = /github\.com[:/](?:\d+\/)?([^/]+\/[^/]+)$/.exec(url)?.[1];
 	const folder = /\/repos\/([^/]+)/.exec(cwd)?.[1] ?? basename(cwd);
 	const name = url ? basename(url) : common ? basename(dirname(common)) : folder.replace(/(?!^)\..*/, "");
-	repos.set(cwd, (repo = { name, slug }));
+	repos.set(cwd, (repo = { name, slug, root: common ? dirname(common) : undefined }));
 	return repo;
 }
 
@@ -324,6 +324,8 @@ async function main(argv: string[]): void {
 	};
 	const weekOf = (at: number) => WEEKS.find((week) => at >= periods[week][0] && at <= periods[week][1]);
 	const parts = createParts(weekOf);
+	/** The main checkouts of the sessions counted: their MD files and own parts are listed. */
+	const roots = new Set<string>();
 	/** Sessions of repos the report is not limited to. */
 	const skipped = new Set<string>();
 	readLog(statsFilePath(process.env.PI_CODING_AGENT_DIR), (line) => {
@@ -396,7 +398,7 @@ async function main(argv: string[]): void {
 				eachLine(file, parts.scan);
 				continue;
 			}
-			const counter = parts.session();
+			const counter = parts.session(() => cwd);
 			let session = "";
 			let cwd = "";
 			let skip = false;
@@ -418,6 +420,7 @@ async function main(argv: string[]): void {
 						return;
 					}
 					if (repo.slug) slugs.add(repo.slug);
+					if (repo.root) roots.add(repo.root);
 					if (limit.size) runs.push(...(gateRuns.get(session) ?? []));
 					turnEnds = (verdicts.get(session) ?? []).map((at) => ({ at, from: 0 }));
 					return;
@@ -636,7 +639,7 @@ async function main(argv: string[]): void {
 		checks: perCheck,
 		reviewers: perReviewer,
 		pullRequests,
-		parts: parts.finish({ skipped, pair: sideBySide }),
+		parts: parts.finish({ skipped, repos: [...roots], pair: sideBySide }),
 		notes,
 	};
 	console.log(argv.includes("--json") ? JSON.stringify(report, null, 2) : render(report));
