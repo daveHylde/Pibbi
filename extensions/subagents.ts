@@ -31,7 +31,7 @@ AgentManager.prototype.spawn = function (pi, ctx, type, prompt, options) {
 	// A named model is kept; a reopened session restores its own.
 	if (type.toLowerCase() === "implementer" && !named && !options.resumeSessionFile) {
 		// Throws when the tier's model is unavailable: the caller reports it and nothing starts.
-		let tier: ReturnType<typeof implementerTier>;
+		let tier: ReturnType<typeof implementerTier<ReturnType<typeof ctx.modelRegistry.getAvailable>[number]>>;
 		try {
 			tier = implementerTier(pi.getSettings() as unknown as Record<string, unknown>, ctx.modelRegistry);
 		} catch (error) {
