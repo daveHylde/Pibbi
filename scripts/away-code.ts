@@ -14,7 +14,7 @@ export class Stays extends Error {}
 
 const run = promisify(execFile);
 
-/** The snapshot folders that exist: they hold uncommitted files, so every exit removes them. */
+/** The snapshot folders not yet discarded: they hold uncommitted files, so every exit discards them. */
 const live = new Set<string>();
 /** Aborted on such an exit: a git still running would write into them again. */
 const exiting = new AbortController();
