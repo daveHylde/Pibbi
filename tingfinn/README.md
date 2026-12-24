@@ -309,7 +309,6 @@ closed by any `decided:`; a `decided:` without an id also closes the only open q
 
 ### A full /tmp
 
-<<<<<<< HEAD
 Every 5 seconds tingfinn reads how much of the inodes and of the space of the temp directory's file system (`$TMPDIR`,
 else `/tmp`; a Pibbi session's [own folder](../docs/session-temp-folders.md) counts as `/tmp`) is used, as `df`
 counts it. On Linux it also reads your own user quota on that file system, where one is set (a tmpfs may hold each user
@@ -332,47 +331,37 @@ until the number is below 80 again.
 With less than 50 GB free on the disk that holds the session folders, herr-nilsson is mailed the five largest of them,
 each with its session.
 
-Where the quota cannot be read (no quota, no `quotactl_fd`, no permission), the file system alone counts. On a system
-where the file system cannot be read (neither Linux nor macOS), nothing is mailed.
-
 #### A runaway command
 
 A command runs away when it fills the temp directory (from 80% and still growing: 10 MB or 200 files in 30 seconds)
 or one session's folder (50 GB or more and still growing; the folders are walked every 5 minutes, and one that large
 every 5 seconds).
 
-The command is the one whose processes hold the files that grew open, or work in them; in a session folder where no
-process is seen doing so, the session's command when it has only one. A command is a child of the session's process
-with its own process group, with everything it started (a process that left it counts when it was seen in it).
+The command is the one whose processes hold the files that grew open, or work in them. It must also account for the
+growth: at least half of the bytes, and of the files, the place grew by in the last 30 seconds are in what it holds,
+or in new entries named as that is (a copy done before anyone saw it held). A command is a child of the session's
+process with its own process group, with everything it started (a process that left it counts when it was seen in
+it). A command run through `heavy` is one too, in its systemd scope.
 
 - **Warned at once.** Its session is mailed the command, the size and when it will be stopped (in its own mailbox, else
   in its pane's `ci-` box; a session waiting for that command reads it only when the command ends), and herr-nilsson is
   mailed (`warned: …`).
 - **Stopped two minutes later** when the space is still growing: SIGTERM, then SIGKILL 5 seconds later for what is left.
   When it is not growing, nothing is stopped. From 95% of the temp directory it is stopped at once; this does not apply
-  to session folders. The session is told what was stopped and why, and herr-nilsson is mailed (`stopped …`).
+  to session folders. The session is told what was stopped and why, and herr-nilsson is mailed (`stopped …`). Right
+  before each signal the processes and sessions are read again: the session must be the one that was warned, and a
+  process is signalled only while its start time is the one that was seen.
 - **Never stopped:** a session, a wizard's step, a herr-nilsson's commands, herdr or a board.
 - **Nothing is stopped** when it is not clear which command it is (several commands, the session itself, a process of no
-  session, or none seen for 30 seconds of growth): herr-nilsson is mailed once with what is known.
+  session, none seen holding what grows, or one that does not account for the growth): after 30 seconds of growth
+  herr-nilsson is mailed once with what is known, also over a restart of the board. When it turns unclear after a
+  warning, he is mailed at the time the command would have been stopped.
 
-tingfinn's watch deletes no files and holds no work back.
-=======
-Once a minute tingfinn reads how much of the inodes and of the space of the temp directory's file system (`$TMPDIR`,
-else `/tmp`; a Pibbi session's [own folder](../docs/session-temp-folders.md) counts as `/tmp`) is used, as `df` counts it. On Linux it also reads your own user quota on that file system, where one is
-set (a tmpfs may hold each user to 80% of it, so writes fail while the file system has room), as the share of its hard
-limits. The highest of these counts. From 80% the slots card has a `/tmp` line with
-that number, yellow, red from 95% (a `/tmp: <n>% full` line in the snapshot), and the watch mails herr-nilsson:
-`<dir> is <n>% full (inodes <i>%, space <s>%); largest groups of names: <name>* ×<count> (oldest <age>), …; have the
-sessions that own the files clean up`. When the quota is what counts, the parenthesis is `: your user quota on it
-(inodes <i>%, space <s>%; the whole file system: inodes <i>%, space <s>%)`. A group is the directory's entries whose names differ only in their random part;
-the five with the most entries are named. The entries are listed only when a mail is due. Like every problem it is
-mailed again until the number is below 80 again. From 80% each open board also starts [`tmp-clean`](#cleaning-tmp), at
-once and then at most every 10 minutes, as a process of its own that it does not wait for; a snapshot starts none.
-tingfinn holds no work back. Each repo's board tells
-its own herr-nilsson. Where the quota cannot be read (no quota, no `quotactl_fd`, no permission), the file system alone
-counts. On a system where the file system cannot be read (neither Linux nor macOS), nothing shows and
-nothing is mailed.
->>>>>>> spec/573-session-temp-folders
+From 80% each open board, watching or not, also starts [`tmp-clean`](#cleaning-tmp), at once and then at most every
+10 minutes, as a process of its own that it does not wait for; a snapshot starts none. The watch itself deletes no
+files and holds no work back. Each repo's board tells its own herr-nilsson. Where the quota cannot be read (no quota,
+no `quotactl_fd`, no permission), the file system alone counts. On a system where the file system cannot be read
+(neither Linux nor macOS), the line says `not readable` and nothing is mailed.
 
 ### The judge
 
