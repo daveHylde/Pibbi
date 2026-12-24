@@ -1623,7 +1623,8 @@ test("dispatch.sh runs the retro in the background when the check says run, and 
 	o.machine();
 	o.run();
 	for (let i = 0; i < 100 && !retroCalls(o, "run").length; i++) await new Promise((done) => setTimeout(done, 50));
-	assert.deepEqual(retroCalls(o, "run"), [`run --state ${state} --checkout ${o.repo}`], "one run, none while held");
+	assert.equal(retroCalls(o, "run").length, 1, "one run, none while held");
+	assert.ok(retroCalls(o, "run")[0].startsWith(`run --state ${state} --checkout ${o.repo} --notify herr-nilsson`));
 	assert.deepEqual(o.herdr(), [], "no tab for the models");
 });
 

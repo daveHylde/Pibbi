@@ -1,6 +1,6 @@
 /**
  * The retro's removals: which parts may be suggested for removal, in which step, what shows that one did harm, and the
- * setup report's numbers an accepted change is measured by. Code alone, no model; `retro-check.ts` calls it.
+ * setup report's numbers an accepted change is measured by, and whether a proposal words a removal without naming it. Code alone, no model; `retro-check.ts` calls it.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -88,6 +88,28 @@ export const removalSections = (c: Removable) => [
 	`## What it costs\n\nIn the last ${REMOVAL_DAYS} days ${c.sessions} sessions had it and none used it: about ${c.tokens} tokens (a cached token counted as a tenth).`,
 	`## Signals of harm\n\nAn attempt to use it (${HARM_ATTEMPTS} bring the card to undo this at once), a failed read of its files, more gate findings or repeated errors, more failed tool calls per 1000, more gate rounds per merged pull request.`,
 ];
+
+const REMOVES = "(?:remov(?:e|es|ing)|delet(?:e|es|ing)|disabl(?:e|es|ing)|unload(?:s|ing)?|uninstall(?:s|ing)?|drop(?:s|ping)?|retir(?:e|es|ing)|(?:switch|turn)(?:es|s|ing)? off)";
+const PART_KIND = "(?:skill|tool|extension|prompt|agent type|agent|guard|plugin|command)";
+/** What may follow the part's name for the sentence to be about the whole part, not something in it. */
+const WHOLE = "(?=\\s*(?:$|[.,;:!?)](?!\\w)|(?:and|or|entirely|altogether|completely|because|since|as|which|by default|from (?:the )?(?:setup|package|sessions?|settings|defaults))\\b))";
+
+/** The part one of these texts removes or switches off; a line removed inside a file and an undone removal are none. */
+export function freeRemoval(texts: string[], parts: string[]): string | undefined {
+	return parts.find((part) => {
+		const name = `[\`"'/]*(?<![\\w-])${part.replace(/[.*+?^$()[\]{}|\\]/g, "\\$&")}(?![\\w-])[\`"']*`;
+		const kind = `(?:\\s+${PART_KIND})?`;
+		const said = new RegExp(
+			[
+				`\\b${REMOVES}\\s+(?:(?:the|a|an|this|unused|old|whole|entire)\\s+)*(?:${PART_KIND}\\s+)?${name}${kind}${WHOLE}`,
+				`\\b(?:switch|turn)\\w*\\s+(?:the\\s+)?${name}${kind}\\s+off\\b`,
+				`${name}${kind}\\s+(?:should be|must be|is to be|gets?|can be|could be)\\s+(?:removed|deleted|disabled|unloaded|uninstalled|switched off|turned off|dropped|retired)\\b`,
+			].join("|"),
+			"i",
+		);
+		return texts.some((text) => said.test(text));
+	});
+}
 
 /** The report's number at `path`, lower being better: `part.<id>`, `tokens.<kind>`, `time.<category>.<sum|union>`, `checks.<name>.<field>`, `pullRequests.hoursToMerge`. */
 export function metricValue(report: Report, path: string): number | null {
