@@ -40,7 +40,7 @@ const autowrapOff = "\x1b[?7l"
 
 // Model is the root bubbletea model.
 type Model struct {
-	c *gh.Client
+	c GitHub
 	// Forge reads the priority board; New sets it to c, a Gitea backend
 	// can replace it.
 	Forge forge.Board
@@ -112,9 +112,22 @@ type Model struct {
 	now    func() time.Time
 }
 
+// GitHub is what the board reads and writes of a repo, in GitHub's words:
+// gh.Client, or gitea.Client for a repo on Gitea.
+type GitHub interface {
+	forge.Board
+	OpenPRs(ctx context.Context) ([]gh.OpenPR, []time.Time, error)
+	Landed(ctx context.Context, n int) (bool, error)
+	Finished(ctx context.Context, n int) (bool, error)
+	TriageIssues(ctx context.Context) ([]gh.TriageIssue, error)
+	WorkflowRuns(ctx context.Context) ([]gh.Run, error)
+	PRState(ctx context.Context, n int) (string, error)
+	PRDisableAutoMerge(ctx context.Context, n int) error
+}
+
 // New returns the dashboard for repo ("owner/name") reading herr-nilsson's
 // decisions file and the dispatcher's sessions file (kids) at those paths ("" = none).
-func New(c *gh.Client, repo, decisions, kids string) *Model {
+func New(c GitHub, repo, decisions, kids string) *Model {
 	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
 	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1, field: newField(),
 		Remind: DefaultRemind, now: time.Now, slots: Slots, askJudge: askHaiku, statTmp: statFS, measureTmp: measureDir, procs: userProcs, started: startedAt, kill: syscall.Kill, sleep: time.Sleep}

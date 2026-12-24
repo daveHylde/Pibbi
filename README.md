@@ -1899,7 +1899,7 @@ Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 `/retro` is split in two; Matt's `retro` skill gives both modes their candidate
 categories.
 
-A retro note is a GitHub issue labelled `needs-triage` (the Matt Pocock triage
+A retro note is an issue, on GitHub or Gitea, labelled `needs-triage` (the Matt Pocock triage
 flow's label; its body starts `**Kind:**`) in the repo the session ran in, shared with Clibbi. With no issues to write to (outside a repo, issues
 off, no write access, e.g. a machine without a dotfiles repo) it is a local file,
 `~/.retro-notes/<repo folder or global>/<slug>.md`, deleted once built or dropped. It is written to be public whatever the repo's visibility: no
@@ -1938,12 +1938,14 @@ retro note not yet suggested: an issue labelled `needs-triage`, not
 `ready-for-agent`, starting `**Kind:**`, in one of your repos under `~/repos`; a
 look that finds one asks for a run until one starts. A run is given at most 20
 notes, 4000 characters of each body: those offered longest ago or never first,
-then the most seen. When GitHub cannot be asked, the retro works on friction
-alone. At most one run a day, and only with a free agent slot and no pause: Sonnet proposes a change from
+then the most seen. A forge that cannot be asked is said on stderr, what was offered
+from it is kept, and the retro works on the rest. At most one run a day, and only with a free agent slot and no pause: Sonnet proposes a change from
 the friction and the notes, Opus challenges its cause, size and duplicates, at
 most two rounds, on the active profile's provider. An agreed suggestion reaches
 you as one yes or no card (`retro-card.md`), naming the note it comes from, if
-any. A yes makes a `ready-for-agent` issue in one of your repos under `~/repos`,
+any. A yes makes a `ready-for-agent` issue in one of your repos under `~/repos`, on
+that repo's own forge (on Gitea the Priority you pick is one `priority:<value>`
+label),
 which the dispatcher starts in its turn once you approve it; for a note, the note itself becomes that
 issue, so there is no second copy. A refused friction suggestion returns only when
 two more sessions hit the problem; a note is suggested once, and stays open after

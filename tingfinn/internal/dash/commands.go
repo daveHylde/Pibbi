@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
@@ -35,7 +34,7 @@ const CommandUsage = `tingfinn waiting add|done|move, upcoming add|drop,
 type Commands struct {
 	Herdr nilsson.Herdr
 	// GitHub is the client of repo, which close reads.
-	GitHub func(repo string) *gh.Client
+	GitHub func(repo string) GitHub
 	// Repo is the current directory's repository, asked only when neither
 	// --repo nor the decisions file names one.
 	Repo func(context.Context) (string, error)

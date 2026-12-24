@@ -143,12 +143,16 @@ func TestActionsCard(t *testing.T) {
 		t.Errorf("quiet card: %q", c)
 	}
 	m.ov.runsErr = "gh: rate limited"
-	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  ✘ error\ngh: rate limited" {
+	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  ✘ error\ngh: rate limited\nnothing running or failing" {
 		t.Errorf("error card: %q", c)
 	}
 	m.ov.runsErr, m.ov.runs = "", nil
 	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  checking…" {
 		t.Errorf("loading card: %q", c)
+	}
+	m.ov.runsErr = "gh: rate limited"
+	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  ✘ error\ngh: rate limited" {
+		t.Errorf("error before any read: %q", c)
 	}
 }
 
