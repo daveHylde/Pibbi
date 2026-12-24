@@ -34,7 +34,7 @@ type Session struct {
 	Tab     string // its tab's label, without the "[N] "
 	Status  string // herdr's agent_status
 	Branch  string // the branch its commits land on: the board files', else its checkout's
-	Head    string // that branch's commit
+	Head    string // that branch's commit; a spec's: its newest, ticket branches too (see collect)
 	Kid     *nilsson.Kid
 	Unread  time.Time // when the oldest mail in its inbox came; zero = none
 	Log     Log
@@ -87,13 +87,21 @@ const us = "\x1f"
 // collect reads one line per session: its number, its directory, its branch
 // ("" = the checkout's), its log (a path, or a session ID), the log
 // read last and how far. It prints per session a line with the number, the
-// checkout's origin, branch and commit, the log, where the read starts and when
+// checkout's origin, branch and head, the log, where the read starts and when
 // a subagent of it last wrote within the hour (Unix seconds; pi: a log beside it
 // naming it as parentSession, its sessions root scanned once for all of them;
 // the ID shape: one in its subagents directory),
 // then what the log holds from there, ended by a NUL. Last come the mailboxes with
 // unread mail: "mail", the name, its reader's pane and its oldest message. It
 // goes to other machines inside single quotes, so it holds none; and no "\\".
+//
+// The head is the branch's own tip, except on a spec/* branch: there it is the
+// newest, by committer date, of that tip and the local branches that contain its
+// first own commit (first parent, not on origin/HEAD), other spec/* branches
+// left out: its ticket branches, so their commits are its session's movement.
+// Git cannot tell a parent from a sibling, so only Pibbi's branch names can.
+// Specs stacked on each other still count each other's ticket branches. Without
+// origin/HEAD or an own commit, or on a git error, it is the branch's own tip.
 var collect = `
 max=` + strconv.Itoa(tailBytes) + `
 s=$(printf "\037")
@@ -106,6 +114,24 @@ while IFS="$s" read -r n dir branch log was from; do
   if [ -n "$dir" ] && origin=$(git -C "$dir" remote get-url origin 2>/dev/null); then
     [ -n "$branch" ] || branch=$(git -C "$dir" branch --show-current 2>/dev/null)
     head=$(git -C "$dir" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null) || head=
+    def=$(git -C "$dir" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)
+    case "$branch" in spec/*)
+      if [ -n "$head" ] && [ -n "$def" ]; then
+        first=$(git -C "$dir" rev-list --first-parent "$def..refs/heads/$branch" 2>/dev/null | tail -n 1)
+        if [ -n "$first" ] && new=$(git -C "$dir" for-each-ref --contains "$first" --sort=-committerdate --format="%(refname) %(objectname)" refs/heads 2>/dev/null); then
+          while read -r ref oid; do
+            case "$ref" in
+              "refs/heads/$branch") ;;
+              refs/heads/spec/*) continue ;;
+            esac
+            head=${oid:-$head}
+            break
+          done <<REFS
+$new
+REFS
+        fi
+      fi ;;
+    esac
   fi
   case "$log" in
     ""|/*) ;;
