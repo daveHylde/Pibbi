@@ -1,6 +1,7 @@
 /**
  * `forge api …` and `forge auth status` on Gitea. `api` answers the paths listed here and no other, in GitHub's shape;
- * `{owner}/{repo}` stands for the repository, as in `gh`; the repository's own name does too.
+ * `{owner}/{repo}` stands for the repository, as in `gh`; the repository's own name does too. `user` and `user/orgs` are
+ * the login's.
  */
 import { type Api, type Call, type Command, HttpError, printJson } from "./forge-gitea.ts";
 import { pulls, tip } from "./forge-prs.ts";
@@ -85,6 +86,13 @@ function api(call: Call): void {
 	if (path === "zen" && !search) {
 		only([]);
 		console.log(`Gitea ${call.api.request("GET", "/version").version} answers`);
+		return;
+	}
+	// Who the login is, and its organisations: whose repositories are the user's own.
+	if ((path === "user" || path === "user/orgs") && !search) {
+		only(["jq"]);
+		const found = path === "user" ? call.api.request("GET", "/user") : [...call.api.all("/user/orgs")].map((o) => ({ ...o, login: o.name }));
+		printJson(found, call.options.jq);
 		return;
 	}
 	const [, named, part = ""] = /^\/?repos\/(\{owner\}\/\{repo\}|[^/]+\/[^/]+)(?:\/(.*))?$/.exec(path) ?? [];

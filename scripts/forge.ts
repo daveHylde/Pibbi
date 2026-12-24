@@ -18,7 +18,7 @@ function explicitRepo(args: string[]): { repo?: string; address?: Address } {
 	let value: string | undefined;
 	let hostname: string | undefined;
 	const positional: string[] = [];
-	const { command, rest } = commandOf(args);
+	const { name, command, rest } = commandOf(args);
 	// Read as the command reads them; of one Gitea's side lacks, only these two options are known.
 	for (const token of read({ hostname: {}, ...command?.options }, command ? rest : args)) {
 		if (token.arg === "--") break;
@@ -27,6 +27,8 @@ function explicitRepo(args: string[]): { repo?: string; address?: Address } {
 		else if (token.name === "repo") value = token.value && !/\s/.test(token.value) ? token.value : value;
 		else if (token.name === "hostname") hostname = token.value;
 	}
+	// `repo view` names its repository as an argument, in any form.
+	if (name === "repo view") value ??= positional[0];
 	// An issue's or a repository's URL in place of its number or name.
 	const url = (command ? positional : positional.slice(1, 3)).find((a) => /^https?:\/\//.test(a));
 	value ??= url?.replace(/\/(issues|pull|pulls)\/\d+.*$/, "") ?? process.env.GH_REPO;

@@ -626,7 +626,8 @@ export const prCommands: Record<string, Command> = {
 		},
 	},
 	"repo view": {
-		args: 0,
+		// A repository named as an argument: forge.ts has already picked it.
+		args: 1,
 		options: JSON_OPTIONS,
 		run({ api, repo, options }) {
 			const found = api.request("GET", `/repos/${repo}`);
@@ -639,6 +640,8 @@ export const prCommands: Record<string, Command> = {
 				squashMergeAllowed: (r: any) => r.allow_squash_merge,
 				mergeCommitAllowed: (r: any) => r.allow_merge_commits,
 				rebaseMergeAllowed: (r: any) => r.allow_rebase,
+				hasIssuesEnabled: (r: any) => r.has_issues,
+				viewerPermission: (r: any) => (r.permissions.admin ? "ADMIN" : r.permissions.push ? "WRITE" : "READ"),
 			};
 			if (!json(found, fields, options)) console.log(`name:\t${found.full_name}\ndescription:\t${found.description}`);
 		},
