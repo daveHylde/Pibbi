@@ -5,11 +5,12 @@
  *
  *   setup-report.ts [--json] [--repo <name|owner/name>]...
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { promisify } from "node:util";
 
 import { agentDirPath } from "../extensions/settings-file.ts";
 import { statsFilePath } from "../extensions/usage-stats.ts";
@@ -68,7 +69,17 @@ function simpleCommands(command: string): string[][] {
 		const c = command[i];
 		if (quote) {
 			if (c === quote) quote = "";
-			else if (c === "\\" && quote === '"') word += command[++i] ?? "";
+			else if (quote === '"' && c === "$" && command[i + 1] === "(") {
+				// A substitution in quoted text runs its commands.
+				let open = 0;
+				let to = i + 1;
+				for (; to < command.length; to++) {
+					if (command[to] === "(") open++;
+					else if (command[to] === ")" && !--open) break;
+				}
+				out.push(...simpleCommands(command.slice(i + 2, to)));
+				i = to;
+			} else if (c === "\\" && quote === '"') word += command[++i] ?? "";
 			else word += c;
 		} else if (c === "'" || c === '"') {
 			quote = c;
@@ -150,6 +161,7 @@ function readCommand(text: string, cwd: string): Command {
 	let train = false;
 	let ciWait = false;
 	let asksCi = false;
+	let asksMerged = false;
 	let waits = false;
 	const checks: Check[] = [];
 	const visit = (line: string) => {
@@ -168,6 +180,7 @@ function readCommand(text: string, cwd: string): Command {
 			else if (tool === "sleep") waits = true;
 			else if (tool === "merge-train.sh") train = true;
 			else if (tool === "ci-green.sh" || (tool === "gh" && ((second === "run" && third === "watch") || (second === "pr" && third === "checks" && rest.includes("--watch"))))) ciWait = true;
+			else if (tool === "gh" && rest.some((word) => /\bmerged(_at|At)?\b/.test(word))) asksMerged = true;
 			else if (tool === "gh" && rest.some((word) => /check-runs|check-suites|actions\/runs|^checks$|statusCheckRollup/.test(word))) asksCi = true;
 			else {
 				const name = checkName(rest);
@@ -176,7 +189,7 @@ function readCommand(text: string, cwd: string): Command {
 		}
 	};
 	visit(text);
-	const category = train ? "mergeTrain" : ciWait || (asksCi && waits) ? "ci" : checks.length ? "checks" : "other";
+	const category = train || (asksMerged && waits) ? "mergeTrain" : ciWait || (asksCi && waits) ? "ci" : checks.length ? "checks" : "other";
 	return { category, checks };
 }
 
@@ -211,7 +224,23 @@ function eachLine(file: string, visit: (line: string) => void): void {
 	}
 }
 
-const run = (cmd: string, args: string[]) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024, timeout: 30_000 });
+/** GitHub answers a full page of CI runs in about 2 seconds, so the calls run beside each other. */
+const GH_AT_ONCE = 8;
+const execAsync = promisify(execFile);
+let ghRunning = 0;
+const ghWaiting: Array<() => void> = [];
+/** One `gh api` call, at most `GH_AT_ONCE` at a time. */
+async function ghApi<T>(path: string): Promise<T> {
+	while (ghRunning >= GH_AT_ONCE) await new Promise<void>((free) => ghWaiting.push(free));
+	ghRunning++;
+	try {
+		return JSON.parse((await execAsync("gh", ["api", path], { maxBuffer: 256 * 1024 * 1024, timeout: 30_000 })).stdout) as T;
+	} finally {
+		ghRunning--;
+		ghWaiting.shift()?.();
+	}
+}
+
 
 const repos = new Map<string, Repo>();
 /** The repo a directory belongs to, as the verify gate names it. A removed worktree is named by its folder, `<repo>.<branch>`. */
@@ -220,7 +249,7 @@ function repoOf(cwd: string): Repo {
 	if (repo) return repo;
 	const git = (...args: string[]) => {
 		try {
-			return run("git", ["-C", cwd, ...args]).trim();
+			return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 		} catch {
 			return "";
 		}
@@ -235,30 +264,31 @@ function repoOf(cwd: string): Repo {
 }
 
 /** The merged pull requests and finished CI runs of one repo since `since`, over REST. */
-function fromGitHub(slug: string, since: number, now: number): { pulls: Pull[]; runs: CiRun[] } {
-	const api = <T>(path: string) => JSON.parse(run("gh", ["api", `repos/${slug}/${path}`])) as T;
-	const pulls: Pull[] = [];
-	for (let page = 1; ; page++) {
-		const found = api<Pull[]>(`pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
-		pulls.push(...found);
-		if (found.length < 100 || Date.parse(found[found.length - 1].updated_at) < since) break;
-	}
+async function fromGitHub(slug: string, since: number, now: number): Promise<{ pulls: Pull[]; runs: CiRun[] }> {
+	const api = <T>(path: string) => ghApi<T>(`repos/${slug}/${path}`);
+	const listPulls = async () => {
+		const pulls: Pull[] = [];
+		for (let page = 1; ; page++) {
+			const found = await api<Pull[]>(`pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+			pulls.push(...found);
+			if (found.length < 100 || Date.parse(found[found.length - 1].updated_at) < since) return pulls;
+		}
+	};
 	const second = (ms: number) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
-	const runs: CiRun[] = [];
+	type Page = { total_count: number; workflow_runs: CiRun[] };
 	// GitHub lists at most 1000 runs for one query, so halve the time until the runs in it fit.
-	const list = (from: number, to: number) => {
+	const listRuns = async (from: number, to: number): Promise<CiRun[]> => {
 		const path = `actions/runs?event=pull_request&created=${second(from)}..${second(to)}&per_page=100`;
-		const first = api<{ total_count: number; workflow_runs: CiRun[] }>(`${path}&page=1`);
+		const first = await api<Page>(`${path}&page=1`);
 		if (first.total_count > 1000 && to - from > HOUR) {
 			const half = Math.floor((from + to) / 2000) * 1000;
-			list(from, half);
-			list(half + 1000, to);
-			return;
+			return (await Promise.all([listRuns(from, half), listRuns(half + 1000, to)])).flat();
 		}
-		runs.push(...first.workflow_runs);
-		for (let page = 2; (page - 1) * 100 < Math.min(first.total_count, 1000); page++) runs.push(...api<{ workflow_runs: CiRun[] }>(`${path}&page=${page}`).workflow_runs);
+		const pages = Math.ceil(Math.min(first.total_count, 1000) / 100);
+		const rest = await Promise.all(Array.from({ length: Math.max(pages - 1, 0) }, (_, i) => api<Page>(`${path}&page=${i + 2}`)));
+		return [first, ...rest].flatMap((page) => page.workflow_runs);
 	};
-	list(since, now);
+	const [pulls, runs] = await Promise.all([listPulls(), listRuns(since, now)]);
 	return { pulls, runs };
 }
 
@@ -269,7 +299,7 @@ function readLog(file: string, visit: (line: string) => void): boolean {
 	return true;
 }
 
-function main(argv: string[]): void {
+async function main(argv: string[]): void {
 	const now = Date.now();
 	const named = argv.flatMap((arg, i) => (argv[i - 1] === "--repo" ? [arg] : []));
 	const limit = new Set(named.map((repo) => basename(repo).toLowerCase()));
@@ -396,12 +426,21 @@ function main(argv: string[]): void {
 
 	const jobRun = ({ start, end, exit }: Job, { name, key }: Check): Run => ({ check: name, key, at: start, hours: (end - start) / HOUR, passed: exit === 0, failed: exit !== 0 });
 	// Each heavy job ran inside the call that started it, unless that call went on without it (in the background).
+	// Calls by the hours they ran in, so a job looks only at the calls running when it was queued.
+	const running = new Map<number, Call[]>();
+	for (const call of calls) {
+		for (let hour = Math.floor((call.from - SLACK) / HOUR); hour <= Math.floor((call.to + SLACK) / HOUR); hour++) {
+			const list = running.get(hour);
+			if (list) list.push(call);
+			else running.set(hour, [call]);
+		}
+	}
 	const inCall = new Map<Call, Job[]>();
 	for (const job of jobs) {
 		add("heavyQueue", job.queued, job.start);
 		let best: Call | undefined;
 		let score = -1;
-		for (const call of calls) {
+		for (const call of running.get(Math.floor(job.queued / HOUR)) ?? []) {
 			if (call.from > job.queued + SLACK || call.to < job.end - SLACK) continue;
 			const sameCheck = call.checks.some((check) => job.command.checks.some((other) => other.name === check.name));
 			const sameDir = call.cwd === job.cwd || call.text.includes(job.cwd);
@@ -434,9 +473,17 @@ function main(argv: string[]): void {
 	const githubChecks = new Set<string>();
 	const unread: string[] = [];
 	let read = 0;
-	for (const slug of slugs) {
-		try {
-			const found = fromGitHub(slug, since, now);
+	const answers = await Promise.all(
+		[...slugs].sort().map((slug) =>
+			fromGitHub(slug, since, now).then(
+				(found) => ({ slug, found, error: undefined }),
+				(error: { stderr?: string; message: string }) => ({ slug, found: undefined, error: (error.stderr || error.message).trim().split("\n")[0].slice(0, 200) }),
+			),
+		),
+	);
+	for (const { slug, found, error } of answers) {
+		if (!found) unread.push(`${slug} (${error})`);
+		else {
 			read++;
 			for (const pull of found.pulls) {
 				const at = Date.parse(pull.merged_at ?? "");
@@ -451,9 +498,6 @@ function main(argv: string[]): void {
 				const failed = ci.conclusion !== "success";
 				runs.push({ check, key: `${slug} ${check} ${ci.head_branch}`, at, hours: (Date.parse(ci.updated_at) - at) / HOUR, passed: !failed, failed });
 			}
-		} catch (error) {
-			const { stderr, message } = error as { stderr?: string; message: string };
-			unread.push(`${slug} (${(stderr || message).trim().split("\n")[0].slice(0, 200)})`);
 		}
 	}
 	if (read) starts.github = since;
@@ -630,4 +674,4 @@ function render({ periods, repos: limit, time, checks, reviewers, pullRequests, 
 	return lines.join("\n");
 }
 
-if (import.meta.main) main(process.argv.slice(2));
+if (import.meta.main) await main(process.argv.slice(2));
