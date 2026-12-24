@@ -254,7 +254,7 @@ test("on Go a window opens on a profile of the wizard's own, closes once the sig
 	assert.ok(hidden.cookies.has("app.example.com"), "a session cookie is carried over");
 	assert.equal(statSync(s.profile).mode & 0o777, 0o700);
 	assert.ok(!existsSync(join(s.profile, "state.json")), "the saved cookies do not stay on disk");
-	assert.match(said, /signed in/i);
+	assert.match(said, /sign was seen/i);
 	assert.doesNotMatch(said, /SECRETCODE|dashboard|Signed in as/, "nothing of the page reaches the agent");
 	assert.ok(!existsSync(join(s.dir, "stage.log")), "nor the log");
 	assert.deepEqual(s.blocked.slice(-2), [true, false], "herdr shows the session waiting while the window is open");
@@ -268,7 +268,7 @@ test("on Go a window opens on a profile of the wizard's own, closes once the sig
 test("an address is a sign too, and only the page it starts", async () => {
 	// the user takes longer over it than a page takes to open
 	const s = await running({ after: 2500 });
-	assert.match(await s.run({ signin: signin({ text: undefined, address: "https://app.example.com/dashboard" }) }), /signed in/i);
+	assert.match(await s.run({ signin: signin({ text: undefined, address: "https://app.example.com/dashboard" }) }), /sign was seen/i);
 	assert.equal(s.browser.launched.length, 2);
 });
 
@@ -276,7 +276,7 @@ test("an address the page is at as the window opens proves nothing: no sign-in a
 	const s = await running({ redirect: "https://sso.example.org/login", user: "waits" });
 	const said = await s.run({ signin: signin({ text: undefined, address: "https://sso.example.org/" }) });
 	assert.match(said, /proves nothing[\s\S]*signin\.text[\s\S]*narrower/);
-	assert.doesNotMatch(said, /signed in\. A hidden browser/);
+	assert.doesNotMatch(said, /sign was seen/i);
 	assert.equal(s.cards.length, 1, "only the Go: the step is not handed over");
 	assert.deepEqual(s.pages, []);
 	assert.equal(s.browser.launched.length, 1);
@@ -329,7 +329,7 @@ test("no call of the browser CLI sees a browser setting the session inherited: i
 		delete process.env.AGENT_BROWSER_PROVIDER;
 	});
 	const s = await running();
-	assert.match(await s.run(), /signed in/i);
+	assert.match(await s.run(), /sign was seen/i);
 	await s.call("wizard_plan", { op: "stop" });
 	assert.ok(s.cli.some((args) => args[0] === "--version") && s.cli.length > 3);
 	assert.deepEqual(s.inherited, []);

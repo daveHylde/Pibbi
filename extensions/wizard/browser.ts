@@ -1,7 +1,7 @@
 /**
  * The wizard's own browser, driven with `agent-browser` on a profile in the wizard's state directory, which only the
- * user can read. {@link signIn} opens it as a window for the user to sign in, then relaunches it headless with that
- * sign-in; the agent's commands reach it through {@link browserEnv}. {@link removeBrowser} ends it with its profile.
+ * user can read. {@link signIn} opens it as a window for the user to sign in and, once the sign is seen, relaunches it
+ * headless with what the window had; the sign is no proof of a sign-in; the agent's commands reach it through {@link browserEnv}. {@link removeBrowser} ends it with its profile.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
@@ -14,7 +14,7 @@ type Exec = ExtensionAPI["exec"];
 
 export interface Signin {
 	url: string;
-	/** The sign that the sign-in is complete: a text on the page, or what the address starts with. */
+	/** The sign to wait for: a text on the page, or what the address starts with. */
 	text?: string;
 	address?: string;
 	/** What the user does in their own browser, should the hidden one be of no use. */
@@ -123,7 +123,7 @@ const web = (url: string, where: string) => {
 /** Throws unless `signin` can be run and, failing that, shown as a card. */
 export function checkSignin({ url, text, address, clicks }: Signin): void {
 	web(url, "signin url");
-	if (!text?.trim() === !address?.trim()) throw new Error("signin takes one sign that it is complete: text or address");
+	if (!text?.trim() === !address?.trim()) throw new Error("signin takes one sign to wait for: text or address");
 	if (address) {
 		web(address, "signin address");
 		if ([url, new URL(url).href].some((page) => page.startsWith(address))) throw new Error("signin address is one the url itself starts with, so it proves no sign-in: give text, or a narrower address");
@@ -144,14 +144,14 @@ async function signed(exec: Exec, session: string[], { text, address }: Signin):
 	return (tabs as { url: string }[]).some((tab) => tab.url.startsWith(address!));
 }
 
-/** Whether the hidden browser is still signed in. An address may be answered by a login page, so it must show no password field. */
+/** Whether the hidden browser still shows the sign. An address may be answered by a login page, so it must show no password field. */
 async function stillSigned(exec: Exec, session: string[], signin: Signin): Promise<boolean> {
 	if (!(await signed(exec, session, signin))) return false;
 	return !!signin.text || (await run(exec, [...session, "eval", PASSWORD_SHOWN])).result === false;
 }
 
 /**
- * Opens the sign-in window, waits for the sign and leaves the hidden browser signed in. `halted` says why to give up.
+ * Opens the sign-in window, waits for the sign and leaves a hidden browser with what the window had. `halted` says why to give up.
  * Returns why it did not work, after which no window is left and the hidden browser is as it was.
  */
 export async function signIn(exec: Exec, dir: string, signin: Signin, seconds: number, halted: () => string | undefined): Promise<string | undefined> {
@@ -168,7 +168,7 @@ export async function signIn(exec: Exec, dir: string, signin: Signin, seconds: n
 		await run(exec, [...hidden, "open", "about:blank"]);
 		await run(exec, [...hidden, "state", "load", state]);
 	};
-	/** A hidden browser was signed in already: it is put back should this fail. */
+	/** A hidden browser ran already: it is put back should this fail. */
 	let prior = false;
 	let why: string | undefined = "the browser failed";
 	try {

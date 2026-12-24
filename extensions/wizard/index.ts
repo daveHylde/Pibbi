@@ -17,8 +17,8 @@
  * Later, which stops the wizard. A step of the user's with no pane gets its page on a Go and then Done / It is not there /
  * Later. On a step with a sign-off, or one that applies to prod, every run asks the user first ({@link askRun}), with the command, or behind
  * "Show the script" when it does not fit; a file that changes meanwhile stops it. No Go is kept for later; only a command the
- * agent marks `verify`, as it changes nothing, runs unasked. `signin` opens a sign-in window on a Go and leaves a hidden browser signed in (browser.ts), which later
- * commands of the wizard drive; where that does not work, the step is a card of the user's own. The profile lasts no
+ * agent marks `verify`, as it changes nothing, runs unasked. `signin` opens a sign-in window on a Go and, once its sign is seen, leaves a hidden browser on that profile (browser.ts; the sign is no proof
+ * of a sign-in), which later commands of the wizard drive; where that does not work, the step is a card of the user's own. The profile lasts no
  * longer than a session runs the wizard, and one a crash left is removed by the next session to start. A non-zero exit marks the step failed, which stops the run
  * (see plan.ts) until its fix step is done; a `verify` command that fails marks nothing. The third failed fix of a step
  * stops the wizard. Adding, fixing and skipping steps asks nobody, but each keeps its reason in the plan.
@@ -585,7 +585,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		return `The user answered Done. Where a command can prove the result, that is no proof: run it with wizard_run (verify: true)${step.applies ? ", which a step with applies needs" : ""}, then set step ${step.id} done.`;
 	};
 
-	/** Signs the hidden browser in, on the user's Go; where that cannot be, the step is the user's card. */
+	/** Has the user sign in for the hidden browser, on their Go; where that cannot be, the step is the user's card. */
 	const signinStep = async (ctx: ExtensionToolContext, asked: Ask, dir: string, step: Step, signin: Signin, seconds: number, signal?: AbortSignal): Promise<string> => {
 		const byHand = async (why: string) => {
 			const own = { ...step, url: signin.url, clicks: signin.clicks };
@@ -593,7 +593,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			return `No hidden browser: ${why}. The step was handed to the user. ${result}`;
 		};
 		if (!(await hasBrowserCli(exec))) return byHand("agent-browser is not installed");
-		const go = await askGo(asked, cardText(step), `A sign-in window opens at ${new URL(signin.url).host}. It closes by itself once you are in.`);
+		const go = await askGo(asked, cardText(step), `A sign-in window opens at ${new URL(signin.url).host}. It closes by itself once it sees the sign that you are in.`);
 		if (go.choice === "Later") return `${await stop(ctx, "The user said Later. No window was opened.")}${go.said ? ` ${words(go)}` : ""}`;
 		if (!isGo(go)) return `No window was opened. ${words(go)}`;
 		let held: Plan | undefined;
@@ -610,8 +610,9 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			return `The sign-in window is closed and nothing new is signed in: ${why}. Call wizard_run again with signin.text, or a narrower signin.address: they are asked Go again.`;
 		if (why) return byHand(why);
 		return (
-			"The user signed in, and the window is closed. A hidden browser is signed in: drive it with wizard_run commands that call `agent-browser` with no " +
-			"session, profile or headed option. Never snapshot, screenshot or print a page that shows a secret: a script takes the value straight to its sink."
+			"The sign was seen, and the window is closed. That alone is no proof of a sign-in: before anything else, look at the page in the hidden browser with an " +
+			"`agent-browser` command through wizard_run (a login, code or passkey page shows no secret, so a snapshot is fine there). Not signed in: call signin " +
+			"again with a `text` that only a signed-in page has. Drive the browser with wizard_run commands that call `agent-browser` with no session, profile or headed option. Never snapshot, screenshot or print a page that shows a secret: a script takes the value straight to its sink."
 		);
 	};
 
@@ -776,7 +777,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			label: "Wizard Run",
 			description:
 				"Run one thing for the open wizard's running step and wait for it. Give exactly one of command, interactive, secret or signin, or only the id of a step of the user's that needs no pane. " +
-				"signin: for work in a browser that needs the user's login, after an API or a command is ruled out: on their Go a window opens at url, closes once the sign is seen, and a hidden browser stays signed in for your `agent-browser` commands. Where that does not work, they get the step as a card with clicks. " +
+				"signin: for work in a browser that needs the user's login, after an API or a command is ruled out: on their Go a window opens at url, closes once the sign is seen, and a hidden browser goes on from there for your `agent-browser` commands. A seen sign is no proof of a sign-in: look at the page first. Where that does not work, they get the step as a card with clicks. " +
 				"Only the id: the user gets the step's card. With a url, Go opens it in their browser and Done / It is not there / Later follows; without one that second card is the only one. " +
 				"command: a shell command of yours (the step's own, or its verify), run in the background with no input; the full output goes to the stage log and you get the exit code and the log tail. " +
 				"interactive: one small script you write for this one thing, which the user types into or touches a key for (sudo, gh auth login, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
@@ -799,11 +800,11 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					Type.Object(
 						{
 							url: Type.String({ description: "The http or https page to sign in at" }),
-							text: Type.Optional(Type.String({ description: "The sign that they are in: a text only a signed-in page has, a surer sign than address. Give text or address" })),
-							address: Type.Optional(Type.String({ description: "The sign that they are in: what the signed-in page's address starts with. Not one url starts with, nor one the page is at as it opens (a redirect to the login page): that proves nothing and the window closes. Headless, it also takes no visible password field there; text is surer" })),
+							text: Type.Optional(Type.String({ description: "The sign to wait for: a text only a signed-in page has, a surer sign than address. Give text or address" })),
+							address: Type.Optional(Type.String({ description: "The sign to wait for: what the signed-in page's address starts with. Not one url starts with, nor one the page is at as it opens (a redirect to the login page): that proves nothing and the window closes. Headless, it also takes no visible password field there; text is surer" })),
 							clicks: Type.Array(Type.String(), { description: `What the user does in their own browser if the hidden one is of no use, one to four lines, each ${max("click")}` }),
 						},
-						{ description: "Sign the hidden browser in" },
+						{ description: "Have the user sign in for the hidden browser" },
 					),
 				),
 				timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300); signin: for the sign (default 600)" })),

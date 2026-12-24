@@ -775,7 +775,8 @@ takes only text lines gets it as text.
 What can be done in a browser without you, the agent does in a hidden one, with
 [`agent-browser`](https://www.npmjs.com/package/agent-browser). When that needs
 your sign-in, a window opens on your Go with a profile of the wizard's own,
-closes once you are in, and the agent goes on hidden. The profile is deleted
+closes once it sees the sign you are in, and the agent goes on hidden, after
+checking the page, as a seen sign is no proof. The profile is deleted
 when the wizard is done or stopped or its session ends; after a crash the next
 session removes it. Without the CLI, or where the hidden browser does not work,
 you get the step as a card for your own browser.
