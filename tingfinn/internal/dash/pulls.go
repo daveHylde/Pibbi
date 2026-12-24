@@ -89,6 +89,17 @@ func (m *Model) pullHold(p gh.OpenPR) string {
 	return maybe
 }
 
+// forgeName names the host of repo's PRs: a Gitea repo's name starts with its
+// host.
+func forgeName(repo string) string {
+	if strings.Count(repo, "/") >= 2 {
+		return "Gitea"
+	}
+	return "GitHub"
+}
+
+func (m *Model) forge() string { return forgeName(m.repo) }
+
 // pullLine reads where p stands. place is its place in the train's queue.
 func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 	l := pullLine{p: p, place: place}
@@ -127,9 +138,9 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 		case p.HasLabel(gh.NeedsHuman): // the train pulls it
 			l.waits, l.warn = verify, true
 		case p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS":
-			l.stage, l.waits = stMerging, "GitHub to merge it"
+			l.stage, l.waits = stMerging, m.forge()+" to merge it"
 			if p.VerifyIssue != "" { // the train does not look at issues: nothing stops it
-				l.waits, l.warn = "GitHub to merge it, unverified: issue "+p.VerifyIssue, true
+				l.waits, l.warn = m.forge()+" to merge it, unverified: issue "+p.VerifyIssue, true
 			}
 		case verify != "":
 			l.waits, l.warn = verify, true
@@ -146,9 +157,9 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 		case p.ChecksState == "":
 			l.waits = "checks to start"
 		case p.MergeState == "BLOCKED":
-			l.waits, l.warn = "GitHub: it blocks the merge", true
+			l.waits, l.warn = m.forge()+": it blocks the merge", true
 		default:
-			l.waits = "GitHub to say if it can merge"
+			l.waits = m.forge() + " to say if it can merge"
 		}
 	case p.IsDraft:
 		l.stage, l.waits = stDraft, "its session to finish"

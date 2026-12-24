@@ -283,3 +283,8 @@ test("forge keeps nothing in the directory it is called in", () => {
 		assert.deepEqual(fs.readdirSync(cwd), [".git"]);
 	}
 });
+
+test("forge repo gitea says nothing in a GitHub checkout, without asking gh", () => {
+	const done = spawnSync(FORGE, ["repo", "gitea"], { cwd: repo(GITHUB), env: env(bare, {}), encoding: "utf8", timeout: 60_000 });
+	assert.deepEqual([done.status, done.stdout], [0, "\n"], done.stderr);
+});
