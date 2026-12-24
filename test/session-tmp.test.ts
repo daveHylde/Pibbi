@@ -6,13 +6,13 @@ import { ROOT, tmpDir } from "./sandbox.ts";
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { createBashTool } from "@earendil-works/pi-coding-agent";
 
 import handoff from "../extensions/handoff.ts";
-import sessionTmp from "../extensions/session-tmp.ts";
+import sessionTmp, { sessionFolders } from "../extensions/session-tmp.ts";
 import { execGroup } from "../extensions/group-exec.ts";
 import { startedAt } from "../extensions/wizard/plan.ts";
 
@@ -112,6 +112,22 @@ test("a resumed session gets its earlier folder back, unless another running pro
 	instance(m.env).start("s1", "resume");
 	assert.notEqual(m.env.TMPDIR, dir);
 	assert.equal(dirname(m.env.TMPDIR!), m.root);
+});
+
+test("before any session has had a folder there are none", () => {
+	assert.deepEqual(sessionFolders(machine().env), []);
+});
+
+test("a folder whose record is missing or cut off is no session's, and no session takes it", () => {
+	const m = machine();
+	const strays = ["none", "cut"].map((name) => join(m.root, name));
+	for (const dir of strays) mkdirSync(dir, { recursive: true });
+	writeFileSync(join(strays[1], ".owner.json"), '{"session":"s1",');
+	instance(m.env).start("s1");
+	assert.equal(dirname(m.env.TMPDIR!), m.root);
+	assert.ok(!strays.includes(m.env.TMPDIR!));
+	assert.deepEqual(readdirSync(strays[0]), []);
+	assert.equal(readFileSync(join(strays[1], ".owner.json"), "utf8"), '{"session":"s1",');
 });
 
 test("another session in the same process gets a folder of its own, and going back returns the first one", () => {

@@ -25,15 +25,18 @@ type proc struct {
 
 // userProcs reads the user's processes. Another user's, and one that is gone or
 // cannot be read, are left out; so is every one where there is no /proc.
-func userProcs() []proc {
-	entries, _ := os.ReadDir("/proc")
+func userProcs() []proc { return procsIn("/proc") }
+
+// procsIn is userProcs of the /proc at root.
+func procsIn(root string) []proc {
+	entries, _ := os.ReadDir(root)
 	var out []proc
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil {
 			continue
 		}
-		dir := "/proc/" + e.Name()
+		dir := root + "/" + e.Name()
 		info, err := os.Stat(dir)
 		if err != nil {
 			continue
