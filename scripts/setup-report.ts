@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { agentDirPath } from "../extensions/settings-file.ts";
 import { statsFilePath } from "../extensions/usage-stats.ts";
 import { createParts, type Entry, type Part, type Tokens, type Weeks } from "./setup-parts.ts";
+import { retroPart } from "./setup-retro.ts";
 
 const HOUR = 3_600_000;
 const WEEK = 7 * 24 * HOUR;
@@ -638,6 +639,7 @@ async function main(argv: string[]): Promise<void> {
 	else if (!read) notes.push(`GitHub could not be read, so pull request and CI numbers are left out: ${unread.join("; ")}`);
 	else if (unread.length) notes.push(`GitHub could not be read for ${unread.join("; ")}: pull request and CI numbers leave it out.`);
 
+	const retro = retroPart(periods, (both) => sideBySide("sessions", both, (count) => count));
 	const report = {
 		periods,
 		repos: named.length ? named : null,
@@ -648,6 +650,7 @@ async function main(argv: string[]): Promise<void> {
 		tokens: parts.tokens(sideBySide),
 		parts: parts
 			.finish({ skipped, repos: [...roots], pair: sideBySide })
+			.concat(retro ?? [])
 			.sort((a, b) => (sort === "use" ? (b.uses?.current ?? -1) - (a.uses?.current ?? -1) : 0) || cost(b) - cost(a) || a.id.localeCompare(b.id)),
 		sort,
 		notes,
@@ -754,6 +757,8 @@ export function render({ periods, repos: limit, time, checks, reviewers, pullReq
 	);
 	const gap = tokens.gapPercent.current === null ? "n/a" : `${tokens.gapPercent.current} %`;
 	lines.push("", `Input tokens: estimated ${amount(tokens.estimated.current)} (${amount(tokens.estimated.previous)}), reported ${amount(tokens.reported.current)} (${amount(tokens.reported.previous)}), of which cached ${amount(tokens.cached.current)} and new ${amount(tokens.new.current)}; estimate off by ${gap}`);
+	const retro = parts.find((part) => part.kind === "retro");
+	if (retro) lines.push("", `Automatic retro: model runs ${beside(retro.uses!)}, ${beside(retro.hours!, " h")}, new tokens ${amount(retro.tokens.new.current)} (${amount(retro.tokens.new.previous)}), cached ${amount(retro.tokens.cached.current)} (${amount(retro.tokens.cached.previous)}), last used ${retro.lastUsed?.slice(0, 10) ?? "-"}`);
 	lines.push("", `Parts, sorted by ${sort}:`, ...partTable(parts.slice(0, TEXT_PARTS)));
 	if (parts.length > TEXT_PARTS) lines.push(`… ${parts.length - TEXT_PARTS} more parts in --json`);
 	if (notes.length) lines.push("", ...notes);

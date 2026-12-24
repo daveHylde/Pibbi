@@ -548,3 +548,30 @@ test("given unused parts, when the report runs, then the text shows the most exp
 	assert.deepEqual(ids(), ["tool:big_unused", "tool:small_unused", "tool:busy"]);
 	assert.equal(ids("--sort", "use")[0], "tool:busy");
 });
+
+test("given the automatic retro's model runs, when the report runs, then the retro is a part of its own, this week beside the week before", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	const lib = f.repo("lib");
+	/** One model run of the retro: `hours` long, its log where retro-check.ts keeps them. */
+	const retroRun = (id: string, from: number, hours: number, usage: Record<string, number>) => {
+		const entries = [used(model(from, from + hours * HOUR), usage)];
+		const header = { type: "session", id, timestamp: iso(from), cwd };
+		f.write(`.pi/agent/sessions/retro-runs/${iso(from).replace(/[:.]/g, "-")}_${id}.jsonl`, [header, ...entries].map((entry) => JSON.stringify(entry)).join("\n"));
+	};
+	f.session("work", cwd, [used(model(ago(10), ago(10) + 1000), { input: 5 })]);
+	retroRun("proposer", ago(1), 1, { input: 100, cacheWrite: 20, cacheRead: 1000 });
+	retroRun("challenger", ago(1) + 2 * HOUR, 0.5, { input: 10, cacheRead: 200 });
+	retroRun("older", ago(9), 2, { input: 7, cacheRead: 70 });
+
+	const report = f.report("--repo", "lib");
+	const retro = part(report, "retro:automatic");
+
+	assert.equal(retro.area, "workflow");
+	assert.deepEqual(retro.uses, { current: 2, previous: 1 });
+	assert.deepEqual(retro.sessions, { current: 2, previous: 1 });
+	assert.deepEqual(retro.hours, { current: 1.5, previous: 2 });
+	assert.deepEqual(retro.tokens, { cached: { current: 1200, previous: 70 }, new: { current: 130, previous: 7 } });
+	assert.equal(retro.lastUsed, iso(ago(1) + 2.5 * HOUR));
+	assert.match(f.run("--repo", "lib"), /^Automatic retro: .*2 \(1\).*1\.5 h \(2 h\)/m);
+});

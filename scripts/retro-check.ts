@@ -15,8 +15,14 @@
  * one. `<owner_repo>.retro.json` files of the retro per dispatcher, beside the state file `retro.json`, are merged into
  * it and renamed to `*.merged`.
  *
+ * `/retro` by hand (prompts/retro.md) shares the areas' turn: `review` claims the next area in the same state file (the
+ * one beside the dispatchers', unless `--state` names another) and prints the setup report, its texts and what is on the
+ * card or was refused. `may-file` refuses, exit 1, text that names a private repo in a public one.
+ *
  *   retro-check.ts check --state <file> --checkout <dir>        prints none, run or card
  *   retro-check.ts run --state <file> --checkout <dir>
+ *   retro-check.ts review --checkout <dir> [--repo <repo>]    no --repo: the report of every covered repo
+ *   retro-check.ts may-file --repo <repo> --title <title> --body-file <file>
  *   retro-check.ts measure --state <file>                       shipped changes whose seven days are up
  *   retro-check.ts opened --state <file>                        claims the card; exit 1 when it is taken
  *   retro-check.ts release --state <file>                       no card session started after all
@@ -27,12 +33,13 @@
  * checkout's.
  */
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { activeProfile } from "../extensions/profile-config.ts";
+import { agentDirPath } from "../extensions/settings-file.ts";
 import { maskSecrets, statsFilePath } from "../extensions/usage-stats.ts";
 import { onGitea } from "./lib/forge-address.ts";
 import { runForge } from "./lib/forge-run.ts";
@@ -149,7 +156,8 @@ interface State {
 	kept?: Record<string, number>;
 	/** What shipped lately and which numbers it aimed at, to tell two changes of one number apart. */
 	shipped?: { repo: string; issue: number; title: string; at: number; aims: string[] }[];
-	history: { title: string; outcome: Outcome; reason?: string; at: number; problems: Problem[] }[];
+	/** `repo` and `note`: of a suggestion that was answered. */
+	history: { title: string; outcome: Outcome; reason?: string; at: number; problems: Problem[]; repo?: string; note?: number }[];
 }
 
 const RUNNER =
@@ -401,7 +409,7 @@ function refusal(text: string, repo: string): string | undefined {
 const seenOf = (note: Note) => Number(/^\*\*Seen:\*\* (\d+)/m.exec(note.body)?.[1] ?? 1);
 const noteKey = (note: Note) => `${note.repo}#${note.number}`;
 /** Text for a prompt's data block: masked, and unable to close the block. */
-const fenced = (text: string) => clean(text).replace(/<(?=\s*\/?\s*(notes|friction|report|texts|removals))/gi, "&lt;");
+const fenced = (text: string) => clean(text).replace(/<(?=\s*\/?\s*(notes|friction|report|texts|earlier|removals))/gi, "&lt;");
 const noteBlock = (notes: Note[]) => `<notes>\n${notes.map((n) => `### ${noteKey(n)}\n${fenced(n.title)}\n${fenced(n.body).slice(0, MAX_NOTE)}`).join("\n\n")}\n</notes>`;
 
 type Listed = Note & { labels: { name: string }[] };
@@ -615,10 +623,10 @@ ${counted}`,
 }
 
 /** The setup report of the covered repos; none when it cannot be made, and the run goes on without it. */
-function setupReport(at?: number, days?: number): Report | undefined {
+function setupReport(only = coveredRepos().repos, at?: number, days?: number): Report | undefined {
 	try {
 		// over other than the week, a bare name keeps the report off the forge
-		const repos = coveredRepos().repos.flatMap((repo) => ["--repo", days ? basename(repo) : repo]);
+		const repos = only.flatMap((repo) => ["--repo", days ? basename(repo) : repo]);
 		const args = ["--experimental-strip-types", "--no-warnings", REPORT, "--json", ...repos, ...(days ? ["--days", String(days)] : [])];
 		const env = at ? { ...process.env, DISPATCH_NOW: String(Math.floor(at / 1000)) } : process.env;
 		return JSON.parse(command(process.execPath, args, { timeout: REPORT_TIMEOUT, env })) as Report;
@@ -626,6 +634,45 @@ function setupReport(at?: number, days?: number): Report | undefined {
 		console.error(`retro-check: the setup report was not made: ${(error as Error).message}`);
 		return undefined;
 	}
+}
+
+/**
+ * The next area, recorded as read at once, so that the automatic retro and `/retro` never take the same one; `before`
+ * is what to put back when it was not read after all.
+ */
+function claimArea(file: string, parts: Report["parts"], now: number): { area: Area; before?: number } {
+	return update(file, (s) => {
+		const area = nextArea(s.read ?? {}, now, parts);
+		const before = s.read?.[area];
+		s.read = { ...s.read, [area]: now };
+		return { area, before };
+	});
+}
+
+/** The texts of an area, from every covered checkout. */
+function textsOf(area: Area, checkout: string): string {
+	const pibbi = coveredRepos().repos.some((repo) => basename(repo).toLowerCase() === "pibbi");
+	return areaTexts(area, retroRepos(checkout).map((r) => r.dir), pibbi);
+}
+
+/** What `/retro` by hand starts from: the report of `repo` or of every covered repo, the next area, and the card's past. */
+function review(file: string, checkout: string, repo: string | undefined, now: number): void {
+	const { repos, unset } = coveredRepos();
+	if (unset) console.log(`pibbi.retroRepos is unset, so the retro covers ${repos.join(", ")} alone`);
+	const report = setupReport(repo ? [repo] : repos);
+	const { area } = claimArea(file, report?.parts ?? [], now);
+	console.log(report ? `<report>\n${fenced(render(report))}\n</report>` : "The setup report could not be made.");
+	console.log(`<texts area="${area}">\n${fenced(textsOf(area, checkout))}\n</texts>`);
+	const { suggestion, history, removals, kept } = load(file)!;
+	const long = report && setupReport(repo ? [repo] : repos, now, REMOVAL_DAYS);
+	const extensions = inventory(retroRepos(checkout).map((r) => r.dir)).extensions;
+	console.log(`<removals>\n${long ? fenced(candidateLines(candidates(long.parts, removals ?? [], kept ?? {}, toolsOfPart(extensions), now))) : ""}\n</removals>`);
+	const of = (s: { repo?: string; note?: number }) => (s.repo ? ` (${s.repo}${s.note ? `#${s.note}` : ""})` : "");
+	const card = suggestion ? [`on the card: ${suggestion.title}${of(suggestion)}\n${suggestion.body}`] : [];
+	const refused = history
+		.filter((h) => h.outcome === "refused")
+		.map((h) => [`refused ${new Date(h.at).toISOString().slice(0, 10)}: ${h.title}${of(h)}`, ...h.problems.map(evidence)].join("\n"));
+	console.log(`<earlier>\n${fenced([...card, ...refused].join("\n"))}\n</earlier>`);
 }
 
 function run(file: string, checkout: string, now: number): void {
@@ -642,11 +689,13 @@ function run(file: string, checkout: string, now: number): void {
 	let problems: Problem[] = [];
 	// no note's title: a failed or dropped run proposed none, and its title is listed as not to be repeated
 	let title = "the daily review";
+	let claimed: { area: Area; before?: number } | undefined;
 	try {
 		problems = friction(state, now);
 		const notes = openNotes(state, checkout);
 		const report = setupReport();
-		const area = nextArea(state.read ?? {}, now, report?.parts ?? []);
+		claimed = claimArea(file, report?.parts ?? [], now);
+		const { area } = claimed;
 		title = problems[0]?.error.slice(0, 80) ?? `the review of ${area}`;
 		update(file, (s) => {
 			for (const p of problems) s.handled[p.key] = now;
@@ -654,14 +703,12 @@ function run(file: string, checkout: string, now: number): void {
 			s.offered = state.offered;
 			for (const n of notes) s.offered = { ...s.offered, [noteKey(n)]: now };
 		});
-		const pibbi = repos.some((repo) => basename(repo).toLowerCase() === "pibbi");
 		const dirs = retroRepos(checkout).map((r) => r.dir);
-		const texts = areaTexts(area, dirs, pibbi);
-		const long = report && setupReport(now, REMOVAL_DAYS);
+		const texts = textsOf(area, checkout);
+		const long = report && setupReport(undefined, now, REMOVAL_DAYS);
 		const removable = long ? candidates(long.parts, state.removals ?? [], state.kept ?? {}, toolsOfPart(inventory(dirs).extensions), now) : [];
 		const result = deliberate(state, { problems, notes, report: report ? render(report) : "", numbers: report, removable, area, texts }, checkout);
 		update(file, (s) => {
-			s.read = { ...s.read, [area]: now };
 			if (typeof result === "string") s.history.push({ title, outcome: "dropped", reason: result, at: now, problems });
 			else {
 				s.suggestion = { ...result, at: now };
@@ -669,7 +716,13 @@ function run(file: string, checkout: string, now: number): void {
 			}
 		});
 	} catch (error) {
-		update(file, (s) => s.history.push({ title, outcome: "failed", reason: (error as Error).message, at: now, problems }));
+		update(file, (s) => {
+			if (claimed && s.read?.[claimed.area] === now) {
+				if (claimed.before) s.read[claimed.area] = claimed.before;
+				else delete s.read[claimed.area];
+			}
+			s.history.push({ title, outcome: "failed", reason: (error as Error).message, at: now, problems });
+		});
 		throw error;
 	} finally {
 		update(file, (s) => {
@@ -696,7 +749,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 	if (!s) throw new Error("no suggestion waits for an answer");
 	const close = (outcome: "accepted" | "refused" | "dropped", issue?: number, reason?: string) => {
 		update(file, (fresh) => {
-			fresh.history.push({ title: s.title, outcome, reason, at: now, problems: s.problems });
+			fresh.history.push({ title: s.title, outcome, reason, at: now, problems: s.problems, repo: s.repo, note: s.note });
 			if (s.removal && outcome === "refused") fresh.kept = { ...fresh.kept, [s.removal.part]: now };
 			if (issue && s.removal) {
 				const removal = { ...s.removal, repo: s.repo, issue, title: s.title, next: now, attempts: [], failedReads: 0 };
@@ -911,7 +964,7 @@ function judge(file: string, change: Change, shipped: { url: string; at: number 
 	const extra: string[] = [];
 	let harm: { table: string; seen: boolean } | undefined;
 	if (change.metric) {
-		const report = setupReport(shipped.at + WINDOW);
+		const report = setupReport(undefined, shipped.at + WINDOW);
 		if (!report) throw new Error("the number cannot be read without the setup report");
 		const value = metricValue(report, change.metric.path);
 		const numbers = `\`${change.metric.path}\`: ${change.metric.value} when suggested, ${value ?? "not known"} in the week after`;
@@ -1070,7 +1123,7 @@ function main(argv: string[]): number {
 		else words.push(rest[i]);
 	}
 	const usage = () => {
-		console.error("Usage: retro-check.ts check|run|measure|opened|release|answer|repo-dir --state <file> […] (see the file's head)");
+		console.error("Usage: retro-check.ts check|run|review|measure|opened|release|answer|repo-dir|may-file […] (see the file's head)");
 		return 2;
 	};
 	if (verb === "repo-dir") {
@@ -1080,9 +1133,19 @@ function main(argv: string[]): number {
 		console.log(found.dir);
 		return 0;
 	}
+	if (verb === "may-file") {
+		if (!flags.repo || !flags.title || !flags["body-file"]) return usage();
+		const refused = refusal(`${flags.title}\n${readFileSync(flags["body-file"], "utf8")}`, flags.repo);
+		if (refused) console.error(`retro-check: it may not be filed: ${refused}`);
+		return refused ? 1 : 0;
+	}
 	let file = flags.state;
-	if (!file || !["check", "run", "measure", "opened", "release", "answer"].includes(verb)) return usage();
-	if ((verb === "check" || verb === "run") && !flags.checkout) return usage();
+	if (verb === "review" && !file) {
+		file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "herr-nilsson", "retro.json");
+		mkdirSync(dirname(file), { recursive: true });
+	}
+	if (!file || !["check", "run", "review", "measure", "opened", "release", "answer"].includes(verb)) return usage();
+	if ((verb === "check" || verb === "run" || verb === "review") && !flags.checkout) return usage();
 	if (verb === "answer" && (!flags.home || (words[0] !== "yes" && words[0] !== "no"))) return usage();
 	// a card opened before the states were merged still names its dispatcher's own
 	const shared = join(dirname(file), "retro.json");
@@ -1098,6 +1161,10 @@ function main(argv: string[]): number {
 	});
 	if (verb === "measure") {
 		measure(file, now);
+		return 0;
+	}
+	if (verb === "review") {
+		review(file, flags.checkout, flags.repo, now);
 		return 0;
 	}
 	const state = load(file)!;
