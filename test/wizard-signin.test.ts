@@ -29,6 +29,10 @@ interface Opts {
 	after?: number;
 	/** The address the page is at as soon as it is open, signed in or not: the login page redirects there. */
 	redirect?: string;
+	/** Where the user's part in the window ends up, when not {@link INSIDE}. */
+	inside?: string;
+	/** The pages answer no look for this long after the window opened one, in milliseconds. */
+	blind?: number;
 	/** The sign-in does not survive the change to headless. */
 	lost?: boolean;
 	noCli?: boolean;
@@ -119,7 +123,7 @@ function fakeBrowser(opts: Opts) {
 						sessions.delete(name);
 					} else if ((opts.user ?? "signs") === "signs") {
 						window.cookies.add(at);
-						window.url = INSIDE.replace("app.example.com", at);
+						window.url = (opts.inside ?? INSIDE).replace("app.example.com", at);
 					}
 				}, opts.after ?? 50);
 			}
@@ -135,6 +139,7 @@ function fakeBrowser(opts: Opts) {
 			if (a.includes("password")) return reply({ result: !!opts.loginForm && !browser.headed });
 			return reply({ result: signedIn(browser) });
 		}
+		if (command === "tab" && opts.blind && Date.now() - browser.opened! < opts.blind) return failed("the page is loading");
 		if (command === "tab" && opts.bounce && !browser.headed && Date.now() - browser.opened! > 300) return reply({ tabs: [{ url: PAGE }] });
 		if (command === "tab") return reply({ tabs: [{ url: opts.redirect ?? (signedIn(browser) ? browser.url : PAGE) }] });
 		return failed(`unknown command ${words.join(" ")}`);
@@ -289,6 +294,20 @@ for (const [which, opts] of [
 		none(s);
 		await s.call("wizard_plan", { op: "stop" });
 	});
+
+test("a sign seen on a page that asks for a code is not reported as a sign-in, and the agent is told to look", async () => {
+	const s = await running({ inside: "https://app.example.com/dashboard/2fa", after: 2500 });
+	const said = await s.run({ signin: signin({ text: undefined, address: "https://app.example.com/dashboard" }) });
+	assert.doesNotMatch(said, /user signed in|browser is signed in/i);
+	assert.match(said, /\blook\b[\s\S]*agent-browser/i);
+});
+
+test("a first answer that already has the address proves nothing, however late the pages answer", async () => {
+	const s = await running({ redirect: "https://sso.example.org/login", user: "waits", blind: 2300 });
+	assert.match(await s.run({ signin: signin({ text: undefined, address: "https://sso.example.org/" }) }), /proves nothing/);
+	none(s);
+	await s.call("wizard_plan", { op: "stop" });
+});
 
 test("an address that proves nothing leaves an earlier sign-in as it was", async () => {
 	const opts: Opts = {};
