@@ -2091,7 +2091,10 @@ gets a yes: it is then `ready-for-agent` work.
   file): neither reads the other's area again that week. What it finds becomes
   notes, their numbers in them, filed in a public repo only after the script's
   check for private names (`may-file`); what is on the automatic retro's card, or
-  was refused without new evidence, is left out. It then turns repeated reviewer findings and failure-memory entries
+  was refused without new evidence, is left out. A removal, or a change with a
+  number of the report to improve, that you confirm there is recorded
+  (`scripts/retro-check.ts accept`), so it is watched for harm and measured as a
+  card's is; a protected part is refused. It then turns repeated reviewer findings and failure-memory entries
   since the last flush into notes (the cutoff is per repo and per machine, in
   `<agent dir>/retro-last-flush`, since the stats are), closes what main
   already has, merges duplicates, ranks by expected gain (hours, then tokens;

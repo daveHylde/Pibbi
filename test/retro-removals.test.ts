@@ -263,3 +263,25 @@ test("a removal of a part without a description of its own says what it is for, 
 	assert.match(by.read().suggestion.body, /## What it is for\n\nHas the last answer put again/);
 	assert.doesNotMatch(by.read().suggestion.body, /\/home\/david/);
 });
+
+test("a removal accepted through /retro by hand is recorded as a yes on the card is, and a protected part is not", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", title: "Load wait-what on demand", body: "**Kind:** skill\n**Seen:** 1\n" }));
+	const accept = (part: string) => b.prompted("accept", { "<repo>": "o/x", "<n>": "430", "--remove <part id>": `--remove ${part} --state ${b.state}` });
+	const refused = accept("tool:verify_gate");
+	assert.equal(refused.code, 1);
+	assert.match(refused.err, /may not be removed: tool:verify_gate/);
+	for (const _ of [1, 2]) assert.equal(accept("skill:wait-what").code, 0);
+	const { removals, changes } = b.read();
+	assert.equal(removals.length, 1);
+	assert.deepEqual([removals[0].part, removals[0].stage, removals[0].repo, removals[0].issue], ["skill:wait-what", "on-demand", "o/x", 430]);
+	assert.equal(changes.length, 1);
+	assert.deepEqual([changes[0].removal, changes[0].metric.path, changes[0].kind], ["skill:wait-what", "part.skill:wait-what", "skill"]);
+	ship(b, 60);
+	for (const minute of [70, 80, 100]) log(b, `t${minute}`, later(minute), [{ name: "read", arguments: { path: "/s/skills/wait-what/SKILL.md" } }]);
+	b.at(110);
+	assert.equal(b.measure().code, 0);
+	assert.equal(b.read().suggestion.undoes, "skill:wait-what");
+});

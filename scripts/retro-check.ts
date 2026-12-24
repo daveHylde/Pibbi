@@ -24,11 +24,13 @@
  * `/retro` by hand (prompts/retro.md) shares the areas' turn: `review` claims the next area in the same state file (the
  * one beside the dispatchers', unless `--state` names another) and prints the setup report, its texts and what is on the
  * card or was refused. `may-file` refuses, exit 1, text that names a private repo in a public one.
+ * `accept` records a removal or a numbered change the user accepted there, so it is watched and measured as a card's is.
  *
  *   retro-check.ts check --state <file> --checkout <dir>        prints none, run or card
  *   retro-check.ts run --state <file> --checkout <dir>
  *   retro-check.ts review --checkout <dir> [--repo <repo>]    no --repo: the report of every covered repo
  *   retro-check.ts may-file --repo <repo> --title <title> --body-file <file>
+ *   retro-check.ts accept --repo <repo> --issue <n> (--remove <part id> | --metric <path>) [--state <file>]
  *   retro-check.ts measure --state <file>                       shipped changes whose seven days are up
  *   retro-check.ts opened --state <file>                        claims the card; exit 1 when it is taken
  *   retro-check.ts release --state <file>                       no card session started after all
@@ -57,7 +59,7 @@ import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type
 import { loops } from "./retro-loops.ts";
 import { editSection } from "./retro-edits.ts";
 import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred, createLabel } from "./retro-own.ts";
-import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, ownPurpose, freeRemoval, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
+import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, ownPurpose, removalBarred, freeRemoval, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
 import { render, type Report } from "./setup-report.ts";
@@ -1034,6 +1036,50 @@ function readNote(repo: string, number: number, own: string): { body: string; ur
 	return has("ready-for-agent") && body.startsWith(own) ? { body, url, done: true } : `${repo}#${number} is no longer needs-triage`;
 }
 
+type Done = Pick<NonNullable<State["suggestion"]>, "title" | "repo" | "body" | "problems" | "metric" | "removal" | "undo" | "undoes">;
+
+/** What accepted work leaves to follow: the removal to watch and the change to measure. `answer` and `accept` record both here. */
+function follow(state: State, done: Done, issue: number, now: number): void {
+	const { title, repo, problems, metric, undo, undoes } = done;
+	if (done.removal) {
+		const removal = { ...done.removal, repo, issue, title, next: now, attempts: [], failedReads: 0 };
+		state.removals = [...(state.removals ?? []).filter((r) => r.part !== removal.part), removal];
+	}
+	if (undoes) {
+		state.removals = state.removals?.filter((r) => r.part !== undoes);
+		state.kept = { ...state.kept, [undoes]: now };
+	}
+	// without measured friction or a number of the report there is nothing to compare
+	if (!problems.length && !metric) return;
+	const kind = /^\*\*Kind:\*\* (.+)$/m.exec(done.body)?.[1] ?? "rule";
+	const change = { title, repo, issue, kind, problems, undo, metric, removal: done.removal?.part, next: now + WINDOW };
+	state.changes = [...(state.changes ?? []).filter((c) => !sameChange(change)(c)), change];
+}
+
+/** Records a change the user accepted through `/retro` by hand, its note's issue `issue`, so it is followed as a card's is. */
+async function accept(file: string, repo: string, issue: number, part: string | undefined, metricPath: string | undefined, now: number): Promise<void> {
+	if (!covers(coveredRepos().repos, repo)) throw new Error(`the retro does not cover ${repo}`);
+	const barred = part && removalBarred(part);
+	if (barred) throw new Error(`it may not be removed: ${part}: ${barred}`);
+	const path = part ? `part.${part}` : metricPath;
+	if (!path) throw new Error("nothing to follow: name --remove <part id> or --metric <path>");
+	const { title, body } = JSON.parse(forge(["issue", "view", String(issue), "-R", repo, "--json", "title,body,state"])) as { title: string; body: string };
+	const worded = part ? undefined : freeRemoval([title], knownParts());
+	if (worded) throw new Error(`it may not be removed: ${worded}, worded as a removal without --remove`);
+	const report = await setupReport();
+	const unknown = path.startsWith("part.") && !report?.parts.some((p) => `part.${p.id}` === path);
+	const value = report && !unknown ? metricValue(report, path) : null;
+	if (value === null) throw new Error(`the setup report has no number ${path}`);
+	const tools = part ? toolsOfPart(installedParts().extensions)(part) : [];
+	update(file, (s) => {
+		// the second step of a removal: it loads on demand already
+		const stage: Stage = s.removals?.some((r) => r.part === part && r.stage === "on-demand" && r.shipped) ? "delete" : "on-demand";
+		follow(s, { title, repo, body, problems: [], metric: { path, value }, removal: part ? { part, stage, tools } : undefined }, issue, now);
+		s.history.push({ title, outcome: "accepted", at: now, problems: [], repo, note: issue });
+	});
+	console.log(`recorded ${repo}#${issue}: ${part ? `the removal of ${part}` : path} is followed once its PR has merged`);
+}
+
 function answer(file: string, state: State, verb: "yes" | "no", home: string, priority: string | undefined, now: number): void {
 	const s = state.suggestion;
 	if (!s) throw new Error("no suggestion waits for an answer");
@@ -1041,19 +1087,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 		update(file, (fresh) => {
 			fresh.history.push({ title: s.title, outcome, reason, at: now, problems: s.problems, repo: s.repo, note: s.note });
 			if (s.removal && outcome === "refused") fresh.kept = { ...fresh.kept, [s.removal.part]: now };
-			if (issue && s.removal) {
-				const removal = { ...s.removal, repo: s.repo, issue, title: s.title, next: now, attempts: [], failedReads: 0 };
-				fresh.removals = [...(fresh.removals ?? []).filter((r) => r.part !== removal.part), removal];
-			}
-			if (issue && s.undoes) {
-				fresh.removals = fresh.removals?.filter((r) => r.part !== s.undoes);
-				fresh.kept = { ...fresh.kept, [s.undoes]: now };
-			}
-			// without measured friction or a number of the report there is nothing to compare
-			if (issue && (s.problems.length || s.metric)) {
-				const kind = /^\*\*Kind:\*\* (.+)$/m.exec(s.body)?.[1] ?? "rule";
-				fresh.changes = [...(fresh.changes ?? []), { title: s.title, repo: s.repo, issue, kind, problems: s.problems, undo: s.undo, metric: s.metric, removal: s.removal?.part, next: now + WINDOW }];
-			}
+			if (issue) follow(fresh, s, issue, now);
 			fresh.candidates = unanswered(fresh.candidates ?? [], s);
 			// the card listed the retro's own fixes made before it opened
 			fresh.own = fresh.own?.filter((o) => o.at > (s.opened ?? s.at));
@@ -1499,11 +1533,11 @@ async function main(argv: string[]): Promise<number> {
 		return refused ? 1 : 0;
 	}
 	let file = flags.state;
-	if (verb === "review" && !file) {
+	if ((verb === "review" || verb === "accept") && !file) {
 		file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "herr-nilsson", "retro.json");
 		mkdirSync(dirname(file), { recursive: true });
 	}
-	if (!file || !["check", "run", "review", "measure", "opened", "release", "answer"].includes(verb)) return usage();
+	if (!file || !["check", "run", "review", "accept", "measure", "opened", "release", "answer"].includes(verb)) return usage();
 	if ((verb === "check" || verb === "run" || verb === "review") && !flags.checkout) return usage();
 	if (verb === "answer" && (!flags.home || (words[0] !== "yes" && words[0] !== "no"))) return usage();
 	// a card opened before the states were merged still names its dispatcher's own
@@ -1520,6 +1554,11 @@ async function main(argv: string[]): Promise<number> {
 	});
 	if (verb === "measure") {
 		await measure(file, now);
+		return 0;
+	}
+	if (verb === "accept") {
+		if (!flags.repo || !/^\d+$/.test(flags.issue ?? "")) return usage();
+		await accept(file, flags.repo, Number(flags.issue), flags.remove, flags.metric, now);
 		return 0;
 	}
 	if (verb === "review") {

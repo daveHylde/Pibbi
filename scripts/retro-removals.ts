@@ -48,6 +48,9 @@ export interface Removal {
 	undone?: boolean;
 }
 
+/** Why a part may not be removed, when it may not. */
+export const removalBarred = (part: string): string | undefined => (REMOVABLE_KINDS.has(part.slice(0, part.indexOf(":"))) ? (protectedReason(part) ?? undefined) : "no part of a kind that is removed");
+
 /** What a part's tokens cost: a cached one costs about a tenth of a new one. */
 const cost = ({ tokens }: Part) => (tokens.new.current ?? 0) + (tokens.cached.current ?? 0) / 10;
 
