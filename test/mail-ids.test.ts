@@ -600,7 +600,35 @@ test("a withdraw all forwarded from another machine is delivered", () => {
 test("a withdraw all that is not delivered takes nothing back", () => {
 	const o = org();
 	o.send("", "herr-nilsson-x", "from gone-a: decide: A?");
+	o.send("", "herr-nilsson-x", "from gone-a: waiting: a card in my tab");
 	fs.writeFileSync(path.join(o.T, "bin/herdr"), "#!/bin/sh\n[ \"$2\" = prompt ] && exit 1\nexit 0\n", { mode: 0o755 });
 	assert.notEqual(o.send("", "gone-a", DROPPED, CODE).status, 0);
+	assert.notEqual(o.send(HN, "gone-a", "from herr-nilsson: withdraw q1: dropped").status, 0);
 	assert.equal(withdrawnIn(o), "");
+	assert.equal(o.take("herr-nilsson-x"), "from gone-a: decide q1: A?\n\nfrom gone-a: waiting q2: a card in my tab");
+});
+
+test("withdraw all leaves a question already answered, whose answer can still be corrected (#565)", () => {
+	const o = org();
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: A or B?"); // q1
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: C or D?"); // q2
+	o.send(HN, "spec1-owner", "from herr-nilsson: ask the user: merge #4?"); // q3
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: E or F?"); // q4, never answered
+	assert.equal(o.send(HN, "spec1-owner", "from herr-nilsson: decided q1: A, because x; decided q2: C, because y").status, 0);
+	assert.equal(o.send(HN, "spec1-owner", "from herr-nilsson: progress: noted\ndecided q3: merge, because green").status, 0);
+	assert.equal(o.send("", "spec1-owner", DROPPED, CODE).status, 0);
+	assert.equal(withdrawnIn(o), "q4\tdispatcher\t#565 was closed as not planned\n");
+	const correction = o.send(HN, "spec1-owner", "from herr-nilsson: decided q1: B after all, because z");
+	assert.equal(correction.status, 0, correction.stderr);
+});
+
+test("an answer that is not delivered leaves its question open (#565)", () => {
+	const o = org();
+	o.send("", "herr-nilsson-x", "from gone-a: decide: A?");
+	const herdr = path.join(o.T, "bin/herdr");
+	fs.writeFileSync(herdr, "#!/bin/sh\n[ \"$2\" = prompt ] && exit 1\nexit 0\n", { mode: 0o755 });
+	assert.notEqual(o.send(HN, "gone-a", "from herr-nilsson: decided q1: A, because x").status, 0);
+	fs.writeFileSync(herdr, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	assert.equal(o.send("", "gone-a", DROPPED, CODE).status, 0);
+	assert.match(withdrawnIn(o), /^q1\t/);
 });
