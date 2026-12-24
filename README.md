@@ -2173,7 +2173,11 @@ turns out to need a yes. An urgent one is marked next and herr-nilsson is mailed
 what was found, what is changed and how to undo it. The next card lists them all.
 Code keeps a card for what the proposal shows to need one: removing or switching
 off a part, loosening a safety check or a protected part, the retro itself,
-production, access, secrets, accounts, stored data or a running cost. An urgent
+production, access, secrets, accounts, stored data or a running cost. Each file
+it names counts as every part a change to it can change, with the tools and
+guards an extension registers; one protected part is enough, and a file that
+belongs to no part (a repo's own code among them) or a path not written plainly
+takes a card. An urgent
 one whose title, what, cause or fix uses a word of those (drop, skip, raise,
 allow, paid and so on) gets a card too. At most two
 urgent fixes are filed a day, and a title or friction fixed that way once gets a
