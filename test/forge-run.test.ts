@@ -379,6 +379,20 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		assert.deepEqual([idle.status, idle.conclusion, idle.completedAt], ["QUEUED", "", "0001-01-01T00:00:00Z"]);
 	});
 
+	test("tingfinn's snapshot shows a Gitea repo's open PR, its failed check and its run", { skip: spawnSync("go", ["version"]).status !== 0 && "no Go" }, async () => {
+		const { sha, pr } = await feature("fail-board");
+		await until("the check fails", () => list("--commit", sha), (runs) => runs.some((r: any) => r.workflowName === "Checks" && r.status === "completed"));
+		const bin = path.join(tmpDir("tingfinn-"), "tingfinn");
+		const built = spawnSync("go", ["build", "-modcacherw", "-o", bin, "."], { cwd: path.resolve(SKILLS, "../../tingfinn"), encoding: "utf8", timeout: 5 * 60_000 });
+		assert.equal(built.status, 0, built.stderr);
+		const shown = run(bin, ["snapshot", "--slots", ""]);
+		assert.equal(shown.status, 0, shown.stderr);
+		assert.match(shown.stdout, new RegExp(`#${pr}\\b`), shown.stdout);
+		assert.match(shown.stdout, /Checks/, shown.stdout);
+		process.stderr.write(shown.stdout);
+		forge("pr", "close", pr);
+	});
+
 	test("what is not covered on Gitea is said", () => {
 		assert.match(fails("run", "watch", "1"), /not covered on Gitea/);
 		assert.match(fails("run", "list", "--all"), /not covered on Gitea/);
