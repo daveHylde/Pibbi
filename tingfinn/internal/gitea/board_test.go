@@ -1,4 +1,4 @@
-package gitea
+package gitea_test
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	board "github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gitea"
 )
 
 // #1 is a spec with an open ticket (#2) and a closed one (#3), and is blocked by
@@ -21,7 +22,7 @@ const issues = `[
 
 func TestPriorityBoard(t *testing.T) {
 	f := &fake{out: map[string]string{"issue list": issues, "label list": `[{"name":"parked"},{"name":"priority:high"}]`}}
-	got, err := New(f, repo).PriorityBoard(context.Background())
+	got, err := gitea.New(f, repo).PriorityBoard(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestPriorityBoard(t *testing.T) {
 
 func TestPriorityBoardWithoutPriorityLabels(t *testing.T) {
 	f := &fake{out: map[string]string{"issue list": `[]`, "label list": `[{"name":"parked"}]`}}
-	got, err := New(f, repo).PriorityBoard(context.Background())
+	got, err := gitea.New(f, repo).PriorityBoard(context.Background())
 	if got == nil || len(got) != 0 || err != nil {
 		t.Errorf("an empty board is read: %v %v", got, err)
 	}
@@ -47,7 +48,7 @@ func TestPriorityBoardWithoutPriorityLabels(t *testing.T) {
 func TestPriorityBoardErrors(t *testing.T) {
 	for _, call := range []string{"issue list", "label list"} {
 		f := &fake{out: map[string]string{"issue list": issues, "label list": `[]`}, fail: map[string]bool{call: true}}
-		if got, err := New(f, repo).PriorityBoard(context.Background()); got != nil || err == nil || !strings.Contains(err.Error(), "boom") {
+		if got, err := gitea.New(f, repo).PriorityBoard(context.Background()); got != nil || err == nil || !strings.Contains(err.Error(), "connection refused") {
 			t.Errorf("%s: %v %v", call, got, err)
 		}
 	}
