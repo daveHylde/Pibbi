@@ -1202,6 +1202,18 @@ function sameNumber(file: string, change: Change, at: number): string[] {
 		.map((o) => `${o.repo}#${o.issue} (${o.title})`);
 }
 
+/** One week of a signal: how often it was seen, in how much work. */
+type Sample = { seen: number; of: number };
+
+/**
+ * A rise that is more than noise: more than the week before's rate gives in the week after's work, by more than twice the
+ * square root of that number plus one. So from nothing it takes three, and a busier week alone is no rise.
+ */
+function rose(before: Sample, after: Sample): boolean {
+	const expected = (before.seen / before.of) * after.of;
+	return after.seen - expected > 2 * Math.sqrt(expected + 1);
+}
+
 /** What could show that a removal did harm, in the week before it shipped and the week after. */
 function harmTable(file: string, change: Change, at: number): { table: string; seen: boolean } {
 	const all = inScope(statsLines());
@@ -1216,21 +1228,38 @@ function harmTable(file: string, change: Change, at: number): { table: string; s
 		}
 		const calls = lines.filter((l) => l.kind === "tool").length;
 		const pulls = coveredRepos().repos.map((repo) => mergedBetween(repo, from, to));
-		const merged = pulls.some((p) => !p) ? undefined : pulls.flat().length;
 		return {
-			"Attempts to use it": found.attempts.length,
-			"Failed reads of its files": found.failedReads,
-			"Gate findings": lines.filter((l) => l.kind === "findings").reduce((n, l) => n + (l.findings?.length ?? 0), 0),
-			"Repeated errors": [...errors.values()].filter((n) => n > 1).length,
-			"Failed tool calls per 1000": calls ? Math.round((lines.filter((l) => l.kind === "tool_error").length * 10_000) / calls) / 10 : undefined,
-			"Gate rounds per merged PR": merged ? Math.round((lines.filter((l) => l.kind === "verdict").length * 10) / merged) / 10 : undefined,
+			// these two are about the part itself, so any rise in them counts
+			part: { "Attempts to use it": found.attempts.length, "Failed reads of its files": found.failedReads },
+			calls,
+			merged: pulls.some((p) => !p) ? 0 : pulls.flat().length,
+			perCall: {
+				"Gate findings": lines.filter((l) => l.kind === "findings").reduce((n, l) => n + (l.findings?.length ?? 0), 0),
+				"Repeated errors": [...errors.values()].filter((n) => n > 1).length,
+				"Failed tool calls": lines.filter((l) => l.kind === "tool_error").length,
+			},
+			verdicts: lines.filter((l) => l.kind === "verdict").length,
 		};
 	};
 	const before = count(at - WINDOW, at);
 	const after = count(at, at + WINDOW);
-	const rows = (Object.keys(after) as (keyof typeof after)[]).map((key) => `| ${key} | ${before[key] ?? "-"} | ${after[key] ?? "-"} |`);
-	const seen = (Object.keys(after) as (keyof typeof after)[]).some((key) => (after[key] ?? 0) > (before[key] ?? Infinity));
-	return { table: `| | 7 days before | 7 days after |\n| --- | --- | --- |\n${rows.join("\n")}`, seen };
+	const enough = Math.min(before.calls, after.calls) >= MIN_CALLS;
+	const rate = (n: number, of: number, scale: number) => (of ? Math.round((n * scale * 10) / of) / 10 : "-");
+	let seen = false;
+	const rows: string[] = [];
+	const row = (label: string, a: number | string, b: number | string, harm: boolean) => {
+		rows.push(`| ${label} | ${a} | ${b} |`);
+		seen ||= harm;
+	};
+	for (const key of Object.keys(after.part) as (keyof typeof after.part)[]) row(key, before.part[key], after.part[key], after.part[key] > before.part[key]);
+	for (const key of Object.keys(after.perCall) as (keyof typeof after.perCall)[]) {
+		const harm = enough && rose({ seen: before.perCall[key], of: before.calls }, { seen: after.perCall[key], of: after.calls });
+		row(`${key} per 1000 calls`, rate(before.perCall[key], before.calls, 1000), rate(after.perCall[key], after.calls, 1000), harm);
+	}
+	const gated = before.merged > 0 && after.merged > 0 && rose({ seen: before.verdicts, of: before.merged }, { seen: after.verdicts, of: after.merged });
+	row("Gate rounds per merged PR", rate(before.verdicts, before.merged, 1), rate(after.verdicts, after.merged, 1), gated);
+	const few = enough ? "" : `\n\nA week has fewer than ${MIN_CALLS} tool calls, so the rows per 1000 calls are no evidence either way.`;
+	return { table: `| | 7 days before | 7 days after |\n| --- | --- | --- |\n${rows.join("\n")}${few}`, seen };
 }
 
 /** The result of one shipped change: its friction and its number again, what else shipped, and for a removal the harm. */

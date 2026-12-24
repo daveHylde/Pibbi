@@ -86,7 +86,7 @@ export const removableLines = (list: Removable[]) => list.slice(0, MAX_LISTED).m
 export const removalSections = (c: Removable) => [
 	`## The step\n\n\`${c.part}\`: ${STEP[c.stage]}. This binds the work, whatever the fix says.`,
 	`## What it costs\n\nIn the last ${REMOVAL_DAYS} days ${c.sessions} sessions had it and none used it: about ${c.tokens} tokens (a cached token counted as a tenth).`,
-	`## Signals of harm\n\nAn attempt to use it (${HARM_ATTEMPTS} bring the card to undo this at once), a failed read of its files, more gate findings or repeated errors, more failed tool calls per 1000, more gate rounds per merged pull request.`,
+	`## Signals of harm\n\nAn attempt to use it (${HARM_ATTEMPTS} bring the card to undo this at once), a failed read of its files, or, seven days after shipping, a rise that is more than noise in gate findings, repeated errors or failed tool calls per 1000 tool calls, or in gate rounds per merged pull request (noise: at most twice the square root of what the week before predicts, plus one).`,
 ];
 
 const REMOVES = "(?:remov(?:e|es|ing)|delet(?:e|es|ing)|disabl(?:e|es|ing)|unload(?:s|ing)?|uninstall(?:s|ing)?|drop(?:s|ping)?|retir(?:e|es|ing)|(?:switch|turn)(?:es|s|ing)? off)";

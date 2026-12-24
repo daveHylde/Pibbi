@@ -94,12 +94,28 @@ test("a part made to load on demand is measured by its cost, and offered for del
 	assert.equal(b.retro().code, 0);
 	assert.equal(b.answer("yes").code, 0);
 	ship(b, 60);
+	// twice as busy after: twice the findings and failures at the same rate are no harm
+	const findings = (at: number, n: number) => b.record({ at, kind: "findings", findings: Array.from({ length: n }, () => ({})) });
+	week(b, 30, 4, 1000);
+	findings(30, 6);
+	week(b, 120, 8, 2000);
+	findings(120, 12);
 	b.at(60 + 7 * DAY);
+	const unmeasured = fs.readFileSync(b.state, "utf8");
 	assert.equal(b.measure().code, 0);
 	assert.match(comments(b), /Seven days after shipping: helped/);
+	assert.match(comments(b), /\| Failed tool calls per 1000 calls \| 4 \| 4 \|/);
 	assert.match(comments(b), /`part\.skill:wait-what`: \d+ when suggested, \d+ in the week after/);
 	assert.match(comments(b), /\| Attempts to use it \| 0 \| 0 \|/);
 	assert.match(comments(b), /not proof/);
+	const measured = fs.readFileSync(b.state, "utf8");
+	// more than noise: 20 more failures in the same week
+	fs.writeFileSync(b.state, unmeasured);
+	fs.rmSync(path.join(b.T, "comments"));
+	week(b, 130, 20, 0);
+	assert.equal(b.measure().code, 0);
+	assert.match(comments(b), /did not help[\s\S]*There are signs of harm/);
+	fs.writeFileSync(b.state, measured);
 	b.at(31 * DAY);
 	b.reply({ none: true, why: "ordinary" });
 	assert.equal(b.retro().code, 0);

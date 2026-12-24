@@ -2202,9 +2202,14 @@ proposal that words the removal of a part without naming it as a removal is
 refused. The
 card says what it costs and which signs would show harm. Once it has shipped,
 every round counts the attempts to use it in the session logs, and three bring a
-card to undo it at once. Its seven-day result also gives failed reads of its
-files, gate findings, repeated errors, failed tool calls per 1000 and gate rounds
-per merged PR. A refused or undone removal is not suggested again.
+card to undo it at once. Its seven-day result compares the week before with the
+week after and also counts as harm: any rise in attempts to use it or failed reads
+of its files, and a rise that is more than noise in gate findings, repeated errors
+or failed tool calls per 1000 tool calls, or in gate rounds per merged PR. More
+than noise means above what the week before's rate gives for the week after's
+work, by more than twice the square root of that number plus one; the rows per
+1000 calls say nothing when a week has fewer than 1000 tool calls. A refused or
+undone removal is not suggested again.
 The 30-day evidence is made by the day's first run and judges the whole day: a
 removal kept for a later card is checked again, against it and the protected list,
 and dropped when it no longer qualifies or the part was used since. A card that
