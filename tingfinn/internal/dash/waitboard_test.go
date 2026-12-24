@@ -470,3 +470,64 @@ High · 1
 ▶    └─ #3321 Its ticket                   with you: deep
 Low · 1
   #3400 Untouched`
+
+// An item with no live tab leaves its line the issue session's tab and agent,
+// which enter and the row actions use; a and i stay the item's.
+func TestBoardItemWithoutATabKeepsTheSession(t *testing.T) {
+	m, h := boardWaitTest(t, 160)
+	if err := os.WriteFile(m.ov.sessions, []byte(`{"version":1,"repo":"o/r","kids":[{"name":"kid-a","tab":"[2] kid-a","issue":3317,"state":"working"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decide(t, m, `{"action":"Sign in","issue":3317,"tab":"nowhere"}`)
+	wantLine(t, m, "#3317", "▶ #3317 Close staging checks [2] ●")
+	r := boardRowOf(t, m, "#3317")
+	if r.tab == nil || r.tab.ID != "w:t2" || r.agent != "kid-a" || r.wait == nil || r.wait.Action != "Sign in" {
+		t.Fatalf("row = %+v", r)
+	}
+	var told []string
+	for _, d := range m.waitDetail(r) {
+		if d[0] == "tab" {
+			told = append(told, d[1])
+		}
+	}
+	if len(told) != 1 || strings.Contains(told[0], "[2]") || !strings.Contains(told[0], "nowhere") {
+		t.Errorf("i tells the item's tab as %q", told)
+	}
+	selectRow(t, m, "#3317")
+	key(t, m, "enter")
+	if !h.has("tab focus w:t2") {
+		t.Errorf("enter did not focus the session's tab: %v", h.calls)
+	}
+
+	// A session with no tab keeps its name too.
+	if err := os.WriteFile(m.ov.sessions, []byte(waitSessionsJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decide(t, m, `{"action":"Sign in","issue":3317,"tab":"nowhere"}`)
+	if r := boardRowOf(t, m, "#3317"); r.agent != "spec3317-owner" || r.wait == nil {
+		t.Errorf("row = %+v", r)
+	}
+}
+
+// A blocked session whose PR closes an issue that needs triage and is not on
+// the project puts its ▶ on that issue's line, also for the designer.
+func TestBoardBlockedSessionOnATriageIssue(t *testing.T) {
+	m, _ := boardWaitTest(t, 160)
+	if err := os.WriteFile(m.ov.sessions, []byte(`{"version":1,"repo":"o/r","kids":[{"name":"kid-a","tab":"[2] kid-a","pr":9100,"state":"working"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decide(t, m, "")
+	m.ovSetTabs("", []nilsson.Tab{{ID: "w:t2", Pos: 2, Label: "[2] kid-a", Status: "blocked", Agents: []string{"kid-a"}}}, nil)
+	m.ov.prs = []gh.OpenPR{{Number: 9100, Title: "feat: x", Closes: []int{9000}}}
+	m.ov.triage = []gh.TriageIssue{triaged(9000, "Untriaged thing")}
+	for _, role := range []string{"", "designer"} {
+		m.ov.role = role
+		m.ovRebuild()
+		if r := boardRowOf(t, m, "#9000"); r.wait == nil {
+			t.Errorf("role %q: #9000 has no item:\n%s", role, screenText(m))
+		}
+		if s := strings.Join(boardText(m), "\n"); strings.Count(s, "kid-a is blocked") != 0 || strings.Contains(s, "No issue") {
+			t.Errorf("role %q: a second line:\n%s", role, s)
+		}
+	}
+}

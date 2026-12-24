@@ -370,3 +370,29 @@ func TestATicketsParkedSessionIsOnItsSpecsLine(t *testing.T) {
 		t.Errorf("i lacks the reason: %s", s)
 	}
 }
+
+// A parked session that is one of several agents in a tab marks that tab's
+// line, and gets no "no tab" line of its own.
+func TestAParkedSecondAgentOfATabMarksItsLine(t *testing.T) {
+	m := boardModel(t)
+	before := priorityText(m)
+	l := linesWith(before, "#3117")
+	for mc, tabs := range m.ov.tabs {
+		for i := range tabs {
+			if strings.Contains(l, fmt.Sprintf("[%d]", tabs[i].Pos)) && mc == "" {
+				tabs[i].Agents = append([]string{"grill-second"}, tabs[i].Agents...)
+			}
+		}
+	}
+	m.ov.doc.Parked = []nilsson.Parked{{Name: "grill-second", Reason: "waits for Monday"}}
+	got := priorityText(m)
+	if l := linesWith(got, "#3117"); !strings.Contains(l, "⏸") {
+		t.Errorf("#3117 lacks ⏸: %q\n%s", l, got)
+	}
+	if strings.Contains(got, "grill-second") || strings.Contains(got, "no tab ⏸") {
+		t.Errorf("a line of its own:\n%s", got)
+	}
+	if s := iText(t, m, 3117); !strings.Contains(s, "grill-second: waits for Monday") {
+		t.Errorf("i lacks the reason: %s", s)
+	}
+}

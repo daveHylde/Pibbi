@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 )
 
@@ -125,5 +126,22 @@ func TestTriageShowsWithoutTheProject(t *testing.T) {
 	m.ov.boardErr = ""
 	if got := priorityText(m); !strings.Contains(got, "loading…") || !strings.Contains(got, "#9 ") {
 		t.Errorf("loading board =\n%s", got)
+	}
+}
+
+// A ticket not on the project comes from its parent without labels: the triage
+// list's are its own too, so the designer sees a new design ticket.
+func TestTriageLabelsOfATicketOffTheProject(t *testing.T) {
+	m := boardModel(t)
+	m.ov.role = "designer"
+	m.ov.board = append(m.ov.board,
+		forge.Issue{Number: 8000, Title: "Plain spec", Open: true, Subs: []int{8001}, Total: 1},
+		forge.Issue{Number: 8001, Title: "New look", Open: true, Parent: 8000, OffBoard: true})
+	m.ov.triage = []gh.TriageIssue{triaged(8001, "New look", "design", "needs-triage")}
+	if l := onlyLine(t, priorityText(m), "#8001"); !strings.Contains(l, "◇") {
+		t.Errorf("design ticket lacks ◇: %q", l)
+	}
+	if got := m.ov.board[len(m.ov.board)-1].Labels; len(got) != 0 {
+		t.Errorf("the model's board was changed: %v", got)
 	}
 }
