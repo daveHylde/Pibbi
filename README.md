@@ -1433,6 +1433,28 @@ not run: …`). Without a targeted check it says `Checks`.
 
 Set `targetedCheck` only where CI runs the full check on every PR.
 
+### CI's result for HEAD
+
+A repo can name the CI check runs that together are its full check
+(`ciChecks`). Then, right before `verify_gate` would run a full check, it asks
+CI about the pushed commit, and a green answer counts as the full check passed:
+nothing runs locally, the pass is recorded, prove it works follows as after a
+local pass, and the report says `Full check pass (CI passed it on this commit,
+abc1234)`. It counts only when all of this holds:
+
+- nothing is uncommitted: the working tree is HEAD's;
+- the branch changes no file under `.github/workflows/` since its fork point, so
+  it cannot weaken its own check;
+- for every name, `gh api` (`commits/<HEAD>/check-runs?check_name=…`) lists at
+  least one run, all of its runs are in the answer (100 at most), and each is
+  completed with `success` on HEAD.
+
+Anything else (no answer, red, still running, skipped, cancelled, missing) runs
+the check locally. A PR, draft or not, does not matter. A check left to CI on an
+open PR (below) is left there first, without this lookup. `task_done` and
+`/verify` never ask. On Gitea, `forge api` does not cover check runs, so the
+check runs locally there.
+
 ### On an open PR
 
 Once a branch has a recorded full pass and an open PR that is not a draft, a fix
@@ -1441,13 +1463,14 @@ needs only the targeted check and a review of the fix: `verify_gate` then says
 #<n>`. Findings, a missing verdict and everything else that fails closed still
 hold the go ahead back. A [strict branch](#strict-group) is never left to CI,
 also not in the round whose reviewer makes it strict, and neither is a repo with
-an invalid `strictPaths`.
+an invalid `strictPaths`. [Green CI on HEAD](#cis-result-for-head) still counts
+for them.
 
 The gate asks for the PR over REST (`gh api`, `pulls?head=<owner>:<branch>`)
-after the reviewers, right where the full check would run. The full check runs
-when there is no PR, any such PR is a draft, only a fork has a branch of that
-name, or `gh` fails, takes more than 30 seconds or answers unclearly. It also
-runs while the branch's last full check or prove-it-works stage did not pass
+after the reviewers, right where the full check would run. The full check is due
+(run, or taken from [CI's result](#cis-result-for-head)) when there is no PR, any such PR is a draft, only a fork has a branch of that
+name, or `gh` fails, takes more than 30 seconds or answers unclearly. It is also
+due while the branch's last full check or prove-it-works stage did not pass
 (kept per branch in `pibbi-full-owed`, beside the full pass), since CI must not
 be handed a known failure and does not run the proof.
 
@@ -1684,6 +1707,10 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   paths, never remove one, and they are read like `targetedCheck`. A value that
   is not a list of globs runs the full check in every round, and the report says
   so.
+- `ciChecks`: a list of CI check-run names that together are the full check,
+  e.g. `["test", "lint"]`; green on HEAD, they stand for it
+  ([above](#cis-result-for-head)). Read like `check`. Unset: CI is not asked. A
+  value that is not a non-empty list of names is ignored and the report says so.
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
   follows on `verify_gate` (see above), e.g. one that builds the app, starts
   it and screenshots the changed page. Read when the task starts, like
@@ -2071,7 +2098,8 @@ A test file too slow for one process runs in parts (`test/parts.ts`): the
 so run one whole as `node --experimental-strip-types --test "test/<name>*.test.ts"`.
 
 The verify gate's full check here is `typecheck`, `check:diff` and `smoke`. CI
-(`.github/workflows/smoke.yml`) runs the same, split over jobs:
+(`.github/workflows/smoke.yml`) runs the same, split over jobs, and `ciChecks`
+names `pi 1.7.0` and `load smoke (pi 1.7.0)`:
 
 | Jobs | Run |
 |---|---|
