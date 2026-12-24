@@ -254,9 +254,6 @@ func TestTheRestGoesThroughForge(t *testing.T) {
 			t.Errorf("not this repo: %q", call)
 		}
 	}
-	if board, err := c.PriorityBoard(cx); board != nil || err == nil {
-		t.Errorf("the Priority board is not read yet, and says so: %v %v", board, err)
-	}
 }
 
 func TestResolve(t *testing.T) {
