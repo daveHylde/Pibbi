@@ -139,4 +139,33 @@ describe("tingfinn on Gitea", { skip: noDocker || noGo, timeout: 15 * 60_000 }, 
 		assert.match(shown, /held for verification/, shown);
 		assert.doesNotMatch(shown, /forge (pr|api|issue)\b.*exit status/, shown);
 	});
+
+	test("the snapshot's Priority board shows each issue's Priority, tickets, done count and marks", async () => {
+		for (const name of ["priority:high", "priority:medium", "ready-for-agent", "needs-triage"]) await gitea.api("POST", `${at}/labels`, { name, color: "#00ff00" });
+		const create = (title: string, ...args: string[]) => Number(forge("issue", "create", "--title", title, "--body", "x", ...args, "-R", repo).split("/").pop());
+		const spec = create("big spec", "--label", "priority:high");
+		const closed = create("closed ticket", "--parent", String(spec));
+		const landed = create("landed ticket", "--parent", String(spec));
+		create("open ticket", "--parent", String(spec));
+		forge("issue", "close", String(closed), "-R", repo);
+		await file("landed.txt", "l\n", `spec/${spec}-big`);
+		await gitea.api("POST", `${at}/pulls`, { title: "the spec", head: `spec/${spec}-big`, base: "main", body: `- [x] #${landed} landed` });
+		const loose = create("loose end");
+		const blocked = create("blocked work", "--label", "priority:medium", "--label", "ready-for-agent", "--blocked-by", String(loose));
+		create("fresh report", "--label", "needs-triage");
+
+		// A snapshot reads the order as stored for up to 6 minutes; an order without `--cached` stores it anew.
+		run(process.execPath, ["--experimental-strip-types", path.join(ROOT, "scripts/slots.ts"), "order", "--repo", repo]);
+		const ran = fs.readFileSync(path.join(env.FAKE_DIR!, "ran"), "utf8");
+		const shown = run("bash", ["-c", ran.replace(/(\S*\/tingfinn) --decisions/, "$1 snapshot --decisions")]);
+		const board = shown.split("## Priority board")[1]?.split("\n## ")[0] ?? "";
+		const line = (text: string) => board.split("\n").find((l) => l.includes(text)) ?? "";
+		const order = ["High · 1", `#${spec} big spec`, "Medium · 1", `#${blocked} blocked work`, "No priority", `#${loose} loose end`, "fresh report"];
+		const found = order.map((text) => board.indexOf(text));
+		assert.deepEqual(found, [...found].sort((a, b) => a - b), shown);
+		assert.ok(found[0] >= 0, shown);
+		assert.match(line("big spec"), /\b2\/3\b/, shown);
+		assert.match(line("blocked work"), new RegExp(`blocked by #${loose}\\b`), shown);
+		assert.match(shown, /## Needs triage[^\n]*\n\s*#\d+ fresh report/, shown);
+	});
 });
