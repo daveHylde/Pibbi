@@ -56,13 +56,17 @@ func main() {
 	if g, ok := c.(*gh.Client); ok { // coverage-ignore: main has no test
 		g.Project = *project // coverage-ignore: main has no test
 	} // coverage-ignore: main has no test
-	m := dash.New(c, name, *decisions, *sessions)  // coverage-ignore: main has no test; dash tests drive both paths through New
-	m.SlotsScript, m.TmpDir = *slots, os.TempDir() // coverage-ignore: main has no test
+	m := dash.New(c, name, *decisions, *sessions)       // coverage-ignore: main has no test; dash tests drive both paths through New
+	m.SlotsScript, m.TmpDir = *slots, dash.MachineTmp() // coverage-ignore: main has no test
 	if snapshot {
 		fmt.Print(m.Snapshot())
 		return
 	}
 	m.Remind = *remind
+	// not for a snapshot, which only prints // coverage-ignore: main has no test
+	if exe, err := os.Executable(); err == nil { // coverage-ignore: main has no test; tmpclean_board_test.go runs both
+		m.CleanTmp = dash.StartTmpClean(exe) // coverage-ignore: main has no test
+	} // coverage-ignore: main has no test
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	stopTrain, stopDispatch := func() {}, func() {} // coverage-ignore: main has no test
 	var rounds []*train.Stop                        // coverage-ignore: main has no test
@@ -80,6 +84,7 @@ func main() {
 		rounds = append(rounds, train.NewStop("dispatcher"))                                                                 // coverage-ignore: main has no test
 		stopDispatch = runDispatch(*dispatch, name, dispatchArgs(*decisions, *sessions, *project), p, rounds[len(rounds)-1]) // coverage-ignore: main has no test
 		m.Watch = true                                                                                                       // coverage-ignore: main has no test; watch_test.go drives the watch
+		m.WatchTemp()                                                                                                        // coverage-ignore: main has no test; runaway_test.go drives it
 	}
 	m.StopRounds = func(cx context.Context) error { return train.Rounds(cx, rounds...) } // coverage-ignore: main has no test; train.Rounds is tested
 	m.ResumeRounds = func() {                                                            // coverage-ignore: main has no test
@@ -127,8 +132,14 @@ func runCommand(args []string) { // coverage-ignore: main has no test; dash's co
 	c := dash.Commands{Herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, Now: time.Now, // coverage-ignore: main has no test
 		GitHub: client,                                                                  // coverage-ignore: main has no test
 		Repo:   func(cx context.Context) (string, error) { return resolveRepo(cx, "") }} // coverage-ignore: main has no test
-	out, err := c.Run(cx, args) // coverage-ignore: main has no test
-	if err != nil {             // coverage-ignore: main has no test
+	// the only place tmp-clean is told the machine's directories
+	c.TmpRoot = "/tmp"                // coverage-ignore: main has no test
+	c.CacheDir, _ = os.UserCacheDir() // coverage-ignore: main has no test
+	out, err := c.Run(cx, args)       // coverage-ignore: main has no test
+	if err != nil {                   // coverage-ignore: main has no test
+		if out != "" { // coverage-ignore: main has no test
+			fmt.Println(out) // coverage-ignore: main has no test
+		} // coverage-ignore: main has no test
 		fmt.Fprintln(os.Stderr, "tingfinn:", err) // coverage-ignore: main has no test
 		os.Exit(1)                                // coverage-ignore: main has no test
 	} // coverage-ignore: main has no test

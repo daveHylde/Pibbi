@@ -177,7 +177,8 @@ func TestBoardShowsWhatWaitsOnYou(t *testing.T) {
 }
 
 // The ▶ has its urgency's colour, none when that is not set, and is dim on an
-// item not ready; the selection keeps it. A finished session is dimmed.
+// item not ready, which the selection keeps (a ready line's colours:
+// TestReadyLinesAreYellow). A finished session is dimmed.
 func TestBoardMarkColours(t *testing.T) {
 	was := lipgloss.ColorProfile()
 	lipgloss.SetColorProfile(termenv.ANSI)
@@ -194,9 +195,9 @@ func TestBoardMarkColours(t *testing.T) {
 	if l := boardRowOf(t, m, "#3286").lines[0]; !strings.HasPrefix(l, "▶4") {
 		t.Errorf("an unset urgency has a colour: %q", l)
 	}
-	selectRow(t, m, "Production PG")
-	if v := m.View(); !strings.Contains(v, "\x1b[31m▶1\x1b[0m\x1b[7m") {
-		t.Errorf("the selected row lost its red mark:\n%q", v)
+	selectRow(t, m, "Unknown urgency")
+	if v := m.View(); !strings.Contains(v, dim.Render("▶")+"\x1b[7m") {
+		t.Errorf("the selected row lost its dimmed mark:\n%q", v)
 	}
 }
 

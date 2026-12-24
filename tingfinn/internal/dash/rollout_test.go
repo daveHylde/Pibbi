@@ -254,3 +254,22 @@ func TestBoardNamesASessionWithoutNameOrPaneByPID(t *testing.T) {
 		t.Fatalf("%+v", r.old)
 	}
 }
+
+// Spec #585: a rollout that stopped in quiet hours, and still is, is told once
+// after them.
+func TestAStoppedRolloutWaitsForQuietHoursToEnd(t *testing.T) {
+	b := newPingBoard(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	b.quiet(`"23:00-08:00"`)
+	writeState(t, "rollout.json", `{"version":"abcdef012345","phase":"failed","error":"it did not come back"}`)
+	b.m.ov.rollout = loadRollout()
+	b.at(11, "02:00:00")
+	b.restart()
+	b.m.ov.rollout = loadRollout()
+	b.at(11, "07:59:59")
+	b.want()
+	b.at(11, "08:00:00")
+	b.want("rollout of abcdef0 stopped --body it did not come back")
+	b.at(11, "08:05:00")
+	b.want()
+}

@@ -45,9 +45,9 @@ var (
 	// What the mail command prints of each mail, in the order they ran: its ids,
 	// or one line that it was not sent.
 	outcome = regexp.MustCompile(`(?m)^(?:[qi]\d+$|mail\.sh: (?:\S+ on .+: )?not sent|agent_blocked$)`)
-	// Another machine's refusal (mail.sh's exit 3, 4 or 5): its own line, then
+	// Another machine's refusal (mail.sh's exit 3 to 6): its own line, then
 	// this one's of the same mail.
-	farRefusal = regexp.MustCompile(`(?m)^((?:mail\.sh: not sent.*|agent_blocked(?:\nagent_blocked: .*)?)\n)mail\.sh: \S+ on .+: not sent \(exit [345]\)$`)
+	farRefusal = regexp.MustCompile(`(?m)^((?:mail\.sh: not sent.*|agent_blocked(?:\nagent_blocked: .*)?)\n)mail\.sh: \S+ on .+: not sent \(exit [3-6]\)$`)
 )
 
 // sends reads the mails cmd sends; one only named, in quotes, a comment or a

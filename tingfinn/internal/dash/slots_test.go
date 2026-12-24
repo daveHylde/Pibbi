@@ -190,16 +190,16 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 	}
 }
 
-// n marks the selected item as next with the command herr-nilsson runs, then
-// reads the order again; on a marked item it takes the mark off.
+// f marks the selected item as next with the command herr-nilsson runs, then
+// reads the order again; on a marked item it takes the mark off. n never does.
 func TestNextKey(t *testing.T) {
 	m := boardModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 130, Height: 60})
 	f := &fakeSlots{status: statusJSON, order: orderJSON}
 	withSlots(t, m, f)
 	for _, c := range []struct{ row, call, hint, done string }{
-		{"#3117 Keycloak", "next 3117 --repo o/r", "n next", "#3117 is next"},
-		{"#4200 Unsorted", "unnext 4200 --repo o/r", "n unnext", "#4200 is no longer next"},
+		{"#3117 Keycloak", "next 3117 --repo o/r", "f next", "#3117 is next"},
+		{"#4200 Unsorted", "unnext 4200 --repo o/r", "f unnext", "#4200 is no longer next"},
 	} {
 		selectRow(t, m, c.row)
 		if s := screenText(m); !strings.Contains(s, c.hint) {
@@ -207,8 +207,13 @@ func TestNextKey(t *testing.T) {
 		}
 		f.calls = nil
 		key(t, m, "n")
+		if len(f.calls) != 0 {
+			t.Errorf("n changed the order: %v", f.calls)
+		}
+		selectRow(t, m, c.row)
+		key(t, m, "f")
 		if len(f.calls) == 0 || f.calls[0] != c.call || !slices.Contains(f.calls, "order --json --cached --repo o/r") {
-			t.Errorf("n on %s ran %v", c.row, f.calls)
+			t.Errorf("f on %s ran %v", c.row, f.calls)
 		}
 		if m.status != c.done {
 			t.Errorf("status %q, want %q", m.status, c.done)
@@ -216,24 +221,24 @@ func TestNextKey(t *testing.T) {
 	}
 	f.nextErr = errors.New("work-order: #3117 of o/r has started: a next mark ends when work starts")
 	selectRow(t, m, "#3117 Keycloak")
-	key(t, m, "n")
+	key(t, m, "f")
 	if m.status != f.nextErr.Error() {
 		t.Errorf("refusal shown as %q", m.status)
 	}
 	selectRow(t, m, "#2481 Secrets")
-	if s := screenText(m); strings.Contains(s, "n next") {
+	if s := screenText(m); strings.Contains(s, "f next") {
 		t.Errorf("next offered on a started item:\n%s", s)
 	}
 	f.calls = nil
-	key(t, m, "n")
+	key(t, m, "f")
 	if len(f.calls) != 0 {
-		t.Errorf("n on a started item ran %v", f.calls)
+		t.Errorf("f on a started item ran %v", f.calls)
 	}
 	selectRow(t, m, "#3097 rw keys")
 	f.calls = nil
-	key(t, m, "n")
+	key(t, m, "f")
 	if len(f.calls) != 0 {
-		t.Errorf("n on an item outside the order ran %v", f.calls)
+		t.Errorf("f on an item outside the order ran %v", f.calls)
 	}
 	// A read still in flight when the mark is set is followed by another.
 	m.ov.busyOrder = true
