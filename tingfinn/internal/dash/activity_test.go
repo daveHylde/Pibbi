@@ -114,8 +114,8 @@ func TestCurrentActivity(t *testing.T) {
 		"No issue · 9",
 		"! grill wizard-sessions [5] ○",
 		"! spec #2481 drafts PR #3090 [1] ✓ ⏸",
-		"#3174 Gitea apply [3] ● ◌",
-		"#3117 KC admin apply [4] ○ ✘",
+		"#3174 Gitea node apply wizard: tofu apply [3] ● ◌",
+		"#3117 KC admin apply, staging [4] ○ ✘",
 		"Search no tab ?",
 		"◷ #3097 rw keys", // planned, with no line of their issue's
 		"◷ #2970 OS key rotation",
@@ -158,7 +158,7 @@ func TestCurrentActivity(t *testing.T) {
 	defer lipgloss.SetColorProfile(old)
 	lipgloss.SetColorProfile(termenv.ANSI)
 	act = sectionRows(m.ovRows(130, false), "Priority board")
-	if l := act[2].lines[0]; !strings.Contains(l, bold.Render("#3174 Gitea apply")) {
+	if l := act[2].lines[0]; !strings.Contains(l, bold.Render("#3174 Gitea node apply wizard: tofu apply")) {
 		t.Errorf("working line not bold: %q", l)
 	}
 	if l := act[8].lines[0]; !strings.Contains(l, dim.Render("#3068 Sops key")) {
@@ -190,7 +190,7 @@ func TestCurrentActivityLoadingAndEmpty(t *testing.T) {
 	m := activityModel(t)
 	m.ov.prs = nil
 	m.rows = m.ovRows(130, false)
-	wantLine(t, m, "#3117 KC admin apply", "#3117 KC admin apply [4] ○ ?")
+	wantLine(t, m, "#3117 KC admin apply, staging", "#3117 KC admin apply, staging [4] ○ ?")
 	if got := strings.Join(boardText(m), "\n"); strings.Contains(got, "#3210") {
 		t.Errorf("loading PRs:\n%s", got)
 	}
@@ -386,8 +386,8 @@ func TestANoIssueSessionLineHasTheFullTitle(t *testing.T) {
 	if l := linesWith(narrow, "#9100"); !strings.Contains(l, "…") {
 		t.Errorf("not cut in a narrow pane: %q", l)
 	}
-	snap := strings.Join(section(m.ovRows(200, true), "Priority board"), "\n")
-	if strings.Contains(snap, "not seen ·") || !strings.Contains(snap, "#9100 Retro: an action") {
-		t.Errorf("snapshot:\n%s", snap)
+	off := linesWith(strings.Join(section(m.ovRows(200, true), "Off board"), "\n"), "#9100")
+	if l := strings.Join(strings.Fields(off), " "); !strings.Contains(l, "#9100 Retro: an action — [91]") {
+		t.Errorf("snapshot: %q", l)
 	}
 }
