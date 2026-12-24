@@ -2,13 +2,14 @@
 
 The dispatcher started you (`ask-priorities-<repo>`, tab `ask priorities`) to have the user set the missing Priorities.
 Your kickoff names the card file, your inbox command and herr-nilsson. The card file holds `field` (the repo's Priority
-field: `id` and `options`, each `id`, `name`, `description`; `project`, only when it is a field of the project board and
-not of the issues: the board's id) and `issues` (`number`, `id`, `title`, `parent`).
+field) and `issues` (`number`, `title`, `parent`, on GitHub `id` too). In a GitHub repo `field` has `id` and `options`
+(each `id`, `name`, `description`), and `project`, only when it is a field of the project board and not of the issues:
+the board's id. In a Gitea repo it has `options` with a `name` alone: there a Priority is a label `priority:<value>`.
 
 ## 1. Recommend
 
-Read every listed issue (`gh issue view <n>`; many → batched queries or read-only subagents). Skip one that is closed or
-has a Priority by now (with `field.project`, `gh` does not show it: read it as `issue(number:<n>){projectItems(first:20){nodes{project{id}
+Read every listed issue (`forge issue view <n>`; many → batched queries or read-only subagents). Skip one that is closed or
+has a Priority by now (on Gitea, a label `priority:…`; with `field.project`, `forge issue view` does not show it: read it as `issue(number:<n>){projectItems(first:20){nodes{project{id}
 fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}` and take that project's item). Give each the value you recommend, one of the field's `options` and no other, or "leave unset",
 with a reason of a few words. A sub-issue whose `parent` is listed goes with its parent: a Priority on the parent covers
 it, so list it under the parent and set it only if the user picks it on its own.
@@ -32,19 +33,26 @@ listed issue is asked about:
 ## 3. Set
 
 Set only what the user picked; every other issue stays unset and is asked again tomorrow. Never clear or change a
-Priority an issue already has by now. One issue at a time, in the place the repo uses. Without `field.project`, the
-issue field:
+Priority an issue already has by now. One issue at a time, in the place the repo uses.
+
+In a Gitea repo (`field` has no `id`), the label, its value in lower case:
 
 ```bash
-gh api graphql -f issue=<issue id> -f field=<field id> -f option=<option id> -f query='mutation($issue:ID!,$field:ID!,$option:ID!){setIssueFieldValue(input:{issueId:$issue,issueFields:[{fieldId:$field,singleSelectOptionId:$option}]}){issue{number}}}'
+forge issue edit <n> --add-label priority:<value>
 ```
 
-With `field.project`, the issue's item on that board: add the issue (this gives its item's id, also when it is already
+On GitHub without `field.project`, the issue field:
+
+```bash
+forge api graphql -f issue=<issue id> -f field=<field id> -f option=<option id> -f query='mutation($issue:ID!,$field:ID!,$option:ID!){setIssueFieldValue(input:{issueId:$issue,issueFields:[{fieldId:$field,singleSelectOptionId:$option}]}){issue{number}}}'
+```
+
+On GitHub with `field.project`, the issue's item on that board: add the issue (this gives its item's id, also when it is already
 there), then set the item's field:
 
 ```bash
-item=$(gh api graphql -f project=<field.project> -f content=<issue id> -f query='mutation($project:ID!,$content:ID!){addProjectV2ItemById(input:{projectId:$project,contentId:$content}){item{id}}}' --jq .data.addProjectV2ItemById.item.id)
-gh api graphql -f project=<field.project> -f item="$item" -f field=<field id> -f option=<option id> -f query='mutation($project:ID!,$item:ID!,$field:ID!,$option:String!){updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}){projectV2Item{id}}}'
+item=$(forge api graphql -f project=<field.project> -f content=<issue id> -f query='mutation($project:ID!,$content:ID!){addProjectV2ItemById(input:{projectId:$project,contentId:$content}){item{id}}}' --jq .data.addProjectV2ItemById.item.id)
+forge api graphql -f project=<field.project> -f item="$item" -f field=<field id> -f option=<option id> -f query='mutation($project:ID!,$item:ID!,$field:ID!,$option:String!){updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}){projectV2Item{id}}}'
 ```
 
 A set that fails: retry once, then name it in your report.

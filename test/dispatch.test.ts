@@ -51,7 +51,8 @@ case "$1 $2" in
   "agent list") cat "${T}/agents.json" ;;
   "workspace list") echo '{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] X"},{"workspace_id":"w2","label":"other"}]}}' ;;
   "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"[1] herr-nilsson-x"},{"tab_id":"w1:t3","label":"[3] kid tab"},{"tab_id":"w1:t4","label":"grill search"},{"tab_id":"w1:t5","label":"[5] spec12-owner"}]}}' ;;
-  "tab create") printf '%s\\n' "$*" >>"${calls}"; n=9; until mkdir "${T}/pane-$n" 2>/dev/null; do n=$((n + 1)); done # w1:t9 first
+  "tab create") printf '%s\\n' "$*" >>"${calls}"; n=9; until (set -C; : >"${T}/taken-$n") 2>/dev/null; do n=$((n + 1)); done; mkdir "${T}/pane-$n" # w1:t9 first
+    # Not mkdir as the lock: uutils mkdir can report success to two starts for one directory.
     echo "{\\"result\\":{\\"tab\\":{\\"tab_id\\":\\"w1:t$n\\"},\\"root_pane\\":{\\"pane_id\\":\\"w1:p$n\\"}}}" ;;
   "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }
     # "slow-<name>" holds the start until the start of the name in it has begun, then fails it: serial starts never get there.
@@ -98,7 +99,7 @@ esac
 	fs.writeFileSync(retro, `#!/usr/bin/env bash
 echo "$*" >>"${T}/retro.log"
 case $1 in
-  check) cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
+  check) [ ! -f "${T}/check-err" ] || cat "${T}/check-err" >&2; cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
   measure) [ ! -f "${T}/measure-fail" ] || { echo "o/x#430: HTTP 502" >&2; exit 1; } ;;
   repo-dir) [ -d "${T}/tools" ] && echo "${T}/tools" ;;
 esac
@@ -278,6 +279,23 @@ test("dispatch.sh starts three ready specs into three free spec slots in one rou
 	assert.deepEqual(o.specSlots(), [14, 16, 12], "claimed in the order's order");
 	assert.deepEqual(o.read().kids.map((k: Kid) => k.issue), [14, 16, 12]);
 	assert.match(r.out, /o\/x#18 waits: no free spec slot/);
+});
+
+test("the fake herdr gives parallel starts separate panes, though mkdir reports success for one that exists", () => {
+	const o = org();
+	// uutils mkdir (CI's Ubuntu) can exit 0 when another process has just made the directory. Here it always does for
+	// an existing pane-9, after the winner's agent is named there, so the loser takes the pane over.
+	const real = spawnSync("bash", ["-c", "command -v mkdir"], { encoding: "utf8" }).stdout.trim();
+	fs.writeFileSync(path.join(o.T, "bin", "mkdir"), `#!/usr/bin/env bash
+if [ "$*" = "${o.T}/pane-9" ] && [ -d "$1" ]; then for _ in $(seq 100); do [ -f "$1/name" ] && break; sleep 0.05; done; exit 0; fi
+exec ${real} "$@"
+`, { mode: 0o755 });
+	o.work([{ n: 12, tickets: [13] }, { n: 14, tickets: [15] }, { n: 16, tickets: [17] }]);
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	const panes = o.herdr().filter((c) => c.startsWith("agent start")).map((c) => / --pane (\S+)/.exec(c)?.[1]);
+	assert.deepEqual(panes.sort(), ["w1:p10", "w1:p11", "w1:p9"], o.inbox().join(""));
+	assert.deepEqual(o.specSlots().sort(), [12, 14, 16]);
 });
 
 test("dispatch.sh starts no more than the free agent slots in one round, counting its own starts", () => {
@@ -1432,11 +1450,11 @@ test("dispatch.sh mails a failed card start and tries it again later the same da
 
 const retroCalls = (o: ReturnType<typeof org>, verb: string) => (fs.existsSync(path.join(o.T, "retro.log")) ? fs.readFileSync(path.join(o.T, "retro.log"), "utf8").split("\n").filter((l) => l.startsWith(`${verb} `)) : []);
 
-test("dispatch.sh runs the retro in the background on new friction, and not while paused or with no free agent slot", async () => {
+test("dispatch.sh runs the retro in the background when the check says run, and not while paused or with no free agent slot", async () => {
 	const o = org();
 	const state = o.decisions.replace(".decisions.json", ".retro.json");
 	o.run();
-	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state}`]);
+	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state} --checkout ${o.repo}`]);
 	assert.deepEqual(retroCalls(o, "measure"), [`measure --state ${state}`]);
 	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
 	o.pause();
@@ -1458,6 +1476,17 @@ test("dispatch.sh asks for the measurements before the check, and a failing one 
 	assert.equal(r.code, 0);
 	assert.match(r.out, /retro measure: o\/x#430: HTTP 502/);
 	assert.match(fs.readFileSync(path.join(o.T, "retro.log"), "utf8"), /^measure [^\n]*\ncheck /m);
+});
+
+test("dispatch.sh says what a successful retro check wrote to stderr, and its verdict still counts", async () => {
+	const o = org();
+	fs.writeFileSync(path.join(o.T, "check-err"), "retro-check: the retro notes were not read: gh: HTTP 502\n");
+	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
+	const r = o.run();
+	assert.equal(r.code, 0);
+	assert.match(r.out, /retro check: retro-check: the retro notes were not read: gh: HTTP 502/);
+	for (let i = 0; i < 100 && !retroCalls(o, "run").length; i++) await new Promise((done) => setTimeout(done, 50));
+	assert.equal(retroCalls(o, "run").length, 1);
 });
 
 test("dispatch.sh opens one retro card session for an agreed suggestion, and none while it is open", () => {

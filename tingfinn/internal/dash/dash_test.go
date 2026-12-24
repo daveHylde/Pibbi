@@ -137,13 +137,11 @@ func TestDashSections(t *testing.T) {
 	for _, want := range []string{
 		"ACTIONS  ●1", "● 3m ", " CI #42",
 		"PULL REQUESTS 3  ● train · safe-only", "⇶1  ◐0  ✘1  ⏸0  ✔0 today", "1 #42 Add feature  queued  an update from main", "! #44 Orphan       ready   needs an owner", "  #43 Fix bug      fix     failed CI",
-		"▶ Waiting on you · 1", "  approve the schema  [2] kid-a #5",
-		"Priority board     done  session  PR",
-		"High · 1", "▶ #5 Overview tab  1/3   [2] ●    ✘",
-		"Medium · 1", "  #8 Docs pass\n",
-		"No priority · 1", "  #10 Someday",
-		"Off board · 2   PR  tab",
-		"Needs triage · herr-nilsson puts these to you", "#9 Untriaged thing",
+		"Priority board · ▶ 1        done  session   PR",
+		"No issue · 3", "    ◷  wizard: stripe keys",
+		"High · 1", "▶1     #5 Overview tab      1/3   [2] ●     ✘",
+		"Medium · 1", "    #8 Docs pass\n",
+		"No priority · 2", "    #10 Someday", "    ◇  #9 Untriaged thing",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("overview missing %q:\n%s", want, s)
@@ -152,7 +150,7 @@ func TestDashSections(t *testing.T) {
 	// The tabs show no status text and no next step; the train is on the dashboard.
 	for _, gone := range []string{"ship the dashboard", "next: the train", "next: kid-a fixes CI", "· idle", "· working", "next: write tests",
 		"with you:", "merge mode:", "Merge train\n", "next to land", "[1] herr-nilsson-r", "Tabs\n", "Open PRs", "Plan ahead",
-		"Current activity", "Upcoming", "#7 Keys", "Cards", "MERGE MODE", "WORK", "1 step planned", "set 2026-12-18"} {
+		"Current activity", "Upcoming", "Waiting on you", "Off board", "Needs triage", "#7 Keys", "Cards", "MERGE MODE", "WORK", "1 step planned", "set 2026-12-18"} {
 		if strings.Contains(s, gone) {
 			t.Errorf("overview still shows %q:\n%s", gone, s)
 		}
@@ -214,7 +212,7 @@ func selectRow(t *testing.T, m *Model, text string) {
 func TestDashActions(t *testing.T) {
 	m, f, h := overviewTest(t)
 
-	selectRow(t, m, "[2] kid-a")
+	selectRow(t, m, "#5 Overview tab")
 	drive(t, m, m.ovEnter())
 	if !h.has("tab focus w:t2") {
 		t.Errorf("enter did not focus the tab: %v", h.calls)
@@ -477,7 +475,7 @@ func TestDashRemoteWaitAndRepoAgent(t *testing.T) {
 	if got := m.nilssonAgent(); got != "herr-nilsson-other" {
 		t.Errorf("nilssonAgent = %q, want the JSON's repo", got)
 	}
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "enter")
 	if !strings.Contains(m.status, "on box: tab kid-a") {
 		t.Errorf("status = %q", m.status)
@@ -506,11 +504,9 @@ func TestDashLiveWaiting(t *testing.T) {
 		{ID: "w:t5", Pos: 5, Label: "kid-c", Status: "working", Agents: []string{"kid-c"}},
 	}, nil)
 	s := screenText(m)
-	for _, want := range []string{"  approve the schema              [2] kid-a", "unranked: found by tingfinn", "  kid-b is blocked, waits on you  [3] kid-b", "  run the wizard                  [4] wizard: gh-secret"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %q:\n%s", want, s)
-		}
-	}
+	wantLine(t, m, "#5 Overview tab", "▶1 #5 Overview tab 1/3 [2] ▲ ✘")
+	wantLine(t, m, "is blocked", "▶2 kid-b is blocked, waits on you [3] ▲")
+	wantLine(t, m, "run the wizard", "▶3 run the wizard [4]")
 	if strings.Contains(s, "kid-a is blocked") || strings.Contains(s, "kid-c is") {
 		t.Errorf("listed or working tab shown as live waiting:\n%s", s)
 	}
@@ -576,26 +572,26 @@ func TestDashMessageAboutRow(t *testing.T) {
 	hn := claimBox(t, "herr-nilsson-r")
 	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "M")
-	if s := screenText(m); !strings.Contains(s, "Message herr-nilsson-r about PR #43") {
+	if s := screenText(m); !strings.Contains(s, "Message herr-nilsson-r about waiting item ▶ kid-a (approve the schema)") {
 		t.Errorf("compose title does not name the row:\n%s", s)
 	}
 	key(t, m, "why red?")
 	key(t, m, "ctrl+s")
-	if got := inbox(t, hn); !strings.HasPrefix(got, "user about PR #43 (#5 Overview tab · 1/3 · kid-a [2] · #43 CI ✗ · with you: approve the schema)\n\nwhy red?\n\n") {
+	if got := inbox(t, hn); !strings.HasPrefix(got, "user about waiting item ▶ kid-a (approve the schema)\n\nwhy red?\n\n") {
 		t.Errorf("M on a PR row did not send the PR's reference: %q", got)
 	}
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#43 Fix bug")
 	key(t, m, "M")
-	key(t, m, "which schema?")
+	key(t, m, "which check?")
 	key(t, m, "ctrl+s")
-	if got := inbox(t, hn); !strings.HasPrefix(got, "user about waiting item ▶ kid-a (approve the schema)\n\nwhich schema?\n\n") {
-		t.Errorf("M on a waiting item did not send its reference: %q", got)
+	if got := inbox(t, hn); !strings.HasPrefix(got, "user about PR #43 (") {
+		t.Errorf("M on a PR row did not send the PR's reference: %q", got)
 	}
 	// Without an inbox, a goes through herdr.
 	if err := os.RemoveAll(hn); err != nil {
 		t.Fatal(err)
 	}
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "a")
 	key(t, m, "yes")
 	key(t, m, "ctrl+s")
@@ -626,7 +622,7 @@ func TestDashMessageAboutRow(t *testing.T) {
 func TestDashAnswerInboxes(t *testing.T) {
 	m, _, h := overviewTest(t)
 	kid, hn := claimBox(t, "kid-a"), claimBox(t, "herr-nilsson-r")
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "a")
 	key(t, m, "yes")
 	key(t, m, "ctrl+s")
@@ -644,7 +640,7 @@ func TestDashAnswerInboxes(t *testing.T) {
 func TestDashAnswerNotDelivered(t *testing.T) {
 	m, _, h := overviewTest(t)
 	h.fail = "agent prompt kid-a"
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "a")
 	key(t, m, "yes")
 	key(t, m, "ctrl+s")
@@ -664,7 +660,7 @@ func TestDashAnswerNotDelivered(t *testing.T) {
 func TestDashAnswerOnlyTheAskerGot(t *testing.T) {
 	m, _, h := overviewTest(t)
 	h.fail = "agent prompt herr-nilsson-r"
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "a")
 	key(t, m, "yes")
 	key(t, m, "ctrl+s")
@@ -680,7 +676,7 @@ func TestDashAnswerOnlyTheAskerGot(t *testing.T) {
 func TestDashAnswerNobodyGot(t *testing.T) {
 	m, _, h := overviewTest(t)
 	h.fail = "agent prompt"
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "a")
 	key(t, m, "keep this text")
 	key(t, m, "ctrl+s")
@@ -700,7 +696,7 @@ func TestDashAnswerNobodyGot(t *testing.T) {
 func TestDashAnswerNobodyGotWaitsForTheOpenBox(t *testing.T) {
 	m, _, h := overviewTest(t)
 	h.fail = "agent prompt"
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "a")
 	key(t, m, "keep this text")
 	_, send := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
@@ -745,7 +741,7 @@ func TestDashMessageInboxes(t *testing.T) {
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
-	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "[2] ●    ✘"} {
+	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "[2] ●     ✘"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -766,9 +762,10 @@ func TestDashDanglingPRs(t *testing.T) {
 	}
 	// A session's PR sits on the session's line, not left over.
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "? Hotfix login  #44 ready") || strings.Contains(s, "carl ·") {
-		t.Errorf("adopted session's PR not on its line:\n%s", s)
+	if s := screenText(m); strings.Contains(s, "carl ·") {
+		t.Errorf("an off-board PR has a line of its own:\n%s", s)
 	}
+	wantLine(t, m, "Hotfix login", "Hotfix login no tab ? ·")
 	m.ov.doc.Kids[2].PR = 0
 	m.ov.doc.Waiting = append(m.ov.doc.Waiting, nilsson.Waiting{Tab: "herr-nilsson-r", What: "close #44?", PR: 44})
 	m.ovRebuild()
@@ -787,14 +784,12 @@ func TestDashDanglingPRs(t *testing.T) {
 // A spec session herr-nilsson started is on the board as a kid, so it never needs an owner.
 func TestDashSpecSessionRow(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	if s := screenText(m); !strings.Contains(s, "? Search        —  no tab  grill-search · spec: Search") {
-		t.Errorf("spec session row missing:\n%s", s)
-	}
+	wantLine(t, m, "Search", "Search no tab ?")
 }
 
 func TestDashNoDirectWorkerMessage(t *testing.T) {
 	m, _, h := overviewTest(t)
-	selectRow(t, m, "[2] kid-a")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "m")
 	if m.modal != nil || h.has("agent prompt kid-a") {
 		t.Errorf("m still messages a kid: %v", h.calls)
@@ -810,16 +805,9 @@ func TestDashNoDirectWorkerMessage(t *testing.T) {
 // dispatcher's sessions render as one board.
 func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	s := screenText(m)
-	for _, want := range []string{
-		"  approve the schema  [2] kid-a",      // waiting, from the decisions file
-		"▶ #5 Overview tab  1/3   [2] ●    ✘",  // a kid, from the sessions file, on its board issue
-		"? Hotfix login  —  no tab  stray-fix", // an adopted kid, from the decisions file
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("board missing %q:\n%s", want, s)
-		}
-	}
+	// Waiting, from the decisions file, on the issue of the sessions file's kid.
+	wantLine(t, m, "#5 Overview tab", "▶1 #5 Overview tab 1/3 [2] ● ✘")
+	wantLine(t, m, "Hotfix login", "Hotfix login no tab ?") // an adopted kid, from the decisions file
 	snap := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	snap.herdr = m.herdr
 	out := snap.Snapshot()
@@ -838,8 +826,8 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 // A missing board file renders as empty, not as an error.
 func TestDashMissingBoardFileIsEmpty(t *testing.T) {
 	for _, c := range []struct{ name, decisions, sessions, want, gone string }{
-		{"no sessions file", decisionsJSON, "", "  approve the schema  [2] kid-a", "Overview tab"},
-		{"no decisions file", "", sessionsJSON, "● #5 Overview tab", "Waiting on you ·"},
+		{"no sessions file", decisionsJSON, "", "▶1     approve the schema", "Overview tab"},
+		{"no decisions file", "", sessionsJSON, "#5 Overview tab", "▶"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -1129,11 +1117,10 @@ func TestDashWaitingRowFindsRenamedTab(t *testing.T) {
 	m.ov.doc.Waiting[0].Tab = "kid-a"
 	m.ov.tabs[""][1].Label = "Overview tab: build it"
 	m.ovRebuild()
-	s := screenText(m)
-	if !strings.Contains(s, "  approve the schema  [2] Overview tab: build it") {
+	if s := iText(t, m, 5); !strings.Contains(s, "[2] Overview tab: build it") {
 		t.Errorf("row lost its tab after the rename:\n%s", s)
 	}
-	selectRow(t, m, "approve the schema")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "enter")
 	if !h.has("tab focus w:t2") {
 		t.Errorf("enter did not focus the renamed tab: %v", h.calls)
@@ -1150,11 +1137,13 @@ func TestDashWaitingRowFlagsMissingTab(t *testing.T) {
 		t.Errorf("row flagged before the other workspaces were read:\n%s", s)
 	}
 	drive(t, m, m.ovLoad(true, false))
-	if s := screenText(m); !strings.Contains(s, "○ approve the schema  no live tab: wizard: gone") {
+	if s := screenText(m); !strings.Contains(iText(t, m, 5), "no live tab: wizard: gone") {
 		t.Errorf("row with no live tab was not flagged:\n%s", s)
 	}
-	// Enter on it does nothing: no session to go to.
-	selectRow(t, m, "approve the schema")
+	// Enter on it does nothing when there is no session tab to go to.
+	m.ov.tabs[""] = nil
+	m.ovRebuild()
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "enter")
 	if m.status != "" {
 		t.Errorf("enter on a row with no live tab said %q", m.status)

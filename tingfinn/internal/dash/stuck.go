@@ -174,9 +174,10 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 			key, text := sessionProblem(kind, s.Key()), fmt.Sprintf(format, args...)
 			if self { // herr-nilsson cannot be told of its own: the board shows it
 				r.show(key, text)
-				return
+			} else {
+				r.raise(key, text)
 			}
-			r.raise(key, text)
+			r.about(key, about{Machine: s.Machine, Session: s.Name, Pane: s.Pane, Tab: s.TabID, PR: sessionPR(ps, s)})
 		}
 		log, tried := s.Log, ""
 		stopped := s.LogRead && log.Error != "" && o.State == "idle"

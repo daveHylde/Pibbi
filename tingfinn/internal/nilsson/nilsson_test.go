@@ -215,7 +215,7 @@ func fake(resp map[string]string, calls *[]string) Herdr {
 func TestTabs(t *testing.T) {
 	var calls []string
 	h := fake(map[string]string{
-		"--machine box agent list":              `{"result":{"agents":[{"name":"herr-nilsson-r","tab_id":"t1","workspace_id":"w2"},{"name":"kid","tab_id":"t2","workspace_id":"w2"},{"name":"other","tab_id":"t9","workspace_id":"w1"}]}}`,
+		"--machine box agent list":              `{"result":{"agents":[{"name":"herr-nilsson-r","tab_id":"t1","workspace_id":"w2"},{"name":"kid","tab_id":"t2","pane_id":"w2:p2","workspace_id":"w2"},{"name":"other","tab_id":"t9","workspace_id":"w1"}]}}`,
 		"--machine box tab list --workspace w2": `{"result":{"tabs":[{"tab_id":"t1","label":"[1] herr-nilsson-r","agent_status":"idle"},{"tab_id":"t2","label":"build","agent_status":"working"}]}}`,
 	}, &calls)
 	got, err := h.Tabs(context.Background(), "box", "o/R")
@@ -224,7 +224,7 @@ func TestTabs(t *testing.T) {
 	}
 	want := []Tab{
 		{Machine: "box", ID: "t1", Pos: 1, Label: "herr-nilsson-r", Status: "idle", Agents: []string{"herr-nilsson-r"}},
-		{Machine: "box", ID: "t2", Pos: 2, Label: "build", Status: "working", Agents: []string{"kid"}},
+		{Machine: "box", ID: "t2", Pos: 2, Label: "build", Status: "working", Agents: []string{"kid"}, Panes: []string{"w2:p2"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Tabs =\n%+v\nwant\n%+v", got, want)
@@ -358,7 +358,7 @@ func TestStickyRole(t *testing.T) {
 
 func TestOtherTabsAndFindTab(t *testing.T) {
 	replies := map[string]string{
-		"--machine box agent list": `{"result":{"agents":[{"name":"kid","tab_id":"b1","workspace_id":"w2"},{"tab_id":"b1","workspace_id":"w2"}]}}`,
+		"--machine box agent list": `{"result":{"agents":[{"name":"kid","tab_id":"b1","pane_id":"w2:p1","workspace_id":"w2"},{"tab_id":"b1","workspace_id":"w2"}]}}`,
 		"--machine box workspace list": `{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] r","number":1},` +
 			`{"workspace_id":"w2","label":"docs","number":2}]}}`,
 		"--machine box tab list": `{"result":{"tabs":[{"tab_id":"a1","workspace_id":"w1","label":"[1] main"},` +
@@ -370,7 +370,7 @@ func TestOtherTabsAndFindTab(t *testing.T) {
 	got, err := fake(replies, &calls).OtherTabs(context.Background(), "box", own)
 	want := []Tab{
 		{Machine: "box", ID: "b0", Pos: 1, Label: "notes", Workspace: "[2] docs"},
-		{Machine: "box", ID: "b1", Pos: 2, Label: "A title", Status: "idle", Agents: []string{"kid"}, Workspace: "[2] docs"},
+		{Machine: "box", ID: "b1", Pos: 2, Label: "A title", Status: "idle", Agents: []string{"kid"}, Panes: []string{"w2:p1"}, Workspace: "[2] docs"},
 		{Machine: "box", ID: "c1", Pos: 1, Label: "lost", Workspace: "w9"},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {

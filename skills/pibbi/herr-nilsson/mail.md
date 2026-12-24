@@ -28,7 +28,7 @@ Where two instructions conflict, the newest applies; where they do not, both do,
 - **A wait** reported in any mail: before you pass it on, check it as **Waits** in work.md says (What starts).
 - **`withdraw q<n>: <reason>`**: do not answer it; drop its item from `waiting`, and `withdraw` what you passed on under the same id to another session.
 - **`done: …`**: tell the user in a few lines, unasked. Drop the item from `waiting`.
-- **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): nothing to do, a yes has already made the issue.
+- **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): nothing to do, a yes has already made the issue, or turned the retro note into it.
 - **`from now on nothing new starts in <repo> without David's yes … Recorded as approved, as it was running: …`** from the dispatcher, once: tell the user that list.
 - **`starting and restarting nothing in <repo>: …`** from the dispatcher: the approval record cannot be read. It is an `incident:`; never write or repair the record by hand.
 - **A failed start** from the dispatcher (`could not start spec<n>-owner …`): it retries by itself; the same item failing twice → `incident:` to the user with its error.
@@ -39,7 +39,7 @@ Send no mail for an acknowledgement or a status, or to order merges: that is an 
 
 ## Roll call
 
-tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you each problem until it is gone: again after 15 minutes, then every 30 (`told <n> times before`). After the third mail it is an incident on the user's board. So solve it, do not just note it. Never poll, list or diff tabs yourself; the board shows each one (tingfinn README, Watch).
+tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you each problem until it is gone: again after 15 minutes, then every 30 (`told <n> times before`). After the third mail it is an incident: a red `!` on the line of the user's Priority board it is about, its text in `i`. So solve it, do not just note it. Never poll, list or diff tabs yourself; the board shows each one (tingfinn README, Watch).
 
 - `unaccounted tab "<label>"…`: a `research-<slug>` you started → add it to `adopted`; a `grill-<slug>` → nothing to do, the dispatcher lists it. Otherwise ask once (Questions no session owns): adopt it, or mark it theirs. Theirs → add its label to `yours` (`yours add`). Adopt → as below.
 - `tab "<label>" waits on the user …`: a `you:` tab or a blocked agent no `waiting` row names → add it to `waiting` (One at a time).
