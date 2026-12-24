@@ -69,7 +69,8 @@
 #   - A session of another repo (`repo` in the sessions file) has its issue and spec PR read there and restarts in that
 #     repo's checkout under ~/repos (none: mailed, retried). New work of another repo is its own dispatcher's.
 #   - The automatic retro (scripts/retro-check.ts, one per machine, state in retro.json beside the decisions file): each
-#     round asks it, without a model, what is due (once a day when agents have worked). `run` starts it in the background with a free agent slot and no
+#     round asks it, without a model, what is due (a day's first review when agents have worked, the next when the card
+#     is answered, at most five a day). `run` starts it in the background with a free agent slot and no
 #     pause; `card` claims the card and starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
 #     the script measure each accepted change whose PR merged seven days ago (`measure`).
 #   - Before and after each round, and every 60 s (DISPATCH_DROPPED_S) between rounds and while a round waits for its

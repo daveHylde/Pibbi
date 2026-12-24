@@ -1,11 +1,15 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
  * The automatic retro, one per machine. Every dispatcher runs `check` each round on the same state file (no model, no
- * report): `run` once a day when agents have worked in a covered repo since the last review. A run makes the setup
- * report, reads one area of the setup (retro-areas.ts) and weighs both with the measured friction and the open retro
- * notes (an untriaged issue starting `**Kind:**`; a run is given 20, 4000 characters each, the least recently offered
- * first): one model proposes a change and another challenges it, and a card asks for the one they agree on. The card's
- * session records the answer with `answer`: a yes files the work, or turns the note it comes from into the work.
+ * report): `run` for the day's first review when agents have worked in a covered repo since the last one, and again at
+ * once when the day's card is answered (retro-candidates.ts: what a day is and its limits). The first run makes the
+ * setup report, reads one area of the setup (retro-areas.ts) and weighs both with the measured friction and the open
+ * retro notes (an untriaged issue starting `**Kind:**`; a run is given 20, 4000 characters each, the least recently
+ * offered first): one model proposes changes with their expected gain, the script ranks them and keeps those not yet
+ * suggested, another model challenges the best, and a card asks for it when they agree. Later runs of the day use the
+ * same report, 30-day evidence and what is kept (a removal is checked against them again), and read no area again. A
+ * card that brings a removed part back or undoes a change goes first and counts as one of the day's. A run that leaves no card and nothing kept ends the day until
+ * new friction or a new note arrives (`check` looks for notes hourly then). The card's session records the answer with `answer`: a yes files the work, or turns the note it comes from into the work.
  * `measure` (every round, no model) compares each accepted change's friction in the seven days before and after its PR
  * merged, per tool call, and the report's number it was to lower, and comments the result once on its issue; one that
  * did not help comes back as a suggestion to undo or rework it. It also counts, every round, the attempts to use a part
@@ -45,7 +49,8 @@ import { onGitea } from "./lib/forge-address.ts";
 import { runForge } from "./lib/forge-run.ts";
 import { locked } from "./lock.ts";
 import { type Area, areaTexts, nextArea } from "./retro-areas.ts";
-import { candidateLines, candidates, type Candidate, HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removal, removalSections, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
+import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type RemovalStep, spent, stillThere, today, unanswered } from "./retro-candidates.ts";
+import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, signs, type Stage, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
 import { render, type Report } from "./setup-report.ts";
@@ -82,7 +87,7 @@ interface Line {
 	error?: string;
 	findings?: { reviewer: string; text: string }[];
 }
-interface Problem {
+export interface Problem {
 	key: string;
 	name: string;
 	what: string;
@@ -92,7 +97,7 @@ interface Problem {
 	sessions: number;
 }
 /** An open retro note: an untriaged issue whose body `/retro note` started with `**Kind:**`. */
-interface Note {
+export interface Note {
 	repo: string;
 	number: number;
 	title: string;
@@ -112,13 +117,12 @@ interface Suggestion {
 	/** It undoes or reworks a change that did not help: measured too, but never the source of another suggestion. */
 	undo?: boolean;
 	/** The part it removes, and in which step. */
-	removal?: { part: string; stage: Stage; tools: string[] };
+	removal?: RemovalStep;
 	/** The part whose removal it undoes. */
 	undoes?: string;
 	/** The setup report's number it should improve, with its value when suggested. */
 	metric?: Metric;
 }
-type Metric = { path: string; value: number };
 /** An accepted suggestion until its result is recorded and, when it did not help, its undo has had the card's place. */
 interface Change {
 	title: string;
@@ -141,8 +145,11 @@ interface State {
 	since: number;
 	handled: Record<string, number>;
 	running?: number;
-	/** When the last run started: at most one a day. */
+	/** When the last day's first run started. */
 	ran?: number;
+	day?: Day;
+	/** Found and not yet suggested, the biggest gain first. */
+	candidates?: Candidate[];
 	/** When each area was last read closely. */
 	read?: Record<string, number>;
 	suggestion?: Suggestion;
@@ -276,6 +283,30 @@ function friction(state: State, now: number): Problem[] {
 	return problems.sort((a, b) => b.count - a.count).slice(0, MAX_PROBLEMS);
 }
 
+/** Whether a run may start now. */
+function due(state: State, now: number): boolean {
+	if (state.suggestion || (state.running && now - state.running < RUN_STALE)) return false;
+	const day = today(state, now);
+	if (spent(day)) return false;
+	if (!day.runs) return worked(state, now);
+	return !day.over || friction(state, now).length > 0;
+}
+
+/** Looks, at most hourly, for a note no run has seen, after a run ended the day: one reopens it. */
+function reopened(file: string, checkout: string, now: number): boolean {
+	const state = update(file, (s) => {
+		const day = today(s, now);
+		if (s.suggestion || !day.over || spent(day) || now - (day.looked ?? 0) < HOUR) return undefined;
+		s.day = { ...day, looked: now };
+		return structuredClone(s);
+	});
+	if (!state) return false;
+	const offered = state.offered;
+	if (!openNotes(state, checkout).some((n) => !offered?.[noteKey(n)])) return false;
+	update(file, (s) => delete s.day?.over);
+	return true;
+}
+
 const evidence = (p: Problem) => `- ${p.name}${p.what ? ` \`${p.what}\`` : ""}: ${p.error} (${p.count}× in ${p.sessions} ${p.sessions === 1 ? "session" : "sessions"})`;
 
 function load(file: string): State | undefined {
@@ -320,6 +351,8 @@ function mergeBoards(file: string): void {
 			handled: latest(state.handled, old.handled),
 			ran: ran || undefined,
 			running: state.running,
+			day: state.day,
+			candidates: state.candidates,
 			read: latest(state.read, old.read),
 			suggestion: kept,
 			notes: latest(state.notes, old.notes),
@@ -512,112 +545,179 @@ interface Sources {
 	notes: Note[];
 	/** The setup report as text; empty when it could not be made. */
 	report: string;
-	area: Area;
-	texts: string;
 	/** The setup report as numbers. */
 	numbers?: Report;
-	removable: Candidate[];
+	removable: Removable[];
+	/** The close reading; only the day's first run has one. */
+	reading?: { area: Area; texts: string };
 }
 
-/** Proposer and challenger, at most two rounds: the agreed suggestion, or why there is none. */
-function deliberate(state: State, { problems, notes, report, area, texts, numbers, removable }: Sources, checkout: string): Suggestion | string {
-	const repos = retroRepos(checkout);
-	const friction = problems.length ? `<friction>\n${problems.map((p, i) => `${i + 1}. ${evidence(p).slice(2)}${p.detail ? `\n   command: ${p.detail}` : ""}`).join("\n")}\n</friction>` : "";
-	const noted = notes.length ? noteBlock(notes) : "";
-	const counted = report ? `<report>\n${fenced(report)}\n</report>` : "";
-	const read = `<texts area="${area}">\n${fenced(texts)}\n</texts>`;
-	const removals = removable.length ? `<removals>\n${fenced(candidateLines(removable))}\n</removals>` : "";
+const fence = (tag: string, text: string) => `<${tag}>\n${fenced(text)}\n</${tag}>`;
+const frictionBlock = (problems: Problem[]) =>
+	problems.length ? `<friction>\n${problems.map((p, i) => `${i + 1}. ${evidence(p).slice(2)}${p.detail ? `\n   command: ${p.detail}` : ""}`).join("\n")}\n</friction>` : "";
+const earlierBlock = (state: State) => {
 	const past = state.history.slice(-20).map((h) => `- ${h.outcome}: ${h.title}`);
-	const earlier = past.length ? `Earlier suggestions (do not repeat one without new evidence):\n${past.join("\n")}` : "";
+	return past.length ? `Earlier suggestions (do not repeat one without new evidence):\n${past.join("\n")}` : "";
+};
+
+/** One proposed change as a candidate, or why its removal is refused; throws on one that cannot be filed as given. */
+function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbers, removable }: Sources, repos: { repo: string }[], kept: Candidate[], now: number): Candidate | string {
+	const repo = repos.find((r) => r.repo.toLowerCase() === field(proposal.repo).toLowerCase())?.repo;
+	const gain = gainOf(proposal.gain);
+	const missing = ["title", "kind", "what", "cause", "fix", "risk", "numbers", "number"].filter((k) => !field(proposal[k]));
+	if (!gain) missing.push("gain");
+	if (!repo) throw new Error(`the proposal names no covered repo: ${clean(field(proposal.repo))}`);
+	if (missing.length) throw new Error(`the proposal lacks ${missing.join(", ")}`);
+	const named = field(proposal.note);
+	const note = [...notes, ...kept.flatMap((c) => c.source ?? [])].find((n) => noteKey(n).toLowerCase() === named.toLowerCase());
+	const odd = proposal.note != null && typeof proposal.note !== "string";
+	if (odd || (named && !note)) throw new Error(`the proposal names a note that was not offered: ${clean(String(proposal.note))}`);
+	// The body quotes the note whole, so it is filed only in the note's own repo. That a note's text stays out of any
+	// other proposal is only asked of the proposer; the user reads it on the card before the yes.
+	if (note && repo !== note.repo) throw new Error(`the proposal names another repo than the note's: ${repo}`);
+	// code, not the model, decides what may be removed
+	const removal = removable.find((c) => c.part === field(proposal.remove));
+	if (field(proposal.remove) && !removal) return `it may not be removed: ${clean(field(proposal.remove))}`;
+	const path = removal ? `part.${removal.part}` : field(proposal.metric);
+	const value = numbers && path ? metricValue(numbers, path) : null;
+	const metric = value === null ? undefined : { path, value };
+	const used = Array.isArray(proposal.problems) ? problems.filter((_, i) => (proposal.problems as unknown[]).includes(i + 1)) : [];
+	const safety = (value: unknown) => (field(value) ? `yes, ${clean(field(value))}` : "no");
+	const part = (key: string) => clean(field(proposal[key]));
 	const { repos: names, unset } = coveredRepos();
-	let objections = "";
-	for (let round = 0; round < 2; round++) {
-		const proposal = ask(
-			PROPOSER,
-			`You run the daily retro on the setup agents work with. You have four sources: the friction their sessions met, the retro notes they wrote, the setup report, and the texts of today's area, ${area}, to read closely for what numbers cannot show (unclear, contradictory, repeated or outdated text). Find the one change with the biggest gain per week, in hours first, then tokens. Read the code to find the cause.
+	const expected = { ...gain!, from: clean(gain!.from) };
+	const body = [
+		`**Kind:** ${part("kind")}\n**Seen:** ${used.reduce((n, p) => n + p.count, note ? seenOf(note) : 0)}\n**Big:** no`,
+		...(note ? [`From the retro note #${note.number}.`] : []),
+		`## What\n\n${part("what")}`,
+		`## Cause\n\n${part("cause")}`,
+		`## Fix\n\n${part("fix")}`,
+		`## Risk\n\n${part("risk")}`,
+		`## Numbers\n\n${part("numbers")}`,
+		`## Expected gain per week\n\n${expected.hours} h, ${expected.tokens} tokens. Calculated from: ${expected.from}`,
+		`## Number it should improve\n\n${part("number")}${metric ? `\n\n\`${metric.path}\` is ${metric.value} now.` : ""}`,
+		...(removal ? removalSections(removal) : []),
+		`Loosens a safety check: ${safety(proposal.loosens)}\nAdds running cost: ${safety(proposal.cost)}`,
+		...(unset ? [`The retro covers ${names.join(", ")} alone: \`pibbi.retroRepos\` is unset.`] : []),
+		...(used.length ? [`## Evidence\n\n${used.map(evidence).join("\n")}`] : []),
+		// Whole and last: on a yes this body replaces the note's.
+		...(note ? [`${noteHeading(note.number)}\n\n${note.body}`] : []),
+	].join("\n\n");
+	// The title goes into shell commands.
+	const title = part("title").replace(/[`'"$\\()#]/g, "").replace(/\s+/g, " ").slice(0, 80).trim();
+	return { title, repo, body, problems: used, source: note, gain: expected, found: now, metric, removal: removal && { part: removal.part, stage: removal.stage, tools: removal.tools } };
+}
+
+/** The proposer's changes, or why it has none. */
+function propose(state: State, sources: Sources, kept: Candidate[], objections: string, checkout: string, now: number): Candidate[] | string | { refused: string } {
+	const { problems, notes, report, reading, removable } = sources;
+	const repos = retroRepos(checkout);
+	const noted = notes.length ? noteBlock(notes) : "";
+	const keptList = kept.length ? `Found earlier and not yet suggested (name one again, under the same title, only to change it):\n${kept.map((c) => `- ${c.title} (${c.repo}; ${c.gain.hours} h, ${c.gain.tokens} tokens a week)`).join("\n")}` : "";
+	const looked = reading
+		? `the friction their sessions met, the retro notes they wrote, the setup report, and the texts of today's area, ${reading.area}, to read closely for what numbers cannot show (unclear, contradictory, repeated or outdated text)`
+		: "the friction their sessions met, the retro notes they wrote and today's setup report; today's close reading is done";
+	const answer = ask(
+		PROPOSER,
+		`You run the daily retro on the setup agents work with. Your sources: ${looked}. Find the changes with the biggest gain per week, in hours first, then tokens: at most 5, each with a cause of its own. Read the code to find each cause.
+A gain is what the change saves in a week, calculated from the numbers you have: a repeated failure or a note seen often counts by the time it cost, where that is known; 0 where nothing is known. Their order does not matter: they are ranked by these numbers.
 ${RULES}
 Removing or disabling a part because it is little used is allowed only as a part listed in <removals>, in the step it names: then answer with "remove": "<its id>". Never propose it for any other part.
 When the change should lower a number of the report, answer with "metric": "part.<id>", "tokens.new", "tokens.cached", "time.<category>.sum", "checks.<name>.hours" (or .failures, .repeats, .runs) or "pullRequests.hoursToMerge".
-{"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill|setting|workflow", "problems": [<numbers from the friction list it would prevent, or none>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "numbers": "<the numbers it rests on, as the report or the friction gives them>", "number": "<the number it should improve>", "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>"}
+{"candidates": [{"title": "...", "repo": "<owner/name>", "kind": "check|rule|doc|tool|skill|setting|workflow", "problems": [<numbers from the friction list it would prevent, or none>], "what": "...", "cause": "...", "fix": "...", "risk": "...", "numbers": "<the numbers it rests on, as the report or the friction gives them>", "number": "<the number it should improve>", "gain": {"hours": <hours saved a week>, "tokens": <tokens saved a week>, "from": "<what both were calculated from>"}, "loosens": "<the safety check it loosens, else empty>", "cost": "<the running cost it adds, else empty>"}]}
 ${noted ? `A change that comes from a note also has "note": "<owner/name>#<n>": its repo is then the note's. Text or facts from a note go only in a proposal that names that note.\n` : ""}Nothing worth a change: {"none": true, "why": "..."}
 Repos the change may go in:
 ${repos.map((r) => `- ${r.repo} (${r.dir.replace(homedir(), "~")})`).join("\n")}
-${earlier}
+${earlierBlock(state)}
+${keptList}
 ${objections ? `Your last proposal was not agreed: ${objections}` : ""}
-${friction}
-${removals}
+${frictionBlock(problems)}
+${removable.length ? fence("removals", removableLines(removable)) : ""}
 ${noted}
-${counted}
-${read}`,
-			checkout,
-		);
-		if (proposal.none) return field(proposal.why) || objections || "nothing worth a change";
-		const repo = repos.find((r) => r.repo.toLowerCase() === field(proposal.repo).toLowerCase())?.repo;
-		const missing = ["title", "kind", "what", "cause", "fix", "risk", "numbers", "number"].filter((k) => !field(proposal[k]));
-		if (!repo) throw new Error(`the proposal names no covered repo: ${clean(field(proposal.repo))}`);
-		if (missing.length) throw new Error(`the proposal lacks ${missing.join(", ")}`);
-		const named = field(proposal.note);
-		const note = notes.find((n) => noteKey(n).toLowerCase() === named.toLowerCase());
-		const odd = proposal.note != null && typeof proposal.note !== "string";
-		if (odd || (named && !note)) throw new Error(`the proposal names a note that was not offered: ${clean(String(proposal.note))}`);
-		// The body quotes the note whole, so it is filed only in the note's own repo. That a note's text stays out of any
-		// other proposal is only asked of the proposer; the user reads it on the card before the yes.
-		if (note && repo !== note.repo) throw new Error(`the proposal names another repo than the note's: ${repo}`);
-		// code, not the model, decides what may be removed
-		const removal = removable.find((c) => c.part === field(proposal.remove));
-		if (field(proposal.remove) && !removal) {
-			objections = `it may not be removed: ${clean(field(proposal.remove))}`;
-			continue;
+${report ? fence("report", report) : ""}
+${reading ? `<texts area="${reading.area}">\n${fenced(reading.texts)}\n</texts>` : ""}`,
+		checkout,
+	);
+	if (answer.none) return field(answer.why);
+	const found: Candidate[] = [];
+	let bad: unknown;
+	let barred = "";
+	for (const one of Array.isArray(answer.candidates) ? (answer.candidates as Record<string, unknown>[]) : [answer]) {
+		try {
+			const made = candidateOf(one, sources, repos, kept, now);
+			if (typeof made === "string") barred = made;
+			else found.push(made);
+		} catch (error) {
+			bad = error;
 		}
-		const path = removal ? `part.${removal.part}` : field(proposal.metric);
-		const value = numbers && path ? metricValue(numbers, path) : null;
-		const metric = value === null ? undefined : { path, value };
-		const used = Array.isArray(proposal.problems) ? problems.filter((_, i) => (proposal.problems as unknown[]).includes(i + 1)) : [];
-		const safety = (value: unknown) => (field(value) ? `yes, ${clean(field(value))}` : "no");
-		const part = (key: string) => clean(field(proposal[key]));
-		const body = [
-			`**Kind:** ${part("kind")}\n**Seen:** ${used.reduce((n, p) => n + p.count, note ? seenOf(note) : 0)}\n**Big:** no`,
-			...(note ? [`From the retro note #${note.number}.`] : []),
-			`## What\n\n${part("what")}`,
-			`## Cause\n\n${part("cause")}`,
-			`## Fix\n\n${part("fix")}`,
-			`## Risk\n\n${part("risk")}`,
-			`## Numbers\n\n${part("numbers")}`,
-			`## Number it should improve\n\n${part("number")}${metric ? `\n\n\`${metric.path}\` is ${metric.value} now.` : ""}`,
-			...(removal ? removalSections(removal) : []),
-			`Loosens a safety check: ${safety(proposal.loosens)}\nAdds running cost: ${safety(proposal.cost)}`,
-			...(unset ? [`The retro covers ${names.join(", ")} alone: \`pibbi.retroRepos\` is unset.`] : []),
-			...(used.length ? [`## Evidence\n\n${used.map(evidence).join("\n")}`] : []),
-			// Whole and last: on a yes this body replaces the note's.
-			...(note ? [`${noteHeading(note.number)}\n\n${note.body}`] : []),
-		].join("\n\n");
-		// The title goes into shell commands.
-		const title = part("title").replace(/[`'"$\\()#]/g, "").replace(/\s+/g, " ").slice(0, 80).trim();
+	}
+	if (!found.length && barred) return { refused: barred };
+	if (!found.length && bad) throw bad;
+	// refused without new friction or a note: the same suggestion again
+	const refused = new Set(state.history.filter((h) => h.outcome === "refused").map((h) => h.title.toLowerCase()));
+	return found.filter((c) => c.problems.length || c.source || !refused.has(c.title.toLowerCase()));
+}
+
+/** A kept note candidate whose note was closed, triaged or made the work since. */
+function noteGone(c: Candidate): boolean {
+	const note = readNote(c.repo, c.source!.number, "");
+	return typeof note === "string" || note.done;
+}
+
+/**
+ * The best candidate the challenger agrees to, after at most two rounds, or why there is none. `keep` changes the saved
+ * candidates; `asking` is false when what is kept is all there is to weigh.
+ */
+function deliberate(state: State, sources: Sources, asking: boolean, keep: (change: (kept: Candidate[]) => Candidate[]) => Candidate[], checkout: string, now: number): Suggestion | string {
+	let kept = keep((k) => k);
+	let objections = "";
+	let why = "";
+	const drop = (gone: Candidate) => {
+		kept = keep((k) => k.filter((c) => c.title !== gone.title));
+	};
+	for (let round = 0; round < 2; round++) {
+		if (round || asking) {
+			const found = propose(state, sources, kept, objections, checkout, now);
+			if (typeof found === "string") why = found;
+			else if ("refused" in found) {
+				objections = found.refused;
+				if (!kept.length) continue;
+			}
+			else kept = keep((k) => merge(k, found));
+		}
+		// a note the look for notes did not list may be gone: ask for it
+		while (kept[0]?.source && !sources.notes.some((n) => noteKey(n) === noteKey(kept[0].source!)) && noteGone(kept[0])) drop(kept[0]);
+		const best = kept[0];
+		if (!best) return why || objections || "nothing worth a change";
+		const { title, repo, body, source: note } = best;
 		const refused = refusal(`${title}\n${body}`, repo);
 		if (refused) {
 			objections = `it may not be filed: ${refused}`;
+			drop(best);
 			continue;
 		}
 		const open = JSON.parse(forge(["issue", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,title"])) as { number: number; title: string }[];
+		const problems = [...sources.problems, ...best.problems.filter((p) => !sources.problems.some((o) => o.key === p.key))];
 		const verdict = ask(
 			CHALLENGER,
-			`Challenge this retro suggestion. Check its cause against the code and its numbers against the friction and the report, whether its size fits the gain, and whether it is a duplicate of an open issue or an earlier suggestion.${note ? ` The suggestion comes from the note ${noteKey(note)}, given below: that note is no duplicate of it, since accepting it turns the note into the work.` : ""}
+			`Challenge this retro suggestion. Check its cause against the code, that the cause is still there, its numbers and expected gain against the friction and the report, whether its size fits the gain, and whether it is a duplicate of an open issue or an earlier suggestion.${note ? ` The suggestion comes from the note ${noteKey(note)}, given below: that note is no duplicate of it, since accepting it turns the note into the work.` : ""}
 ${RULES}
 {"agree": true} or {"agree": false, "objections": "..."}
-Suggestion: ${clean(JSON.stringify(proposal))}
+Suggestion: ${clean(JSON.stringify({ title, repo, gain: best.gain, body: note ? body.slice(0, body.indexOf(noteHeading(note.number))) : body }))}
 Open issues of ${repo}:
 ${open.filter((i) => i.number !== note?.number).map((i) => `#${i.number} ${i.title}`).join("\n")}
-${earlier}
-${friction}
+${earlierBlock(state)}
+${frictionBlock(problems)}
 ${note ? noteBlock([note]) : ""}
-${counted}`,
+${sources.report ? fence("report", sources.report) : ""}`,
 			checkout,
 		);
+		drop(best);
 		if (verdict.agree !== true) {
 			objections = clean(field(verdict.objections)) || "not agreed";
 			continue;
 		}
-		return { title, repo, body, priorities: priorityField(repo)?.options.map((o) => o.name) ?? [], problems: used, note: note?.number, at: 0, metric, removal: removal && { part: removal.part, stage: removal.stage, tools: removal.tools } };
+		return { title, repo, body, priorities: priorityField(repo)?.options.map((o) => o.name) ?? [], problems: best.problems, note: note?.number, at: now, metric: best.metric, removal: best.removal };
 	}
 	return objections;
 }
@@ -666,7 +766,7 @@ function review(file: string, checkout: string, repo: string | undefined, now: n
 	const { suggestion, history, removals, kept } = load(file)!;
 	const long = report && setupReport(repo ? [repo] : repos, now, REMOVAL_DAYS);
 	const extensions = inventory(retroRepos(checkout).map((r) => r.dir)).extensions;
-	console.log(`<removals>\n${long ? fenced(candidateLines(candidates(long.parts, removals ?? [], kept ?? {}, toolsOfPart(extensions), now))) : ""}\n</removals>`);
+	console.log(`<removals>\n${long ? fenced(removableLines(removableParts(long.parts, removals ?? [], kept ?? {}, toolsOfPart(extensions), now))) : ""}\n</removals>`);
 	const of = (s: { repo?: string; note?: number }) => (s.repo ? ` (${s.repo}${s.note ? `#${s.note}` : ""})` : "");
 	const card = suggestion ? [`on the card: ${suggestion.title}${of(suggestion)}\n${suggestion.body}`] : [];
 	const refused = history
@@ -678,42 +778,65 @@ function review(file: string, checkout: string, repo: string | undefined, now: n
 function run(file: string, checkout: string, now: number): void {
 	// claimed under the lock: of two dispatchers one runs
 	const state = update(file, (s) => {
-		if (s.suggestion || (s.running && now - s.running < RUN_STALE) || now - (s.ran ?? 0) < DAY || !worked(s, now)) return undefined;
+		if (!due(s, now)) return undefined;
 		const before = structuredClone(s);
-		s.running = s.ran = now;
+		const day = today(s, now);
+		before.day = { ...day };
+		s.day = { ...day, runs: day.runs + 1 };
+		if (!day.runs) s.ran = now;
+		s.running = now;
 		return before;
 	});
 	if (!state) return;
+	const first = !state.day!.runs;
 	const { repos, unset } = coveredRepos();
 	if (unset) console.log(`retro-check: pibbi.retroRepos is unset, so the retro covers ${repos.join(", ")} alone`);
 	let problems: Problem[] = [];
 	// no note's title: a failed or dropped run proposed none, and its title is listed as not to be repeated
-	let title = "the daily review";
+	let title = first ? "the daily review" : "a later look at the daily review";
 	let claimed: { area: Area; before?: number } | undefined;
+	const keep = (change: (kept: Candidate[]) => Candidate[]) => update(file, (s) => (s.candidates = change(s.candidates ?? [])));
 	try {
 		problems = friction(state, now);
+		const offered = state.offered;
 		const notes = openNotes(state, checkout);
-		const report = setupReport();
-		claimed = claimArea(file, report?.parts ?? [], now);
-		const { area } = claimed;
-		title = problems[0]?.error.slice(0, 80) ?? `the review of ${area}`;
+		let report = state.day!.report ?? "";
+		let reading: Sources["reading"];
+		let { numbers, evidence } = state.day!;
+		if (first) {
+			numbers = setupReport();
+			report = numbers ? render(numbers) : "";
+			claimed = claimArea(file, numbers?.parts ?? [], now);
+			evidence = numbers && setupReport(undefined, now, REMOVAL_DAYS)?.parts;
+			reading = { area: claimed.area, texts: textsOf(claimed.area, checkout) };
+		}
+		title = problems[0]?.error.slice(0, 80) ?? (reading ? `the review of ${reading.area}` : title);
 		update(file, (s) => {
 			for (const p of problems) s.handled[p.key] = now;
 			s.handled = Object.fromEntries(Object.entries(s.handled).filter(([, at]) => now - at <= WINDOW));
 			s.offered = state.offered;
 			for (const n of notes) s.offered = { ...s.offered, [noteKey(n)]: now };
+			Object.assign(s.day!, { report, numbers, evidence });
 		});
-		const dirs = retroRepos(checkout).map((r) => r.dir);
-		const texts = textsOf(area, checkout);
-		const long = report && setupReport(undefined, now, REMOVAL_DAYS);
-		const removable = long ? candidates(long.parts, state.removals ?? [], state.kept ?? {}, toolsOfPart(inventory(dirs).extensions), now) : [];
-		const result = deliberate(state, { problems, notes, report: report ? render(report) : "", numbers: report, removable, area, texts }, checkout);
+		const seen = new Set(inScope(within(statsLines(), now - WINDOW, now)).map(keyOf));
+		const toolsOf = toolsOfPart(inventory(retroRepos(checkout).map((r) => r.dir)).extensions);
+		// judged by the day's evidence; a part used since it was made no longer qualifies
+		const removable = removableParts(evidence ?? [], state.removals ?? [], state.kept ?? {}, toolsOf, now).filter((r) => first || !signs(r.part, r.tools, state.day!.from, now).attempts.length);
+		const qualifies = ({ removal }: Candidate) => !removal || removable.some((r) => r.part === removal.part && r.stage === removal.stage);
+		const kept = keep((k) => stillThere(k, now, seen).filter((c) => covers(repos, c.repo) && qualifies(c)));
+		const asking = first || !kept.length || problems.length > 0 || notes.some((n) => !offered?.[noteKey(n)]);
+		// with nothing at all to weigh, no model is asked
+		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(state, { problems, notes, report, numbers, removable, reading }, asking, keep, checkout, now);
 		update(file, (s) => {
-			if (typeof result === "string") s.history.push({ title, outcome: "dropped", reason: result, at: now, problems });
-			else {
-				s.suggestion = { ...result, at: now };
+			if (typeof result === "object") {
+				s.suggestion = result;
+				s.day!.cards++;
+				delete s.day!.over;
 				if (result.note) s.notes = { ...s.notes, [`${result.repo}#${result.note}`]: now };
+				return;
 			}
+			if (result) s.history.push({ title, outcome: "dropped", reason: result, at: now, problems });
+			if (!s.candidates?.length) s.day!.over = true;
 		});
 	} catch (error) {
 		update(file, (s) => {
@@ -722,6 +845,7 @@ function run(file: string, checkout: string, now: number): void {
 				else delete s.read[claimed.area];
 			}
 			s.history.push({ title, outcome: "failed", reason: (error as Error).message, at: now, problems });
+			s.day!.over = true;
 		});
 		throw error;
 	} finally {
@@ -764,6 +888,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 				const kind = /^\*\*Kind:\*\* (.+)$/m.exec(s.body)?.[1] ?? "rule";
 				fresh.changes = [...(fresh.changes ?? []), { title: s.title, repo: s.repo, issue, kind, problems: s.problems, undo: s.undo, metric: s.metric, removal: s.removal?.part, next: now + WINDOW }];
 			}
+			fresh.candidates = unanswered(fresh.candidates ?? [], s);
 			delete fresh.suggestion;
 		});
 	};
@@ -1033,7 +1158,9 @@ function watch(file: string, removal: Removal, now: number): void {
 		// another dispatcher read these lines meanwhile
 		if (!r || (r.scanned ?? shipped.at) !== from) return;
 		Object.assign(r, { shipped, scanned: now, attempts: [...r.attempts, ...found.attempts], failedReads: r.failedReads + found.failedReads });
-		if (!harmed || r.undone || s.suggestion) return;
+		const day = today(s, now);
+		if (!harmed || r.undone || s.suggestion || (s.running && now - s.running < RUN_STALE) || fullOfCards(day)) return;
+		s.day = { ...day, cards: day.cards + 1 };
 		r.undone = true;
 		const why = `${r.attempts.length} attempts to use it since it shipped`;
 		s.suggestion = { title: `Bring back ${r.part}`.slice(0, 80), repo: r.repo, body: removalUndo(r.part, r.issue, r.title, why), priorities: card, problems: [], at: now, undo: true, undoes: r.part };
@@ -1084,7 +1211,13 @@ function measureOne(file: string, change: Change, now: number): void {
 	const asked = change.removal && load(file)!.removals?.some((r) => r.part === change.removal && r.undone);
 	if (asked || !covers(coveredRepos().repos, change.repo)) return void update(file, settle);
 	update(file, (s) => {
-		if (s.suggestion) return;
+		const day = today(s, now);
+		// a run under way may put up a card of its own, and the day has only so many: tried again as soon as that is over
+		if (s.suggestion || (s.running && now - s.running < RUN_STALE) || fullOfCards(day)) {
+			Object.assign(s.changes!.find(same)!, { next: fullOfCards(day) ? day.from + DAY : now });
+			return;
+		}
+		s.day = { ...day, cards: day.cards + 1 };
 		s.suggestion = { title: `Undo or rework: ${change.title}`.slice(0, 80).trim(), repo: change.repo, body, priorities, problems, at: now, undo: true, undoes: change.removal };
 		for (const r of s.removals ?? []) if (r.part === change.removal) r.undone = true;
 		for (const p of problems) s.handled[p.key] = now; // the same evidence starts no run of its own
@@ -1172,7 +1305,7 @@ function main(argv: string[]): number {
 		const card = state.suggestion;
 		if (state.running && now - state.running < RUN_STALE) console.log("none");
 		else if (card) console.log(card.opened && now - card.opened < DAY ? "none" : "card");
-		else console.log(!first && now - (state.ran ?? 0) >= DAY && worked(state, now) ? "run" : "none");
+		else console.log(!first && (due(state, now) || reopened(file, flags.checkout, now)) ? "run" : "none");
 		return 0;
 	}
 	if (first) return 1;

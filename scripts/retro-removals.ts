@@ -16,11 +16,11 @@ export const REMOVAL_DAYS = 30;
 const MIN_SESSIONS = 100;
 /** Attempts to use a removed part that bring the card to undo it. */
 export const HARM_ATTEMPTS = 3;
-const MAX_CANDIDATES = 10;
+const MAX_LISTED = 10;
 const REMOVABLE_KINDS = new Set(["tool", "extension", "skill", "prompt", "agent", "md"]);
 
 export type Stage = "on-demand" | "delete";
-export interface Candidate {
+export interface Removable {
 	part: string;
 	stage: Stage;
 	/** The tools a use of the part shows as. */
@@ -52,13 +52,13 @@ export interface Removal {
 const cost = ({ tokens }: Part) => (tokens.new.current ?? 0) + (tokens.cached.current ?? 0) / 10;
 
 /**
- * What may be removed now, costliest first. `parts` are the report's over `REMOVAL_DAYS` days: unused in them, had by
+ * What may be removed now, costliest first; `removableLines` lists the first of them. `parts` are the report's over `REMOVAL_DAYS` days: unused in them, had by
  * enough sessions, and had before them too, so there is that much data on the part. A part that was made to load on
  * demand may be deleted after as long again without use.
  */
-export function candidates(parts: Part[], removals: Removal[], kept: Record<string, number>, toolsOf: (part: string) => string[], now: number): Candidate[] {
+export function removableParts(parts: Part[], removals: Removal[], kept: Record<string, number>, toolsOf: (part: string) => string[], now: number): Removable[] {
 	const since = now - REMOVAL_DAYS * DAY;
-	const found: Candidate[] = [];
+	const found: Removable[] = [];
 	for (const p of parts) {
 		if (!REMOVABLE_KINDS.has(p.kind) || protectedReason(p.id) || p.id in kept || removals.some((r) => r.part === p.id)) continue;
 		if (!p.measured || p.uses?.current !== 0 || (p.lastUsed && Date.parse(p.lastUsed) > since)) continue;
@@ -72,7 +72,7 @@ export function candidates(parts: Part[], removals: Removal[], kept: Record<stri
 		if (p?.lastUsed && Date.parse(p.lastUsed) > r.shipped.at) continue;
 		found.push({ part: r.part, stage: "delete", tools: r.tools, sessions: p?.sessions.current ?? 0, tokens: p ? Math.round(cost(p)) : 0 });
 	}
-	return found.sort((a, b) => b.tokens - a.tokens || a.part.localeCompare(b.part)).slice(0, MAX_CANDIDATES);
+	return found.sort((a, b) => b.tokens - a.tokens || a.part.localeCompare(b.part));
 }
 
 const STEP: Record<Stage, string> = {
@@ -80,10 +80,10 @@ const STEP: Record<Stage, string> = {
 	delete: "delete it: it loads on demand only, and went 30 more days without use",
 };
 
-export const candidateLines = (list: Candidate[]) => list.map((c) => `- ${c.part}: ${STEP[c.stage]} (no use in ${REMOVAL_DAYS} days; had by ${c.sessions} sessions, about ${c.tokens} tokens)`).join("\n");
+export const removableLines = (list: Removable[]) => list.slice(0, MAX_LISTED).map((c) => `- ${c.part}: ${STEP[c.stage]} (no use in ${REMOVAL_DAYS} days; had by ${c.sessions} sessions, about ${c.tokens} tokens)`).join("\n");
 
 /** The card's part of a removal that code writes: the step, the cost and the signs of harm. */
-export const removalSections = (c: Candidate) => [
+export const removalSections = (c: Removable) => [
 	`## The step\n\n\`${c.part}\`: ${STEP[c.stage]}. This binds the work, whatever the fix says.`,
 	`## What it costs\n\nIn the last ${REMOVAL_DAYS} days ${c.sessions} sessions had it and none used it: about ${c.tokens} tokens (a cached token counted as a tenth).`,
 	`## Signals of harm\n\nAn attempt to use it (${HARM_ATTEMPTS} bring the card to undo this at once), a failed read of its files, more gate findings or repeated errors, more failed tool calls per 1000, more gate rounds per merged pull request.`,
