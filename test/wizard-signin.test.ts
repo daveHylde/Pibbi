@@ -483,6 +483,24 @@ test("a browser whose daemon does not close it is ended by the lock in its own p
 	assert.ok(!existsSync(s.profile));
 });
 
+test("a browser that ends by itself just before it is killed does not keep its profile", async (t) => {
+	const s = await running();
+	await s.run();
+	const [hidden] = s.browser.running();
+	s.browser.sessions.clear(); // the daemon is gone, its browser is not
+	const kill = process.kill.bind(process);
+	let late = 0;
+	t.mock.method(process, "kill", (pid: number, signal?: string | number) => {
+		if (pid !== hidden.chrome.pid || !signal) return kill(pid, signal);
+		late++;
+		hidden.chrome.kill("SIGKILL");
+		throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+	});
+	await s.call("wizard_plan", { op: "stop" });
+	assert.equal(late, 1);
+	assert.ok(!existsSync(s.profile));
+});
+
 /** A wizard left on disk with a profile; `owner`, if any, is written as its owner file. */
 function left(root: string, slug: string, owner?: object) {
 	const dir = join(root, slug);
