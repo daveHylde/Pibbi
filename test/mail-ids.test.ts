@@ -544,3 +544,63 @@ test("unread mail holds back a mail that asks in any item, code's excepted", () 
 	o.send("", "spec1-owner", "one");
 	assert.equal(o.send(OWNER, "herr-nilsson-x", "done: x\ndecide: merge?", { MAIL_FROM_CODE: "1" }).stdout, "q1\n");
 });
+
+const DROPPED = "from dispatcher: urgent: withdraw all: #565 was closed as not planned\ninstruction: stop all work on #565, because it was closed as not planned";
+const CODE = { MAIL_FROM_CODE: "1" };
+const withdrawnIn = (o: ReturnType<typeof org>) => {
+	const file = path.join(o.T, "herr-nilsson/mail-ids/withdrawn");
+	return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+};
+
+test("withdraw all is code's alone and says why", () => {
+	const o = org();
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: A or B?");
+	for (const [pane, text, more] of [
+		[HN, "from herr-nilsson: withdraw all: #565 is closed", undefined],
+		[OWNER, "withdraw all: #565 is closed", undefined],
+		["", "from dispatcher: withdraw all:", CODE],
+		["", "from dispatcher: withdraw all", CODE],
+		["", "from dispatcher: progress: on it\nwithdraw all:  ", CODE],
+	] as const) {
+		const r = o.send(pane, "spec1-owner", text, more);
+		assert.equal(r.status, 4, `${text}: ${r.stderr}`);
+	}
+	assert.equal(withdrawnIn(o), "");
+	assert.equal(o.take("spec1-owner"), "");
+});
+
+test("withdraw all takes back every question open with the receiver, cuts them from unread mail and is delivered", () => {
+	const o = org();
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: A or B?"); // q1
+	assert.equal(o.take("herr-nilsson-x"), "from spec1-owner: decide q1: A or B?");
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: waiting: a card in my tab"); // q2
+	o.send(HN, "spec1-owner", "from herr-nilsson: ask the user: merge #4?"); // q3
+	o.send("", "herr-nilsson-x", "from ask-a: decide: C?"); // q4, another's
+	o.send(HN, "spec1-owner", "from herr-nilsson: instruction: wait, because #3 comes first"); // i5
+	const r = o.send("", "spec1-owner", DROPPED, CODE);
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(withdrawnIn(o), ["q1", "q2", "q3"].map((q) => `${q}\tdispatcher\t#565 was closed as not planned\n`).join(""));
+	assert.equal(o.take("herr-nilsson-x"), "from ask-a: decide q4: C?");
+	assert.equal(o.take("spec1-owner"), `from herr-nilsson: instruction i5: wait, because #3 comes first\n\n${DROPPED.replace("instruction:", "instruction i6:")}`);
+	const answer = o.send(HN, "spec1-owner", "from herr-nilsson: decided q3: merge, because green");
+	assert.equal(answer.status, 4);
+	assert.match(answer.stderr, /q3 was withdrawn by dispatcher: #565/);
+	// a second time records nothing twice, and is delivered all the same
+	assert.equal(o.send("", "spec1-owner", DROPPED, CODE).status, 0);
+	assert.equal(withdrawnIn(o).split("\n").length, 4);
+});
+
+test("a withdraw all forwarded from another machine is delivered", () => {
+	const o = org();
+	const r = o.send("", "spec1-owner", DROPPED.replace("instruction:", "instruction i900007:"), { PIBBI_MAIL_FORWARDED: "1" });
+	assert.equal(r.status, 0, r.stderr);
+	assert.match(o.take("spec1-owner"), /withdraw all: #565/);
+});
+
+test("a withdraw all that is not delivered takes nothing back", () => {
+	const o = org();
+	o.send("", "herr-nilsson-x", "from gone-a: decide: A?");
+	fs.writeFileSync(path.join(o.T, "bin/herdr"), "#!/bin/sh\n[ \"$2\" = prompt ] && exit 1\nexit 0\n", { mode: 0o755 });
+	assert.notEqual(o.send("", "gone-a", DROPPED, CODE).status, 0);
+	assert.equal(withdrawnIn(o), "");
+});
