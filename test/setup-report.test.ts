@@ -324,3 +324,18 @@ test("given GitHub down, when the report runs, then only its numbers are left ou
 	assert.ok(report.notes.some((note: string) => /GitHub/.test(note) && /offline/.test(note)));
 	assert.match(f.run(), /GitHub/);
 });
+
+test("given a loop that waits for a pull request to merge, when the report runs, then it counts as merge train", () => {
+	const f = fixture();
+	const cwd = f.repo("app");
+	f.session("a", cwd, [
+		...bash('until [ "$(gh api repos/me/app/pulls/7 --jq .merged)" = true ]; do sleep 60; done', ago(1, 3), ago(1, 1)),
+		// Reading a pull request once waits for nothing.
+		...bash("gh api repos/me/app/pulls/7 --jq .merged", ago(1, 1), ago(1)),
+	]);
+
+	const { time } = f.report();
+
+	assert.equal(time.mergeTrain.sum.current, 2);
+	assert.equal(time.other.sum.current, 1);
+});
