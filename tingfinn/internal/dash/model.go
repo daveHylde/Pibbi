@@ -244,8 +244,15 @@ func (m *Model) ovRebuild() {
 	if r, ok := m.selected(); ok {
 		prev, alt = r.key, r.alt
 	}
-	m.rows = m.ovRows(max(10, m.w-2), false)
-	m.placeMessages(max(10, m.w-2))
+	w := max(10, m.w-2)
+	m.field.over = nil
+	m.rows = m.ovRows(w, false)
+	// Which messages fit beside the field is known once the rows are: those
+	// that do not are lines of the board, so the rows are built again.
+	if m.field.over = m.placeMessages(w); len(m.field.over) > 0 {
+		m.rows = m.ovRows(w, false)
+		m.placeMessages(w)
+	}
 	cur := m.cur
 	if prev == "" { // start below the dashboard: at what waits on the user
 		for i, r := range m.rows {

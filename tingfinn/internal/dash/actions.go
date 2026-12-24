@@ -300,7 +300,9 @@ func (helpModal) view(*Model) string {
 		pendingMark + "  pending: a date, a gate, a hold, a lock, a free slot, a missing Priority or the limit",
 		"   on unfinished specs",
 		errSt.Render("!") + "  needs attention: an incident, a tab without an owner, a stopped rollout; i says what",
-		warnSt.Render("↻") + "  the session runs old code and waits or restarts; " + errSt.Render("↻") + " the rollout stopped there", ""}
+		warnSt.Render("↻") + "  the session runs old code and waits or restarts; " + errSt.Render("↻") + " the rollout stopped there",
+		"◇  needs triage; herr-nilsson puts it to you",
+		parkedGlyph.st.Render(parkedGlyph.mark) + "  parked: put aside on purpose; i says why", ""}
 	for _, a := range actions {
 		lines = append(lines, fmt.Sprintf("%s  %s", bold.Render(a.key), a.label))
 	}

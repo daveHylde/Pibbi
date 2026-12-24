@@ -358,11 +358,12 @@ func TestSnapshotOpenPRStates(t *testing.T) {
 	}
 }
 
-// The live board says when GitHub's PRs failed to load.
+// The live board says when GitHub's PRs failed to load: in the Pull requests
+// card and under the Priority board's heading.
 func TestCurrentActivityPRError(t *testing.T) {
 	m := activityModel(t)
 	m.ov.prsErr = "gh: boom"
-	if got := screenLines(m.ovRows(130, false)); strings.Count(got, "PRs: gh: boom") != 1 {
+	if got := screenLines(m.ovRows(130, false)); strings.Count(got, "PRs: gh: boom") != 2 {
 		t.Errorf("PR error not shown:\n%s", got)
 	}
 }

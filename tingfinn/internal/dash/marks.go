@@ -189,6 +189,9 @@ func (m *Model) markLines(bd *boardData, lines []*boardLine, alerts []alert) []b
 			own = append(own, boardLine{r: ovRow{key: a.key, full: [][2]string{{a.label, a.text}}}, title: oneLine(a.text), open: true, bad: true})
 		}
 	}
+	for _, l := range lines {
+		bd.markParked(l)
+	}
 	for _, s := range m.ov.rollout.old {
 		if isNilsson(s.agent) {
 			continue
@@ -212,10 +215,10 @@ func (m *Model) markLines(bd *boardData, lines []*boardLine, alerts []alert) []b
 
 // alertIssues is the board issues whose lines get a !, which the designer's
 // board keeps whatever their labels.
-func (m *Model) alertIssues(alerts []alert, act []actLine, d *nilsson.Doc, ps *prSet) map[int]bool {
+func (m *Model) alertIssues(alerts []alert, board []forge.Issue, act []actLine, d *nilsson.Doc, ps *prSet) map[int]bool {
 	bd := &boardData{d: d, ps: ps, screen: true, by: map[int]*forge.Issue{}}
-	for i := range m.ov.board {
-		bd.by[m.ov.board[i].Number] = &m.ov.board[i]
+	for i := range board {
+		bd.by[board[i].Number] = &board[i]
 	}
 	out := map[int]bool{}
 	for _, a := range act {
@@ -269,7 +272,7 @@ func firstMark(mark glyph, bad string) string {
 }
 
 // noIssueGroup orders No issue: !, ▶ by number, dimmed ▶, sessions, upcoming
-// items, finished sessions.
+// items, messages, finished sessions.
 func noIssueGroup(l boardLine) int {
 	switch {
 	case l.bad:
@@ -280,10 +283,12 @@ func noIssueGroup(l boardLine) int {
 		return 2
 	case l.planned:
 		return 4
+	case l.r.lines != nil:
+		return 5
 	case l.open:
 		return 3
 	}
-	return 5
+	return 6
 }
 
 // headingCounts is the Priority board's heading counts after ▶.

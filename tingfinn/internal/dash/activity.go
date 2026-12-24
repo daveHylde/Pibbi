@@ -190,6 +190,7 @@ type actLine struct {
 	own    tabOwn // a tab's owner, as the watch reads it
 	kidPR  int    // the PR its session lists
 	kid    bool   // a session (sessions file or adopted) runs in its tab
+	parked string // on the screen, why it is parked: "name: reason"; "" when it is not
 }
 
 // tabOwn is who owns a tab: every tab is a session working, a Waiting on you

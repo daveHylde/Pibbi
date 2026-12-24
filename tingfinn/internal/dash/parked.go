@@ -95,8 +95,55 @@ func (m *Model) judgeParked(r *round, d *nilsson.Doc) {
 	}
 }
 
-// parkedRows lists every parked session, also one in no file and no tab, so
-// that it can be dropped.
+// parkedGlyph stands on the Priority board instead of a parked session's status
+// mark.
+var parkedGlyph = glyph{"⏸", dim}
+
+func parkedNote(p nilsson.Parked) string {
+	return clean1(p.Name + onMachine(p.Machine) + ": " + p.Reason)
+}
+
+// parkedTabKey is the tab of a session's row, on its machine.
+func parkedTabKey(r ovRow) string { return rowMachine(r) + "\x00" + r.tab.ID }
+
+// parkedUnseen is a session line for each parked session that no tab and no
+// board file shows.
+func (m *Model) parkedUnseen(d *nilsson.Doc, act []actLine) []actLine {
+	var out []actLine
+	for _, p := range d.Parked {
+		if !slices.ContainsFunc(act, func(a actLine) bool { return a.r.machine == p.Machine && strings.EqualFold(a.r.agent, p.Name) }) {
+			out = append(out, actLine{r: ovRow{key: "parked:" + p.Machine + "/" + p.Name, agent: p.Name, machine: p.Machine},
+				g: parkedGlyph, title: clean1(p.Name + onMachine(p.Machine)), place: "no tab", parked: parkedNote(p)})
+		}
+	}
+	return out
+}
+
+// markParked puts on l what is parked of its sessions: i says why, and ⏸ stands
+// at the session the column shows, else after it.
+func (bd *boardData) markParked(l *boardLine) {
+	if c := l.cell; c != nil && c.r.tab != nil {
+		if why := bd.parkedTabs[parkedTabKey(c.r)]; why != "" {
+			c.g, c.parked = parkedGlyph, why
+		}
+	}
+	shown := l.cell
+	if shown == nil && len(l.sess) > 0 {
+		shown = l.sess[0]
+	}
+	for _, a := range append([]*actLine{shown}, l.sess...) {
+		if a == nil || a.parked == "" {
+			continue
+		}
+		if mark := [2]string{"parked", a.parked}; !slices.Contains(l.marks, mark) {
+			l.marks = append(l.marks, mark)
+		}
+		l.paused = l.paused || shown.parked == ""
+	}
+}
+
+// parkedRows lists, for the snapshot, every parked session, also one in no file
+// and no tab, so that it can be dropped.
 func (b *ovBuilder) parkedRows(d *nilsson.Doc) {
 	if d == nil || len(d.Parked) == 0 {
 		return

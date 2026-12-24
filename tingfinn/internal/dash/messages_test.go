@@ -355,7 +355,7 @@ func TestReplyCommand(t *testing.T) {
 	}
 }
 
-// Messages that do not fit beside the field are listed at the end of the board;
+// Messages that do not fit beside the field are No issue lines;
 // an answered one leaves a day after its reply.
 func TestFieldOverflowAndAge(t *testing.T) {
 	m, _, _ := overviewTest(t)
@@ -368,9 +368,8 @@ func TestFieldOverflowAndAge(t *testing.T) {
 	if _, err := reply(t, m, "1", "one"); err != nil {
 		t.Fatal(err)
 	}
-	key(t, m, "G")
-	s := screenText(m)
-	for _, want := range []string{"Messages", "first?", "herr-nilsson: one", "third?"} {
+	s := strings.Join(section(m.rows, "Priority board"), "\n") + screenText(m)
+	for _, want := range []string{"No issue", "first?", "herr-nilsson: one", "third?"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -437,7 +436,7 @@ func TestMessageWithoutDecisionsFile(t *testing.T) {
 }
 
 // A newest message too long to stand beside the field is cut there and listed
-// in full at the end of the board.
+// in full under No issue.
 func TestFieldLongReply(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	claimBox(t, "herr-nilsson-r")
@@ -451,8 +450,7 @@ func TestFieldLongReply(t *testing.T) {
 	if len(lines) != 10 || !strings.HasSuffix(lines[7], "…") {
 		t.Errorf("not cut beside the field:\n%s", strings.Join(lines, "\n"))
 	}
-	key(t, m, "G")
-	if s := screenText(m); !strings.Contains(s, "the end") {
+	if s := strings.Join(section(m.rows, "Priority board"), "\n"); !strings.Contains(s, "the end") {
 		t.Errorf("not listed in full:\n%s", s)
 	}
 }

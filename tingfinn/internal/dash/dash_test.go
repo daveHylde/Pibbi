@@ -141,8 +141,7 @@ func TestDashSections(t *testing.T) {
 		"No issue · 3", "    ◷  wizard: stripe keys",
 		"High · 1", "▶1     #5 Overview tab      1/3   [2] ●     ✘",
 		"Medium · 1", "    #8 Docs pass\n",
-		"No priority · 1", "    #10 Someday",
-		"Needs triage · herr-nilsson puts these to you", "#9 Untriaged thing",
+		"No priority · 2", "    #10 Someday", "    ◇  #9 Untriaged thing",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("overview missing %q:\n%s", want, s)
@@ -151,7 +150,7 @@ func TestDashSections(t *testing.T) {
 	// The tabs show no status text and no next step; the train is on the dashboard.
 	for _, gone := range []string{"ship the dashboard", "next: the train", "next: kid-a fixes CI", "· idle", "· working", "next: write tests",
 		"with you:", "merge mode:", "Merge train\n", "next to land", "[1] herr-nilsson-r", "Tabs\n", "Open PRs", "Plan ahead",
-		"Current activity", "Upcoming", "Waiting on you", "Off board", "#7 Keys", "Cards", "MERGE MODE", "WORK", "1 step planned", "set 2026-12-18"} {
+		"Current activity", "Upcoming", "Waiting on you", "Off board", "Needs triage", "#7 Keys", "Cards", "MERGE MODE", "WORK", "1 step planned", "set 2026-12-18"} {
 		if strings.Contains(s, gone) {
 			t.Errorf("overview still shows %q:\n%s", gone, s)
 		}

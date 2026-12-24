@@ -141,10 +141,10 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   session that owns the PR; `e` and `x` act on it as elsewhere. It is all in the one PR query per GitHub refresh, plus one for the labels of the
   closing issues in other repos when an open PR has any.
 
-Then the **Priority board**, which holds what waits on you too, and **Needs triage · herr-nilsson puts these to you**
-(herr-nilsson's input): the `needs-triage` issues no kid holds. Issues that are not ready for an agent are
-herr-nilsson's to take you through; `ready-for-agent` ones with a Priority are started by the dispatcher in the
-calculated order, each once David has approved it.
+Then the **Priority board**, which holds everything else: the screen is the three cards and this board, read top to
+bottom, over the input field and the status line. Issues that are not ready for an agent are herr-nilsson's to take you
+through; `ready-for-agent` ones with a Priority are started by the dispatcher in the calculated order, each once David
+has approved it.
 
 - **What waits on you** (the decisions file's `waiting`, and what tingfinn finds itself: an open `you:` tab, a blocked
   agent no item names): each is a `▶` on the line of the issue it is about, which stays under its Priority, in its place.
@@ -234,8 +234,18 @@ calculated order, each once David has approved it.
   (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which `/role` sets; re-read every second)
   the screen's board keeps only the issues labelled `design` or with a `▶` or `!` (any case; a sub-issue's labels are read only when it is on
   the project itself, and an issue's first 100 labels), headed `Priority board · design only`: a design sub-issue whose
-  parent lacks the label stands as its own line under its Priority, and No issue keeps only its `▶` and `!` lines. With none, the section
+  parent lacks the label stands as its own line under its Priority, and No issue keeps only its `▶`, `!` and message lines. With none, the section
   says `no open design issues on the board`. `snapshot`, herr-nilsson's view, keeps the whole board.
+
+  **Triage and parked.** Every open `needs-triage` issue has a line with a `◇` where its place would stand (one with a
+  place in the order shows its number): under its Priority when it is on the project, else under **No priority** after
+  the others; a sub-issue whose parent has a line is only in that line's `i`. An issue is listed once. A dimmed last line
+  says when there may be more than GitHub returned. In the designer role only those labelled `design` show. A parked
+  session ([Parked sessions](#parked-sessions)) has `⏸` instead of its status mark and its reason in `i`; one without an
+  issue or a tab is a No issue line.
+
+  **Errors.** Red lines for what could not be read (the board files, the project board, the PRs, the messages) stand
+  directly under the board's heading.
 
   **Blocked and pending.** On the screen, work that cannot start says why where its number would stand (a number goes
   first): `⊘`, blocked by another issue (the order says so, `blocked` in its JSON, also for one in another repo) or an
@@ -250,7 +260,7 @@ calculated order, each once David has approved it.
   `▶` items with no line of an issue's, then the sessions tied to no board issue (adopted sessions, spec grills), each
   with its ticket and title, session cell and PR icon; then, on the screen only, a `◷` line with its short title for each
   `upcoming` item with no issue or whose issue has no line, its wait in `i`, until the item is dropped or moved to
-  `waiting`; finished sessions are dimmed last. A tab or session herdr could not
+  `waiting`; then the messages that do not fit beside the field; finished sessions are dimmed last. A tab or session herdr could not
   tell of is named in red under the heading. In `snapshot` those sessions are under **Off board** instead (dim heading),
   after the board, then the open PRs nothing above shows, in columns under a `PR` and `tab` heading: its agent's herdr state as a
   coloured mark, in herdr's colours (`●` working yellow, `▲` blocked red, `✔` done cyan, `○` idle green, `?` unknown
@@ -420,8 +430,8 @@ machine), and `dispatch.sh --list` leaves that out too; a merged or closed PR st
 another machine does not see one parked with `--machine` ([#547](https://github.com/daveHylde/Pibbi/issues/547)). Its
 `decide:`, an open prompt in its tab, unread mail, error stop and `stuck` are mailed as above, and once, after 10
 minutes, that its agent is gone: `parked <name>: its agent is gone, …`. Its tab, still open, is then not mailed as
-unaccounted, also with the session in no file, if the watch saw it there. The board lists it under **Parked**, with the
-reason, also when it is in no file and no tab.
+unaccounted, also with the session in no file, if the watch saw it there. The board marks it `⏸` (above) and `snapshot`
+lists it under **Parked**, with the reason, both also when it is in no file and no tab.
 
 **Until it is gone**, herr-nilsson is told of a problem again: after 15 minutes, then every 30, with how often and since
 when (`told 2 times before, first 45 min ago`). Told three times and still there, it is an **incident**: a red `!`
@@ -505,8 +515,7 @@ item in full>)` when it has a row, naming the waiting item, PR, issue, kid or ta
 mean; then your words; then the command he answers with. When it cannot be sent, the text stays where you typed it and
 the status line says why.
 
-The message shows under the row it is about, else beside the field (what does not fit there is listed under `Messages`
-at the end of the board), marked `unanswered` until he replies with
+The message shows under the row it is about, else beside the field (what does not fit there is a line under **No issue**), marked `unanswered` until he replies with
 
 ```
 tingfinn reply --decisions <file> --id <n> --text '<at most 1000 characters>'

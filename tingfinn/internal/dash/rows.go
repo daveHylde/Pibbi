@@ -644,12 +644,12 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		m.dashRows(b, ps, act)
 	}
 
-	// 1. Merge mode
+	// 1. Merge mode; on the screen, on the dashboard
 	switch {
+	case !snap: // a board file's error is under the Priority board's heading
 	case m.ov.docErr != "":
 		b.line("doc-err", m.ov.docErr, errSt)
 	case d == nil:
-	case !snap: // on the dashboard
 	default:
 		if d.Goal != "" {
 			b.line("goal", "goal: "+d.Goal, dim)
@@ -693,7 +693,9 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
-	b.parkedRows(d)
+	if snap {
+		b.parkedRows(d)
+	}
 
 	// The snapshot keeps every open PR with its owner.
 	if snap {
@@ -726,7 +728,10 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		m.trainRows(b)
 	}
 
-	// 7. Needs triage
+	// 7. Needs triage: the snapshot's; on the screen, ◇ on the priority board
+	if !snap {
+		return b.rows
+	}
 	var tri []gh.TriageIssue
 	for _, x := range m.ov.triage {
 		if !kidIssue[x.Number] {

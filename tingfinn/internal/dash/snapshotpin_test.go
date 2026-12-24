@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
 // pinModel has everything that is a ! or ↻ on the screen.
@@ -57,6 +60,28 @@ func TestSnapshotKeepsItsPlaces(t *testing.T) {
 	m := pendingModel(t, 160)
 	got := snapshotText(m)
 	want, err := os.ReadFile("testdata/snapshot-places.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("snapshot =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// The sections that left the screen stay in the snapshot: Parked, and Needs
+// triage without the issues a kid holds.
+func TestSnapshotKeepsParkedAndTriage(t *testing.T) {
+	m := pinModel(t)
+	m.ov.doc.Parked = []nilsson.Parked{{Name: "spec3317-owner", Reason: "waits for Monday"}, {Name: "gone-long-ago", Machine: "laptop", Reason: "after the release"}}
+	m.ov.triage = []gh.TriageIssue{{Number: 9, Title: "Untriaged thing"}, {Number: 3317, Title: "held by a kid"}}
+	got := snapshotText(m)
+	if p := os.Getenv("PIN_OUT"); p != "" {
+		if err := os.WriteFile(p, []byte(got), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile("testdata/snapshot-sections.txt")
 	if err != nil {
 		t.Fatal(err)
 	}

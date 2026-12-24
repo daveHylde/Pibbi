@@ -54,6 +54,7 @@ type boardLine struct {
 	tickets [][2]string
 	bad     bool  // it has a !
 	restart glyph // ↻ when a session of it runs old code
+	paused  bool  // a parked session of it is not the one the column shows
 	// What stands where the order's number would: blockedMark, pendingMark or "".
 	// The screen only; a number goes first.
 	icon    string
@@ -65,10 +66,11 @@ type boardLine struct {
 const (
 	blockedMark = "⊘" // another issue blocks it, or a merge or apply it waits for is not over
 	pendingMark = "◷" // it waits for anything else
+	triageMark  = "◇" // it needs triage; before the two above
 )
 
 // iconSays is what i says a place icon stands for.
-var iconSays = map[string]string{blockedMark: "blocked by another issue", pendingMark: "pending"}
+var iconSays = map[string]string{blockedMark: "blocked by another issue", pendingMark: "pending", triageMark: "needs triage"}
 
 // plannedIcon is the icon of what upcoming item u is about.
 func plannedIcon(u nilsson.Upcoming) string {
@@ -137,9 +139,12 @@ type boardData struct {
 	places map[int]place
 	closed map[int]bool           // closed issues of the whole board, filtered or not
 	screen bool                   // tickets have no line: see carrier
+	triage map[int]bool           // on the screen, the issues that need triage
 	under  map[int][]*forge.Issue // by the line that has them, the tickets with anything about them
 	// The upcoming items of each issue, by planIssue.
 	plans map[int][]nilsson.Upcoming
+	// On the screen, why the session in each tab is parked, by parkedTabKey.
+	parkedTabs map[string]string
 }
 
 // planIssue is the issue upcoming item u is about: its issue, else on the
@@ -317,7 +322,7 @@ func (bd *boardData) isActive(n int, seen map[int]bool) bool {
 	seen[n] = true
 	_, v := bd.places[n]
 	planned := bd.screen && len(bd.plans[n]) > 0
-	v = v || planned || len(bd.sess[n]) > 0 || bd.waits[n] != "" || len(bd.items[n]) > 0 || issuePR(bd.d, bd.ps, n) != 0
+	v = v || planned || bd.triage[n] || len(bd.sess[n]) > 0 || bd.waits[n] != "" || len(bd.items[n]) > 0 || issuePR(bd.d, bd.ps, n) != 0
 	for _, s := range bd.by[n].Subs {
 		if _, ok := bd.by[s]; ok {
 			v = bd.isActive(s, seen) || v
@@ -384,6 +389,9 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 			l.icon = pendingMark
 		}
 	}
+	if bd.triage[i.Number] {
+		l.icon = triageMark
+	}
 	if ss := bd.sess[i.Number]; len(ss) > 0 {
 		l.pr = ss[0].pr
 		l.hint = joinNote(ss[0].stale, l.hint)
@@ -443,6 +451,9 @@ func (bd *boardData) fold(l *boardLine, n int) {
 				break
 			}
 		}
+		if bd.triage[t.Number] {
+			notes = append(notes, iconSays[triageMark])
+		}
 		notes = append(notes, bd.waits[t.Number], bd.hint(t.Number))
 		if p, ok := bd.places[t.Number]; ok {
 			notes = append(notes, p.reason)
@@ -484,17 +495,24 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 			byIssue[n] = append(byIssue[n], &items[i])
 		}
 	}
+	var triage map[int]bool
+	if !snap {
+		board, triage = m.withTriage(board)
+	}
 	var alerts []alert
 	if !snap {
 		alerts = m.alerts()
 		for i := range act { // its ! is first on the line: the mark shows its state
+			if a, ok := m.parked(act[i].r.machine, act[i].r.agent); ok && act[i].r.agent != "" {
+				act[i].g, act[i].parked = parkedGlyph, parkedNote(a)
+			}
 			if act[i].own == ownNone && act[i].r.tab != nil {
 				act[i].g = agentGlyph(act[i].r.tab.Status)
 			}
 		}
 	}
-	if design && board != nil {
-		keep := m.alertIssues(alerts, act, d, ps)
+	if design && (m.ov.board != nil || len(triage) > 0) {
+		keep := m.alertIssues(alerts, board, act, d, ps)
 		for n := range byIssue {
 			keep[n] = true
 		}
@@ -516,10 +534,19 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	if !design {
 		board = m.withOrdered(board)
 	}
+	if !snap && m.ov.docErr != "" {
+		b.line("doc-err", m.ov.docErr, errSt)
+	}
 	if m.ov.boardErr != "" {
 		b.line("board-err", "board: "+m.ov.boardErr, errSt)
 	}
-	bd := &boardData{d: d, ps: ps, screen: !snap, items: byIssue, by: map[int]*forge.Issue{}, sess: map[int][]*actLine{}, waits: map[int]string{}, active: map[int]bool{}, places: m.places(), closed: map[int]bool{}, under: map[int][]*forge.Issue{}}
+	if !snap && m.ov.prsErr != "" {
+		b.line("prs-err", "PRs: "+m.ov.prsErr, errSt)
+	}
+	if !snap && m.field.err != "" {
+		b.line("messages-err", m.field.err, errSt)
+	}
+	bd := &boardData{d: d, ps: ps, screen: !snap, items: byIssue, by: map[int]*forge.Issue{}, sess: map[int][]*actLine{}, waits: map[int]string{}, active: map[int]bool{}, places: m.places(), closed: map[int]bool{}, under: map[int][]*forge.Issue{}, triage: triage, parkedTabs: map[string]string{}}
 	for _, i := range m.ov.board {
 		bd.closed[i.Number] = !i.Open
 	}
@@ -533,11 +560,18 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		}
 	}
 	for i := range act {
-		if n := bd.lineIssue(act[i]); n != 0 {
+		if a := act[i]; a.parked != "" && a.r.tab != nil {
+			bd.parkedTabs[parkedTabKey(a.r)] = a.parked
+		}
+		// A parked session with no tab is under No issue.
+		if n := bd.lineIssue(act[i]); n != 0 && (act[i].parked == "" || act[i].r.tab != nil) {
 			bd.sess[n] = append(bd.sess[n], &act[i])
 		} else {
 			bd.off = append(bd.off, act[i])
 		}
+	}
+	if !snap {
+		bd.off = append(bd.off, m.parkedUnseen(d, act)...)
 	}
 	for _, w := range d.Waiting {
 		if n := waitIssue(d, ps, w); n != 0 {
@@ -677,12 +711,12 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		}
 	}
 	switch {
-	case len(lines) > 0:
-	case board == nil && m.ov.boardErr == "":
+	case m.ov.board == nil && m.ov.boardErr == "":
 		b.line("board-wait", "loading…", dim)
-	case design && board != nil:
+	case len(lines) > 0 || m.ov.board == nil:
+	case design:
 		b.line("board-none", "no open design issues on the board", dim)
-	case board != nil:
+	default:
 		b.line("board-none", "no open issues on the board", dim)
 	}
 	if !snap {
@@ -695,8 +729,11 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		_, repo, _ := strings.Cut(m.docRepo(), "/")
 		layoutBoard(b, ps, clean1(repo), headRow, lines, heads, snap)
 	}
-	if snap {
+	switch {
+	case snap:
 		m.offBoardRows(b, ps, bd.off)
+	case len(m.ov.triage) >= gh.TriageLimit:
+		b.line("triage-more", fmt.Sprintf("there may be more that need triage: GitHub was asked for %d", gh.TriageLimit), dim)
 	}
 }
 
@@ -718,6 +755,28 @@ func (m *Model) sessionIssues(items []waitItem, d *nilsson.Doc, ps *prSet, act [
 			}
 		}
 	}
+}
+
+// withTriage adds to board the issues that need triage and are not on it, and
+// returns the numbers of all that need triage.
+func (m *Model) withTriage(board []forge.Issue) ([]forge.Issue, map[int]bool) {
+	triage, has := map[int]bool{}, map[int]bool{}
+	for _, i := range board {
+		has[i.Number] = true
+	}
+	out := slices.Clip(board)
+	for _, x := range m.ov.triage {
+		triage[x.Number] = true
+		if has[x.Number] {
+			continue
+		}
+		i := forge.Issue{Number: x.Number, Title: x.Title, Open: true, OffBoard: true}
+		for _, l := range x.Labels {
+			i.Labels = append(i.Labels, l.Name)
+		}
+		out = append(out, i)
+	}
+	return out, triage
 }
 
 // designBoard is board's issues labelled design, and those marked (something
@@ -785,6 +844,9 @@ func (m *Model) noIssue(w int, bd *boardData, items []waitItem, rank map[*waitIt
 	own := m.markLines(bd, all, alerts)
 	if design {
 		top = slices.DeleteFunc(top, func(l boardLine) bool { return l.r.wait == nil && !l.bad })
+	}
+	for _, msg := range m.field.over { // the user's own: the designer's too
+		top = append(top, boardLine{r: ovRow{key: fmt.Sprintf("message:%d", msg.ID), lines: msgLines(msg, w, "  ")}, open: true})
 	}
 	top = append(own, top...)
 	slices.SortStableFunc(top, func(a, b boardLine) int { return noIssueGroup(a) - noIssueGroup(b) })
@@ -1010,6 +1072,9 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 			if l.restart.mark != "" {
 				n += 2
 			}
+			if l.paused {
+				n += 2
+			}
 			sessW = max(sessW, n, len("session"))
 		}
 	}
@@ -1045,6 +1110,11 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 	defer func() { headsTo(len(lines)) }()
 	for i, l := range lines {
 		headsTo(i)
+		if l.r.lines != nil { // a message brings its own
+			l.r.sel = true
+			b.rows = append(b.rows, l.r)
+			continue
+		}
 		refSt, titleStyle := titleSt, bold
 		if !l.open {
 			refSt, titleStyle = dim, dim
@@ -1097,6 +1167,9 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 					cell = mark + " " + sessText(l)
 				} else {
 					cell = sessText(l) + " " + mark
+					if l.paused {
+						cell += " " + parkedGlyph.st.Render(parkedGlyph.mark)
+					}
 					if l.restart.mark != "" {
 						cell += " " + l.restart.st.Render(l.restart.mark)
 					}

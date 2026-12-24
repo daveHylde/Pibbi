@@ -459,13 +459,22 @@ func rollupState(s string) string {
 
 // TriageIssue is an open issue labelled needs-triage.
 type TriageIssue struct {
-	Number int    `json:"number"`
-	Title  string `json:"title"`
+	Number int     `json:"number"`
+	Title  string  `json:"title"`
+	Labels []Label `json:"labels"`
 }
 
-// TriageIssues lists up to 100 open issues labelled needs-triage.
+// Label is an issue's label.
+type Label struct {
+	Name string `json:"name"`
+}
+
+// TriageLimit is how many issues that need triage are asked for.
+const TriageLimit = 100
+
+// TriageIssues lists up to TriageLimit open issues labelled needs-triage.
 func (c *Client) TriageIssues(ctx context.Context) ([]TriageIssue, error) {
-	b, err := c.run(ctx, "issue", "list", "--state", "open", "--label", "needs-triage", "--limit", "100", "--json", "number,title")
+	b, err := c.run(ctx, "issue", "list", "--state", "open", "--label", "needs-triage", "--limit", strconv.Itoa(TriageLimit), "--json", "number,title,labels")
 	if err != nil {
 		return nil, err
 	}
