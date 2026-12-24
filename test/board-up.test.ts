@@ -61,7 +61,7 @@ function setup(panes: Pane[]) {
 	fs.symlinkSync(path.join(SKILL, "../../../scripts"), path.join(T, "pibbi/scripts"));
 	fs.writeFileSync(path.join(T, "pibbi/tingfinn/build.sh"), `[ -f "${T}/no-go" ] && { echo "tingfinn: Go is not installed" >&2; exit 1; }\necho "${T}/tingfinn"\n`);
 	fs.writeFileSync(path.join(bin, "herdr"), FAKE_HERDR, { mode: 0o755 });
-	fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\n[ -f "${T}/gh-down" ] && exit 1\necho o/r\n`, { mode: 0o755 });
+	fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\n[ -f "${T}/gh-down" ] && exit 1\necho '{"full_name":"o/r"}'\n`, { mode: 0o755 });
 	execFileSync("git", ["init", "-q", checkout]);
 	fs.writeFileSync(path.join(T, "panes.json"), JSON.stringify(panes));
 	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_DIR: T, XDG_STATE_HOME: path.join(T, "state"), PI_CODING_AGENT_DIR: path.join(T, "agent"), BOARD_UP_WAIT: "1" };
@@ -133,7 +133,7 @@ test("board-up.sh stops on bad arguments, no checkout, no repo, no lock or a her
 	assert.deepEqual(bare.run(undefined, bare.T), { code: 1, err: "board-up: not in a git checkout" });
 	const gh = setup([ME]);
 	gh.flag("gh-down");
-	assert.deepEqual(gh.run(), { code: 1, err: "board-up: cannot read the repository from gh" });
+	assert.deepEqual(gh.run(), { code: 1, err: "board-up: cannot read the repository from forge" });
 	const locked = setup([ME]);
 	locked.flag("state");
 	assert.deepEqual(locked.run(), { code: 1, err: `board-up: cannot lock ${locked.T}/state/herr-nilsson/board-up` });
