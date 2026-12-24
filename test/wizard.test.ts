@@ -1445,7 +1445,7 @@ test("a verify that fails after one that passed leaves a resumed step unverified
 });
 
 for (const signoff of ["production", "irreversible"])
-	test(`given a ${signoff} step, when it is run, then its command runs only after a Go on a card with the command and the target, every time`, async () => {
+	test(`given a ${signoff} step, when it is run, then its command runs only after a Go on a card with the command and what is at stake, every time`, async () => {
 		const s = await running({}, [step("1", { signoff, target: "the prod zone", undo: "no" })]);
 		await s.set("1", "running");
 		const cards: string[] = [];
@@ -1456,6 +1456,14 @@ for (const signoff of ["production", "irreversible"])
 		assert.equal(cards.length, 3);
 		assert.ok(cards[0].endsWith(signoff === "production" ? "This changes production: the prod zone.\n\necho gone-live" : "This cannot be undone.\n\necho gone-live"), cards[0]);
 	});
+
+test("an irreversible step that applies to prod says both: what it changes, and that it cannot be undone", async () => {
+	const s = await running({}, [step("1", { signoff: "irreversible", target: "the prod zone", undo: "no", applies: [{ issue: 7, stage: "prod" }] })]);
+	await s.set("1", "running");
+	const cards: string[] = [];
+	await s.call("wizard_run", { id: "1", command: "true" }, s.ctx((card) => (cards.push(card.question), "Later")));
+	assert.deepEqual(cards, ["We need step 1.\n\nThis changes production: the prod zone.\n\nThis cannot be undone.\n\ntrue"]);
+});
 
 test("the sign-off holds on a fix step, on the failed step run again and on a saved risky step re-verified, never on a verify", async () => {
 	const gate = { signoff: "irreversible", target: "the old key", undo: "no" };
