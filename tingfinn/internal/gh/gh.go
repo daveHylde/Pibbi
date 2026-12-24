@@ -123,8 +123,8 @@ type closingIssue struct {
 // tickedLine is a ticked task-list line whose text starts with an issue.
 var tickedLine = regexp.MustCompile(`(?m)^[ \t]*[-*] \[[xX]\] #(\d+)\b`)
 
-// landed is the issues on body's ticked task-list lines; nil for none.
-func landed(body string) []int {
+// TickedIssues is the issues on body's ticked task-list lines; nil for none.
+func TickedIssues(body string) []int {
 	var out []int
 	for _, m := range tickedLine.FindAllStringSubmatch(body, -1) {
 		if n, err := strconv.Atoi(m[1]); err == nil {
@@ -274,7 +274,7 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 		p := OpenPR{
 			Number: n.Number, Title: n.Title, Author: n.Author.Login, HeadRefName: n.HeadRefName, IsDraft: n.IsDraft,
 			ReviewDecision: n.ReviewDecision, MergeState: n.MergeStateStatus, AutoMerge: n.AutoMergeRequest != nil,
-			Moved: n.CreatedAt, MoreFiles: n.ChangedFiles > len(n.Files.Nodes), Landed: landed(n.Body),
+			Moved: n.CreatedAt, MoreFiles: n.ChangedFiles > len(n.Files.Nodes), Landed: TickedIssues(n.Body),
 		}
 		moved := func(t time.Time) {
 			if t.After(p.Moved) {

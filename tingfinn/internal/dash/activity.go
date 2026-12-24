@@ -39,7 +39,7 @@ func (m *Model) prSet() *prSet {
 	for _, p := range m.ov.prs {
 		s.queued[p.Number] = p.AutoMerge || m.onTrain(p)
 		// No note reads as no wait, and so does one the train has not been able to check for noteFresh.
-		path := filepath.Join(nilsson.TrainDir(m.docRepo()), fmt.Sprintf("waiting-%d", p.Number))
+		path := filepath.Join(nilsson.TrainDir(m.repo), fmt.Sprintf("waiting-%d", p.Number))
 		if info, err := os.Stat(path); err != nil || time.Since(info.ModTime()) > noteFresh {
 			continue
 		}

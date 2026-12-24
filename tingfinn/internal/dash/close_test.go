@@ -119,7 +119,7 @@ func (c *closeTest) files(decisions, kids string) {
 }
 
 func (c *closeTest) close(args ...string) error {
-	c.c.GitHub = func(repo string) *gh.Client { return gh.New(c.g, repo) }
+	c.c.GitHub = func(repo string) GitHub { return gh.New(c.g, repo) }
 	if len(args) == 0 {
 		args = []string{"--issue", "5"}
 	}

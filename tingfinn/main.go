@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/dash"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gitea"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/train"
 )
@@ -48,18 +50,12 @@ func main() {
 	remind := fs.Duration("remind", dash.DefaultRemind, "remind the user about the top waiting item this often, a red one every 15m at most; 0 = no reminders")                                             // coverage-ignore: main has no test
 	_ = fs.Parse(args)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	name, err := gh.New(gh.ExecRunner{}, *repo).ResolveRepo(ctx)
-	cancel()
-	if err == nil && name == "" {
-		err = fmt.Errorf("empty repository name")
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub repo or pass --repo owner/name)\n", err)
-		os.Exit(1)
-	}
-	c := gh.New(gh.ExecRunner{}, name)             // coverage-ignore: main has no test
-	c.Project = *project                           // coverage-ignore: main has no test
+	name := boardRepo(*repo)
+	var err error
+	c := client(name)                // coverage-ignore: main has no test
+	if g, ok := c.(*gh.Client); ok { // coverage-ignore: main has no test
+		g.Project = *project // coverage-ignore: main has no test
+	} // coverage-ignore: main has no test
 	m := dash.New(c, name, *decisions, *sessions)  // coverage-ignore: main has no test; dash tests drive both paths through New
 	m.SlotsScript, m.TmpDir = *slots, os.TempDir() // coverage-ignore: main has no test
 	if snapshot {
@@ -101,6 +97,23 @@ func main() {
 	}
 }
 
+var exit = os.Exit
+
+// boardRepo is the repo the board is of; without one it says why and exits.
+func boardRepo(given string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	name, err := resolveRepo(ctx, given)
+	if err == nil && name == "" {
+		err = fmt.Errorf("empty repository name")
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub or Gitea repo, or pass --repo owner/name or host/owner/name)\n", err)
+		exit(1)
+	}
+	return name
+}
+
 // defaultSlots is scripts/slots.ts of the Pibbi this binary was built from (build.sh).
 func defaultSlots() string {
 	_, src, _, _ := runtime.Caller(0)
@@ -112,14 +125,42 @@ func runCommand(args []string) { // coverage-ignore: main has no test; dash's co
 	cx, cancel := context.WithTimeout(context.Background(), time.Minute)            // coverage-ignore: main has no test
 	defer cancel()                                                                  // coverage-ignore: main has no test
 	c := dash.Commands{Herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, Now: time.Now, // coverage-ignore: main has no test
-		GitHub: func(repo string) *gh.Client { return gh.New(gh.ExecRunner{}, repo) },                           // coverage-ignore: main has no test
-		Repo:   func(cx context.Context) (string, error) { return gh.New(gh.ExecRunner{}, "").ResolveRepo(cx) }} // coverage-ignore: main has no test
+		GitHub: client,                                                                  // coverage-ignore: main has no test
+		Repo:   func(cx context.Context) (string, error) { return resolveRepo(cx, "") }} // coverage-ignore: main has no test
 	out, err := c.Run(cx, args) // coverage-ignore: main has no test
 	if err != nil {             // coverage-ignore: main has no test
 		fmt.Fprintln(os.Stderr, "tingfinn:", err) // coverage-ignore: main has no test
 		os.Exit(1)                                // coverage-ignore: main has no test
 	} // coverage-ignore: main has no test
 	fmt.Println(out) // coverage-ignore: main has no test
+}
+
+// forgeRunner runs the forge of the Pibbi this binary was built from.
+func forgeRunner() gitea.ForgeRunner {
+	return gitea.ForgeRunner{Path: filepath.Join(filepath.Dir(defaultSlots()), "bin", "forge")}
+}
+
+// resolveRepo is the repo that given names, or the current directory's: a Gitea
+// one with its host, else as gh names it.
+func resolveRepo(cx context.Context, given string) (string, error) {
+	name, ferr := gitea.Resolve(cx, forgeRunner(), given)
+	if name != "" {
+		return name, nil
+	}
+	name, err := gh.New(gh.ExecRunner{}, given).ResolveRepo(cx)
+	if err != nil {
+		err = errors.Join(err, ferr)
+	}
+	return name, err
+}
+
+// client reads and writes repo: through forge when its name has another host
+// than GitHub.
+func client(repo string) dash.GitHub {
+	if gh.Elsewhere(repo) {
+		return gitea.New(forgeRunner(), repo)
+	}
+	return gh.New(gh.ExecRunner{}, gh.Short(repo))
 }
 
 // runTrain starts the merge train under supervision, its notes going to p's

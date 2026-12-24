@@ -74,11 +74,13 @@ func FindTab(tabs []Tab, label string) *Tab {
 // Named reports whether name names t, as FindTab matches it.
 func (t Tab) Named(name string) bool { return FindTab([]Tab{t}, name) != nil }
 
+// RepoName is the name of repo ("owner/name", or with its host) without them.
+func RepoName(repo string) string { return repo[strings.LastIndex(repo, "/")+1:] }
+
 // NilssonAgent is the agent name herr-nilsson runs under for repo ("owner/name"),
 // lowercased because herdr agent names are [a-z][a-z0-9_-]*.
 func NilssonAgent(repo string) string {
-	_, name, _ := strings.Cut(repo, "/")
-	return "herr-nilsson-" + strings.ToLower(name)
+	return "herr-nilsson-" + strings.ToLower(RepoName(repo))
 }
 
 func (h Herdr) run(ctx context.Context, machine string, out any, args ...string) error {
@@ -162,7 +164,7 @@ func (h Herdr) Tabs(ctx context.Context, machine, repo string) ([]Tab, error) {
 		if err := h.run(ctx, machine, &wl, "workspace", "list"); err != nil {
 			return nil, err
 		}
-		_, name, _ := strings.Cut(repo, "/")
+		name := RepoName(repo)
 		for _, w := range wl.Result.Workspaces {
 			if _, l := splitLabel(w.Label); strings.EqualFold(l, name) {
 				ws = w.ID
