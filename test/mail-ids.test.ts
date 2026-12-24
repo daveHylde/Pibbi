@@ -494,6 +494,17 @@ test("only who sent an instruction may withdraw it", () => {
 	}
 });
 
+test("a herr-nilsson may not withdraw an instruction that was only sent to him", () => {
+	const o = org();
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: instruction: stop, because x"); // i1
+	const r = o.send(HN, "spec1-owner", "from herr-nilsson: withdraw i1: not needed");
+	assert.equal(r.status, 4, r.stderr);
+	assert.match(r.stderr, /i1 is not yours to withdraw: you neither sent it nor passed it on/);
+	assert.equal(o.take("herr-nilsson-x"), "from spec1-owner: instruction i1: stop, because x");
+	assert.equal(o.take("spec1-owner"), "");
+	assert.equal(fs.existsSync(path.join(o.T, "herr-nilsson/mail-ids/withdrawn")), false);
+});
+
 test("an unread instruction that is withdrawn never reaches the receiver, its batch's other items do", () => {
 	const o = org();
 	o.send(HN, "spec1-owner", "from herr-nilsson: instruction: stop, because y");
