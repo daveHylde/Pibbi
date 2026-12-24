@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
@@ -134,6 +134,41 @@ test("carryOn that restart.sh's refresh overwrote is noted again, whatever the c
 	s.mark({ since: since + 1 });
 	await tick();
 	assert.equal(s.carryOn(), false);
+});
+
+test("carryOn is written into the mark itself, so a mark removed between the read and the write is not brought back", () => {
+	const s = host();
+	s.fire("session_start");
+	s.mark();
+	const ino = statSync(s.file).ino;
+	s.emit("pibbi:quitting"); // not in a turn, nothing running: nothing to carry on
+	s.facts.idle = false;
+	s.emit("pibbi:quitting");
+	assert.equal(s.carryOn(), true);
+	assert.equal(statSync(s.file).ino, ino, "no temp file renamed over it");
+
+	s.facts.idle = true;
+	s.mark();
+	// Asked between the read and the write: the drain is called off right then.
+	(globalThis as Record<symbol, unknown>)[REGISTRY] = { hasRunning: () => (rmSync(s.file, { force: true }), true) };
+	try {
+		s.emit("pibbi:quitting");
+	} finally {
+		delete (globalThis as Record<symbol, unknown>)[REGISTRY];
+	}
+	assert.deepEqual(readdirSync(join(s.file, "..")), []);
+});
+
+test("a carryOn that cannot be written is written at a later look", { skip: process.getuid?.() === 0 }, () => {
+	const s = host();
+	s.fire("session_start");
+	s.mark();
+	chmodSync(s.file, 0o444);
+	assert.equal(s.call()?.block, true);
+	assert.equal(s.carryOn(), false);
+	chmodSync(s.file, 0o644);
+	s.emit("pibbi:quitting");
+	assert.equal(s.carryOn(), true);
 });
 
 test("the resumed conversation takes the mark once: removed, then one message, and none for an idle or expired one", async () => {

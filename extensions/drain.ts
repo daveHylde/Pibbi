@@ -63,8 +63,15 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		if (refused || lastWork >= found.mark.since || !ctx.isIdle() || manager?.hasRunning()) owed = found.mark.since;
 		if (!found.mark.carryOn && owed === found.mark.since) {
 			try {
-				fs.writeFileSync(`${found.file}.pi.tmp`, `${JSON.stringify({ ...found.mark, carryOn: true })}\n`);
-				fs.renameSync(`${found.file}.pi.tmp`, found.file);
+				// In place and never created, so a mark called off meanwhile stays gone. One write and no truncation, so it is never
+				// empty, but a write in place is not atomic for readers: a torn read makes the mark look absent for one look, and the
+				// next look sees it. The new content is at most one character shorter, so only the old final newline is left.
+				const fd = fs.openSync(found.file, "r+");
+				try {
+					fs.writeSync(fd, `${JSON.stringify({ ...found.mark, carryOn: true })}\n`, 0);
+				} finally {
+					fs.closeSync(fd);
+				}
 			} catch {} // the next look writes it again
 		}
 		return true;
