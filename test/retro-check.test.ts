@@ -152,6 +152,7 @@ const suggestion = (over: object = {}) => ({
 	number: "Tool errors naming a ref lock per week.",
 	loosens: "",
 	cost: "",
+	gain: { hours: 1, tokens: 1000, from: "2 failures a week at half an hour each" },
 	...over,
 });
 
@@ -305,22 +306,6 @@ test("a session with five failed gate rounds is friction, four are not", () => {
 	b.reply({ none: true, why: "ordinary" });
 	b.retro();
 	assert.doesNotMatch(b.calls()[2].at(-1)!, /<friction>\n/, "one long session is raised once");
-});
-
-test("at most one run a day: a second problem waits for the next one", () => {
-	const b = box();
-	twice(b);
-	b.at(3);
-	b.reply({ none: true, why: "ordinary" });
-	b.retro();
-	const second = { detail: "gh pr view", error: "error: no pull requests found Command exited with code 1" };
-	b.record({ ...second, at: 5 }, { ...second, at: 6, session: "s2" });
-	b.at(23 * 60);
-	assert.equal(b.check(), "none");
-	assert.equal(b.retro().code, 0);
-	assert.equal(b.calls().length, 1);
-	b.at(3 + 24 * 60);
-	assert.equal(b.check(), "run");
 });
 
 test("given a repeated problem, then one run starts, and a second check or a restart never starts it again", () => {
@@ -1087,4 +1072,196 @@ test("a yes retried after needs-triage was already removed records it as accepte
 	assert.equal(edits(b).length, made);
 	assert.equal(b.read().suggestion, undefined);
 	assert.equal(b.read().history[0].outcome, "accepted");
+});
+
+// The next suggestion comes when the last is answered (#608).
+const candidate = (title: string, hours: number, tokens = 0, over: object = {}) =>
+	suggestion({ title, problems: [], gain: { hours, tokens, from: `${title} as the report counts it` }, ...over });
+const candidates = (...list: object[]) => ({ candidates: list });
+const agree = { agree: true };
+/** One run whose card must be `title`, answered with no. */
+function refuse(b: Box, title: string) {
+	const r = b.retro();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(b.read().suggestion?.title, title);
+	assert.equal(b.check(), "card");
+	assert.equal(b.answer("no").code, 0);
+}
+
+test("given an answered card, when check runs, then the next run may start; after five that day it may not", () => {
+	const b = box();
+	b.at(5);
+	b.reply(candidates(...[1, 2, 3, 4, 5, 6].map((i) => candidate(`C${i}`, 10 - i))), agree);
+	for (let i = 1; i <= 5; i++) {
+		if (i > 1) b.reply(agree);
+		assert.equal(b.retro().code, 0);
+		assert.equal(b.read().suggestion.title, `C${i}`);
+		assert.equal(b.run("opened", "--state", b.state).code, 0);
+		assert.equal(b.check(), "none", "an open card blocks the next");
+		const made = b.calls().length;
+		b.retro();
+		assert.equal(b.calls().length, made, "never two open");
+		assert.equal(b.answer("no").code, 0);
+		assert.equal(b.check(), i < 5 ? "run" : "none");
+	}
+	const made = b.calls().length;
+	b.retro();
+	assert.equal(b.calls().length, made, "five suggestions a day");
+	b.at(5 + DAY);
+	b.record({ kind: "tool", at: 5 + DAY });
+	assert.equal(b.check(), "run");
+});
+
+test("at most five proposing runs a day, also when none of them gives a card", () => {
+	const b = box();
+	b.at(5);
+	const no = { agree: false, objections: "Not so." };
+	for (let i = 0; i < 5; i++) {
+		const first = i ? [] : [candidates(...Array.from({ length: 10 }, (_, n) => candidate(`C${n}`, 1)))];
+		b.reply(...first, no, candidate(`R${i}`, 100), no);
+		assert.equal(b.retro().code, 0);
+	}
+	assert.equal(b.read().suggestion, undefined);
+	assert.ok(b.read().candidates.length > 0);
+	assert.equal(b.calls().length, 16);
+	assert.equal(b.check(), "none");
+	b.retro();
+	assert.equal(b.calls().length, 16);
+});
+
+test("candidates are ranked by their gain, hours first and then tokens, whatever order the proposer gives, and the card says what it was calculated from", () => {
+	const b = box();
+	b.at(5);
+	b.reply(candidates(candidate("Tokens only", 0, 9_000_000), candidate("Small", 1), candidate("Big", 5), candidate("Small with tokens", 1, 500)), agree);
+	for (const [i, title] of ["Big", "Small with tokens", "Small", "Tokens only"].entries()) {
+		if (i) b.reply(agree);
+		assert.equal(b.retro().code, 0);
+		const s = b.read().suggestion;
+		assert.equal(s.title, title);
+		assert.ok(s.body.includes(`Calculated from: ${title} as the report counts it`), s.body);
+		assert.equal(b.answer("no").code, 0);
+	}
+});
+
+test("a later run of the day takes a kept candidate with the day's report and reads no area again", () => {
+	const b = box();
+	b.at(5);
+	b.reply(candidates(candidate("First", 2), candidate("Second", 1)), agree);
+	refuse(b, "First");
+	const read = b.read().read;
+	b.at(10);
+	b.reply(agree);
+	refuse(b, "Second");
+	assert.equal(b.calls().length, 3, "the challenger alone");
+	assert.match(b.calls()[2].at(-1)!, /<report>\n[\s\S]*<\/report>/);
+	b.at(15);
+	b.reply(candidates(candidate("Third", 1)), agree);
+	refuse(b, "Third");
+	assert.match(b.calls()[3].at(-1)!, /<report>\n[\s\S]*<\/report>/);
+	assert.doesNotMatch(b.calls()[3].at(-1)!, /<texts area=/);
+	assert.deepEqual(b.read().read, read);
+});
+
+test("new friction in a later run goes to the proposer with what is kept, and the bigger gain comes first", () => {
+	const b = box();
+	b.at(5);
+	b.reply(candidates(candidate("First", 3), candidate("Kept", 1)), agree);
+	refuse(b, "First");
+	twice(b);
+	b.at(10);
+	b.reply(candidates(candidate("From friction", 2, 0, { problems: [1] })), agree);
+	refuse(b, "From friction");
+	const prompt = b.calls()[2].at(-1)!;
+	assert.match(prompt, /<friction>[\s\S]*cannot lock/);
+	assert.match(prompt, /Kept/);
+	assert.doesNotMatch(prompt, /<texts area=/);
+	assert.deepEqual(b.read().candidates.map((c: { title: string }) => c.title), ["Kept"]);
+});
+
+test("a kept candidate with the refused one's cause is dropped", () => {
+	const b = box();
+	twice(b);
+	b.at(5);
+	b.reply(candidates(candidate("Lock A", 5, 0, { problems: [1] }), candidate("Lock B", 3, 0, { problems: [1] }), candidate("Other", 1)), agree);
+	refuse(b, "Lock A");
+	b.reply(agree);
+	refuse(b, "Other");
+});
+
+test("a kept candidate whose friction is a week old, or whose note is closed, is dropped", () => {
+	const b = box();
+	twice(b);
+	b.at(7 * DAY - 60);
+	b.reply(candidates(candidate("First", 5), candidate("Lock", 3, 0, { problems: [1] }), candidate("Other", 1)), agree);
+	refuse(b, "First");
+	b.at(7 * DAY + 60);
+	b.reply(agree);
+	refuse(b, "Other");
+
+	const c = box();
+	notes(c, note(7));
+	c.at(5);
+	c.reply(candidates(candidate("First", 5), candidate("Noted", 3, 0, { note: "o/x#7" }), candidate("Other", 1)), agree);
+	refuse(c, "First");
+	fs.writeFileSync(path.join(c.T, "view.json"), JSON.stringify({ state: "CLOSED", labels: [], body: "" }));
+	c.reply(agree);
+	refuse(c, "Other");
+});
+
+test("a run that finds nothing ends the day, unless new friction or a new note arrives", () => {
+	const b = box();
+	b.at(5);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	b.record({ kind: "tool", at: 6 });
+	b.at(10);
+	assert.equal(b.check(), "none");
+	b.at(80);
+	twice(b);
+	assert.equal(b.check(), "run");
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	b.at(150);
+	assert.equal(b.check(), "none", "the same friction");
+	notes(b, note(7));
+	const looked = searches(b).length;
+	b.at(155);
+	assert.equal(b.check(), "none", "notes are looked for once an hour");
+	assert.equal(searches(b).length, looked);
+	b.at(220);
+	assert.equal(b.check(), "run");
+	assert.equal(b.calls().length, 2, "check calls no model");
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.match(b.calls()[2].at(-1)!, /The snag of note 7/);
+	b.at(300);
+	assert.equal(b.check(), "none", "the same note");
+});
+
+test("a state from before the next-at-once rule loads: its card is answered and the next run needs no close reading", () => {
+	const b = box();
+	b.at(10);
+	const at = Date.parse(later(5));
+	const old = { title: "Waiting", repo: "o/x", body: "**Kind:** doc", priorities: [], problems: [], at };
+	fs.writeFileSync(b.state, JSON.stringify({ since: 1, handled: {}, ran: at, read: { skills: at }, suggestion: old, history: [] }));
+	assert.equal(b.check(), "card");
+	assert.equal(b.answer("no").code, 0);
+	assert.equal(b.check(), "run");
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.calls().length, 0, "nothing was kept from that day");
+	assert.equal(b.check(), "none");
+});
+
+test("an undo card waits when the day has had its five suggestions", () => {
+	const b = accepted();
+	ship(b);
+	week(b, SHIPPED - 60, 4, 1000);
+	week(b, SHIPPED + 60, 5, 1000);
+	b.at(DUE);
+	fs.writeFileSync(b.state, JSON.stringify({ ...b.read(), day: { from: Date.parse(later(DUE - 10)), runs: 5, cards: 5 } }));
+	assert.equal(b.measure().code, 0);
+	assert.equal(b.read().suggestion, undefined);
+	b.at(DUE + DAY);
+	assert.equal(b.measure().code, 0);
+	assert.equal(b.read().suggestion.title, "Undo or rework: Say that a branch lock is stale");
 });
