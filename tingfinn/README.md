@@ -476,6 +476,16 @@ files and holds no work back. Where the quota cannot be read (no quota,
 no `quotactl_fd`, no permission), the file system alone counts. On a system where the file system cannot be read
 (neither Linux nor macOS), the line says `not readable` and nothing is mailed.
 
+### Stale drafts
+
+A draft PR that has not moved for a day (opened, last commit, draft or ready, or labelled `needs-human` while it still has
+the label) goes to herr-nilsson to be landed or closed:
+`draft PR #<n> (<owner>) has not moved for <k> day(s): land it or close it`, the owner as the Open PRs section names it, or
+`needs an owner`. One whose session is parked reads `<name>, parked`, also when the session is in no sessions file: it is
+found by the PR its live session works on, or by the issue in its `spec<n>-owner` name. It is told once for each full day
+it has stood still, whatever its session does: parked, paused, idle, gone or on hold excuses none. When the last read of
+the open PRs brought no list, no draft is judged and what was told stays told. It is never an incident.
+
 ### The judge
 
 One case code cannot tell: a session whose herdr status is working, with no progress for 15 minutes and waiting for
