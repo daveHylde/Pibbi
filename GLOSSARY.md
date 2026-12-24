@@ -84,6 +84,10 @@ _Avoid_: Order (that is the calculated sequence of all waiting work), directive
 To take back a question before it is answered, with a reason. A withdrawn question has no answer: neither a yes nor a no.
 _Avoid_: Decline, cancel
 
+**Waiting item**:
+A thing that waits on David: a question, a wizard or a check that herr-nilsson lists for him, or that tingfinn finds itself. The board marks it `▶` on a line, numbered while something is open for him to act on.
+_Avoid_: Waiting row, todo, blocker
+
 **Wizard**:
 A plan a session runs by itself, asking the user only for what only they can do or should sign off.
 
