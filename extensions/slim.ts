@@ -37,7 +37,7 @@
  *   checkout of Pibbi, scripts/slim-sync then branches `slim-sync/<pi version>`, lets a headless agent on the
  *   session's model update the overrides there, accepts the new baseline into that branch, and opens a PR —
  *   never a commit to the default branch. A plain package install only reports the drift. Auto-started at a main
- *   session's first prompt, once per drift set per cooldown — silently: an automatic fix is not news, so only
+ *   session's first prompt, once per drift set per cooldown (a copy that met the held lock, exit 2, does not count) — silently: an automatic fix is not news, so only
  *   a case it cannot act on notifies (a plain install, a retry that stayed dirty, a start failure).
  *   /slim-sync runs it on demand.
  * Measure: `pi -p --no-session --mode json "reply ok"` → usage cacheWrite (baseline ~20k in a large checkout, 2026-11-29).
@@ -362,6 +362,7 @@ export default function (pi: ExtensionAPI) {
 			});
 			child.on("exit", (code) => {
 				syncing = false;
+				if (code === 2) return ctx.ui.notify("slim: another slim-sync run is active", "warning");
 				if (code !== 0) return ctx.ui.notify(`slim: slim-sync failed (exit ${code}) — see ${SYNC_LOG}`, "error");
 				const last = readFileSync(SYNC_LOG, "utf8").trim().split("\n").filter((l) => /^(OK:|SKIP:|no drift)/.test(l)).pop();
 				// The fix lands with the PR's merge and the next Pibbi update, not in this session.
@@ -402,10 +403,20 @@ export default function (pi: ExtensionAPI) {
 		writeFileSync(BASELINE, `${JSON.stringify(baseline, null, 1)}\n`);
 		syncDrift();
 	};
+	/** Remove the drift set's attempt, unless another session has since recorded its own. */
+	const forgetAttempt = (key: string, at: number) => {
+		try {
+			const attempts = readAttempts(JSON.parse(readFileSync(SYNC_ATTEMPT, "utf8")));
+			if (attempts[key] !== at) return;
+			delete attempts[key];
+			writeFileSync(SYNC_ATTEMPT, JSON.stringify(attempts));
+		} catch {}
+	};
 	/**
 	 * Start slim-sync in the background at a main session's first prompt — before the first request, so it
 	 * never runs on overrides a fix is about to replace. One run per drift set; the same drift that
-	 * already failed waits for the cooldown instead of re-spawning every session. Silent: an
+	 * already failed waits for the cooldown instead of re-spawning every session. The attempt is recorded
+	 * before the spawn, so sessions starting together see it, and taken back if the copy met the held lock. Silent: an
 	 * automatic fix is not news — only a case it cannot act on notifies, so the session's first
 	 * look at the bar is not slim's bookkeeping.
 	 */
@@ -428,11 +439,14 @@ export default function (pi: ExtensionAPI) {
 			notify(`slim: upstream changed ${keys.join(", ")} — the last auto-sync did not clear it; run /slim-sync`, "warning");
 			return;
 		}
-		writeFileSync(SYNC_ATTEMPT, JSON.stringify(recordAttempt(attempts, report, Date.now(), SYNC_COOLDOWN_MS)));
+		const at = Date.now();
+		writeFileSync(SYNC_ATTEMPT, JSON.stringify(recordAttempt(attempts, report, at, SYNC_COOLDOWN_MS)));
 		try {
 			// A missing driver arrives as an async 'error' event, not a throw: it needs its own listener.
 			const child = spawn(SYNC, [], { detached: true, stdio: "ignore" });
 			child.on("error", (e) => notify(`slim: cannot start slim-sync (${e.message}) — run /slim-sync`, "error"));
+			// Exit 2: another copy held the lock, so this set never ran.
+			child.on("exit", (code) => code === 2 && forgetAttempt(keys.join(","), at));
 			child.unref();
 		} catch (e) {
 			notify(`slim: cannot start slim-sync (${(e as Error).message}) — run /slim-sync`, "error");

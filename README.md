@@ -188,7 +188,7 @@ default branch, opens nothing while a `slim-sync/*` PR is open, and retries the
 same drift set only after a 6-hour cooldown, whatever other sets it tried since
 (state in `slim-sync-attempt.json`). A subagent starts none and leaves
 `slim-drift.json` alone. One run at a time: a second one says another is active
-and exits (`--check-only` then exits 2: not checked).
+and exits 2 without running, and does not count towards its set's cooldown.
 The fix is automatic, so it stays quiet; slim notifies only when it cannot act:
 from a plain package install (it only reports the drift), when a retry stayed
 dirty after the cooldown (it asks for `/slim-sync`), or when the fix cannot

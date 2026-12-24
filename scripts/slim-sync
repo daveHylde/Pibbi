@@ -10,8 +10,8 @@
 #      config/slim-baseline.json, commits, pushes the branch and opens a PR.
 # It never commits to the default branch. From a plain package install (no git checkout) it only
 # reports the drift. An open slim-sync PR means the fix is already on its way: nothing is started.
-# One run at a time: while another holds the lock, a copy says so and exits without checking anything
-# (exit 0, or 2 for --check-only). The typecheck and tests run through `heavy` when it is on PATH. The
+# One run at a time: while another holds the lock, a copy says so and exits 2 without checking anything.
+# The typecheck and tests run through `heavy` when it is on PATH. The
 # worktree is made without the worktree tool's hooks, which could move the checkout this runs from.
 #
 #   slim-sync               check, and fix through a PR
@@ -41,9 +41,8 @@ if ! flock -n 9; then
 	# The "SKIP:" line is what /slim-sync shows.
 	echo "SKIP: another slim-sync run is active" >>"$LOG"
 	echo "slim-sync: another slim-sync run is active; nothing checked (log: $LOG)" >&2
-	# --check-only: 0 would say "no drift" and 1 "drift".
-	[[ ${1:-} == --check-only ]] && exit 2
-	exit 0
+	# 2: nothing ran. 0 and 1 are results; --check-only's are "no drift" and "drift".
+	exit 2
 fi
 exec 3>&2 >>"$LOG" 2>&1
 echo "=== $(date -Is) slim-sync $*"
