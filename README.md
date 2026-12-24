@@ -1147,10 +1147,13 @@ target has no inbox falls back to `herdr agent prompt`.
 `mail.sh send` reaches other machines too: a name that is no live agent here and
 is one on an enabled `herdr machine list` machine gets the mail there, from that
 machine's installed `mail.sh` over `ssh`. A name with a mailbox here keeps its
-mail here, live or not, since session names repeat across machines; only a
-`herr-nilsson-*` name, unique among them, is delivered past a mailbox left here.
-An agent live nowhere, as during a restart, and `ci-*` boxes keep theirs here
-too. An unreachable machine is skipped; a remote send that fails exits
+mail here, since session names repeat across machines; only a `herr-nilsson-*`
+name, unique among them, is delivered past a mailbox left here. A mailbox whose
+pane is gone is dead and counts as none: the mail goes to the live session of
+that name, here or there, and `send` exits 6 when there is none. A session's mail
+that passed a dead mailbox ends with a line saying where it went. A restarting
+session's mailbox, `ci-*` boxes, and any mailbox while herdr cannot be asked keep
+their mail. An unreachable machine is skipped; a remote send that fails exits
 non-zero and says so.
 
 No model turn polls: an idle pane is woken only by mail and by the reminder
