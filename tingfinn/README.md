@@ -57,10 +57,12 @@ it by hand.
 
 The client follows the repo's remote: on a Gitea (a `host/owner/name` repo) tingfinn reads and writes through Pibbi's
 `scripts/bin/forge` with the `tea` login of that host. Open PRs, Actions, `needs-human`, what it watches and warns
-about, turning auto-merge off and pausing the train work as on GitHub; no project board is read yet. When Gitea does
-not answer, the last state stays on screen with the error. A refresh reads a PR again only when its `updatedAt`
-moved; checks and conflicts come with the list, and the review threads of a PR that has any are read every time,
-since resolving one does not move it.
+about, the Priority board, turning auto-merge off and pausing the train work as on GitHub. Gitea has no project board:
+every open issue is on the board (`--project` picks nothing), its Priority its `priority:<level>` label, its tickets the
+issues whose body says `Part of #<spec>` and that the spec depends on. A refresh asks once per open issue for those and
+for what blocks it. When Gitea does not answer, the last state stays on screen with the error. A refresh reads a PR
+again only when its `updatedAt` moved; checks and conflicts come with the list, and the review threads of a PR that
+has any are read every time, since resolving one does not move it.
 
 ## Pings
 
@@ -179,7 +181,7 @@ has approved it.
   `snapshot` lists each item under **Waiting on you**, in full on one line, one that is not ready with why.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
-  through the `forge.Board` interface (`internal/forge`) so a Gitea backend can replace GitHub. Its open issues with
+  through the `forge.Board` interface (`internal/forge`); on a Gitea see [On Gitea](#on-gitea). Its open issues with
   no parent on the board are grouped by their **Priority**, the issue field, else the project's
   single-select field named `Priority`: `Urgent`, `High`, `Medium`, `Low`, any other value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
   under `done`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's `short`

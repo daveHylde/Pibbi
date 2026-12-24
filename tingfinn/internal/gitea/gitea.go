@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -17,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 )
 
@@ -412,10 +410,4 @@ func (c *Client) landedOrDropped(ctx context.Context, n int) (done, dropped bool
 		}
 	}
 	return c.closed[item.URL], false, nil
-}
-
-// PriorityBoard says that it is not read: not yet on Gitea, and an empty board
-// would read as no work.
-func (c *Client) PriorityBoard(context.Context) ([]forge.Issue, error) {
-	return nil, errors.New("not read from Gitea yet")
 }
