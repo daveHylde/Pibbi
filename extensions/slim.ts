@@ -52,6 +52,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { readHostConfig } from "./host-config.ts";
 import { idleSender } from "./send-when-idle.ts";
+import { recordGuard } from "./usage-stats.ts";
 import { activeRole, matchesPattern, removedTools } from "./role-config.ts";
 import { SUBAGENT_MARKER } from "./core-rules.ts";
 import {
@@ -293,7 +294,9 @@ export default function (pi: ExtensionAPI) {
 		const names = [...awaited.values()].flat();
 		unused.clear();
 		awaited.clear();
-		if (!event.aborted && names.length) send(ctx, `The tools you enabled are ready: ${names.join(", ")}. Continue.`);
+		if (event.aborted || !names.length) return;
+		recordGuard(pi, "tools-ready");
+		send(ctx, `The tools you enabled are ready: ${names.join(", ")}. Continue.`);
 	});
 	// Compaction drops history only vcc_recall can bring back.
 	pi.on("session_compact", () => autoEnable("recall"));
@@ -494,7 +497,10 @@ export default function (pi: ExtensionAPI) {
 				awaited.delete(group);
 			}
 		const input = event.input as { limit?: number | null };
-		if (event.toolName === "read" && input.limit == null) input.limit = READ_DEFAULT_LIMIT;
+		if (event.toolName === "read" && input.limit == null) {
+			input.limit = READ_DEFAULT_LIMIT;
+			recordGuard(pi, "read-limit");
+		}
 	});
 
 	pi.on("tool_result", (event) => {
@@ -506,7 +512,9 @@ export default function (pi: ExtensionAPI) {
 		if (event.toolName === "Agent" && (event.details as { status?: string } | undefined)?.status === "background") autoEnable("agents");
 		if (event.toolName !== "bash") return;
 		const content = slimBashContent(event.content as any, event.details as any, event.toolCallId);
-		if (content) return { content: content as any };
+		if (!content) return;
+		recordGuard(pi, "bash-output-cut");
+		return { content: content as any };
 	});
 
 	pi.on("before_provider_request", (event, ctx) => {

@@ -53,7 +53,7 @@ import {
 } from "./lib.ts";
 import { execGroup } from "../group-exec.ts";
 import { cdDirs } from "../shell-cd.ts";
-import { USAGE_EVENT } from "../usage-stats.ts";
+import { recordGuard, USAGE_EVENT } from "../usage-stats.ts";
 
 /** The bus event that says whether a gate round runs: `{ running }`. */
 export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
@@ -697,6 +697,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		const conclude = (verdict: Verdict, content: string, details?: { summary: string }, trigger = false) => {
 			usage("verdict", verdict);
 			if (fromTask) usage("task_done", verdict);
+			// a posted report that is not a pass tells the model to fix or stop; verify_gate's is its own result
+			if (!only && verdict !== "passed") recordGuard(pi, "verify-gate");
 			post(content, details, trigger);
 		};
 		// verify_gate (`only`) settles just its repo; other repos' pending reviews and failures stay.

@@ -8,6 +8,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ACCOUNT_SWITCHED, isLimitError, resetAt } from "./lib.ts";
+import { recordGuard } from "../usage-stats.ts";
 
 const STATUS_KEY = "auto-continue";
 const SLACK_MS = 5_000;
@@ -80,6 +81,7 @@ export default function (pi: ExtensionAPI) {
 			cancel(ctx);
 			if (!ctx.isIdle()) return;
 			resumes++;
+			recordGuard(pi, "auto-continue");
 			pi.sendUserMessage(MESSAGE);
 		};
 		timer = setTimeout(() => resume(), at - now);

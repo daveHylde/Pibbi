@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { idleSender } from "./send-when-idle.ts";
+import { blockCall, recordGuard } from "./usage-stats.ts";
 import { startedAt } from "./wizard/plan.ts";
 
 export const REFUSAL =
@@ -79,7 +80,10 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			} catch {
 				continue;
 			}
-			if (mark.carryOn && Date.now() < mark.expires) send(ctx!, CARRY_ON);
+			if (mark.carryOn && Date.now() < mark.expires) {
+				recordGuard(pi, "drain-carry-on");
+				send(ctx!, CARRY_ON);
+			}
 		}
 	};
 
@@ -97,7 +101,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	pi.on("agent_settled", worked);
 	pi.on("tool_call", (event, context) => {
 		if (!context.hasUI || (event.toolName !== "Agent" && event.toolName !== "SubagentWorkflow")) return;
-		if (drained(true)) return { block: true, reason: REFUSAL };
+		if (drained(true)) return blockCall(pi, "drain", REFUSAL);
 	});
 	pi.on("session_start", (_event, context) => {
 		if (!context.hasUI) return;

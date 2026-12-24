@@ -17,6 +17,7 @@ import * as path from "node:path";
 import { Type } from "typebox";
 import { applyWorkspaceEdit, LspClient, type LspDiagnostic } from "./lsp-client.ts";
 import { CONFIG_PATH, loadConfig, profileForFile, type LspConfig, type ServerProfile } from "./servers.ts";
+import { recordGuard } from "../../extensions/usage-stats.ts";
 
 interface ClientRecord {
 	client: LspClient;
@@ -156,6 +157,7 @@ export default function lspExtension(pi: ExtensionAPI) {
 			const lines = shown.map((d) => formatDiag(result.root, d));
 			const more = result.items.length > shown.length ? `\n… and ${result.items.length - shown.length} more (use lsp_diagnostics; enable_tools lsp if absent)` : "";
 			const block = `\n\n<pi-lsp ${errors} error(s), ${warnings} warning(s)>\n${lines.join("\n")}${more}\n</pi-lsp>`;
+			recordGuard(pi, "lsp-diagnostics");
 			return { content: [...event.content, { type: "text", text: block }] };
 		} catch {
 			/* never disturb tool results */

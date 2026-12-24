@@ -13,6 +13,7 @@ import { beforeEach, test } from "node:test";
 import { setSwitchedProfile } from "../extensions/profile-config.ts";
 import profilesExtension from "../extensions/profiles.ts";
 import { fired } from "./fired.ts";
+import { createJiti } from "jiti";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -117,16 +118,18 @@ test("filling the tier and refusing a dispatch each record the guard once; a cal
 });
 
 test("the tier a workflow's spawn gets, or is refused, records the guard too", async () => {
-	await import("../extensions/subagents.ts");
-	const { AgentManager } = await import("../node_modules/@tintinweb/pi-subagents/src/agent-manager.js" as string);
+	// jiti, as Pi loads extensions: pi-subagents is TypeScript under node_modules, which node does not load
+	const jiti = createJiti(import.meta.url);
+	await jiti.import("../extensions/subagents.ts");
+	const { AgentManager } = await jiti.import<{ AgentManager: { prototype: { spawn: Function } } }>("../node_modules/@tintinweb/pi-subagents/src/agent-manager.ts");
 	const start = (model: string) => {
-		const pi = { getSettings: () => ({ pibbi: { profile: "tiered", profiles: { tiered: { standard: { model } } } } }), events: { emit: guards.emit } };
+		const pi = { getSettings: () => ({ pibbi: { profile: "tiered", profiles: { tiered: { provider: "relay", model: "big", tiers: { standard: { model } } } } } }), events: { emit: guards.emit } };
 		// a manager that is none: the original spawn throws, after the guard has done its work
 		expect(() => AgentManager.prototype.spawn.call({}, pi, { modelRegistry: { getAvailable: () => AVAILABLE } }, "Implementer", "p", {})).toThrow();
 		expect(guards.take()).toEqual(["implementer-tier"]);
 	};
-	start("relay/mid");
-	start("relay/none");
+	start("mid");
+	start("none");
 });
 
 // --- a real pi, a fake provider ------------------------------------------

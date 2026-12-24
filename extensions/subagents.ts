@@ -7,6 +7,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AgentManager } from "../node_modules/@tintinweb/pi-subagents/src/agent-manager.js";
 import subagents from "../node_modules/@tintinweb/pi-subagents/src/index.js";
+import { recordGuard } from "./usage-stats.ts";
 import { implementerTier } from "./profiles.ts";
 
 // A workflow host fills in the session's model when the script names none, so the spawn alone cannot tell the two
@@ -30,7 +31,14 @@ AgentManager.prototype.spawn = function (pi, ctx, type, prompt, options) {
 	// A named model is kept; a reopened session restores its own.
 	if (type.toLowerCase() === "implementer" && !named && !options.resumeSessionFile) {
 		// Throws when the tier's model is unavailable: the caller reports it and nothing starts.
-		const tier = implementerTier(pi.getSettings() as unknown as Record<string, unknown>, ctx.modelRegistry);
+		let tier: ReturnType<typeof implementerTier>;
+		try {
+			tier = implementerTier(pi.getSettings() as unknown as Record<string, unknown>, ctx.modelRegistry);
+		} catch (error) {
+			recordGuard(pi, "implementer-tier");
+			throw error;
+		}
+		if (tier) recordGuard(pi, "implementer-tier");
 		if (tier) options = { ...options, model: tier.model, thinkingLevel: options.thinkingLevel ?? (tier.thinkingLevel as typeof options.thinkingLevel) };
 	}
 	return spawn.call(this, pi, ctx, type, prompt, options);
