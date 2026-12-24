@@ -188,6 +188,10 @@ func TestReadyLineBadMarkAndGone(t *testing.T) {
 	if line := paneLine(t, m, "▶1!"); line[2].r != '!' || line[2].fg != red || line[2].bg == "" || line[3].bg == "" {
 		t.Errorf("! = %+v", line[:4])
 	}
+	// Too narrow for the mark, the line is still on yellow, nothing twice.
+	if c := cells(readyLine(m.rows[i], m.rows[i].lines[0], 2, false)); len(c) != 2 || c[1].r != '…' || c[1].bg == "" {
+		t.Errorf("two cells = %+v", c)
+	}
 	decide(t, m, `{"action":"Sign in","issue":3317,"tab":"nowhere"}`)
 	for _, c := range paneLine(t, m, "Close staging") {
 		if c.bg != "" {
@@ -238,7 +242,7 @@ func TestNWalksReadyLines(t *testing.T) {
 		key(t, m, "n")
 		round = append(round, at())
 	}
-	if got := strings.Join(round, " "); got != "▶3 ▶4 ▶1 ▶2 ▶3" {
+	if got := strings.Join(round, " "); got != "▶4 ▶1 ▶2 ▶3 ▶4" {
 		t.Errorf("round = %s", got)
 	}
 }
