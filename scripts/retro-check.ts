@@ -599,7 +599,9 @@ function candidateOf(proposal: Record<string, unknown>, { problems, notes, numbe
 	const worded = removal ? undefined : freeRemoval([proposal.title, proposal.fix].map(field), knownParts());
 	if (worded) return `it may not be removed: ${worded}, worded as a removal without \`remove\``;
 	const path = removal ? `part.${removal.part}` : field(proposal.metric);
-	const value = numbers && path ? metricValue(numbers, path) : null;
+	// a part id the model mistyped is in no report; one removed later counts as 0
+	const unknown = path.startsWith("part.") && !numbers?.parts.some((p) => `part.${p.id}` === path);
+	const value = numbers && path && !unknown ? metricValue(numbers, path) : null;
 	const metric = value === null ? undefined : { path, value };
 	const used = Array.isArray(proposal.problems) ? problems.filter((_, i) => (proposal.problems as unknown[]).includes(i + 1)) : [];
 	const safety = (value: unknown) => (field(value) ? `yes, ${clean(field(value))}` : "no");

@@ -419,8 +419,11 @@ test("a suggestion that names a report number keeps it, with what it was", () =>
 	log(b, "used", later(-DAY));
 	twice(b);
 	b.at(3);
-	b.reply(suggestion({ metric: "tokens.new" }), { agree: true });
+	// a part the report does not have gives no metric: "was 0" would be judged as not helping
+	const typo = suggestion({ title: "Mistyped", metric: "part.skill:wait-wat", gain: { hours: 0.5, tokens: 0, from: "once" } });
+	b.reply({ candidates: [suggestion({ metric: "tokens.new" }), typo] }, { agree: true });
 	assert.equal(b.retro().code, 0);
+	assert.deepEqual(b.read().candidates.map((c: { title: string; metric?: object }) => [c.title, c.metric]), [["Mistyped", undefined]]);
 	const s = b.read().suggestion;
 	assert.equal(s.metric.path, "tokens.new");
 	assert.match(s.body, /`tokens\.new` was \d+ on 2026-12-22/);
