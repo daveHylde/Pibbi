@@ -573,6 +573,10 @@ but room: cores and memory, by its size.
 - **`--size`.** `heavy --size M <cmd>` states the smallest size the job may get,
   for work that cannot be measured (in a container, say). Its earlier runs may
   raise it, never lower it.
+- **`--max`.** `heavy --max M <cmd>` states the largest size the job may get,
+  for a job known to be light although its records say otherwise (a mostly idle
+  VM, say). `heavy` says both sizes when it caps one. Memory is not limited, so
+  too low a cap can overfill the machine. It is not below `--size`.
 - **Room.** A job starts when its cores and memory both fit beside the running
   ones. Part of the room is for S jobs only, and no larger job counts for more
   than the rest. A later job that fits passes one that does not, until that one

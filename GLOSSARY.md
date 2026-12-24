@@ -36,6 +36,10 @@ _Avoid_: Weight, class
 The size a command states for itself because part of its work cannot be measured. Its earlier runs may raise it, never lower it.
 _Avoid_: Minimum, override
 
+**Largest size**:
+The most a command lets its job count for, whatever its earlier runs say. For a job known to be light.
+_Avoid_: Maximum, override
+
 **Room**:
 The cores and memory all heavy jobs of a machine may use together. It is a fixed number, not what happens to be free.
 _Avoid_: Capacity, headroom, budget
