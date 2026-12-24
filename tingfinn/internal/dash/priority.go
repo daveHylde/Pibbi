@@ -905,7 +905,8 @@ func (m *Model) noIssue(w int, bd *boardData, items []waitItem, rank map[*waitIt
 
 // attach makes it, numbered rank (0 = not ready), what l's line is about: a and
 // i act on the item, and the session column shows its tab. An item with no live
-// tab leaves the line its own session, when it has one.
+// tab leaves the line its own session, when it has one; enter goes there only
+// if that is on the item's machine (ovEnter).
 func (l *boardLine) attach(it *waitItem, rank int, ps *prSet) {
 	_, mark, _ := urgency(*it.r.wait)
 	switch {

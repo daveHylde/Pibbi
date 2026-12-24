@@ -446,13 +446,19 @@ func (m *Model) nextWait() {
 }
 
 // ovEnter goes to the selected row's place to act: its tab (focused when on
-// this machine). A row with no session tab does nothing.
+// this machine). A row with no session tab does nothing, one of an item on
+// another machine says where.
 func (m *Model) ovEnter() tea.Cmd {
 	r, ok := m.selected()
 	if !ok {
 		return nil
 	}
 	switch {
+	// An item's line has no session tab to go to but one on the item's machine.
+	case r.wait != nil && (r.tab == nil || r.wait.Tab != "" && r.tab.Machine != r.wait.Machine):
+		if r.wait.Machine != "" {
+			m.setStatus(clean1("on "+r.wait.Machine+": tab "+r.wait.Tab), false)
+		}
 	case r.tab != nil && r.tab.Machine != "":
 		m.setStatus(clean1(fmt.Sprintf("on %s: tab [%d] %s", r.tab.Machine, r.tab.Pos, r.tab.Label)), false)
 	case r.tab != nil:
@@ -465,8 +471,6 @@ func (m *Model) ovEnter() tea.Cmd {
 			}
 			return statusMsg{text: "focused " + id}
 		}
-	case r.wait != nil && r.wait.Machine != "":
-		m.setStatus(clean1("on "+r.wait.Machine+": tab "+r.wait.Tab), false)
 	}
 	return nil
 }
