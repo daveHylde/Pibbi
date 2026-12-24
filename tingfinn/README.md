@@ -328,7 +328,9 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 | its oldest [open question](#open-questions) unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
 | mail in its inbox unread, the session not working | 5 min | `unread mail for <name> …: the oldest for <k> min` |
 
-Progress is a new entry in its log, a commit or a change of any of its open PRs; a call that fails again the same way is none. A
+Progress is a new entry in its log, a commit or a change of any of its open PRs; a call that fails again the same way is none.
+Its commits are those on its branch and, on a `spec/*` branch, on the other local branches built on its own commits there, such
+as its ticket branches in their worktrees, but not on another `spec/*` branch; here and below, a commit means one of these. A
 session is not stuck or idle while it waits rightly: each of its open PRs waits for CI, the merge queue, a hold, a merge order (only while
 the ready gate's `waiting-<pr>` note is in the train's state dir and was written or checked in the last 15 minutes), a
 human's verification,
@@ -404,7 +406,7 @@ that is not a grill, `wizard:` or `you:` tab (a usage limit of herr-nilsson's ow
   and no stall raised. 2 minutes after the reset it is sent `from tingfinn: usage limit reset, continue` (which the core
   rules let it act on), one session a minute. Stopped again with a later reset, it waits for that one. With no reset
   time the limit is an ordinary error.
-- **Idle with a PR open** that waits for nothing, for 10 minutes: it is asked for its next step, once while its branch and
+- **Idle with a PR open** that waits for nothing, for 10 minutes: it is asked for its next step, once while its commits and
   PRs stay as they are.
 
 The message goes into its inbox when it has claimed one on this machine, else through `herdr agent prompt`, never while

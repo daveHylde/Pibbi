@@ -78,7 +78,7 @@ type watched struct {
 	StateAt  time.Time    `json:"state_at"`
 	Worked   time.Time    `json:"worked"`         // when it was last seen working
 	Progress time.Time    `json:"progress"`       // the last log entry, commit or PR change
-	Head     string       `json:"head,omitempty"` // its branch's commit
+	Head     string       `json:"head,omitempty"` // its newest commit (sessions.Session.Head)
 	PR       string       `json:"pr,omitempty"`   // its PR's state (prMark); "" = never read
 	Unread   time.Time    `json:"unread"`         // when its oldest unread mail came
 	Log      sessions.Log `json:"log"`
