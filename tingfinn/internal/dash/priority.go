@@ -184,7 +184,7 @@ func (bd *boardData) lineOf(n int) int { return bd.carrier(n, map[int]bool{}) }
 
 // lineIssue is the board issue a session line works on: its kid's issue, the
 // ticket its label leads with, else an issue its PR closes, a ticket its label
-// or its PR's title names; 0 when none of them is on the board. Issues and
+// or its PR's title names, else the one a parked session's name has; 0 when none of them is on the board. Issues and
 // PRs share one number space, so a PR number never matches an issue.
 func (bd *boardData) lineIssue(l actLine) int {
 	var cands []int
@@ -211,6 +211,10 @@ func (bd *boardData) lineIssue(l actLine) int {
 	cands = append(cands, allNums(l.title)...)
 	if ok {
 		cands = append(cands, allNums(p.Title)...)
+	}
+	if s := ownerName.FindStringSubmatch(l.r.agent); s != nil && l.parked != "" {
+		n, _ := strconv.Atoi(s[1])
+		cands = append(cands, n)
 	}
 	for _, n := range cands {
 		if bd.drawn(n, map[int]bool{}) {
@@ -393,6 +397,7 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 		l.icon = triageMark
 	}
 	if ss := bd.sess[i.Number]; len(ss) > 0 {
+		slices.SortStableFunc(ss, awayLast)
 		l.pr = ss[0].pr
 		l.hint = joinNote(ss[0].stale, l.hint)
 		l.sess = ss
@@ -404,6 +409,7 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 	}
 	bd.fold(&l, i.Number)
 	if len(l.sess) > 0 {
+		slices.SortStableFunc(l.sess, awayLast)
 		r := l.sess[0].r
 		l.r.tab, l.r.agent, l.r.machine = r.tab, r.agent, r.machine
 	}
@@ -417,6 +423,18 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 		l.hint = joinNote(w, l.hint)
 	}
 	return l
+}
+
+// awayLast sorts the parked sessions with no tab after the others: they hold a
+// line's session cell only when no other session does.
+func awayLast(a, b *actLine) int {
+	away := func(l *actLine) int {
+		if l.parked != "" && l.r.tab == nil {
+			return 1
+		}
+		return 0
+	}
+	return away(a) - away(b)
 }
 
 // fold puts on l, issue n's line, what its tickets have: their sessions after
@@ -563,15 +581,21 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		if a := act[i]; a.parked != "" && a.r.tab != nil {
 			bd.parkedTabs[parkedTabKey(a.r)] = a.parked
 		}
-		// A parked session with no tab is under No issue.
-		if n := bd.lineIssue(act[i]); n != 0 && (act[i].parked == "" || act[i].r.tab != nil) {
+		if n := bd.lineIssue(act[i]); n != 0 {
 			bd.sess[n] = append(bd.sess[n], &act[i])
 		} else {
 			bd.off = append(bd.off, act[i])
 		}
 	}
 	if !snap {
-		bd.off = append(bd.off, m.parkedUnseen(d, act)...)
+		unseen := m.parkedUnseen(d, act)
+		for i := range unseen {
+			if n := bd.lineIssue(unseen[i]); n != 0 {
+				bd.sess[n] = append(bd.sess[n], &unseen[i])
+			} else {
+				bd.off = append(bd.off, unseen[i])
+			}
+		}
 	}
 	for _, w := range d.Waiting {
 		if n := waitIssue(d, ps, w); n != 0 {
