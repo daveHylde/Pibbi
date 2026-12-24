@@ -425,3 +425,13 @@ test("a suggestion that names a report number keeps it, with what it was", () =>
 	assert.equal(s.metric.path, "tokens.new");
 	assert.match(s.body, /`tokens\.new` was \d+ on 2026-12-22/);
 });
+
+test("the first check takes work from before it as history, and starts no run", () => {
+	const b = box();
+	fs.rmSync(b.state);
+	twice(b);
+	b.at(3);
+	assert.equal(b.check(), "none");
+	assert.equal(b.read().since, Date.parse(later(3)));
+	assert.equal(b.calls().length, 0);
+});
