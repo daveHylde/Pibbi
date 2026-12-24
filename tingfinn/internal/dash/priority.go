@@ -757,14 +757,14 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		b.rows[headRow] = h.rows[0]
 	}
 	if len(lines) > 0 || len(heads) > 0 {
-		_, repo, _ := strings.Cut(m.docRepo(), "/")
+		repo := nilsson.RepoName(m.docRepo())
 		layoutBoard(b, ps, clean1(repo), headRow, lines, heads, snap)
 	}
 	switch {
 	case snap:
 		m.offBoardRows(b, ps, bd.off)
 	case len(m.ov.triage) >= gh.TriageLimit:
-		b.line("triage-more", fmt.Sprintf("there may be more that need triage: GitHub was asked for %d", gh.TriageLimit), dim)
+		b.line("triage-more", fmt.Sprintf("there may be more that need triage: %s was asked for %d", m.forge(), gh.TriageLimit), dim)
 	}
 }
 
