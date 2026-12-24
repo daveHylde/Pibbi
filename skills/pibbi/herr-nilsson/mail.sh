@@ -233,7 +233,8 @@ withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and cut thei
     [[ $part =~ $item ]] || continue
     part=${part#"${BASH_REMATCH[1]}${BASH_REMATCH[2]}"}
     [[ $part =~ ^withdraw\ (q[0-9]+):[[:space:]]*(.*) ]] || continue
-    id=${BASH_REMATCH[1],,} reason=${BASH_REMATCH[2]//[$'\t\n']/ }
+    id=${BASH_REMATCH[1],,} reason=${BASH_REMATCH[2]%$'\n(mail.sh: this went to '*} # not the sender's: `past`, added on the way here
+    reason=${reason//[$'\t\n']/ }
     record withdrawn "$id"$'\t'"$1"$'\t'"$reason"
     cut=$(cut_unread "$2" "$id")
     for box in $3; do
