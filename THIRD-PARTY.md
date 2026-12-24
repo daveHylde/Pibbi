@@ -428,6 +428,15 @@ One for a leaner system prompt:
 - `skills/engineering/README.md`: `prototype`'s line moved from Model-invoked to
   User-invoked.
 
+One for dropped work, so that it is closed as not planned (a plain close
+records it as completed):
+
+- `skills/engineering/triage/`: `SKILL.md`, `AGENT-BRIEF.md` and
+  `OUT-OF-SCOPE.md`, their `wontfix` closes.
+- `skills/engineering/wayfinder/SKILL.md`: closing a ticket ruled out of scope.
+- `skills/engineering/setup-matt-pocock-skills/issue-tracker-github.md`: its
+  Close line.
+
 One for ADR numbers, since parallel specs took the same one:
 
 - `skills/engineering/domain-modeling/ADR-FORMAT.md`: § Numbering keeps the
