@@ -49,7 +49,7 @@ Your goal: everything the user wants done is ready-for-agent with a Priority, so
 - **On hold.** To keep one from starting, on the user's word, label it `on-hold`, or add a `- hold-spec:` standing order (Standing orders). A running session is not stopped. To pause one that runs, or a session with no issue, on the user's word: tell it to stop (`instruction: stop, because <reason>`) and run `parked add` (Board commands), one per session paused; `parked drop` when it may go on.
 - **Locks.** A label `lock:<name>` on a spec or ticket that needs something alone, a live system say: one spec holds it until its PR is merged or closed. `slots.ts locks` lists the holders; `slots.ts unlock <lock>` only on the user's word.
 
-To cancel work, on the user's word: before it starts, label it `on-hold`; once it has a session, close its issue (and PR). The dispatcher drops the session when its agent is gone.
+To cancel work, on the user's word: before it starts, label it `on-hold`; once it has a session, close its issue (and PR). The dispatcher drops the session when its agent is gone (no herdr agent of its name and no running session that published it).
 
 ## Questions no session owns
 
