@@ -1085,6 +1085,20 @@ starts [tingfinn](tingfinn/README.md) beside him if it is not running, and with
 it the merge train and the dispatcher. A failure comes to his inbox in one line.
 Headless sessions are left alone.
 
+### Quiet hours
+
+tingfinn pings you, through herdr, about what waits on you. To have no ping at
+night, set the hours in `~/.pi/agent/settings.json`:
+
+```json
+{ "pibbi": { "quietHours": "23:00-08:00" } }
+```
+
+The board holds its pings, popup and sound, between those two local times, and
+sends one for all that still waits when they end; cards open as ever. Only an item
+herr-nilsson marked as a production incident pings meanwhile. Without the
+setting nothing is held. See [Pings](tingfinn/README.md#pings).
+
 ### One herr-nilsson per repo
 
 `skills/pibbi/herr-nilsson/peers.sh take <owner/name>` records that the
@@ -1297,7 +1311,7 @@ and is lost in the restart: restart such a session yourself.
 
 A session that refuses, is quit by you or does not become safe within an hour waits for the next
 look. One that is quit and does not come back stops the rollout: the drains are
-called off, herr-nilsson's inbox gets one message, tingfinn pings you once, and
+called off, herr-nilsson's inbox gets one message, tingfinn pings you once (after [quiet hours](#quiet-hours)), and
 that commit is not tried again. A tingfinn that does not build counts as that;
 one that holds the restart back (unsent text) is tried at the next look. With no
 running herr-nilsson on the machine, the message goes over `ssh` to one on a
