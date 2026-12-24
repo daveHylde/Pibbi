@@ -22,7 +22,7 @@ const START = "2026-12-22T08:00:00Z";
 const later = (minutes: number) => new Date(Date.parse(START) + minutes * 60_000).toISOString();
 const BROKEN = { detail: "wt switch --create x", error: "error: cannot lock ref refs/heads/x Command exited with code 1" };
 const HUB_NOTE = { number: 7, title: "The hub snag", body: "**Kind:** doc\n**Seen:** 1\n\nFrom GitHub.", labels: [{ name: "needs-triage" }] };
-const PROPOSAL = { title: "Refresh the lock", kind: "tool", problems: [], what: "Remove stale locks.", cause: "A killed run leaves it.", fix: "Check the age.", risk: "A live lock.", numbers: "2 failed calls", number: "lock failures" };
+const PROPOSAL = { title: "Refresh the lock", kind: "tool", problems: [], what: "Remove stale locks.", cause: "A killed run leaves it.", fix: "Check the age.", risk: "A live lock.", numbers: "2 failed calls", number: "lock failures", gain: { hours: 1, tokens: 0, from: "2 failed calls" } };
 
 interface Issue {
 	number: number;

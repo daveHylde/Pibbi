@@ -1204,6 +1204,7 @@ test("a kept candidate whose friction is a week old, or whose note is closed, is
 	c.reply(candidates(candidate("First", 5), candidate("Noted", 3, 0, { note: "o/x#7" }), candidate("Other", 1)), agree);
 	refuse(c, "First");
 	fs.writeFileSync(path.join(c.T, "view.json"), JSON.stringify({ state: "CLOSED", labels: [], body: "" }));
+	fs.writeFileSync(path.join(c.T, "notes.json"), "[]");
 	c.reply(agree);
 	refuse(c, "Other");
 });

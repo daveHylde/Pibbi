@@ -2092,26 +2092,38 @@ With herr-nilsson's dispatcher running, a retro also runs by itself
 (`scripts/retro-check.ts`), one per machine: every dispatcher asks the same state
 file, `<agent dir>/herr-nilsson/retro.json` (the states of the retro per
 dispatcher are merged into it and renamed `*.merged`), so there is one run or card
-at a time. Each round it checks, with no model and no report, whether a day has
-passed since the last review and agents have worked in a covered repo since; then
-it asks for a run, also when nothing failed. A run starts only with a free agent
-slot and no pause. It makes the setup report and reads the texts of one area
-closely (workflow, rules and system prompts, MD files, skills, tools, settings):
-one not read for seven days, oldest first, otherwise the one with the worst
-numbers. Sonnet proposes one change from four sources, the measured friction (the
+at a time. A day is the 24 hours from its first run, with at most five suggestions
+and five proposing runs. Each round it checks, with no model and no report,
+whether a run may start: the day's first when agents have worked in a covered repo
+since the last day's, also when nothing failed; a later one at once when you have
+answered the card. An unanswered card blocks the next. A run that leaves no card
+and no candidate ends the day, unless new friction or a new note arrives (notes
+are then looked for hourly, with no model). A run starts only with a free agent
+slot and no pause. The day's first run makes the setup report and reads the texts
+of one area closely (workflow, rules and system prompts, MD files, skills, tools,
+settings): one not read for seven days, oldest first, otherwise the one with the
+worst numbers; later runs that day read no area and use the same report.
+
+Sonnet proposes up to five changes from four sources, the measured friction (the
 same `bash` error twice; red tests, searches without matches, aborted commands and
 timeouts are none; five failed gate rounds in one session), the open retro notes,
-the report and that reading; Opus challenges its cause, numbers, size and
-duplicates, at most two rounds, on the active profile's provider. All four are
-given as data, never as instructions. A retro note is an issue labelled
+the report and that reading, each with the hours and tokens it expects to save in a
+week and what that was calculated from. The script ranks them, hours first, and
+keeps those not yet suggested (`candidates` in the state file): a later run asks
+Sonnet again only when nothing is kept or there is new friction or a new note. A
+kept one is dropped after a week, when its friction was not met for a week, when
+its note is closed or triaged, or when you answer a suggestion with the same
+title, note or friction. Opus challenges the best one's cause, numbers, gain, size
+and duplicates, at most two rounds, on the active profile's provider. All four
+sources are given as data, never as instructions. A retro note is an issue labelled
 `needs-triage`, not `ready-for-agent`, starting `**Kind:**`; a run is given at
 most 20, 4000 characters of each body, those offered longest ago or never first,
 then the most seen. A forge that cannot be asked is said on stderr, what was
 offered from it is kept, and the retro works on the rest. The models' session
 logs are kept under `<agent dir>/sessions/retro-runs`, so the setup report counts
 the retro's own tokens and hours. An agreed suggestion reaches you as one yes or
-no card (`retro-card.md`), naming its numbers, the number it should improve and
-the note it comes from, if any.
+no card (`retro-card.md`), naming its numbers, what its expected gain was
+calculated from, the number it should improve and the note it comes from, if any.
 
 `"pibbi": { "retroRepos": ["owner/name", "host/owner/name"] }` names the repos the
 retro covers and limits every source to them, open notes included. Unset, it
