@@ -141,6 +141,17 @@ function blocked(api: Api, repo: string, pr: any, base: any, found: any[]): bool
 	return (rejected && rule.block_on_rejected_reviews) || (asked && rule.block_on_official_review_requests);
 }
 
+/** A PR's or an issue's timeline, of GitHub's events the ones that move a PR: a label added, a draft made or ready. */
+export function timeline(api: Api, repo: string, number: string): unknown[] {
+	const found: unknown[] = [];
+	for (const event of api.all(`/repos/${repo}/issues/${number}/timeline`)) {
+		if (event.type === "label" && event.body === "1" && event.label) found.push({ event: "labeled", created_at: event.created_at, label: { name: event.label.name } });
+		if (event.type !== "change_title" || WIP.test(event.old_title) === WIP.test(event.new_title)) continue;
+		found.push({ event: WIP.test(event.new_title) ? "convert_to_draft" : "ready_for_review", created_at: event.created_at });
+	}
+	return found;
+}
+
 /** When and by whom auto-merge was turned on, if it still is. */
 function autoMerge(api: Api, repo: string, pr: any): unknown {
 	if (pr.state !== "open") return null;
@@ -203,6 +214,8 @@ function prFields(api: Api, repo: string): Record<string, (pr: any) => unknown> 
 		comments: shared.comments,
 		createdAt: shared.createdAt,
 		updatedAt: shared.updatedAt,
+		// Oldest first, as in gh; Gitea's list is newest first.
+		commits: (p) => [...api.all(`${path(repo, p)}/commits`)].reverse().map((c) => ({ oid: c.sha, committedDate: c.commit.committer.date })),
 		closedAt: shared.closedAt,
 		mergedAt: (p) => p.merged_at,
 		mergedBy: (p) => (p.merged_by ? user(p.merged_by) : null),
@@ -626,7 +639,8 @@ export const prCommands: Record<string, Command> = {
 		},
 	},
 	"repo view": {
-		args: 0,
+		// A repository named as an argument: forge.ts has already picked it.
+		args: 1,
 		options: JSON_OPTIONS,
 		run({ api, repo, options }) {
 			const found = api.request("GET", `/repos/${repo}`);
@@ -639,6 +653,8 @@ export const prCommands: Record<string, Command> = {
 				squashMergeAllowed: (r: any) => r.allow_squash_merge,
 				mergeCommitAllowed: (r: any) => r.allow_merge_commits,
 				rebaseMergeAllowed: (r: any) => r.allow_rebase,
+				hasIssuesEnabled: (r: any) => r.has_issues,
+				viewerPermission: (r: any) => (r.permissions.admin ? "ADMIN" : r.permissions.push ? "WRITE" : "READ"),
 			};
 			if (!json(found, fields, options)) console.log(`name:\t${found.full_name}\ndescription:\t${found.description}`);
 		},
