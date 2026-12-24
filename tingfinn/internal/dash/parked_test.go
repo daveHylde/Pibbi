@@ -2,6 +2,7 @@ package dash
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -303,35 +304,54 @@ func TestTheBoardMarksAParkedSession(t *testing.T) {
 	}
 }
 
-// A parked session without an issue or a tab is a No issue line, so that it can
-// be seen and dropped.
-func TestAParkedSessionWithoutIssueOrTabStandsUnderNoIssue(t *testing.T) {
+// A parked session with no tab is on its issue's line; only one whose issue is
+// unknown or has no line is a No issue line, so that it can be seen and dropped.
+func TestAParkedSessionWithoutATabIsOnItsIssuesLine(t *testing.T) {
 	m := boardModel(t)
-	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec4000-owner", Issue: 4000, Title: "Stray fix", State: "working"})
+	m.ov.doc.Kids = append(m.ov.doc.Kids,
+		nilsson.Kid{Name: "spec4000-owner", Issue: 4000, Title: "Stray fix", State: "working"},
+		nilsson.Kid{Name: "kc-second", Issue: 3117, Title: "Second pass", State: "working"},
+		nilsson.Kid{Name: "secrets-spec", Issue: 2481, Title: "Secrets spec", State: "working"})
 	m.ov.doc.Parked = []nilsson.Parked{
 		{Name: "spec4000-owner", Reason: "no hurry"},
+		{Name: "spec4200-owner", Reason: "in no file"},
+		{Name: "kc-second", Reason: "one at a time"},
+		{Name: "secrets-spec", Reason: "waits for its ticket"},
+		{Name: "spec9999-owner", Reason: "no line"},
 		{Name: "gone-long-ago", Machine: "laptop", Reason: "after the release"},
 		{Name: "grill-ws", Reason: "later"},
 	}
 	got := priorityText(m)
-	noIssue := got[:strings.Index(got, "Urgent ·")]
-	for _, want := range []string{"#4000 Stray fix", "gone-long-ago on laptop", "grill wizard-sessions"} {
+	at := strings.Index(got, "Urgent ·")
+	noIssue, levels := got[:at], got[at:]
+	for _, want := range []string{"spec9999-owner", "gone-long-ago on laptop", "grill wizard-sessions"} {
 		if l := linesWith(noIssue, want); !strings.Contains(l, "⏸") {
 			t.Errorf("No issue lacks %q with ⏸:\n%s", want, got)
 		}
 	}
-	if l := linesWith(got[len(noIssue):], "#4000"); strings.Contains(l, "tab") {
-		t.Errorf("the issue's line has the session with no tab: %q", l)
+	for _, not := range []string{"Stray fix", "spec4200", "Second pass", "Secrets spec"} {
+		if strings.Contains(noIssue, not) {
+			t.Errorf("No issue has %q:\n%s", not, noIssue)
+		}
 	}
-	k := slices.IndexFunc(m.rows, func(ovRow) bool { return false })
-	_ = k
+	// The cell is the live session's where there is one, with ⏸ after it.
+	for n, cell := range map[int]string{4000: "no tab ⏸", 4200: "no tab ⏸", 3117: "[4] ○ ⏸", 2481: "[1] ✓ ⏸"} {
+		if l := linesWith(levels, fmt.Sprintf("#%d", n)); !strings.Contains(l, cell) {
+			t.Errorf("#%d lacks %q: %q\n%s", n, cell, l, got)
+		}
+	}
+	for n, why := range map[int]string{4000: "no hurry", 4200: "in no file", 3117: "one at a time", 2481: "waits for its ticket"} {
+		if s := iText(t, m, n); !strings.Contains(s, why) {
+			t.Errorf("i of #%d lacks the reason: %s", n, s)
+		}
+	}
 	m.w, m.h = 200, 60
 	m.ovRebuild()
-	at := slices.IndexFunc(m.rows, func(r ovRow) bool { return r.key == "parked:laptop/gone-long-ago" })
-	if at < 0 || m.rows[at].agent != "gone-long-ago" {
-		t.Fatalf("no line to write to: %d", at)
+	k := slices.IndexFunc(m.rows, func(r ovRow) bool { return r.key == "parked:laptop/gone-long-ago" })
+	if k < 0 || m.rows[k].agent != "gone-long-ago" {
+		t.Fatalf("no line to write to: %d", k)
 	}
-	m.cur = at
+	m.cur = k
 	key(t, m, "i")
 	if s := ansi.Strip(m.View()); !strings.Contains(s, "after the release") {
 		t.Errorf("i lacks the reason:\n%s", s)
