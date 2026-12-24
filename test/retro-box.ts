@@ -61,6 +61,7 @@ for a in "$@"; do case "$prev" in -R) repo=$a ;; --label|--add-label) label=$a ;
 case "$1 $2" in
   "issue list") echo '[{"number":7,"title":"An open issue about locks"}]' ;;
   "label create") ;;
+  "pr list") cat "${T}/prs.json" 2>/dev/null || exit 1 ;;
   "repo view") [ -f "${T}/view-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo "{\\"isPrivate\\":$(grep -qxF "$3" "${T}/private" 2>/dev/null && echo true || echo false)}" ;;
   "api user") [ -f "${T}/user-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo o ;;
   "api user/orgs") ;;

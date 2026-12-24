@@ -122,6 +122,33 @@ test("a part made to load on demand is measured by its cost, and offered for del
 	assert.match(removable(b.calls().at(-1)!.at(-1)!), /^- skill:wait-what: delete it/m);
 });
 
+test("a rise in a week of few tool calls is no harm, and gate rounds are judged only when both weeks had a merged PR", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(removal("skill:wait-what"), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.answer("yes").code, 0);
+	ship(b, 60);
+	week(b, 30, 0, 100);
+	week(b, 120, 20, 100);
+	b.record(...Array.from({ length: 6 }, () => ({ at: 120, kind: "verdict" })));
+	const merged = (...minutes: number[]) => fs.writeFileSync(path.join(b.T, "prs.json"), JSON.stringify(minutes.map((m) => ({ url: `https://github.com/o/x/pull/${m}`, title: "t", mergedAt: later(m) }))));
+	b.at(60 + 7 * DAY);
+	const unmeasured = fs.readFileSync(b.state, "utf8");
+	merged(30);
+	assert.equal(b.measure().code, 0);
+	assert.match(comments(b), /no evidence either way/);
+	assert.match(comments(b), /No sign of harm/);
+	assert.equal(b.read().suggestion, undefined);
+	fs.writeFileSync(b.state, unmeasured);
+	fs.rmSync(path.join(b.T, "comments"));
+	merged(30, 120);
+	assert.equal(b.measure().code, 0);
+	assert.match(comments(b), /\| Gate rounds per merged PR \| 0 \| 3 \|[\s\S]*There are signs of harm/);
+	assert.equal(b.read().suggestion.undoes, "skill:wait-what");
+});
+
 // Where removals meet the kept candidates and the day.
 /** The day's first run over unused parts: "Ranked first" gets the card, the removal of wait-what is kept. */
 function keptRemoval() {
