@@ -99,11 +99,12 @@ esac
 			lines.map(({ at = 1, session = "s1", kind = "tool_error", name = "bash", ...rest }) => `${JSON.stringify({ ts: later(at), session, kind, name, ...rest })}\n`).join(""),
 		);
 	};
+	fs.mkdirSync(path.join(T, "tmp"), { recursive: true });
 	let minute = 0;
 	const spawn = (program: string, args: string[]) => {
 		const r = spawnSync(program, args, {
 			cwd: repo,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, PI_CODING_AGENT_DIR: agent, XDG_STATE_HOME: path.join(home, "state"), HERDR_PANE_ID: "w1:p2", DISPATCH_NOW: String(Date.parse(later(minute)) / 1000) },
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: path.join(T, "tmp"), PI_CODING_AGENT_DIR: agent, XDG_STATE_HOME: path.join(home, "state"), HERDR_PANE_ID: "w1:p2", DISPATCH_NOW: String(Date.parse(later(minute)) / 1000) },
 			encoding: "utf8",
 		});
 		return { code: r.status, out: r.stdout.trim(), err: r.stderr };
@@ -1536,7 +1537,7 @@ test("a kept removal keeps its step, its number and its value to the card and th
 	const card = b.read().suggestion;
 	assert.deepEqual([card.removal, card.metric], [kept.removal, kept.metric]);
 	assert.match(card.body, /## The step[\s\S]*## Signals of harm/);
-	assert.ok(card.body.includes(`is ${kept.metric.value} now.`), card.body);
+	assert.ok(card.body.includes(`was ${kept.metric.value} on 2026-12-22.`), card.body);
 	assert.equal(b.answer("yes").code, 0);
 	const { changes, removals } = b.read();
 	assert.deepEqual([changes.at(-1).removal, changes.at(-1).metric], ["skill:wait-what", kept.metric]);
@@ -1589,6 +1590,12 @@ function ownBox() {
 		return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n") : "";
 	};
 	const gh = () => (fs.existsSync(path.join(b.T, "gh.log")) ? fs.readFileSync(path.join(b.T, "gh.log"), "utf8") : "");
+	fs.mkdirSync(path.join(b.repo, "docs"), { recursive: true });
+	const write = (file: string, text: string) => fs.writeFileSync(path.join(b.repo, file), text);
+	write("docs/new.md", "# Guide\n");
+	write("docs/kept.md", "# Kept\n");
+	write("package.json", JSON.stringify({ scripts: { typecheck: "tsc" } }));
+	write("README.md", `Read the [guide](docs/old.md) first.\nSee [kept](docs/kept.md).\nRun \`bun run typechek\` then.\n${REPEATED}\nOnce only, this line stands alone.\n${REPEATED}\n`);
 	return {
 		...b,
 		approved: () => json(approvals).entries.map((e: { issue: number }) => e.issue),
@@ -1598,7 +1605,9 @@ function ownBox() {
 		body: () => fs.readFileSync(path.join(b.T, "issue-body"), "utf8"),
 	};
 }
-const smallFix = (over: object = {}) => suggestion({ title: "Fix a dead link in the README", what: "A link in the README is dead.", fix: "Point it at the new page.", own: "small", files: ["README.md"], ...over });
+const LINK = { file: "README.md", kind: "link", old: "[guide](docs/old.md)", new: "[guide](docs/new.md)" };
+const REPEATED = "Run the typecheck before every commit you make.";
+const smallFix = (over: object = {}) => suggestion({ title: "Fix a dead link in the README", what: "A link in the README is dead.", fix: "Point it at the new page.", own: "small", edits: [LINK], ...over });
 const urgentFix = (over: object = {}) => suggestion({ title: "Stop the poll that never ends", what: "A poll repeats without end.", fix: "Give the poll a limit of tries.", kind: "tool", own: "urgent", files: ["scripts/poll.sh"], ...over });
 const verdicts = (own: string) => ({ verdicts: [{ n: 1, agree: true, own }] });
 
@@ -1690,16 +1699,18 @@ test("at most two urgent fixes a day, and one tried before is not tried again wi
 });
 
 /** A session in a covered repo that made the same call with the same result `times`, a minute apart at most. */
-function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1") {
-	const dir = path.join(b.T, "agent", "sessions", "--x--");
+function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", transcript = false) {
+	// a subagent that keeps no session has only its transcript, under the temp directory
+	const dir = transcript ? path.join(b.T, "tmp", `pi-subagents-${process.getuid!()}`, "x", "parent1", "tasks") : path.join(b.T, "agent", "sessions", "--x--");
 	fs.mkdirSync(dir, { recursive: true });
 	const line = (seconds: number, message: object) => JSON.stringify({ type: "message", timestamp: new Date(Date.parse(START) + seconds * 1000).toISOString(), message });
-	const lines = [JSON.stringify({ type: "session", id, cwd: path.join(b.T, "home", "repos", "x.1-gone") })];
+	const cwd = path.join(b.T, "home", "repos", "x.1-gone");
+	const lines = [JSON.stringify(transcript ? { type: "user", agentId: id, cwd, message: { role: "user", content: "go" } } : { type: "session", id, cwd })];
 	for (let i = 0; i < times; i++) {
 		lines.push(line(i * 30, { role: "assistant", content: [{ type: "toolCall", id: `c${i}`, name: "bash", arguments: { command: "curl -s localhost/ready", reasoning: `try ${i}` } }] }));
 		lines.push(line(i * 30 + 1, { role: "toolResult", toolCallId: `c${i}`, content: [{ type: "text", text: "not ready" }] }));
 	}
-	const file = path.join(dir, `2026-12-22_${id}.jsonl`);
+	const file = path.join(dir, transcript ? `${id}.output` : `2026-12-22_${id}.jsonl`);
 	fs.writeFileSync(file, `${lines.join("\n")}\n`);
 	fs.utimesSync(file, new Date(later(10)), new Date(later(10)));
 }
@@ -1721,4 +1732,115 @@ test("given a loop past the limit, when check runs, then an urgent run starts wi
 	assert.match(b.calls()[1].at(-1)!, /curl -s localhost\/ready/);
 	assert.equal(b.filed(), 1);
 	assert.equal(b.check(), "none", "the same loop starts no second run");
+});
+
+test("given a small fix whose edits code can verify, then they are filed, listed exactly, and nothing else is to be made", () => {
+	for (const edit of [
+		LINK,
+		{ file: "README.md", kind: "name", old: "bun run typechek", new: "bun run typecheck" },
+		{ file: "README.md", kind: "repeat", old: REPEATED, new: "" },
+	]) {
+		const b = ownBox();
+		twice(b);
+		b.at(3);
+		b.reply({ candidates: [smallFix({ edits: [edit] })] }, verdicts("small"));
+		const r = b.retro();
+		assert.equal(r.code, 0, r.err);
+		assert.equal(b.filed(), 1, `${edit.kind}: ${r.err}`);
+		assert.ok(b.body().includes(edit.old) && b.body().includes(edit.new), b.body());
+		assert.match(b.body(), /only these edits/);
+	}
+});
+
+test("given a small fix code cannot verify, then it becomes a card", () => {
+	const cases: [string, object, ((b: ReturnType<typeof ownBox>) => void)?][] = [
+		["no edits", { edits: [], files: ["README.md"] }],
+		["not in the file", { edits: [{ ...LINK, old: "[guide](docs/gone.md)" }] }],
+		["no such file", { edits: [{ ...LINK, file: "OTHER.md" }] }],
+		["not documentation", { edits: [{ ...LINK, file: "package.json" }] }],
+		["the old one exists", { edits: [{ file: "README.md", kind: "link", old: "[kept](docs/kept.md)", new: "[kept](docs/new.md)" }] }],
+		["the new one is missing", { edits: [{ ...LINK, new: "[guide](docs/missing.md)" }] }],
+		["more than the link changes", { edits: [{ ...LINK, old: "Read the [guide](docs/old.md)", new: "Skip the [guide](docs/new.md)" }] }],
+		["a word is no name", { edits: [{ file: "README.md", kind: "name", old: "first", new: "package.json" }] }],
+		["not there twice", { edits: [{ file: "README.md", kind: "repeat", old: "Once only, this line stands alone.", new: "" }] }],
+		["part of a line", { edits: [{ file: "README.md", kind: "repeat", old: "the ", new: "" }] }],
+		["a repeat that adds", { edits: [{ file: "README.md", kind: "repeat", old: REPEATED, new: "Push at once." }] }],
+		["no checkout here", { repo: "o/tools" }, (b) => fs.rmSync(b.other, { recursive: true })],
+	];
+	for (const [why, over, before] of cases) {
+		const b = ownBox();
+		before?.(b);
+		twice(b);
+		b.at(3);
+		b.reply({ candidates: [smallFix(over)] }, { agree: true, verdicts: [{ n: 1, agree: true, own: "small" }] });
+		const r = b.retro();
+		assert.equal(r.code, 0, r.err);
+		assert.equal(b.filed(), 0, why);
+		assert.ok(b.read().suggestion, why);
+	}
+});
+
+test("given an urgent fix whose words may need a yes, then it becomes a card", () => {
+	for (const over of [
+		{ title: "Drop the poller" },
+		{ what: "The poll waits for a paid service." },
+		{ cause: "The check is there to skip nothing, so skip it." },
+		...["Relax the gate.", "Raise the limit.", "Lift the limit of tries.", "Ignore the failure.", "Allow the call.", "Uninstall the poller.", "Unload the poller.", "No longer check the answer.", "Merge it without review.", "Use a paid service."].map((fix) => ({ fix })),
+	]) {
+		const b = ownBox();
+		twice(b);
+		b.at(3);
+		b.reply({ candidates: [urgentFix(over)] }, { agree: true, verdicts: [{ n: 1, agree: true, own: "urgent" }] });
+		const r = b.retro();
+		assert.equal(r.code, 0, r.err);
+		assert.equal(b.filed(), 0, JSON.stringify(over));
+		assert.ok(b.read().suggestion, JSON.stringify(over));
+	}
+});
+
+test("given a removal proposed in free text, without `remove`, then it is refused like a protected part's", () => {
+	for (const over of [
+		{ title: "Remove the wait-what skill" },
+		{ fix: "Disable the jev extension." },
+		{ fix: "Switch the jev extension off." },
+		{ fix: "Unload jev." },
+		{ fix: "The wait-what skill should be removed." },
+	]) {
+		const b = box();
+		twice(b);
+		b.at(3);
+		b.reply(suggestion(over), suggestion(over));
+		assert.equal(b.retro().code, 0);
+		assert.equal(b.read().suggestion, undefined, JSON.stringify(over));
+		assert.match(JSON.stringify(b.read().history), /may not be removed/, JSON.stringify(over));
+	}
+});
+
+test("an undone removal, or a line removed inside a file, is no removal of a part", () => {
+	for (const over of [
+		{ title: "Undo the removal of wait-what" },
+		{ fix: "Bring back the jev extension: disabling it broke the card." },
+		{ fix: "Remove the line about jev from the README." },
+		{ fix: "Remove the todo comment in the worktree docs." },
+		{ fix: "Delete the second sentence of the wait-what skill." },
+		{ fix: "Remove the jev skill's stale paragraph." },
+	]) {
+		const b = box();
+		twice(b);
+		b.at(3);
+		b.reply(suggestion(over), { agree: true });
+		assert.equal(b.retro().code, 0);
+		assert.ok(b.read().suggestion, JSON.stringify(over));
+	}
+});
+
+test("given a subagent that keeps only a transcript, when it loops, then check says run", () => {
+	const b = ownBox();
+	b.record({ kind: "tool" });
+	b.at(2);
+	b.reply({ none: true, why: "ordinary" });
+	b.retro();
+	b.at(11);
+	looping(b, 20, "sub1", true);
+	assert.equal(b.check(), "run");
 });
