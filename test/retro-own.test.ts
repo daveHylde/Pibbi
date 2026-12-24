@@ -4,11 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { ownFix } from "../scripts/retro-own.ts";
+import { PROTECTED } from "../scripts/retro-protected.ts";
+import { ROOT } from "../scripts/setup-inventory.ts";
 import { REPEATED, START, box, later, ownBox, suggestion, twice } from "./retro-box.ts";
 
 const LINK = { file: "README.md", kind: "link", old: "[guide](docs/old.md)", new: "[guide](docs/new.md)" };
 const smallFix = (over: object = {}) => suggestion({ title: "Fix a dead link in the README", what: "A link in the README is dead.", fix: "Point it at the new page.", own: "small", edits: [LINK], ...over });
-const urgentFix = (over: object = {}) => suggestion({ title: "Stop the poll that never ends", what: "A poll repeats without end.", fix: "Give the poll a limit of tries.", kind: "tool", own: "urgent", files: ["scripts/poll.sh"], ...over });
+const urgentFix = (over: object = {}) => suggestion({ title: "Stop the poll that never ends", what: "A poll repeats without end.", fix: "Give the poll a limit of tries.", kind: "tool", own: "urgent", files: [".pi/skills/teach/poll.sh"], ...over });
 const verdicts = (own: string) => ({ verdicts: [{ n: 1, agree: true, own }] });
 
 test("given a dead link both models call a small fix, when the run ends, then an issue is filed without a card and listed on the next one", () => {
@@ -63,7 +66,7 @@ test("given a change the models call urgent that removes a part or loosens a che
 		{ files: ["extensions/guard.ts"] },
 		{ files: ["scripts/retro-check.ts"] },
 		{ files: [] },
-		{ own: "small", files: ["scripts/poll.sh"] },
+		{ own: "small", files: [".pi/skills/teach/poll.sh"] },
 	].map((over, i) => urgentFix({ title: `Stop poll ${i}`, ...over }));
 	const b = ownBox();
 	const cards = proposeAll(b, list, "urgent");
@@ -314,4 +317,46 @@ test("given a name fix in a checkout whose package.json cannot be read, then it 
 	assert.equal(r.code, 0, r.err);
 	assert.equal(b.filed(), 0);
 	assert.ok(b.read().suggestion);
+});
+
+/** Every path through which a protected entry can be changed. */
+function pathsTo(pattern: string): string[] {
+	const [kind, name] = [pattern.slice(0, pattern.indexOf(":")), pattern.slice(pattern.indexOf(":") + 1)];
+	if (kind === "extension") return [`extensions/${name}.ts`, `extensions/${name}/index.ts`, `extensions/${name}/deep/lib.ts`, `vendor/${name}/index.ts`, `vendor/${name}/README.md`];
+	if (kind === "skill") return [`skills/engineering/${name}/SKILL.md`, `skills/pibbi/${name}/reference.md`, `skills/misc/${name}/scripts/run.sh`, `.pi/skills/${name}/SKILL.md`];
+	if (kind === "agent" || kind === "prompt") return [`${kind}s/${name}.md`, `.pi/${kind}s/${name}.md`];
+	if (kind === "md") return [name.replace(/^\*/, "").replace(/\*$/, ".md"), `docs/${name.replace(/^\*/, "x-").replace(/\*$/, "-y.md")}`];
+	if (kind === "setting") return ["settings.json", ".pi/settings.json"];
+	if (kind === "rule") return ["AGENTS.md", "extensions/core-rules.ts"];
+	// tools and guards: the code in this repo that registers them
+	const registers = kind === "guard" ? /\b(?:recordGuard|blockCall|refuse)\(\s*(?:pi,\s*)?"[a-z0-9-]+"/ : new RegExp(`\\bregisterTool\\(\\s*\\{\\s*name:\\s*"${name}"`);
+	return ["extensions", "vendor"].flatMap((top) =>
+		fs
+			.readdirSync(path.join(ROOT, top), { recursive: true, encoding: "utf8" })
+			.filter((file) => file.endsWith(".ts") && !file.includes("node_modules") && registers.test(fs.readFileSync(path.join(ROOT, top, file), "utf8")))
+			.map((file) => `${top}/${file}`),
+	);
+}
+
+const urgentFor = (file: string) => ownFix({ ...urgentFix({ files: [file] }) }, "o/Pibbi", false);
+
+test("given a protected part, when a fix names any path that can change it, then it is a card", () => {
+	const allowed = PROTECTED.flatMap((group) => group.parts)
+		.flatMap(pathsTo)
+		.filter((file) => urgentFor(file));
+	assert.deepEqual(allowed, []);
+});
+
+test("given a path that is disguised or belongs to no part, then the fix is a card", () => {
+	const paths = [
+		"./extensions/jev.ts", "/extensions/jev.ts", "extensions/jev/../verify-gate/index.ts", "../README.md", "docs//guide.md", "~/notes.md", "docs\\guide.md",
+		"Extensions/Verify-Gate/index.ts", "SKILLS/Engineering/TDD/notes.md", "Agents/SpecReviewer.MD",
+		"scripts/poll.sh", "themes/matte-black.json", "skills/LICENSE", "extensions/tool-rows.ts", "extensions/settings-file.ts", ".pi/skills/misc/SKILL.md",
+	];
+	assert.deepEqual(paths.filter(urgentFor), []);
+});
+
+test("a removable part and a plain document may be changed", () => {
+	const paths = ["extensions/jev.ts", "skills/productivity/teach/SKILL.md", "agents/Researcher.md", "prompts/to-spec.md", "vendor/pi-starship/index.ts", "docs/guide.md", "skills/productivity/README.md"];
+	assert.deepEqual(paths.filter((file) => !urgentFor(file)), []);
 });

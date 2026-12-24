@@ -60,7 +60,7 @@ export type Extension = {
 	traced: boolean;
 };
 
-function readExtension(files: string[]): Extension {
+export function readExtension(files: string[]): Extension {
 	const text = files.map(read).join("\n");
 	const names = (pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((found) => found[1]))];
 	const tools = names(/\bregisterTool\(\s*\{\s*name:\s*"([\w-]+)"/g);
