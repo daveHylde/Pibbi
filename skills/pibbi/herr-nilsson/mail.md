@@ -25,6 +25,7 @@ Where two instructions conflict, the newest applies; where they do not, both do,
 - **`waiting q<n>: …`**: once the tab it names has the card (opened with `q<n>` as its `id`), wizard or prompt open, add it to `waiting` (Files) with the tab, the PR and the mail it names; it is the user's to act on (One at a time).
 - **`stuck q<n>: …`**: answer what you can as a `decided q<n>:`; what needs the user → `ask the user q<n>: …` back to it; what needs a spec → a spec session.
 - **`progress: …`**: send no reply; note it for the next status.
+- **A wait** reported in any mail: before you pass it on, check it as **Waits** in work.md says (What starts).
 - **`withdraw q<n>: <reason>`**: do not answer it; drop its item from `waiting`, and `withdraw` what you passed on under the same id to another session.
 - **`done: …`**: tell the user in a few lines, unasked. Drop the item from `waiting`.
 - **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): nothing to do, a yes has already made the issue, or turned the retro note into it.
