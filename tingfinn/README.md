@@ -51,7 +51,8 @@ it by hand.
   held, whether it is released is looked up on GitHub every time. Without the flag, the
   `scripts/slots.ts` of the Pibbi the binary was built from; `""` shows no card and no order.
 - `--remind <duration>` (default `2h`; `0` turns reminders off): how often the board reminds you about the top
-  waiting item; a red one every 15 minutes, or every `--remind` if that is shorter. See Pings.
+  waiting item; a red one, and in quiet hours a production incident, every 15 minutes, or every `--remind` if that is
+  shorter. See Pings.
 
 ## Pings
 
@@ -62,7 +63,7 @@ request`), so herdr's settings decide how it reaches you; tingfinn never changes
   action and tab. The board holds it 2 minutes, so items arriving within them share one notification; on a first start, what
   already waits shares one too.
 - While something waits, it reminds you about the **top** ready item only (`▶1`), every 2 hours since
-  the last notification that named it, a red one every 15 minutes (`--remind`).
+  the last notification that named it, a red one every 15 minutes (`--remind`). Quiet hours change this (below).
 - A notification about several items names the first three in the list's order and ends with `and <n> more`.
 - Never more than one notification a minute. One herdr refused is not counted as sent and is tried again.
 - An item is the same while its machine, tab and text are; one herr-nilsson lists for a tab tingfinn already showed
@@ -72,15 +73,23 @@ A rollout that stopped on a session or on tingfinn (`pibbi/rollout.json`) is pin
 failed; all boards of a machine share that one ping (`pibbi/rollout.pinged-<version>`).
 
 **Quiet hours.** `"pibbi": { "quietHours": "23:00-08:00" }` in pi's `settings.json`
-(`~/.pi/agent`, or `$PI_CODING_AGENT_DIR`) holds every notification above, popup and sound, from the start (included)
+(`~/.pi/agent`, or `$PI_CODING_AGENT_DIR`) holds every notification above but a production incident's (below), popup
+and sound, from the start (included)
 to the end (not included), in the machine's local time, every day; the window may cross midnight. Cards, the list and
 the rest of the board go on as ever, and nothing held counts as pinged. When the window ends, every ready item not
-pinged since shares one notification, those pinged before it began too, and reminders count from it; a rollout still
+pinged since shares one notification, those pinged before it ended too, and reminders count from it; a rollout still
 stopped gets its own. A board restarted, or not running at the end, does the same. It reads the setting as it runs, so
 a change applies at once. Unset, nothing is held. A value that cannot be read, or whose start equals its end, holds
 nothing either, and the status line says so.
 
-The board keeps when it first saw each item and last named it in `<owner_repo>.pings.json` beside the decisions
+**Production incident.** An item herr-nilsson has marked as one (`waiting add --production-incident`, `waiting move
+--production-incident`; `=false` takes the mark off) pings also during quiet hours, once it is ready. Marked items
+arriving within 2 minutes share a ping, which names and counts only them; one pinged before it got the mark is pinged
+again. The first marked item in the list is then reminded about every 15 minutes, whatever stands above it and whatever
+its urgency; a shorter `--remind` applies, and `0` turns reminders off. Outside quiet hours the mark changes nothing.
+It is not the board's own incident ([Watch](#watch)), a problem told three times.
+
+The board keeps when it first saw each item and last named it, and when it got the mark, in `<owner_repo>.pings.json` beside the decisions
 file, so a restart neither repeats nor silences a reminder; without `--decisions` it forgets on quit.
 
 ## Snapshot
@@ -608,11 +617,12 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
 - `goal`: the run's end goal, shown as `snapshot`'s `goal:` line.
 - `priority_at` (optional): `HH:MM` local, from when the dispatcher starts the day's Priority card; unset, 10:00.
 - `waiting`: in priority order, top first: herr-nilsson ranks them, the board shows them, and the reminder
-  names only it. Only `what` or `action` is required; an item with only `what` still shows, its leading `#n` as its ticket.
+  names only it (in quiet hours, the first production incident). Only `what` or `action` is required; an item with only `what` still shows, its leading `#n` as its ticket.
   - `action`: what you do, in a few words. `what`: the item in full, shown in the action column when there is no
     `action`. `unblocks`: what waits for it.
   - `urgency`: `red` (you hold up the release or other running work now), `yellow` (holds up something, not urgent) or
     `grey` (holds up nothing). Anything else shows no dot.
+  - `production_incident` (optional): `true` pings you also in quiet hours ([Pings](#pings)).
   - `issue`: the ticket or spec it is tied to; without it, the `#n` that `what` leads with, else its tab's session's
     issue, else the one its PR closes. `pr`: the PR the item holds, if any (it then owns that PR).
   - `tab`: the place to act, where the question or prompt is open (without one the item is not ready), in any workspace: its herdr id (`tab_id`; the board then shows the label), its label (a `[N] ` prefix is ignored), or the name of an agent running in
@@ -675,8 +685,8 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 
 | Command | Does |
 |---|---|
-| `tingfinn waiting add --tab <label> --action <a>` (or `--what`), with `--urgency`, `--issue`, `--unblocks`, `--pr`, `--mail`, `--machine`, `--at <rank>` | Adds an item (at the end without `--at`), `since` now |
-| `tingfinn waiting done` · `waiting move --to <rank>` and/or `--urgency <u>` | Removes or re-ranks the one item `--tab`, `--action`, `--issue` (and `--machine`) name |
+| `tingfinn waiting add --tab <label> --action <a>` (or `--what`), with `--urgency`, `--issue`, `--unblocks`, `--pr`, `--mail`, `--machine`, `--at <rank>`, `--production-incident` | Adds an item (at the end without `--at`), `since` now |
+| `tingfinn waiting done` · `waiting move --to <rank>`, `--urgency <u>` and/or `--production-incident[=false]` | Removes, re-ranks or marks the one item `--tab`, `--action`, `--issue` (and `--machine`) name |
 | `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply\|apply:staging`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
 | `tingfinn applied add --issue <n> --stage staging\|prod` | Appends an applied record (below), source `by hand`; a missing or unknown stage is refused |
 | `tingfinn adopted add --name <n>` (`--tab`, `--machine`, `--issue`, `--pr`, `--title`, `--inbox`) · `adopted drop --name <n>` | Records or forgets an adopted session |

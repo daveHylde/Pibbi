@@ -89,8 +89,12 @@ A thing that waits on David: a question, a wizard or a check that herr-nilsson l
 _Avoid_: Waiting row, todo, blocker
 
 **Quiet hours**:
-The daily window, set by the user, in which the board sends no ping. Cards and the board go on as ever.
+The daily window, set by the user, in which the board pings only about a production incident. Cards and the board go on as ever.
 _Avoid_: Do not disturb, night mode, mute
+
+**Production incident**:
+Production is down, losing data or leaking it, or is about to, and the user must act. herr-nilsson marks the waiting item as one, and only such an item pings in quiet hours.
+_Avoid_: Incident (the board's: a problem herr-nilsson has not solved after three mails)
 
 **Wizard**:
 A plan a session runs by itself, asking the user only for what only they can do or should sign off.

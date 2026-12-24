@@ -38,7 +38,7 @@ func quietSetting(dir string) (start, end int, set bool, err error) {
 }
 
 // quietHours is the check every notification goes through, in the machine's
-// local time: whether it is held now, and else when quiet hours last ended
+// local time: whether quiet hours hold it now (all but a production incident's), and else when quiet hours last ended
 // (zero: none are set). A setting that cannot be read holds nothing and stays on
 // the status line, which other errors and a running action keep.
 func (m *Model) quietHours(now time.Time) (held bool, ended time.Time) {

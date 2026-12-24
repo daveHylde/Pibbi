@@ -1091,7 +1091,8 @@ night, set the hours in `~/.pi/agent/settings.json`:
 ```
 
 The board holds its pings, popup and sound, between those two local times, and
-sends one for all that still waits when they end; cards open as ever. Without the
+sends one for all that still waits when they end; cards open as ever. Only an item
+herr-nilsson marked as a production incident pings meanwhile. Without the
 setting nothing is held. See [Pings](tingfinn/README.md#pings).
 
 ### One herr-nilsson per repo
