@@ -201,8 +201,10 @@ def priority($b): [(., (.parent // empty)) | item_priority($b)]
 
 
 read_issue() { # read_issue REPO N: issue N of REPO ("" the checkout's) as GitHub's REST gives it
-  if [[ $1 != */*/* ]]; then "$forge" api "repos/${1:-"{owner}/{repo}"}/issues/$2"
-  else (cd / && GH_REPO=$1 "$forge" api "repos/{owner}/{repo}/issues/$2"); fi # a Gitea repo's name has its host
+  if [ -z "$1" ]; then "$forge" api "repos/{owner}/{repo}/issues/$2"
+  # A named repo is read from /, as the checkout's forge need not be its forge. A Gitea repo's name has its host.
+  elif [[ $1 == */*/* ]]; then (cd / && GH_REPO=$1 "$forge" api "repos/{owner}/{repo}/issues/$2")
+  else (cd / && "$forge" api "repos/$1/issues/$2"); fi
 }
 
 say() { printf '%s dispatch: %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -703,7 +705,8 @@ round() {
 
 # The sweep of a Gitea repo, as below: it has no project board, and its Priority field is the labels `priority:…`.
 gitea_sweep() {
-  local labels issues
+  local labels issues today last asked
+  card_due || return 1 # only the card uses it, and reading every issue with its parent is some three requests a ticket
   if ! labels=$("$forge" label list --limit 1000000 --json name 2>"$state/$notify.gh-err") ||
     ! issues=$("$forge" issue list --state open --limit 1000000 --json number,title,labels,parent 2>"$state/$notify.gh-err"); then
     say "could not read the open issues: $(cat "$state/$notify.gh-err")" >&2
@@ -774,22 +777,27 @@ log_unread() { # log_unread SWEEP: logs the issues whose Priority it could not r
   unread_logged=$which
 }
 
-priority_card() { # priority_card SWEEP: today's card session, once it is time and nothing holds it. A day with an unread
-  # issue stays open: the card file then has `asked`, the issues already put to the user that day.
-  local at today last asked unread missing k values prompt inherited
-  [ -n "$ws" ] || return 0
-  jq -e '.field != null' <<<"$1" >/dev/null || return 0
+card_due() { # card_due: 0 when today's card may be asked for now; sets the caller's today, last and asked
+  local at
+  [ -n "$ws" ] || return 1
   at=$(jq -r '.priority_at // empty' "$decisions" 2>/dev/null)
   [[ $at =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || at=10:00
   today=$(date -d "@$now" +%F)
-  [[ $(date -d "@$now" +%H:%M) < $at ]] && return 0
+  [[ $(date -d "@$now" +%H:%M) < $at ]] && return 1
   last=$(cat "$card" 2>/dev/null)
   asked='[]'
   if [ "$(jq -r '.date // empty' <<<"$last" 2>/dev/null)" = "$today" ]; then
-    asked=$(jq -ce '.asked | arrays' <<<"$last" 2>/dev/null) || return 0
+    asked=$(jq -ce '.asked | arrays' <<<"$last" 2>/dev/null) || return 1
   fi
-  ! recently_failed "$failed" | grep -qx card || return 0
-  ! jq -e --arg n "$card_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 0
+  ! recently_failed "$failed" | grep -qx card || return 1
+  ! jq -e --arg n "$card_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 1
+}
+
+priority_card() { # priority_card SWEEP: today's card session, once it is time and nothing holds it. A day with an unread
+  # issue stays open: the card file then has `asked`, the issues already put to the user that day.
+  local today last asked unread missing k values prompt inherited
+  card_due || return 0
+  jq -e '.field != null' <<<"$1" >/dev/null || return 0
   # One that inherits a Priority from what it blocks is not asked about; the order works that out.
   read_order || return 0 # the day stays open, so the card goes once the order can be read
   inherited=$(jq -c '.prioritized' <<<"$ordered")

@@ -182,6 +182,29 @@ esac
 		assert.deepEqual([done.status, done.stdout + done.stderr], [0, ""]);
 	});
 
+	test("given forge cannot name the repo's files, then --list fails rather than list running work as not started", () => {
+		const broken = tmpDir("dispatch-no-key-");
+		fs.writeFileSync(path.join(broken, "node"), `#!/bin/sh\ncase "$*" in *"forge.mjs repo key"*) exit 1 ;; esac\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+		const listed = run("bash", [path.join(SKILL, "dispatch.sh"), "--list"], { PATH: `${broken}${path.delimiter}${env.PATH}` });
+		assert.deepEqual([listed.status, listed.stdout], [1, ""], listed.stderr);
+	});
+
+	test("given unreadable issues, then they are read only once the Priority card is due, the failure is logged and no card is asked for", async () => {
+		await gitea.api("PATCH", "/repos/tester/day", { has_issues: false });
+		try {
+			const early = round("08:00");
+			assert.equal(early.status, 0, early.stdout + early.stderr);
+			assert.doesNotMatch(early.stdout + early.stderr, /could not read the open issues/);
+			const due = round("10:30");
+			assert.equal(due.status, 0, due.stdout + due.stderr);
+			assert.match(due.stderr, /could not read the open issues/);
+			assert.ok(!fs.existsSync(file("priority-card")));
+			assert.ok(!started().includes("ask-priorities-day"));
+		} finally {
+			await gitea.api("PATCH", "/repos/tester/day", { has_issues: true });
+		}
+	});
+
 	test("given a new Priority from the card, when it is saved, then the issue has that one Priority", () => {
 		const done = round("10:30");
 		assert.equal(done.status, 0, done.stdout + done.stderr);
@@ -195,5 +218,18 @@ esac
 		ok("bash", ["-ec", command.replaceAll("<n>", `${issues.unranked}`).replaceAll("<value>", "high")]);
 		const labels = JSON.parse(forge("issue", "view", `${issues.unranked}`, "--json", "labels")).labels.map((l: any) => l.name);
 		assert.deepEqual(labels.sort(), ["priority:high", "ready-for-agent"]);
+	});
+
+	test("given a repo with no priority labels, then no Priority card is asked for", async () => {
+		for (const label of await gitea.api<{ id: number; name: string }[]>("GET", "/repos/tester/day/labels"))
+			if (label.name.startsWith("priority:")) await gitea.api("DELETE", `/repos/tester/day/labels/${label.id}`);
+		fs.rmSync(file("priority-card"));
+		const cards = () => started().filter((n) => n.startsWith("ask-")).length;
+		const before = cards();
+		const done = round("10:30");
+		assert.equal(done.status, 0, done.stdout + done.stderr);
+		assert.doesNotMatch(done.stdout + done.stderr, /could not read the open issues/);
+		assert.ok(!fs.existsSync(file("priority-card")));
+		assert.equal(cards(), before);
 	});
 });
