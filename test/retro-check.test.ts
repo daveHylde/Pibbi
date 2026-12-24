@@ -1189,3 +1189,116 @@ test("/retro may not file text that names a private repo in a public one", () =>
 	assert.equal(mayFile("o/x", "Two failures.", "The o/tools lock").code, 1);
 	assert.equal(mayFile("o/tools", "Do as o/tools does.").code, 0);
 });
+
+const day = (days: number) => new Date(Date.parse(START) + days * DAY * 60_000).toISOString();
+/** A session log with the skills and tools it was given, and the tool calls it made. */
+function log(b: Box, id: string, at: string, calls: { name: string; arguments: object }[] = []) {
+	const dir = path.join(b.T, "agent", "sessions", "--parts--");
+	fs.mkdirSync(dir, { recursive: true });
+	const catalog = `<available_skills>\n  <skill>\n    <name>wait-what</name>\n    <description>Recap.</description>\n    <location>/s/skills/wait-what/SKILL.md</location>\n  </skill>\n</available_skills>`;
+	const entries = [
+		{ type: "session", id, cwd: b.repo, timestamp: at },
+		{ type: "message", id: `${id}-a`, timestamp: at, message: { role: "system", content: "", sections: { skills: catalog }, toolsAdded: [{ name: "verify_gate", description: "d", parameters: {} }] } },
+		{ type: "message", id: `${id}-b`, timestamp: at, message: { role: "assistant", content: calls.map((c, i) => ({ type: "toolCall", id: `${id}-${i}`, ...c })), usage: { input: 1, cacheRead: 0 } } },
+	];
+	fs.writeFileSync(path.join(dir, `${at.replace(/[:.]/g, "-")}_${id}.jsonl`), entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
+}
+/** A hundred sessions that had both parts in the last 30 days, and one before them; none used either. */
+function unused(b: Box, sessions = 100) {
+	log(b, "old", day(-45));
+	for (let i = 0; i < sessions; i++) log(b, `had${i}`, day(-10));
+}
+const removable = (prompt: string) => /<removals>\n([\s\S]*?)\n<\/removals>/.exec(prompt)?.[1] ?? "";
+const removal = (part: string) => suggestion({ title: `Load ${part.split(":")[1]} on demand`, kind: "skill", problems: [], remove: part });
+
+test("given an unused protected part, when the retro runs, then its removal is never suggested", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(removal("tool:verify_gate"), removal("tool:verify_gate"));
+	assert.equal(b.retro().code, 0);
+	const listed = removable(b.calls()[0].at(-1)!);
+	assert.match(listed, /skill:wait-what/);
+	assert.doesNotMatch(listed, /verify_gate/);
+	assert.equal(b.read().suggestion, undefined);
+	assert.equal(b.calls().length, 2, "nothing to challenge");
+	const byHand = removable(b.run("review", "--state", b.state, "--checkout", b.repo).out);
+	assert.match(byHand, /skill:wait-what/);
+	assert.doesNotMatch(byHand, /verify_gate/);
+});
+
+test("a part is offered for removal only with a hundred sessions that had it and data from before the 30 days", () => {
+	for (const [sessions, old, offered] of [[99, true, false], [100, false, false], [100, true, true]] as const) {
+		const b = box();
+		unused(b, sessions);
+		if (!old) fs.rmSync(path.join(b.T, "agent", "sessions", "--parts--", `${day(-45).replace(/[:.]/g, "-")}_old.jsonl`));
+		b.at(5);
+		b.reply({ none: true, why: "ordinary" });
+		assert.equal(b.retro().code, 0);
+		assert.equal(removable(b.calls()[0].at(-1)!).includes("skill:wait-what"), offered, `${sessions} sessions, older data: ${old}`);
+	}
+});
+
+test("given an accepted removal, when agents try to use the part three times, then the undo card comes at once", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(removal("skill:wait-what"), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.match(b.read().suggestion.body, /## What it costs[\s\S]*## Signals of harm/);
+	assert.equal(b.answer("yes").code, 0);
+	assert.equal(b.read().changes[0].metric.path, "part.skill:wait-what");
+	ship(b, 60);
+	const attempt = (id: string, minute: number) => log(b, id, later(minute), [{ name: "read", arguments: { path: "/s/skills/wait-what/SKILL.md" } }]);
+	attempt("t1", 70);
+	attempt("t2", 80);
+	b.at(90);
+	assert.equal(b.measure().code, 0);
+	assert.equal(b.read().suggestion, undefined, "two attempts are not yet harm");
+	attempt("t3", 100);
+	b.at(110);
+	const r = b.measure();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(b.read().suggestion.undoes, "skill:wait-what");
+	assert.equal(b.check(), "card");
+	assert.equal(b.answer("yes").code, 0);
+	assert.deepEqual(b.read().removals, []);
+	assert.ok(b.read().kept["skill:wait-what"], "never suggested again");
+});
+
+test("given another change aimed at the same number in the same week, when the result is posted, then it says the effect cannot be told apart", () => {
+	const b = accepted();
+	const state = b.read();
+	state.changes.push({ ...state.changes[0], issue: 431, title: "Clear stale locks in wt" });
+	fs.writeFileSync(b.state, JSON.stringify(state));
+	ship(b);
+	week(b, SHIPPED - 60, 4, 1000);
+	week(b, SHIPPED + 60, 1, 1000);
+	b.at(DUE);
+	const r = b.measure();
+	assert.equal(r.code, 0, r.err);
+	assert.match(comments(b), /cannot tell/);
+	assert.match(comments(b), /o\/x#431/);
+	assert.deepEqual(b.read().history.slice(-2).map((h: { outcome: string }) => h.outcome), ["cannot tell", "cannot tell"]);
+	assert.equal(b.read().suggestion, undefined, "no undo card for what cannot be told");
+});
+
+test("a part made to load on demand is measured by its cost, and offered for deletion after 30 more days without use", () => {
+	const b = box();
+	unused(b);
+	b.at(5);
+	b.reply(removal("skill:wait-what"), { agree: true });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.answer("yes").code, 0);
+	ship(b, 60);
+	b.at(60 + 7 * DAY);
+	assert.equal(b.measure().code, 0);
+	assert.match(comments(b), /Seven days after shipping: helped/);
+	assert.match(comments(b), /`part\.skill:wait-what`: \d+ when suggested, \d+ in the week after/);
+	assert.match(comments(b), /\| Attempts to use it \| 0 \| 0 \|/);
+	assert.match(comments(b), /not proof/);
+	b.at(31 * DAY);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.match(removable(b.calls().at(-1)!.at(-1)!), /^- skill:wait-what: delete it/m);
+});

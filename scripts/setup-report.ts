@@ -302,7 +302,7 @@ async function main(argv: string[]): Promise<void> {
 	const now = process.env.DISPATCH_NOW ? Number(process.env.DISPATCH_NOW) * 1000 : Date.now();
 	const sort = argv.includes("--sort") ? argv[argv.indexOf("--sort") + 1] : "cost";
 	if (sort !== "cost" && sort !== "use") {
-		console.error("usage: setup-report.ts [--json] [--sort cost|use] [--repo <name|owner/name>]...");
+		console.error("usage: setup-report.ts [--json] [--sort cost|use] [--days <n>] [--repo <name|owner/name>]...");
 		process.exit(2);
 	}
 	const named = argv.flatMap((arg, i) => (argv[i - 1] === "--repo" ? [arg] : []));
@@ -310,7 +310,8 @@ async function main(argv: string[]): Promise<void> {
 	const inScope = (name: string) => !limit.size || limit.has(name.toLowerCase());
 	const slugs = new Set(named.filter((repo) => repo.includes("/")));
 	const gateRuns = new Map<string, Run[]>();
-	const periods: Weeks<Span> = { current: [now - WEEK, now], previous: [now - 2 * WEEK, now - WEEK] };
+	const width = argv.includes("--days") ? Number(argv[argv.indexOf("--days") + 1]) * 24 * HOUR : WEEK;
+	const periods: Weeks<Span> = { current: [now - width, now], previous: [now - 2 * width, now - width] };
 	const since = periods.previous[0];
 	const spans = new Map<Category, Weeks<Span[]>>(CATEGORIES.map((category) => [category, { current: [], previous: [] }]));
 	const add = (category: Category, from: number, to: number) => {
