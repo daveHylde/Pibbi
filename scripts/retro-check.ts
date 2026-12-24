@@ -79,6 +79,7 @@ const MAX_PROBLEMS = 10;
 const MAX_NOTES = 20;
 const MAX_NOTE = 4000;
 const RUN_TIMEOUT = 15 * 60_000;
+const LOOP_RETRY = 3_600_000;
 const REPORT_TIMEOUT = 5 * 60_000;
 /** A run proposes at most twice; each round asks to propose, about the fixes without a card, and to challenge. */
 const ROUNDS = 2;
@@ -775,6 +776,12 @@ function urgentRun(file: string, state: State, problems: Problem[], checkout: st
 			// a loop is no friction of the statistics, which would drop it from the candidates
 			} else s.candidates = merge(s.candidates ?? [], [{ ...chosen!, problems: [] }]);
 		});
+	} catch (error) {
+		update(file, (s) => {
+			for (const p of problems) s.handled[p.key] = now - WINDOW + LOOP_RETRY;
+			s.history.push({ title: "a runaway loop", outcome: "failed", reason: (error as Error).message, at: now, problems });
+		});
+		throw error;
 	} finally {
 		update(file, (s) => {
 			if (s.running === now) delete s.running;
@@ -783,7 +790,7 @@ function urgentRun(file: string, state: State, problems: Problem[], checkout: st
 	}
 }
 
-/** The loops no run has seen this week. */
+/** The loops no run has weighed this week; one whose run failed comes back after LOOP_RETRY. */
 const newLoops = (state: State, now: number) => loops(now).filter((p) => !(now - state.handled[p.key] <= WINDOW));
 
 /**

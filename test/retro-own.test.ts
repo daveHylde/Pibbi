@@ -97,11 +97,11 @@ test("at most two urgent fixes a day, and one tried before is not tried again wi
 });
 
 /** A session in a covered repo that made the same call with the same result `times`, a minute apart at most. */
-function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", transcript = false, command = "curl -s localhost/ready") {
+function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", transcript = false, command = "curl -s localhost/ready", from = 0) {
 	// a subagent that keeps no session has only its transcript, under the temp directory
 	const dir = transcript ? path.join(b.T, "tmp", `pi-subagents-${process.getuid!()}`, "x", "parent1", "tasks") : path.join(b.T, "agent", "sessions", "--x--");
 	fs.mkdirSync(dir, { recursive: true });
-	const line = (seconds: number, message: object) => JSON.stringify({ type: "message", timestamp: new Date(Date.parse(START) + seconds * 1000).toISOString(), message });
+	const line = (seconds: number, message: object) => JSON.stringify({ type: "message", timestamp: new Date(Date.parse(START) + from * 60_000 + seconds * 1000).toISOString(), message });
 	const cwd = path.join(b.T, "home", "repos", "x.1-gone");
 	const lines = [JSON.stringify(transcript ? { type: "user", agentId: id, cwd, message: { role: "user", content: "go" } } : { type: "session", id, cwd })];
 	for (let i = 0; i < times; i++) {
@@ -110,7 +110,7 @@ function looping(b: ReturnType<typeof ownBox>, times: number, id = "loop1", tran
 	}
 	const file = path.join(dir, transcript ? `${id}.output` : `2026-12-22_${id}.jsonl`);
 	fs.writeFileSync(file, `${lines.join("\n")}\n`);
-	fs.utimesSync(file, new Date(later(10)), new Date(later(10)));
+	fs.utimesSync(file, new Date(later(from + 10)), new Date(later(from + 10)));
 }
 
 test("given a loop past the limit, when check runs, then an urgent run starts without waiting for the daily one", () => {
@@ -124,10 +124,18 @@ test("given a loop past the limit, when check runs, then an urgent run starts wi
 	assert.equal(b.check(), "none", "nineteen are no loop");
 	looping(b, 20);
 	assert.equal(b.check(), "run", "the day is over, a loop does not wait");
+	// no reply: the model call fails
+	assert.equal(b.run("run", "--state", b.state, "--checkout", b.repo).code, 1);
+	assert.equal(b.read().history.at(-1).outcome, "failed");
+	assert.match(b.read().history.at(-1).reason, /usage limit/);
+	assert.equal(b.check(), "none", "not tried again every round");
+	b.at(75);
+	looping(b, 20, "loop1", false, "curl -s localhost/ready", 64);
+	assert.equal(b.check(), "run", "the loop goes on and was never weighed");
 	b.reply({ candidates: [urgentFix()] }, verdicts("urgent"));
 	const r = b.run("run", "--state", b.state, "--checkout", b.repo);
 	assert.equal(r.code, 0, r.err);
-	assert.match(b.calls()[1].at(-1)!, /curl -s localhost\/ready/);
+	assert.match(b.calls()[2].at(-1)!, /curl -s localhost\/ready/);
 	assert.equal(b.filed(), 1);
 	assert.equal(b.check(), "none", "the same loop starts no second run");
 });
