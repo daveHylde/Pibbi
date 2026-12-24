@@ -9,12 +9,13 @@
 #   dispatch.sh --approve <n>… --proposal <m> [--how <text>] | --propose
 #
 # Run it from the repo's checkout (new tabs open there). Each round (every --interval seconds, default 300; --once runs
-# one round and exits 0, 1 when herdr, gh or a board file could not be read):
+# one round and exits 0, 1 when herdr, forge or a board file could not be read):
 #   - The sessions file is brought up to date: each implementation session gets its spec branch (`spec/<n>-…`) and PR,
 #     and the PR, and every other open `spec/<n>-…` PR listed by no adopted session, goes into `owners` (an entry there
-#     already stays), so the merge train still tells it once it is dropped. So does an open PR with no entry, listed by
-#     no adopted session, that works on the session's issue: its branch's number (`<n>-…`), that issue's parent, an issue
-#     it closes or that one's parent (merge-train/pr-lib.sh, one query for all such PRs; a failed one is logged). That
+#     already stays), so the merge train still tells it once it is dropped. A PR an adopted session lists becomes the
+#     session's own only when it has no other. Into `owners` goes also an open PR with no entry, listed by no adopted
+#     session, that works on the session's issue: its branch's number (`<n>-…`), that issue's parent, an issue it
+#     closes or that one's parent (merge-train/pr-lib.sh, one query for all such PRs; a failed one is logged). That
 #     leaves the session's `pr` and `branch` alone.
 #     One whose agent is gone is dropped when it is finished (its spec PR merged or closed after the latest approval, its
 #     issue closed, or --finish) or its approval is withdrawn; a herdr
@@ -47,14 +48,18 @@
 #   - A session in the decisions file's `parked` is not restarted or dropped for being gone; a merged or closed PR or
 #     issue still ends an implementation session. Its issue is not started anew or listed by --list, whatever its
 #     `machine`: the issue of its name (spec<n>-owner) and of its entry (same name and machine).
+#   - A session's agent is gone when herdr has no agent of its name, no running process has published that name
+#     (${XDG_STATE_HOME:-~/.local/state}/pibbi/sessions/<pid>.json, published.sh: herdr may have lost the name, as
+#     after a reboot) and no restart mark holds it. A pi that has not published yet is not seen.
 #   - A session with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark counts as
 #     alive: it is not dropped, restarted or started again, until the mark expires or is removed.
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the
 #     board tingfinn shows (--project, which tingfinn passes on, else the repo's lowest-numbered open linked project;
 #     none, nothing is added) are added. A failed add is logged, ends the round's adding and is retried after
-#     DISPATCH_RETRY_S. No Priority is ever set.
+#     DISPATCH_RETRY_S. No Priority is ever set. In a Gitea repo every open issue is on the Priority board: nothing is
+#     added.
 #   - Once a day, from the decisions file's `priority_at` (HH:MM local; unset or unreadable, 10:00) on, in a repo with
-#     a Priority field (on its issues or its board): the open issues without their own or an inherited Priority (the
+#     a Priority field (on its issues or its board; on Gitea, a label `priority:…`): the open issues without their own or an inherited Priority (the
 #     parent's, or that of what they block) go to one card session, ask-priorities-<repo> in a tab `ask priorities`
 #     (priority-card.md), listed in the sessions file. It needs a free agent slot and no pause line, and waits while the
 #     last card session lives; none missing, no session that day. An issue's Priority is its issue field Priority, else
@@ -94,7 +99,7 @@
 # The repo's workspace is the one <herr-nilsson agent> runs in, else the one labelled with the repo's name (the agent
 # name without `herr-nilsson-`). State (the lock, failed starts, the approval records) is in
 # ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/. Exit 2: bad arguments; exit 3: another dispatcher runs for
-# the same herr-nilsson; exit 4: see --proposal. Test seams: herdr and gh come from PATH; DISPATCH_RETRO names the retro script (default:
+# the same herr-nilsson; exit 4: see --proposal. Test seams: herdr and gh (which forge runs) come from PATH; DISPATCH_RETRO names the retro script (default:
 # scripts/retro-check.ts); DISPATCH_NOW is the clock, in epoch seconds.
 set -uo pipefail
 
@@ -108,6 +113,7 @@ retry=${DISPATCH_RETRY_S:-600}
 dropped_s=${DISPATCH_DROPPED_S:-60}
 [[ $dropped_s =~ ^[1-9][0-9]*$ ]] || dropped_s=60
 . "$here/../merge-train/pr-lib.sh"
+. "$here/published.sh"
 
 # SIGUSR1 (tingfinn, to restart): end after this round; a merge or a start in progress is finished.
 stop=0 sleeper=''
@@ -207,6 +213,13 @@ def priority($b): [(., (.parent // empty)) | item_priority($b)]
   | if index("set") then "set" elif index("unread") then "unread" else "unset" end;'
 
 
+read_issue() { # read_issue REPO N: issue N of REPO ("" the checkout's) as GitHub's REST gives it
+  if [ -z "$1" ]; then "$forge" api "repos/{owner}/{repo}/issues/$2"
+  # A named repo is read from /, as the checkout's forge need not be its forge. A Gitea repo's name has its host.
+  elif [[ $1 == */*/* ]]; then (cd / && GH_REPO=$1 "$forge" api "repos/{owner}/{repo}/issues/$2")
+  else (cd / && "$forge" api "repos/$1/issues/$2"); fi
+}
+
 say() { printf '%s dispatch: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 tell() {
   say "$*"
@@ -215,7 +228,7 @@ tell() {
 
 terms() { # terms N NAME [REPO]: what binds spec N's implementation session, REPO when it is another repo's
   local name=$2 orders=${decisions%.decisions.json}.orders.md
-  printf '%s' "started by the dispatcher for $notify: ${3:+the ticket is $3#$1, and you are in that repo; }first read the standing orders in $orders if it exists (its rules bind you; read it again before you queue a merge), then run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; decide: is for what $notify can settle; a question gets an id (q<n>) its answer names; withdraw q<n>: <reason> takes one back, neither a yes nor a no, and keys sent to another pane never close one; of two conflicting instructions the newest applies, else both do, and if you had done part of the old one say so in a progress: mail; a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. Review once, with verify_gate: no review subagent per ticket or per fix. If your work ends without a PR, run $here/dispatch.sh --finish $1 in this checkout before your done: mail"
+  printf '%s' "started by the dispatcher for $notify: ${3:+the ticket is $3#$1, and you are in that repo; }first read the standing orders in $orders if it exists (its rules bind you; read it again before you queue a merge), then run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; decide: is for what $notify can settle; a question gets an id (q<n>) its answer names; withdraw q<n>: <reason> takes one back, neither a yes nor a no, and keys sent to another pane never close one; of two conflicting instructions the newest applies, else both do, and if you had done part of the old one say so in a progress: mail; a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; a step where the user types a PIN, password or login or presses Enter you open through a wizard (wizard_start) or such a card, never in a bare pane; never notify the user. Review once, with verify_gate: no review subagent per ticket or per fix. If your work ends without a PR, run $here/dispatch.sh --finish $1 in this checkout before your done: mail"
 }
 
 kickoff() { # kickoff N NAME [REPO]: the brief of an approved spec's session
@@ -270,7 +283,7 @@ read_order() { # sets ordered to `slots.ts order --json` of this repo, read once
   fi
 }
 
-# Of the order, what has no session yet: no sessions entry (nor, once started, an adopted one), no live agent of its name, no spec PR merged
+# Of the order, what has no session yet: no sessions entry (nor, once started, an adopted one), no live session of its name, no spec PR merged
 # since its approval, and not parked: the decisions file's `parked` holds back the issue of its name (spec<n>-owner, on
 # any machine) and of its entry of this repo (same name and machine), as tingfinn's parkedWork does. Each carries
 # `since`, when David approved it, else null.
@@ -302,6 +315,10 @@ record_of() { # record_of [REPO]: of the checkout's repo, else of REPO
     why: (if .error then "cannot read \(.file) (\(.error))" elif .file then "no approval record at \(.file)" else $err end)}' <<<"$out"
 }
 
+live_names() { # the mailboxes of the sessions whose published process lives, as a JSON array
+  live_states "${XDG_STATE_HOME:-$HOME/.local/state}/pibbi" | jq -Rsc '[split("\n")[] | fromjson? | .name? | strings | select(. != "")] | unique'
+}
+
 proposal_file() { local name=${1,,}; echo "$state/${name//\//_}.proposal.json"; } # proposal_file REPO: named as its approval record
 
 repo_now() { (cd "$checkout" && "$approvals" read) | jq -er '.repo'; }
@@ -331,7 +348,7 @@ approve() { # approve NUMBER…: David's yes, for issues the order knows
   repo=$(jq -r '.repo' <<<"$ordered")
   for n; do
     if ! jq -e --argjson n "$n" 'any((.order + .waiting)[]; .number == $n)' <<<"$ordered" >/dev/null; then
-      parent=$(cd "$checkout" && gh api "repos/{owner}/{repo}/issues/$n" 2>/dev/null | jq -r '.parent_issue_url // empty | split("/") | last')
+      parent=$(cd "$checkout" && read_issue '' "$n" 2>/dev/null | jq -r '.parent_issue_url // empty | split("/") | last')
       if [ -n "$parent" ]; then
         echo "dispatch: nothing approved: #$n is a ticket of #$parent: approve #$parent" >&2
       else
@@ -353,16 +370,20 @@ approve() { # approve NUMBER…: David's yes, for issues the order knows
 }
 
 start_list() { # the approved and what waits for a yes, in the checkout's repo
-  local paused repo ses='null' dec='null' live='[]' prs out record entries order waiting
+  local paused repo key ses='null' dec='null' live='[]' prs out record entries order waiting
   paused=$(cd "$checkout" && "$slots" pause) || return 1
   read_order || return 1
   repo=$(jq -r '.repo' <<<"$ordered")
-  [ -n "$sessions" ] || sessions=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo/\//_}.sessions.json
+  if [ -z "$sessions" ]; then
+    key=$(cd "$checkout" && "$forge" repo key "$repo") && [ -n "$key" ] || return 1
+    sessions=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$key.sessions.json
+  fi
   [ ! -e "$sessions" ] || ses=$(jq -c . "$sessions") || return 1
   [ -n "$decisions" ] || decisions=${sessions%.sessions.json}.decisions.json
   [ ! -e "$decisions" ] || dec=$(jq -c . "$decisions") || return 1
   out=$(herdr agent list 2>/dev/null) && live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$out" 2>/dev/null) || live='[]'
-  prs=$(cd "$checkout" && gh pr list --state all --limit 200 --json number,headRefName,state,closedAt) || return 1
+  live=$(jq -c --argjson published "$(live_names)" '. + $published' <<<"$live") || return 1
+  prs=$(cd "$checkout" && "$forge" pr list --state all --limit 200 --json number,headRefName,state,closedAt) || return 1
   record=$(record_of) || return 1
   if [ "$(jq -r '.error' <<<"$record")" = true ]; then
     echo "dispatch: $(jq -r '.why' <<<"$record")" >&2
@@ -413,7 +434,7 @@ take_into_use() { # take_into_use SESSIONS PRS DECISIONS; 1: not yet, `untaken` 
     [ -n "$n" ] || continue
     held=$(cd "$checkout" && "$order_script" holds ${repo:+--repo "$repo"} 2>&1) || { untaken="could not read the holds: $held"; return 1; }
     ! jq -e --argjson n "$n" 'any(.[]; .issue == $n)' <<<"$held" >/dev/null || continue
-    out=$(gh api "repos/${repo:-"{owner}/{repo}"}/issues/$n" 2>"$state/$notify.gh-err") &&
+    out=$(read_issue "$repo" "$n" 2>"$state/$notify.gh-err") &&
       out=$(jq -r 'if .state == "closed" or any(.labels[]; .name == "on-hold") then "no" else "yes" end' <<<"$out" 2>/dev/null) && [ -n "$out" ] ||
       { untaken="could not read ${repo:+$repo}#$n"; return 1; }
     [ "$out" = yes ] || continue
@@ -476,12 +497,14 @@ propose() { # in round, on its ses, live, prs, dec, records, board and recent: o
 
 round() {
   local tabs prs dec ses recent marked board n name title label new repo other others dir key id states live out
-  local starts=() pids=() claimed i item candidates rc records mine taken=1 untaken='the sessions could not be read'
+  local published starts=() pids=() claimed i item candidates rc records mine taken=1 untaken='the sessions could not be read'
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
   # A session being restarted is alive although herdr has no agent of its name, until its mark expires.
   marked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}"/pibbi/restarting/*.json 2>/dev/null |
     jq -sc --argjson now "$now" '[.[] | select(.expires > $now * 1000) | {name}]')
-  agents=$(jq -c --argjson marked "${marked:-[]}" '.result.agents += $marked' <<<"$agents") || return 1
+  # So is one whose published process lives: herdr may list its agent without a name, as after a reboot (#682).
+  published=$(live_names)
+  agents=$(jq -c --argjson marked "${marked:-[]}" --argjson published "${published:-[]}" '.result.agents += $marked + [$published[] | {name: .}]' <<<"$agents") || return 1
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
     local wl
@@ -491,7 +514,7 @@ round() {
   fi
   [ -n "$ws" ] || { say "no herdr workspace for $notify yet"; return 0; }
   tabs=$(herdr tab list --workspace "$ws" 2>&1) || { say "herdr tab list: $tabs"; return 1; }
-  prs=$(gh pr list --state all --limit 200 --json number,headRefName,state,closedAt 2>"$state/$notify.gh-err") || { say "gh pr list: $(cat "$state/$notify.gh-err")"; return 1; }
+  prs=$("$forge" pr list --state all --limit 200 --json number,headRefName,state,closedAt 2>"$state/$notify.gh-err") || { say "forge pr list: $(cat "$state/$notify.gh-err")"; return 1; }
   dec=$(jq -c 'if .version == 1 then . else error("decisions file: schema version \(.version)") end' "$decisions" 2>&1) ||
     { [ -e "$decisions" ] && { say "$dec"; return 1; }; dec='{}'; }
   [ -n "$dec" ] || dec='{}'
@@ -501,7 +524,7 @@ round() {
   # The PRs of the other repos the sessions are in.
   others='{}'
   for repo in $(jq -rn --argjson ses "${ses:-null}" --argjson dec "$dec" '[($ses // {}).kids // [] | .[].repo // empty] | unique - [$dec.repo] | .[]'); do
-    other=$(gh pr list -R "$repo" --state all --limit 200 --json number,headRefName,state,closedAt 2>"$state/$notify.gh-err") || { say "gh pr list -R $repo: $(cat "$state/$notify.gh-err")"; return 1; }
+    other=$(cd / && "$forge" pr list -R "$repo" --state all --limit 200 --json number,headRefName,state,closedAt 2>"$state/$notify.gh-err") || { say "forge pr list -R $repo: $(cat "$state/$notify.gh-err")"; return 1; }
     others=$(jq -c --arg r "$repo" --argjson p "$other" '.[$r] = $p' <<<"$others") || return 1
   done
 
@@ -533,7 +556,7 @@ round() {
     [ "$repo" != - ] || repo=''
     id=${repo:+$repo#}$n
     # Over REST: GraphQL's hourly quota is shared by every session and runs out (#688).
-    if out=$(gh api "repos/${repo:-"{owner}/{repo}"}/issues/$n" 2>"$state/$notify.gh-err") &&
+    if out=$(read_issue "$repo" "$n" 2>"$state/$notify.gh-err") &&
       out=$(jq -er 'if .state == "closed" then "closed"
         elif any(.labels[]; .name == "on-hold") or (.issue_dependencies_summary.blocked_by | if type == "number" then . else error("no blockers") end) > 0
         then "held" else "open" end' <<<"$out" 2>/dev/null); then
@@ -556,9 +579,12 @@ round() {
       else ([(.title // "") | splits("\\s+") | select(. != "")][:3] | join(" ")) as $short | if $short == "" then "#\($n)" else "#\($n) \($short)" end end;
     # An issue of this repo, or of another one.
     def id: if .repo then "\(.repo)#\(.issue)" else "\(.issue)" end;
-    # A PR closed before the latest approval ($since) was of earlier work.
-    def specpr($n; $repo; $since): [(if $repo then $others[$repo] // [] else $prs end)[] | select(.headRefName | startswith("spec/\($n)-"))
+    # A PR closed before the latest approval ($since) was of earlier work. One an adopted session lists counts only
+    # when there is no other.
+    def specpr($n; $repo; $since): [$dec.adopted[]? | select(.repo == $repo) | .pr] as $theirs
+      | [(if $repo then $others[$repo] // [] else $prs end)[] | select(.headRefName | startswith("spec/\($n)-"))
         | select(.state == "OPEN" or $since == null or (.closedAt // "9999") > $since)]
+      | (map(select(.number | IN($theirs[]) | not)) as $own | if $own == [] then . else $own end)
       | (map(select(.state == "OPEN")) + map(select(.state == "MERGED")) + map(select(.state == "CLOSED")))[0];
     [$agents.result.agents[] | select(.workspace_id == $ws)] as $here
     | ($tabs.result.tabs | map({key: .tab_id, value: (.label | bare)}) | from_entries) as $tab
@@ -708,17 +734,36 @@ round() {
   fi
 }
 
+# The sweep of a Gitea repo, as below: it has no project board, and its Priority field is the labels `priority:…`.
+gitea_sweep() {
+  local labels issues today last asked
+  card_due || return 1 # only the card uses it, and reading every issue with its parent is some three requests a ticket
+  if ! labels=$("$forge" label list --limit 1000000 --json name 2>"$state/$notify.gh-err") ||
+    ! issues=$("$forge" issue list --state open --limit 1000000 --json number,title,labels,parent 2>"$state/$notify.gh-err"); then
+    say "could not read the open issues: $(cat "$state/$notify.gh-err")" >&2
+    return 1
+  fi
+  # On stdin: a long list is too much for an argument.
+  printf '%s\n' "$labels" "$issues" | jq -cs '
+    def ranks: [.[].name | ascii_downcase | select(startswith("priority:")) | ltrimstr("priority:")];
+    (.[0] | ranks) as $have | [("Urgent", "High", "Medium", "Low") | select(ascii_downcase | IN($have[])) | {name: .}] as $options
+    | {board: null, field: (if $options == [] then null else {name: "Priority", $options} end),
+       issues: [.[1][] | {number, title, parent: .parent.number, on: false, unread: false,
+         unset: (.labels | ranks | all(IN("urgent", "high", "medium", "low") | not))}]}'
+}
+
 # {board: the project's id or null, field: the Priority field (the issue field, else the board's, then with its
 # `project`) or null, issues: [every open issue, with `unset` or `unread` true for such a Priority]}
 sweep() {
   local query out picked=''
+  if [[ $(repo_now 2>/dev/null) == */*/* ]]; then gitea_sweep; return; fi
   [ -n "$project" ] && picked=" picked:projectV2(number:$project){id $board_fields}"
   query='query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){'
   query+='issueFields(first:50){nodes{... on IssueFieldSingleSelect{id name options{id name description}}}} '
   query+="projectsV2(first:20,orderBy:{field:NUMBER,direction:ASC}){nodes{id number closed $board_fields}}$picked "
   query+='issues(first:100,after:$endCursor,states:OPEN){pageInfo{hasNextPage endCursor} nodes{id number title '
   query+='...v parent{number ...v}}}}} '$priority_fragment
-  if ! out=$(gh api graphql --paginate -F owner='{owner}' -F name='{repo}' -f query="$query" 2>"$state/$notify.gh-err") ||
+  if ! out=$("$forge" api graphql --paginate -F owner='{owner}' -F name='{repo}' -f query="$query" 2>"$state/$notify.gh-err") ||
     ! jq -ces --arg picked "$project" "$priority_jq"'
       .[0].data.repository as $r
       # The board tingfinn shows (tingfinn/internal/gh/board.go): --project, else the lowest-numbered open linked one.
@@ -740,7 +785,7 @@ add_to_board() { # add_to_board SWEEP: at most 10 of its issues missing from the
   [ -n "$board" ] || return 0
   skip=$(recently_failed "$addfailed" | jq -R 'tonumber? // empty' | jq -sc .)
   while read -r n id; do
-    if ! out=$(gh api graphql -f project="$board" -f content="$id" \
+    if ! out=$("$forge" api graphql -f project="$board" -f content="$id" \
       -f query='mutation($project:ID!,$content:ID!){addProjectV2ItemById(input:{projectId:$project,contentId:$content}){item{id}}}' 2>&1); then
       say "could not add #$n to the project board: $out"
       remember_failure "$addfailed" "$n"
@@ -763,22 +808,27 @@ log_unread() { # log_unread SWEEP: logs the issues whose Priority it could not r
   unread_logged=$which
 }
 
-priority_card() { # priority_card SWEEP: today's card session, once it is time and nothing holds it. A day with an unread
-  # issue stays open: the card file then has `asked`, the issues already put to the user that day.
-  local at today last asked unread missing k values prompt inherited
-  [ -n "$ws" ] || return 0
-  jq -e '.field != null' <<<"$1" >/dev/null || return 0
+card_due() { # card_due: 0 when today's card may be asked for now; sets the caller's today, last and asked
+  local at
+  [ -n "$ws" ] || return 1
   at=$(jq -r '.priority_at // empty' "$decisions" 2>/dev/null)
   [[ $at =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || at=10:00
   today=$(date -d "@$now" +%F)
-  [[ $(date -d "@$now" +%H:%M) < $at ]] && return 0
+  [[ $(date -d "@$now" +%H:%M) < $at ]] && return 1
   last=$(cat "$card" 2>/dev/null)
   asked='[]'
   if [ "$(jq -r '.date // empty' <<<"$last" 2>/dev/null)" = "$today" ]; then
-    asked=$(jq -ce '.asked | arrays' <<<"$last" 2>/dev/null) || return 0
+    asked=$(jq -ce '.asked | arrays' <<<"$last" 2>/dev/null) || return 1
   fi
-  ! recently_failed "$failed" | grep -qx card || return 0
-  ! jq -e --arg n "$card_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 0
+  ! recently_failed "$failed" | grep -qx card || return 1
+  ! jq -e --arg n "$card_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 1
+}
+
+priority_card() { # priority_card SWEEP: today's card session, once it is time and nothing holds it. A day with an unread
+  # issue stays open: the card file then has `asked`, the issues already put to the user that day.
+  local today last asked unread missing k values prompt inherited
+  card_due || return 0
+  jq -e '.field != null' <<<"$1" >/dev/null || return 0
   # One that inherits a Priority from what it blocks is not asked about; the order works that out.
   read_order || return 0 # the day stays open, so the card goes once the order can be read
   inherited=$(jq -c '.prioritized' <<<"$ordered")
@@ -796,7 +846,7 @@ priority_card() { # priority_card SWEEP: today's card session, once it is time a
   card_day "$(jq -c --arg d "$today" --argjson issues "$missing" --argjson asked "$asked" --argjson unread "$unread" '
     {date: $d, field, issues: $issues} + if $unread then {asked: ($asked + [$issues[].number])} else {} end' <<<"$1")" || return
   values=$(jq -r '[.field.options[].name] | join(", ")' <<<"$1")
-  prompt="Run $mail claim $card_agent, your inbox. Then read $here/priority-card.md and follow it: the daily Priority card, where $k open issues have no Priority: none of their own, none from a parent spec and none from work they block. The repo's Priority values: $values. The issues and the field's ids are in $card. You report to $notify with $mail send $notify 'from $card_agent: …'. First read the standing orders in ${decisions%.decisions.json}.orders.md if it exists; its rules bind you"
+  prompt="Run $mail claim $card_agent, your inbox. Then read $here/priority-card.md and follow it: the daily Priority card, where $k open issues have no Priority: none of their own, none from a parent spec and none from work they block. The repo's Priority values: $values. The issues and the field are in $card. You report to $notify with $mail send $notify 'from $card_agent: …'. First read the standing orders in ${decisions%.decisions.json}.orders.md if it exists; its rules bind you"
   if ! start "$card_agent" "$ws" "$card_tab" "$prompt" "for the Priority card"; then
     if [ -n "$last" ]; then card_day "$last"; else rm -f "$card"; fi
     remember_failure "$failed" card

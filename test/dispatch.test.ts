@@ -51,7 +51,8 @@ case "$1 $2" in
   "agent list") [ ! -f "${T}/list-fail" ] || exit 1; cat "${T}/agents.json" ;;
   "workspace list") echo '{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] X"},{"workspace_id":"w2","label":"other"}]}}' ;;
   "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"[1] herr-nilsson-x"},{"tab_id":"w1:t3","label":"[3] kid tab"},{"tab_id":"w1:t4","label":"grill search"},{"tab_id":"w1:t5","label":"[5] spec12-owner"}]}}' ;;
-  "tab create") printf '%s\\n' "$*" >>"${calls}"; n=9; until mkdir "${T}/pane-$n" 2>/dev/null; do n=$((n + 1)); done # w1:t9 first
+  "tab create") printf '%s\\n' "$*" >>"${calls}"; n=9; until (set -C; : >"${T}/taken-$n") 2>/dev/null; do n=$((n + 1)); done; mkdir "${T}/pane-$n" # w1:t9 first
+    # Not mkdir as the lock: uutils mkdir can report success to two starts for one directory.
     echo "{\\"result\\":{\\"tab\\":{\\"tab_id\\":\\"w1:t$n\\"},\\"root_pane\\":{\\"pane_id\\":\\"w1:p$n\\"}}}" ;;
   "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }
     for _ in $(seq 600); do [ -f "${T}/hold-starts" ] || break; sleep 0.05; done
@@ -282,6 +283,23 @@ test("dispatch.sh starts three ready specs into three free spec slots in one rou
 	assert.deepEqual(o.specSlots(), [14, 16, 12], "claimed in the order's order");
 	assert.deepEqual(o.read().kids.map((k: Kid) => k.issue), [14, 16, 12]);
 	assert.match(r.out, /o\/x#18 waits: no free spec slot/);
+});
+
+test("the fake herdr gives parallel starts separate panes, though mkdir reports success for one that exists", () => {
+	const o = org();
+	// uutils mkdir (CI's Ubuntu) can exit 0 when another process has just made the directory. Here it always does for
+	// an existing pane-9, after the winner's agent is named there, so the loser takes the pane over.
+	const real = spawnSync("bash", ["-c", "command -v mkdir"], { encoding: "utf8" }).stdout.trim();
+	fs.writeFileSync(path.join(o.T, "bin", "mkdir"), `#!/usr/bin/env bash
+if [ "$*" = "${o.T}/pane-9" ] && [ -d "$1" ]; then for _ in $(seq 100); do [ -f "$1/name" ] && break; sleep 0.05; done; exit 0; fi
+exec ${real} "$@"
+`, { mode: 0o755 });
+	o.work([{ n: 12, tickets: [13] }, { n: 14, tickets: [15] }, { n: 16, tickets: [17] }]);
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	const panes = o.herdr().filter((c) => c.startsWith("agent start")).map((c) => / --pane (\S+)/.exec(c)?.[1]);
+	assert.deepEqual(panes.sort(), ["w1:p10", "w1:p11", "w1:p9"], o.inbox().join(""));
+	assert.deepEqual(o.specSlots().sort(), [12, 14, 16]);
 });
 
 test("dispatch.sh starts no more than the free agent slots in one round, counting its own starts", () => {
@@ -605,6 +623,42 @@ test("dispatch.sh leaves a session's other spec PR to the adopted session listin
 	});
 	const r = o.run();
 	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
+});
+
+test("dispatch.sh takes a PR number an adopted session of another repo lists as no claim on this repo's PR (#532)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [
+			{ number: 481, headRefName: "spec/484-a", state: "OPEN" },
+			{ number: 480, headRefName: "spec/484-b", state: "OPEN" },
+		],
+		adopted: [{ name: "kid-b", repo: "o/tools", pr: 481, state: "working" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.read().kids[0].pr, 481);
+});
+
+test("dispatch.sh takes a session's own spec PR over a newer one an adopted session lists (#532)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		// Newest first, as gh lists them.
+		prs: [
+			{ number: 481, headRefName: "spec/484-follow-up", state: "OPEN" },
+			{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
+		],
+		adopted: [{ name: "kid-b", pr: 481, state: "working" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.read().kids[0].pr, 480);
 	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
 });
 
@@ -1101,6 +1155,123 @@ test("dispatch.sh counts a session with a live restart mark as alive: not droppe
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), ["spec12-owner"], "restarted as before");
 	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"], "the merged and the gone are dropped");
+});
+
+// A state file as a session publishes it (extensions/session-state.ts), by default of this test's own, live process.
+const publish = (o: ReturnType<typeof org>, file: string, state: { name: string | null; pid?: number; started?: string }) => {
+	const dir = path.join(o.state, "pibbi", "sessions");
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(path.join(dir, file), `${JSON.stringify({ pid: process.pid, started: startTime(process.pid), ...state })}\n`);
+};
+// What a session of an earlier boot, or one that died, leaves: its pid runs nothing, or another process.
+const publishStale = (o: ReturnType<typeof org>, name: string) => {
+	publish(o, "1111.json", { name, pid: spawnSync("true").pid });
+	publish(o, "2222.json", { name, started: "1" });
+	publish(o, "5555.json", { name, pid: spawnSync("true").pid, started: "" });
+};
+const listed = (n: number): Kid => ({ name: `spec${n}-owner`, role: "implementation", issue: n, tab: "kid tab", state: "working" });
+
+test("published.sh reads all the state files with one jq and prints only those of live processes (#682)", () => {
+	const T = tmpDir("published-");
+	const root = path.join(T, "pibbi");
+	const dir = path.join(root, "sessions");
+	const jq = spawnSync("bash", ["-c", "command -v jq"], { encoding: "utf8" }).stdout.trim();
+	fs.writeFileSync(path.join(T, "jq"), `#!/usr/bin/env bash\necho >>"${T}/jq.log"\nexec ${jq} "$@"\n`, { mode: 0o755 });
+	const run = () => {
+		fs.rmSync(path.join(T, "jq.log"), { force: true });
+		const r = spawnSync("bash", ["-c", 'source "$1"; live_states "$2"', "_", path.join(path.dirname(SCRIPT), "published.sh"), root], {
+			env: { ...process.env, PATH: `${T}:${process.env.PATH}` },
+			encoding: "utf8",
+		});
+		assert.equal(r.status, 0, r.stderr);
+		assert.equal(r.stderr, "");
+		assert.equal(fs.readFileSync(path.join(T, "jq.log"), "utf8"), "\n", "one jq");
+		return r.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line).name);
+	};
+	assert.deepEqual(run(), [], "no directory");
+	fs.mkdirSync(dir, { recursive: true });
+	assert.deepEqual(run(), [], "no files");
+	const live = { pid: process.pid, started: startTime(process.pid) };
+	const files = {
+		"00": '{"pid":', // no newline: must not take the next file with it
+		"01": `${JSON.stringify({ ...live, name: "a b\\n" })}\n`,
+		"02": "",
+		"03": "[1]\n",
+		"04": "3\n",
+		"05": "{broken\n",
+		"06": `${JSON.stringify({ ...live, pid: spawnSync("true").pid, name: "dead" })}\n`,
+		"07": `${JSON.stringify({ ...live, started: "1", name: "reused" })}\n`,
+		"08": `${JSON.stringify({ ...live, started: "", name: "empty" })}\n`,
+		"09": `${JSON.stringify({ pid: process.pid, name: "missing" })}\n`,
+		"10": `${JSON.stringify({ ...live, name: "last" })}\n`,
+	};
+	for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, `${file}.json`), text);
+	assert.deepEqual(run(), ["a b\\n", "last"]);
+});
+
+test("dispatch.sh starts, closes and drops nothing for sessions both named in herdr and published (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)], agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner", tab_id: "w1:t3" }] });
+	publish(o, "3333.json", { name: "spec12-owner" });
+	publish(o, "4444.json", { name: NILSSON });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"]);
+});
+
+test("dispatch.sh counts a session whose published process lives as alive, though herdr has no agent of its name (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)] });
+	publish(o, "3333.json", { name: "spec12-owner" });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"], "not dropped");
+});
+
+test("dispatch.sh starts no second session after a reboot: herdr's agent has no name, the new process has published one, beside the earlier boot's files (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)], agents: [{ name: NILSSON, tab_id: "w1:t1" }, { tab_id: "w1:t3" }] });
+	publishStale(o, "spec12-owner");
+	publish(o, "3333.json", { name: "spec12-owner" });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+});
+
+test("dispatch.sh neither starts nor lists as about to start approved work whose session is live only in a published file (#682)", () => {
+	const o = org();
+	o.work([{ n: 12, title: "Snapshot" }, { n: 13, title: "Search" }]);
+	publish(o, "3333.json", { name: "spec12-owner" });
+	const list = o.run(["--list"]);
+	assert.equal(list.code, 0, list.err);
+	assert.match(list.out, /1\. #13 Search/);
+	assert.doesNotMatch(list.out, /#12/);
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(13));
+});
+
+test("dispatch.sh restarts a session of which only stale published files are left (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)] });
+	publishStale(o, "spec12-owner");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(12));
+});
+
+test("dispatch.sh goes on with its round over a broken, an empty and a nameless published file (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)] });
+	publish(o, "3333.json", { name: null });
+	fs.writeFileSync(path.join(o.state, "pibbi", "sessions", "1.json"), '{"pid":');
+	fs.writeFileSync(path.join(o.state, "pibbi", "sessions", "2.json"), "");
+	fs.writeFileSync(path.join(o.state, "pibbi", "sessions", "4.json"), "[1]\n");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(12));
 });
 
 test("dispatch.sh leaves a parked session alone: not restarted, dropped or started anew, until it is dropped from parked (#457)", () => {

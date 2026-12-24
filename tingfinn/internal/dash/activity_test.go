@@ -1,7 +1,9 @@
 package dash
 
 import (
+	"fmt"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,31 +99,32 @@ func sectionRows(rows []ovRow, head string) []ovRow {
 	return out
 }
 
-// With no issue on the priority board, every session is Off board: one line
-// a tab, never wrapped, its ticket and short title, then aligned PR, tab and
-// detail columns; herr-nilsson's own tab left out, done tabs at the bottom,
-// then the open PRs nothing else shows. The snapshot keeps Upcoming, with each
-// item's PR in a column; the
-// screen has no Current activity, Upcoming, Open PRs or Plan ahead.
+// With no issue on the priority board, every session is under No issue: one
+// line a tab, never wrapped, its ticket and short title, then the session and
+// PR columns; herr-nilsson's own tab left out. The snapshot keeps Upcoming,
+// with each item's PR in a column; the screen has no Current activity,
+// Upcoming, Open PRs, Off board or Plan ahead.
 func TestCurrentActivity(t *testing.T) {
 	m := activityModel(t)
 	rows := m.ovRows(130, false)
-	got := section(rows, "Off board")
-	want := []string{
-		"Off board · 6                 PR                     tab",
-		"● #3174 Gitea apply           #3210 draft            [3]         Gitea node apply wizard: tofu apply",
-		"○ #3117 KC admin apply        #3205 CI ✗             [4]         KC admin apply, staging",
-		"! grill wizard-sessions       —                      [5]         unaccounted: no owner",
-		"? Search                      —                      no tab      grill-search · spec: Search",
-		"✔ #3068 Sops key              —                      [2]         finished, close the tab",
-		"! spec #2481 drafts PR #3090  #3090 held for verify  Remote [1]  unaccounted: no owner",
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("current activity =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
+	m.rows = rows
+	wantBoard(t, m,
+		"Priority board · ! 2 session PR",
+		"loading…",
+		"No issue · 9",
+		"! grill wizard-sessions [5] ○",
+		"! spec #2481 drafts PR #3090 [1] ✓ ⏸",
+		"#3174 Gitea node apply wizard: tofu apply [3] ● ◌",
+		"#3117 KC admin apply, staging [4] ○ ✘",
+		"Search no tab ?",
+		"◷ #3097 rw keys", // planned, with no line of their issue's
+		"◷ #2970 OS key rotation",
+		"◷ #2967 GH secrets",
+		"#3068 Sops key [2] ✓",
+	)
 
-	got = section(m.ovRows(130, true), "Upcoming")
-	want = []string{
+	got := section(m.ovRows(130, true), "Upcoming")
+	want := []string{
 		"Upcoming · 3              PR              ▶ with you  ○ planned/elsewhere  ◷ your slot",
 		"◷ #3097 rw keys           #3098 conflict  your window",
 		"└─ #2970 OS key rotation                  on merge",
@@ -132,62 +135,63 @@ func TestCurrentActivity(t *testing.T) {
 	}
 
 	all := screenLines(rows)
-	for _, gone := range []string{"Tabs", "Open PRs", "Plan ahead", "herr-nilsson-r", "Current activity", "Upcoming"} {
+	for _, gone := range []string{"Tabs", "Open PRs", "Plan ahead", "herr-nilsson-r", "Current activity", "Upcoming", "Off board"} {
 		if strings.Contains(all, gone) {
 			t.Errorf("board still shows %q:\n%s", gone, all)
 		}
 	}
-	if pb, off := strings.Index(all, "Priority board"), strings.Index(all, "Off board ·"); pb < 0 || off < pb {
-		t.Errorf("Off board is not below the Priority board:\n%s", all)
-	}
 
 	// Each line acts on its tab and its PR: enter focuses the tab, e and x act on the PR.
-	act := sectionRows(rows, "Off board")
-	if r := act[0]; r.tab == nil || r.tab.ID != "w:t3" || r.pr != 3210 || r.agent != "spec3174-owner" {
+	act := sectionRows(rows, "Priority board")
+	r := act[2]
+	if r.tab == nil || r.tab.ID != "w:t3" || r.pr != 3210 || r.agent != "spec3174-owner" {
 		t.Errorf("first row = %+v, want tab w:t3, PR 3210, agent spec3174-owner", r)
 	}
-	if r := act[3]; r.agent != "grill-search" || r.tab != nil {
+	if full := fmt.Sprint(r.full); !strings.Contains(full, "Gitea node apply wizard: tofu apply") {
+		t.Errorf("i lacks the session's task: %s", full)
+	}
+	if r := act[4]; r.agent != "grill-search" || r.tab != nil {
 		t.Errorf("no-tab kid row = %+v", r)
 	}
 
 	old := lipgloss.ColorProfile()
 	defer lipgloss.SetColorProfile(old)
 	lipgloss.SetColorProfile(termenv.ANSI)
-	act = sectionRows(m.ovRows(130, false), "Off board")
-	l := act[0].lines[0]
-	for _, part := range []string{titleSt.Render("#3174"), bold.Render("Gitea apply"), dim.Render("Gitea node apply wizard: tofu apply")} {
-		if !strings.Contains(l, part) {
-			t.Errorf("line %q lacks %q", l, part)
-		}
+	act = sectionRows(m.ovRows(130, false), "Priority board")
+	if l := act[2].lines[0]; !strings.Contains(l, bold.Render("#3174 Gitea node apply wizard: tofu apply")) {
+		t.Errorf("working line not bold: %q", l)
 	}
-	if l := act[4].lines[0]; !strings.HasPrefix(l, dim.Render("✔")) || strings.Contains(l, bold.Render("Sops key")) {
-		t.Errorf("done row not dim: %q", l)
+	if l := act[8].lines[0]; !strings.Contains(l, dim.Render("#3068 Sops key")) {
+		t.Errorf("done line not dim: %q", l)
 	}
 }
 
-// A narrow pane cuts a long title to its column, so the columns still line up.
+// A narrow pane cuts a long title, so the columns still line up.
 func TestCurrentActivityNarrow(t *testing.T) {
 	m := activityModel(t)
 	m.ov.doc.Kids[0].Title = ""
-	m.ov.tabs[""][2].Label = "#3174 a short title far too long for its column"
-	got := section(m.ovRows(60, false), "Off board")
+	m.ov.tabs[""][2].Label = "#3174 a short title far too long for its column, and then some"
+	got := section(m.ovRows(60, false), "Priority board")
 	for _, l := range got {
 		if ansi.StringWidth(l) > 59 {
 			t.Errorf("line wider than the pane: %q", l)
 		}
 	}
-	if !strings.HasPrefix(got[1], "● #3174 a short title far to…  #3210 draft") {
-		t.Errorf("long title not cut to its column: %q", got[1])
+	if !slices.ContainsFunc(got, func(l string) bool {
+		return strings.HasPrefix(strings.TrimLeft(l, " "), "#3174 a short title far") && strings.Contains(l, "…") && strings.HasSuffix(l, "[3] ●     ◌")
+	}) {
+		t.Errorf("long title not cut before the columns:\n%s", strings.Join(got, "\n"))
 	}
 }
 
 // Before GitHub answers, a kid's PR shows as its number and the board says
-// it is loading; with no tabs and no PRs there is no Off board.
+// it is loading; with no tabs and no PRs there is no No issue.
 func TestCurrentActivityLoadingAndEmpty(t *testing.T) {
 	m := activityModel(t)
 	m.ov.prs = nil
-	got := strings.Join(section(m.ovRows(130, false), "Off board"), "\n")
-	if !strings.Contains(got, "#3205  ") || strings.Contains(got, "#3210") {
+	m.rows = m.ovRows(130, false)
+	wantLine(t, m, "#3117 KC admin apply, staging", "#3117 KC admin apply, staging [4] ○ ?")
+	if got := strings.Join(boardText(m), "\n"); strings.Contains(got, "#3210") {
 		t.Errorf("loading PRs:\n%s", got)
 	}
 	if got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n"); !strings.Contains(got, "loading…") {
@@ -308,12 +312,13 @@ func TestCurrentActivitySelfAndMachine(t *testing.T) {
 	m := activityModel(t)
 	m.ov.tabs[""][0].Label = "renamed by pi"
 	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "far", Machine: "Remote", Title: "Far away work", State: "working"})
-	got := strings.Join(section(m.ovRows(130, false), "Off board"), "\n")
+	got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n")
 	if strings.Contains(got, "renamed by pi") {
 		t.Errorf("herr-nilsson's own tab shown:\n%s", got)
 	}
-	if !strings.Contains(got, "no tab on Remote") {
-		t.Errorf("tab-less remote session not placed:\n%s", got)
+	m.rows = m.ovRows(130, false)
+	if full := fmt.Sprint(boardRowOf(t, m, "Far away work").full); !strings.Contains(full, "no tab on Remote") {
+		t.Errorf("tab-less remote session not placed: %s", full)
 	}
 }
 
@@ -353,11 +358,36 @@ func TestSnapshotOpenPRStates(t *testing.T) {
 	}
 }
 
-// The live board says when GitHub's PRs failed to load.
+// The live board says when GitHub's PRs failed to load: in the Pull requests
+// card and under the Priority board's heading.
 func TestCurrentActivityPRError(t *testing.T) {
 	m := activityModel(t)
 	m.ov.prsErr = "gh: boom"
-	if got := screenLines(m.ovRows(130, false)); strings.Count(got, "PRs: gh: boom") != 1 {
+	if got := screenLines(m.ovRows(130, false)); strings.Count(got, "PRs: gh: boom") != 2 {
 		t.Errorf("PR error not shown:\n%s", got)
+	}
+}
+
+// A session's No issue line has its full title, cut only where the columns
+// need it; the snapshot keeps the short one.
+func TestANoIssueSessionLineHasTheFullTitle(t *testing.T) {
+	m := boardModel(t)
+	m.ov.doc.Kids = append(m.ov.doc.Kids,
+		nilsson.Kid{Name: "spec9100-owner", Issue: 9100, Title: "#9100 Retro: an action for the user is not seen", State: "working"},
+		nilsson.Kid{Name: "grill-wakes", Title: "Nothing wakes a session that waits", State: "working"})
+	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t91", Pos: 91, Label: "#9100 Retro: an action", Status: "idle", Agents: []string{"spec9100-owner"}})
+	got := priorityText(m)
+	for _, want := range []string{" #9100 Retro: an action for the user is not seen ", " Nothing wakes a session that waits "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the board lacks %q:\n%s", want, got)
+		}
+	}
+	narrow := strings.Join(section(m.ovRows(40, false), "Priority board"), "\n")
+	if l := linesWith(narrow, "#9100"); !strings.Contains(l, "…") {
+		t.Errorf("not cut in a narrow pane: %q", l)
+	}
+	off := linesWith(strings.Join(section(m.ovRows(200, true), "Off board"), "\n"), "#9100")
+	if l := strings.Join(strings.Fields(off), " "); !strings.Contains(l, "#9100 Retro: an action — [91]") {
+		t.Errorf("snapshot: %q", l)
 	}
 }

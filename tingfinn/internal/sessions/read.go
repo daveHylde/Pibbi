@@ -305,7 +305,7 @@ func (r *Reader) machine(ctx context.Context, label, target, repo string, kids [
 	}
 	for i, s := range all {
 		_, known := prev[s.Key()]
-		if s.Kid != nil || strings.EqualFold(s.Name, nilsson.NilssonAgent(repo)) || strings.EqualFold(originRepo(origins[i]), repo) || err != nil && known {
+		if s.Kid != nil || strings.EqualFold(s.Name, nilsson.NilssonAgent(repo)) || sameRepo(originRepo(origins[i]), repo) || err != nil && known {
 			round.Sessions = append(round.Sessions, s)
 		}
 	}
@@ -383,6 +383,12 @@ func originRepo(url string) string {
 		return ""
 	}
 	return strings.Join(parts[len(parts)-2:], "/")
+}
+
+// sameRepo says whether origin ("owner/name") is repo, which a Gitea repo's
+// host comes before.
+func sameRepo(origin, repo string) bool {
+	return origin != "" && strings.HasSuffix(strings.ToLower("/"+repo), strings.ToLower("/"+origin))
 }
 
 func sum(b []byte) string {

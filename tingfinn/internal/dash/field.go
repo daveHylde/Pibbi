@@ -32,6 +32,8 @@ type field struct {
 	msgs       nilsson.Messages
 	stamp, err string
 	beside     []string // the lines beside the field (ovRebuild)
+	// The messages that fit neither there nor under a row: No issue lines.
+	over []nilsson.Message
 }
 
 func newField() field {
@@ -94,10 +96,9 @@ func targetRow(rows []ovRow, t nilsson.Target) int {
 			return r.wait != nil && r.wait.Tab == t.Tab && r.wait.Machine == t.Machine && r.wait.Text() == t.Wait
 		})
 	}
-	other := func(is func(r ovRow) bool) int {
-		return row(func(r ovRow) bool { return r.wait == nil && is(r) })
-	}
-	for _, is := range []func(r ovRow) bool{
+	// A line without an item first; else the issue's line, which may have one.
+	// A spec's line is also about what its tickets have.
+	preds := []func(r ovRow) bool{
 		func(r ovRow) bool { return rowRef(r) == t.Ref },
 		func(r ovRow) bool { return t.PR != 0 && r.pr == t.PR },
 		func(r ovRow) bool { return t.Issue != 0 && r.issue == t.Issue },
@@ -105,8 +106,14 @@ func targetRow(rows []ovRow, t nilsson.Target) int {
 		func(r ovRow) bool {
 			return t.PR == 0 && t.Issue == 0 && t.Tab != "" && r.tab != nil && r.tab.Label == t.Tab && r.machine == t.Machine
 		},
-	} {
-		if i := other(is); i >= 0 {
+	}
+	for _, is := range preds {
+		if i := row(func(r ovRow) bool { return r.wait == nil && (is(r) || slices.ContainsFunc(r.under, is)) }); i >= 0 {
+			return i
+		}
+	}
+	for _, is := range preds {
+		if i := row(func(r ovRow) bool { return r.alt != "" && (is(r) || slices.ContainsFunc(r.under, is)) }); i >= 0 {
 			return i
 		}
 	}
@@ -131,13 +138,9 @@ func msgLines(msg nilsson.Message, w int, indent string) []string {
 }
 
 // placeMessages puts each message under the row it is about. The others go
-// beside the field, newest last, and those that do not fit there are listed at
-// the end of the board.
-func (m *Model) placeMessages(w int) {
+// beside the field, newest last, and it returns those that do not fit there.
+func (m *Model) placeMessages(w int) []nilsson.Message {
 	m.field.beside = nil
-	if m.field.err != "" {
-		m.rows = append(m.rows, ovRow{key: "messages-err", lines: wrapLines(m.field.err, w, "", "  ", errSt)})
-	}
 	var loose []nilsson.Message
 	for _, msg := range m.field.msgs.Items {
 		if msg.Expired(m.now()) {
@@ -163,15 +166,7 @@ func (m *Model) placeMessages(w int) {
 		m.field.beside = msgLines(loose[n-1], w, "  ")[:room]
 		m.field.beside[room-1] = ansi.Truncate(m.field.beside[room-1], max(1, w-1), "") + "…"
 	}
-	if n == 0 {
-		return
-	}
-	b := &ovBuilder{w: w, rows: m.rows}
-	b.head("Messages")
-	for _, msg := range loose[:n] {
-		b.rows = append(b.rows, ovRow{key: fmt.Sprintf("message:%d", msg.ID), lines: msgLines(msg, w, "  ")})
-	}
-	m.rows = b.rows
+	return loose[:n]
 }
 
 // draftTarget is what the draft is about.

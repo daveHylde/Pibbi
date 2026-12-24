@@ -77,14 +77,27 @@ func slowAfter(runs []gh.Run, wf string) time.Duration {
 }
 
 // actionsCard shows the runs failing (not since fixed), slow, queued and
-// running, with counts of each in its title.
+// running, with counts of each in its title. When the last read failed, the
+// runs read before it stay, under the error.
 func (m *Model) actionsCard() []string {
+	var lines []string
 	switch {
-	case m.ov.runsErr != "":
-		return []string{cardTitle("actions", errSt.Render("✘ error")), errSt.Render(m.ov.runsErr)}
-	case m.ov.runs == nil:
+	case m.ov.runs != nil:
+		lines = m.runLines()
+	case m.ov.runsErr == "":
 		return []string{cardTitle("actions", dim.Render("checking…"))}
+	default:
+		lines = []string{""}
 	}
+	if m.ov.runsErr != "" {
+		lines[0] = cardTitle("actions", errSt.Render("✘ error"))
+		lines = slices.Insert(lines, 1, errSt.Render(m.ov.runsErr))
+	}
+	return lines
+}
+
+// runLines is the card of the runs last read.
+func (m *Model) runLines() []string {
 	now := m.now()
 	type item struct {
 		r     gh.Run

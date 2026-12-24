@@ -192,7 +192,7 @@ func TestWrites(t *testing.T) {
 	}
 	_ = c.PRDisableAutoMerge(ctx, 3)
 	want := []string{
-		"issue list --state open --label needs-triage --limit 100 --json number,title -R o/r",
+		"issue list --state open --label needs-triage --limit 100 --json number,title,labels -R o/r",
 		"pr merge 3 --disable-auto -R o/r",
 	}
 	if !reflect.DeepEqual(f.calls, want) {

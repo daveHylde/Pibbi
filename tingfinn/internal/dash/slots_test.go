@@ -28,7 +28,7 @@ const (
 		{"number":7777,"title":"Not on the project","priority":"Low","next":null,"approved":true,"reason":"Low · opened 1 day ago"}],
 	"waiting":[
 		{"number":3068,"title":"Sops key","priority":"Medium","next":null,"reason":"lock db held by o/r#2481"},
-		{"number":4000,"title":"Stray fix","priority":"Low","next":null,"reason":"blocked by #3117; labelled on-hold"},
+		{"number":4000,"title":"Stray fix","priority":"Low","next":null,"blocked":true,"reason":"blocked by #3117; labelled on-hold"},
 		{"number":4100,"title":"Odd level","priority":null,"next":null,"reason":"no Priority"}],
 	"circles":[]}`
 )
@@ -141,19 +141,18 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 		reason string // in i, not on the line
 	}{
 		{"Next · 1", 0, ""},
-		{"1   #4200 Unsorted", 4200, "next · opened 1 day ago"},
+		{"1  #4200 Unsorted", 4200, "next · opened 1 day ago"},
 		{"Urgent · 1", 0, ""},
-		{"2   #3117 Keycloak", 3117, "Urgent · opened 3 days ago"},
+		{"2  #3117 Keycloak", 3117, "Urgent · opened 3 days ago"},
 		{"High · 1", 0, ""},
-		{"3   #2481 Secrets spec", 2481, "High · started · unblocks 2 · opened 9 days ago"},
-		{"#3174", 0, ""},
-		{"4   └─ #3999 Untouched sub", 3999, "High (from #2481) · opened 2 days ago"},
+		{"3  #2481 Secrets spec", 2481, "High · started · unblocks 2 · opened 9 days ago"},
+		{"└─ #3097 rw keys", 0, ""},
 		{"Medium · 1", 0, ""},
-		{"–   #3068 Sops key", 3068, "lock db held by o/r#2481"},
+		{"◷  #3068 Sops key", 3068, "lock db held by o/r#2481"},
 		{"Low · 2", 0, ""},
-		{"5   #7777 Not on the project", 7777, "Low · opened 1 day ago"},
-		{"–   #4000 Stray fix", 4000, "blocked by #3117; labelled on-hold"},
-		{"–   #4100 Odd level", 4100, "no Priority"},
+		{"5  #7777 Not on the project", 7777, "Low · opened 1 day ago"},
+		{"⊘  #4000 Stray fix", 4000, "blocked by #3117; labelled on-hold"},
+		{"◷  #4100 Odd level", 4100, "no Priority"},
 	} {
 		i := slices.IndexFunc(got[at:], func(l string) bool { return strings.Contains(l, line.start) })
 		if i < 0 {
@@ -170,7 +169,7 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 			t.Errorf("i on #%d lacks %q: %s", line.n, line.reason, full)
 		}
 	}
-	for _, ref := range []string{"#4200 ", "#3117 ", "#7777 ", "#3999 "} {
+	for _, ref := range []string{"#4200 ", "#3117 ", "#7777 "} {
 		if n := strings.Count(text, ref); n != 1 {
 			t.Errorf("%slisted %d times:\n%s", ref, n, text)
 		}
@@ -184,23 +183,23 @@ func TestOrderOnThePriorityBoard(t *testing.T) {
 		}
 	}
 	m.Update(tea.WindowSizeMsg{Width: 90, Height: 80})
-	selectRow(t, m, "#3068")
+	selectRow(t, m, "#3068 Sops")
 	key(t, m, "i")
 	if s := screenText(m); !strings.Contains(s, "order") || !strings.Contains(s, "lock db held by o/r#2481") {
 		t.Errorf("i lacks the order's reason:\n%s", s)
 	}
 }
 
-// n marks the selected item as next with the command herr-nilsson runs, then
-// reads the order again; on a marked item it takes the mark off.
+// f marks the selected item as next with the command herr-nilsson runs, then
+// reads the order again; on a marked item it takes the mark off. n never does.
 func TestNextKey(t *testing.T) {
 	m := boardModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 130, Height: 60})
 	f := &fakeSlots{status: statusJSON, order: orderJSON}
 	withSlots(t, m, f)
 	for _, c := range []struct{ row, call, hint, done string }{
-		{"#3117 Keycloak", "next 3117 --repo o/r", "n next", "#3117 is next"},
-		{"#4200 Unsorted", "unnext 4200 --repo o/r", "n unnext", "#4200 is no longer next"},
+		{"#3117 Keycloak", "next 3117 --repo o/r", "f next", "#3117 is next"},
+		{"#4200 Unsorted", "unnext 4200 --repo o/r", "f unnext", "#4200 is no longer next"},
 	} {
 		selectRow(t, m, c.row)
 		if s := screenText(m); !strings.Contains(s, c.hint) {
@@ -208,8 +207,13 @@ func TestNextKey(t *testing.T) {
 		}
 		f.calls = nil
 		key(t, m, "n")
+		if len(f.calls) != 0 {
+			t.Errorf("n changed the order: %v", f.calls)
+		}
+		selectRow(t, m, c.row)
+		key(t, m, "f")
 		if len(f.calls) == 0 || f.calls[0] != c.call || !slices.Contains(f.calls, "order --json --cached --repo o/r") {
-			t.Errorf("n on %s ran %v", c.row, f.calls)
+			t.Errorf("f on %s ran %v", c.row, f.calls)
 		}
 		if m.status != c.done {
 			t.Errorf("status %q, want %q", m.status, c.done)
@@ -217,24 +221,24 @@ func TestNextKey(t *testing.T) {
 	}
 	f.nextErr = errors.New("work-order: #3117 of o/r has started: a next mark ends when work starts")
 	selectRow(t, m, "#3117 Keycloak")
-	key(t, m, "n")
+	key(t, m, "f")
 	if m.status != f.nextErr.Error() {
 		t.Errorf("refusal shown as %q", m.status)
 	}
 	selectRow(t, m, "#2481 Secrets")
-	if s := screenText(m); strings.Contains(s, "n next") {
+	if s := screenText(m); strings.Contains(s, "f next") {
 		t.Errorf("next offered on a started item:\n%s", s)
 	}
 	f.calls = nil
-	key(t, m, "n")
+	key(t, m, "f")
 	if len(f.calls) != 0 {
-		t.Errorf("n on a started item ran %v", f.calls)
+		t.Errorf("f on a started item ran %v", f.calls)
 	}
-	selectRow(t, m, "#3174")
+	selectRow(t, m, "#3097 rw keys")
 	f.calls = nil
-	key(t, m, "n")
+	key(t, m, "f")
 	if len(f.calls) != 0 {
-		t.Errorf("n on an item outside the order ran %v", f.calls)
+		t.Errorf("f on an item outside the order ran %v", f.calls)
 	}
 	// A read still in flight when the mark is set is followed by another.
 	m.ov.busyOrder = true
@@ -468,7 +472,7 @@ func TestReadyToStartNeedsOnlyTheSlotsEachItemNeeds(t *testing.T) {
 	}
 }
 
-// A ready item that waits for a slot shows – for its place; those after it
+// A ready item that waits for a slot shows ◷ for its place; those after it
 // keep the number the order gives them.
 func TestReadyItemWaitingForASlotHasNoPlaceNumber(t *testing.T) {
 	m := boardModel(t)
@@ -483,7 +487,7 @@ func TestReadyItemWaitingForASlotHasNoPlaceNumber(t *testing.T) {
 	}
 	m.ovRebuild()
 	for _, r := range section(m.ovRows(160, false), "Priority board") {
-		if strings.Contains(r, "#4200") && !strings.HasPrefix(strings.TrimLeft(r, " ▶"), "–") {
+		if strings.Contains(r, "#4200") && !strings.HasPrefix(strings.TrimLeft(r, " ▶"), "◷") {
 			t.Errorf("waiting for a slot: %q", r)
 		}
 	}

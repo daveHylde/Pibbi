@@ -7,13 +7,20 @@
 #   mail.sh claim <name>        make <name>'s mailbox (any herdr agent name) and mark this herdr pane as its reader
 #   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
 #                               (exit 3, `agent_blocked`, when <to> shows an open selection dialog: never answered;
-#                               exit 4: refused, see Ids and kinds and Withdrawing; exit 5: not sent, see Unread mail)
+#                               exit 4: refused, see Ids and kinds and Withdrawing; exit 5: not sent, see Unread mail;
+#                               exit 6: not sent, its mailbox is dead and no live agent has its name, see Dead mailboxes)
 #                               <to> that is no live agent here and is one on a `herdr machine list` machine gets it
 #                               there instead, from that machine's mail.sh over ssh (a failed one exits non-zero); a
-#                               mailbox here keeps it here, except a herr-nilsson-* one
+#                               mailbox here keeps it here, except a herr-nilsson-* one and a dead one
 #   mail.sh take <name>         print <name>'s waiting messages, oldest first, a blank line between; they are then read
 #   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
 #   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
+#
+# Dead mailboxes. A mailbox is dead when `herdr pane get` answers that its pane is gone; a `pane` file reading
+# `restarting <pane>`, and a herdr that cannot be asked, leave it alive; a ci-* box is never dead. A dead one counts as
+# none: <to> live in another pane here is prompted, one live on another machine gets the mail there, and else nothing is
+# sent (exit 6). A session's mail sent past one (not a herr-nilsson-*, whose names are unique) ends with a line saying
+# where it went: it may have reached a namesake. Forwarded mail follows the same on the machine it reaches.
 #
 # Ids and kinds. A mail's kind is its first words, after any `from <name>: ` and `urgent: ` or `incident: `.
 # `decide:`, `stuck:`, `waiting:` and `ask the user:` get a question id (q<n>), `instruction:` an instruction id (i<n>),
@@ -62,7 +69,7 @@ set -uo pipefail
 root="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 
 usage() {
-  sed -n '7,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '7,17p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -277,7 +284,8 @@ withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and note wha
       continue
     fi
     [[ $part =~ ^withdraw\ (q[0-9]+):[[:space:]]*(.*) ]] || continue
-    id=${BASH_REMATCH[1],,} reason=${BASH_REMATCH[2]//[$'\t\n']/ }
+    id=${BASH_REMATCH[1],,} reason=${BASH_REMATCH[2]%$'\n(mail.sh: this went to '*} # not the sender's: `past`, added on the way here
+    reason=${reason//[$'\t\n']/ }
     record withdrawn "$id"$'\t'"$1"$'\t'"$reason"
     # TO has seen nothing of it when it asked nothing and every mail sent to it about it is still unread.
     sent=$(cat "$ids/issued" "$ids/passed" 2>/dev/null | ID=$id TO=$2 awk -F'\t' '$1 == ENVIRON["ID"] && $2 == ENVIRON["TO"] && $4 != "decided" { asked = 1 }
@@ -305,22 +313,38 @@ withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and note wha
   exit 0
 }
 
+live_here() { timeout 5 herdr agent list 2>/dev/null | jq -e --arg n "$1" 'any(.result.agents[]; .name == $n)' >/dev/null; }
+
+gone="" # the gone pane of the receiver's mailbox, when that is dead
+find_gone() { # <to>
+  local pane answer
+  [[ $1 != ci-* ]] && pane=$(cat "$root/$1/pane" 2>/dev/null) && [[ $pane != "restarting "* ]] || return 0
+  answer=$(timeout 5 herdr pane get "$pane" 2>&1)
+  [ "$(jq -r '.error.code?' <<<"$answer" 2>/dev/null)" = pane_not_found ] && timeout 5 herdr agent list >/dev/null 2>&1 &&
+    gone=$pane
+}
+
+past() { # past MACHINE: the line a session's mail ends with when it passed a dead mailbox here on its way to MACHINE
+  [ -z "$gone" ] || [[ $to == herr-nilsson-* ]] ||
+    printf '\n(mail.sh: this went to %s; a mailbox of that name, its pane gone, was left on %s)' "$1" "$(uname -n)"
+}
+
 # <to> that lives on another enabled machine and not here: that machine's own mail.sh delivers it, the installed one,
 # and PIBBI_MAIL_FORWARDED keeps it from forwarding again. False when the mail is for this machine, which a ci-watch
-# box always is, an agent live nowhere (restarting) too, and a name with a mailbox here, live or not: session names
-# repeat across machines. herr-nilsson-* names do not (peers.sh), and one may have left a mailbox here.
+# box always is, an agent live nowhere too, and a name with a mailbox here that is not dead: session names repeat across
+# machines. herr-nilsson-* names do not (peers.sh), and one may have left a mailbox here.
 forward() { # <to> <text>
   local to=$1 label target dir rc
   [ -z "${PIBBI_MAIL_FORWARDED:-}" ] && [[ $to =~ ^[a-z][a-z0-9_-]*$ && $to != ci-* ]] || return 1
-  [[ $to != herr-nilsson-* && -f "$root/$to/pane" ]] && return 1
-  timeout 5 herdr agent list 2>/dev/null | jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null && return 1
+  [[ $to != herr-nilsson-* && -z $gone && -f "$root/$to/pane" ]] && return 1
+  live_here "$to" && return 1
   dir=$(cd "$(dirname "$0")" && pwd)
   [[ $dir == */.pi/agent/git/* ]] && dir=${dir#*/.pi/agent/git/} || dir=github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson
   while IFS=$'\t' read -r label target; do
     timeout 5 herdr --machine "$label" agent list 2>/dev/null </dev/null |
       jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null || continue
     timeout 10 ssh -o BatchMode=yes -o ConnectTimeout=5 -- "$target" \
-      "PIBBI_MAIL_FORWARDED=1 bash \"\$HOME/.pi/agent/git/$dir/mail.sh\" send $to \"\$(cat)\"" <<<"$2" && return 0
+      "PIBBI_MAIL_FORWARDED=1 bash \"\$HOME/.pi/agent/git/$dir/mail.sh\" send $to \"\$(cat)\"" <<<"$2$(past "$label")" && return 0
     rc=$?
     echo "mail.sh: $to on $label: not sent (exit $rc)" >&2
     exit "$rc"
@@ -420,19 +444,24 @@ case "$cmd" in
     for id in $(sort -u <<<"${answered,,}"); do record passed "$id"$'\t'"$from"$'\t'"$to"$'\t'decided; done
     withdraw "$from" "$to" "$mine" "$text"
     shopt -u nocasematch
+    find_gone "$to"
     if forward "$to" "$text"; then
       :
-    elif [ -f "$root/$to/pane" ]; then
+    elif [ -z "$gone" ] && [ -f "$root/$to/pane" ]; then
       name="$(date +%s%N).$$.$RANDOM.msg"
       printf '%s' "$text" >"$root/$to/tmp/$name" && mv "$root/$to/tmp/$name" "$root/$to/new/$name" || exit 1
     else
+      if [ -n "$gone" ] && ! live_here "$to"; then
+        echo "mail.sh: not sent: the pane $gone of $to's mailbox is gone, and no live agent called $to was found" >&2
+        exit 6
+      fi
       # A prompt typed into an open selection dialog answers it as free text; refuse instead, as `agent_blocked`.
       if herdr agent read "$to" --source visible 2>/dev/null | tail -n 15 | grep -Eq 'to navigate|Enter to select|enter to confirm'; then
         echo "agent_blocked: $to has a selection dialog open; not sent" >&2
         echo agent_blocked
         exit 3
       fi
-      herdr agent prompt "$to" "$text" || exit $?
+      herdr agent prompt "$to" "$text$(past "$(uname -n)")" || exit $?
     fi
     trap - EXIT
     cut_now

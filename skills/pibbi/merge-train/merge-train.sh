@@ -18,7 +18,8 @@
 # spec<n>-owner that has claimed its inbox, <n> being the number in the PR's branch (`<n>-…`), that issue's parent, an
 # issue it closes or that one's parent (this repo's issues only: pr-lib.sh, work_issues); a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
 # mail.sh: into the receiver's inbox when it has claimed one, else through `herdr agent prompt`. One that fails
-# (agent busy with its user) is retried next round.
+# (agent busy with its user) is retried next round; one for a session that is gone (mail.sh exit 6) goes to
+# herr-nilsson-<repo> instead, while his own waits for him.
 # A PR the ready gate left waiting on a merge order (waiting-<pr> in the state dir) is checked again at the end of each
 # round with order.sh: once it has nothing left to wait for the note goes, as it does for a merged or closed PR, and its
 # owner is told `your turn #N`, unless the train runs the ready gate on it itself (below). Each successful check freshens the note; a failing one is logged once per error.
@@ -148,10 +149,14 @@ report() { # report N TEXT [BRANCH]: log it and queue it for PR N's owner
 
 flush_outbox() {
   [ -s "$state/outbox" ] || return 0
-  local to msg rest=()
+  local to msg rc rest=()
   while IFS=$'\t' read -r to msg; do
     [ -n "$msg" ] || { msg=$to to=${notify:-$nilsson}; } # a line an older train queued, without its receiver
-    MAIL_FROM_CODE=1 bash "$mail" send "$to" "$msg" >/dev/null 2>&1 || rest+=("$to"$'\t'"$msg")
+    MAIL_FROM_CODE=1 bash "$mail" send "$to" "$msg" >/dev/null 2>&1
+    rc=$?
+    [ $rc != 0 ] || continue
+    [ $rc != 6 ] || [ "$to" = "$nilsson" ] || msg+=" You hear this because $to, who it was for, is gone." to=$nilsson
+    rest+=("$to"$'\t'"$msg")
   done <"$state/outbox"
   if [ ${#rest[@]} -gt 0 ]; then printf '%s\n' "${rest[@]}" >"$state/outbox"; else : >"$state/outbox"; fi
 }

@@ -40,16 +40,10 @@ const EXCEPTIONS: Exception[] = [
 	{ file: "vendor/pi-starship/dist/chunks/github-pr-7ACDA6O4.ts", only: '"gh.exe"', why: "Windows cannot run forge, a shell script" },
 	{ file: "scripts/slim-sync", why: "opens PRs on Pibbi's own repo" },
 	{ file: "skills/pibbi/herr-nilsson/rollout.sh", why: "reads the CI of Pibbi's own repo" },
-	{ file: "skills/pibbi/herr-nilsson/dispatch.sh", why: "moved by #589" },
-	{ file: "skills/pibbi/herr-nilsson/board-up.sh", why: "moved by #589" },
-	{ file: "skills/pibbi/herr-nilsson/priority-card.md", why: "moved by #589" },
-	{ file: "skills/pibbi/herr-nilsson/work.md", why: "moved by #589" },
-	{ file: "skills/pibbi/herr-nilsson/SKILL.md", why: "moved by #589" },
-	{ file: "skills/pibbi/herr-nilsson/start.md", why: "moved by #589" },
-	{ file: "skills/pibbi/herr-nilsson/proposal-card.md", why: "moved by #589" },
-	{ file: "scripts/retro-check.ts", why: "retro, moved by #589" },
-	{ file: "prompts/retro.md", why: "retro, moved by #589" },
-	{ file: "tingfinn/", why: "moved by #589" },
+	{ file: "tingfinn/internal/gh/gh.go", only: 'exec.CommandContext(ctx, "gh"', why: "the GitHub client's runner; a Gitea repo's client runs forge" },
+	{ file: "tingfinn/internal/gh/gh.go", only: 'fmt.Errorf("gh ', why: "names the GitHub client's call in an error" },
+	{ file: "tingfinn/internal/gh/runs.go", only: 'fmt.Errorf("gh ', why: "names the GitHub client's call in an error" },
+	{ file: "tingfinn/internal/gh/runs.go", only: "gh api fills these in", why: "says why the GitHub client's path has placeholders" },
 ];
 
 /** gh run by name in a shell or an instruction, or named as a program in code. */

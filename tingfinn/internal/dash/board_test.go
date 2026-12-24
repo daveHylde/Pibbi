@@ -78,8 +78,9 @@ func TestPlainTabUnaccounted(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.ov.tabs = map[string][]nilsson.Tab{"": {{Pos: 1, Label: "shell"}}}
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "\n! shell ") || !strings.Contains(s, "unaccounted: no owner") {
-		t.Errorf("plain tab:\n%s", s)
+	wantLine(t, m, "shell", "! shell [1]")
+	if full := fmt.Sprint(boardRowOf(t, m, "shell").full); !strings.Contains(full, "unaccounted: no owner") {
+		t.Errorf("plain tab: %s", full)
 	}
 }
 
@@ -142,12 +143,16 @@ func TestActionsCard(t *testing.T) {
 		t.Errorf("quiet card: %q", c)
 	}
 	m.ov.runsErr = "gh: rate limited"
-	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  ✘ error\ngh: rate limited" {
+	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  ✘ error\ngh: rate limited\nnothing running or failing" {
 		t.Errorf("error card: %q", c)
 	}
 	m.ov.runsErr, m.ov.runs = "", nil
 	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  checking…" {
 		t.Errorf("loading card: %q", c)
+	}
+	m.ov.runsErr = "gh: rate limited"
+	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  ✘ error\ngh: rate limited" {
+		t.Errorf("error before any read: %q", c)
 	}
 }
 
