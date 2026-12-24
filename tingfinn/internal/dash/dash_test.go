@@ -471,6 +471,7 @@ func TestDashRemoteWaitAndRepoAgent(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.ov.doc.Waiting[0].Machine = "box"
 	m.ov.doc.Repo = "o/other"
+	m.ov.tabs[""] = nil // no session tab of this machine for the line to keep
 	m.ovRebuild()
 	if got := m.nilssonAgent(); got != "herr-nilsson-other" {
 		t.Errorf("nilssonAgent = %q, want the JSON's repo", got)
@@ -1140,7 +1141,9 @@ func TestDashWaitingRowFlagsMissingTab(t *testing.T) {
 	if s := screenText(m); !strings.Contains(iText(t, m, 5), "no live tab: wizard: gone") {
 		t.Errorf("row with no live tab was not flagged:\n%s", s)
 	}
-	// Enter on it does nothing: no session to go to.
+	// Enter on it does nothing when there is no session tab to go to.
+	m.ov.tabs[""] = nil
+	m.ovRebuild()
 	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "enter")
 	if m.status != "" {
