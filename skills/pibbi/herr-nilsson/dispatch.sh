@@ -12,8 +12,8 @@
 # one round and exits 0, 1 when herdr, forge or a board file could not be read):
 #   - The sessions file is brought up to date: each implementation session gets its spec branch (`spec/<n>-…`) and PR,
 #     and the PR, and every other open `spec/<n>-…` PR listed by no adopted session, goes into `owners` (an entry there
-#     already stays), so the merge train still tells it once it is dropped. So does an open PR with no entry, listed by
-#     no adopted session, that works on the session's issue: its branch's number (`<n>-…`), that issue's parent, an issue
+#     already stays), so the merge train still tells it once it is dropped. A PR an adopted session lists becomes the
+#     session's own only when it has no other. Into `owners` goes also an open PR with no entry, listed by no adopted session, that works on the session's issue: its branch's number (`<n>-…`), that issue's parent, an issue
 #     it closes or that one's parent (merge-train/pr-lib.sh, one query for all such PRs; a failed one is logged). That
 #     leaves the session's `pr` and `branch` alone.
 #     One whose agent is gone is dropped when it is finished (its spec PR merged or closed after the latest approval, its
@@ -47,6 +47,9 @@
 #   - A session in the decisions file's `parked` is not restarted or dropped for being gone; a merged or closed PR or
 #     issue still ends an implementation session. Its issue is not started anew or listed by --list, whatever its
 #     `machine`: the issue of its name (spec<n>-owner) and of its entry (same name and machine).
+#   - A session's agent is gone when herdr has no agent of its name, no running process has published that name
+#     (${XDG_STATE_HOME:-~/.local/state}/pibbi/sessions/<pid>.json, published.sh: herdr may have lost the name, as
+#     after a reboot) and no restart mark holds it. A pi that has not published yet is not seen.
 #   - A session with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark counts as
 #     alive: it is not dropped, restarted or started again, until the mark expires or is removed.
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the
@@ -101,6 +104,7 @@ order_script=$here/../../../scripts/work-order.ts
 retro=${DISPATCH_RETRO:-$here/../../../scripts/retro-check.ts}
 retry=${DISPATCH_RETRY_S:-600}
 . "$here/../merge-train/pr-lib.sh"
+. "$here/published.sh"
 
 # SIGUSR1 (tingfinn, to restart): end after this round; a merge or a start in progress is finished.
 stop=0 sleeper=''
@@ -270,7 +274,7 @@ read_order() { # sets ordered to `slots.ts order --json` of this repo, read once
   fi
 }
 
-# Of the order, what has no session yet: no sessions entry (nor, once started, an adopted one), no live agent of its name, no spec PR merged
+# Of the order, what has no session yet: no sessions entry (nor, once started, an adopted one), no live session of its name, no spec PR merged
 # since its approval, and not parked: the decisions file's `parked` holds back the issue of its name (spec<n>-owner, on
 # any machine) and of its entry of this repo (same name and machine), as tingfinn's parkedWork does. Each carries
 # `since`, when David approved it, else null.
@@ -300,6 +304,10 @@ record_of() { # record_of [REPO]: of the checkout's repo, else of REPO
   jq -c --argjson held "${held:-null}" --arg err "$(cat "$state/${notify:-list}.approvals-err")" '{repo, ok: (.present == true and (.error | not)),
     entries: (.entries // []), holds: $held, error: (.error != null or .file == null),
     why: (if .error then "cannot read \(.file) (\(.error))" elif .file then "no approval record at \(.file)" else $err end)}' <<<"$out"
+}
+
+live_names() { # the mailboxes of the sessions whose published process lives, as a JSON array
+  live_states "${XDG_STATE_HOME:-$HOME/.local/state}/pibbi" | jq -Rsc '[split("\n")[] | fromjson? | .name? | strings | select(. != "")] | unique'
 }
 
 proposal_file() { local name=${1,,}; echo "$state/${name//\//_}.proposal.json"; } # proposal_file REPO: named as its approval record
@@ -365,6 +373,7 @@ start_list() { # the approved and what waits for a yes, in the checkout's repo
   [ -n "$decisions" ] || decisions=${sessions%.sessions.json}.decisions.json
   [ ! -e "$decisions" ] || dec=$(jq -c . "$decisions") || return 1
   out=$(herdr agent list 2>/dev/null) && live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$out" 2>/dev/null) || live='[]'
+  live=$(jq -c --argjson published "$(live_names)" '. + $published' <<<"$live") || return 1
   prs=$(cd "$checkout" && "$forge" pr list --state all --limit 200 --json number,headRefName,state,closedAt) || return 1
   record=$(record_of) || return 1
   if [ "$(jq -r '.error' <<<"$record")" = true ]; then
@@ -479,12 +488,15 @@ propose() { # in round, on its ses, live, prs, dec, records, board and recent: o
 
 round() {
   local tabs prs dec ses recent marked board n name title label new repo other others dir key id states live out
-  local starts=() pids=() claimed i item candidates rc records mine taken=1 untaken='the sessions could not be read'
+  local published starts=() pids=() claimed i item candidates rc records mine taken=1 untaken='the sessions could not be read'
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
   # A session being restarted is alive although herdr has no agent of its name, until its mark expires.
   marked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}"/pibbi/restarting/*.json 2>/dev/null |
     jq -sc --argjson now "$now" '[.[] | select(.expires > $now * 1000) | {name}]')
-  agents=$(jq -c --argjson marked "${marked:-[]}" '.result.agents += $marked' <<<"$agents") || return 1
+  # So is one whose published process lives: herdr may list its agent without a name, as after a reboot (#682).
+  published=$(live_names)
+  agents=$(jq -c --argjson marked "${marked:-[]}" --argjson published "${published:-[]}" '[.result.agents[].name // empty] as $named
+    | .result.agents += $marked + [$published[] | select(IN($named[]) | not) | {name: .}]' <<<"$agents") || return 1
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
     local wl
@@ -559,9 +571,12 @@ round() {
       else ([(.title // "") | splits("\\s+") | select(. != "")][:3] | join(" ")) as $short | if $short == "" then "#\($n)" else "#\($n) \($short)" end end;
     # An issue of this repo, or of another one.
     def id: if .repo then "\(.repo)#\(.issue)" else "\(.issue)" end;
-    # A PR closed before the latest approval ($since) was of earlier work.
-    def specpr($n; $repo; $since): [(if $repo then $others[$repo] // [] else $prs end)[] | select(.headRefName | startswith("spec/\($n)-"))
+    # A PR closed before the latest approval ($since) was of earlier work. One an adopted session lists counts only
+    # when there is no other.
+    def specpr($n; $repo; $since): [$dec.adopted[]? | select(.repo == $repo) | .pr] as $theirs
+      | [(if $repo then $others[$repo] // [] else $prs end)[] | select(.headRefName | startswith("spec/\($n)-"))
         | select(.state == "OPEN" or $since == null or (.closedAt // "9999") > $since)]
+      | (map(select(.number | IN($theirs[]) | not)) as $own | if $own == [] then . else $own end)
       | (map(select(.state == "OPEN")) + map(select(.state == "MERGED")) + map(select(.state == "CLOSED")))[0];
     [$agents.result.agents[] | select(.workspace_id == $ws)] as $here
     | ($tabs.result.tabs | map({key: .tab_id, value: (.label | bare)}) | from_entries) as $tab

@@ -733,7 +733,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
-  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording in `owners`, unless the PR has an entry, that one, and, when no `adopted` session lists them, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone
+  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (one an `adopted` session lists only when there is no other; recording in `owners`, unless the PR has an entry, that one, and, when no `adopted` session lists them, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone (no herdr agent of its name, no running process that published the name in `pibbi/sessions/<pid>.json`, no restart mark)
   and the PR merged or closed, or with no spec PR its issue is closed, or its approval withdrawn or finished. Else it
   closes the old `tab` and restarts it, relabelled, but keeps it waiting while it was never approved or has a
   `hold-spec` line, and with no spec PR while its issue is `on-hold` or has an open blocker. `proposal: true` marks a

@@ -622,6 +622,25 @@ test("dispatch.sh leaves a session's other spec PR to the adopted session listin
 	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
 });
 
+test("dispatch.sh takes a session's own spec PR over a newer one an adopted session lists (#532)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		// Newest first, as gh lists them.
+		prs: [
+			{ number: 481, headRefName: "spec/484-follow-up", state: "OPEN" },
+			{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
+		],
+		adopted: [{ name: "kid-b", pr: 481, state: "working" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.read().kids[0].pr, 480);
+	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
+});
+
 test("dispatch.sh looks up no PR's issues when no session of this repo could match (#494)", () => {
 	const o = org();
 	o.set({
@@ -1115,6 +1134,74 @@ test("dispatch.sh counts a session with a live restart mark as alive: not droppe
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), ["spec12-owner"], "restarted as before");
 	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"], "the merged and the gone are dropped");
+});
+
+// A state file as a session publishes it (extensions/session-state.ts), by default of this test's own, live process.
+const publish = (o: ReturnType<typeof org>, file: string, state: { name: string | null; pid?: number; started?: string }) => {
+	const dir = path.join(o.state, "pibbi", "sessions");
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(path.join(dir, file), JSON.stringify({ pid: process.pid, started: startTime(process.pid), ...state }, null, 2));
+};
+// What a session of an earlier boot, or one that died, leaves: its pid runs nothing, or another process.
+const publishStale = (o: ReturnType<typeof org>, name: string) => {
+	publish(o, "1111.json", { name, pid: spawnSync("true").pid });
+	publish(o, "2222.json", { name, started: "1" });
+	publish(o, "5555.json", { name, pid: spawnSync("true").pid, started: "" });
+};
+const listed = (n: number): Kid => ({ name: `spec${n}-owner`, role: "implementation", issue: n, tab: "kid tab", state: "working" });
+
+test("dispatch.sh counts a session whose published process lives as alive, though herdr has no agent of its name (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)] });
+	publish(o, "3333.json", { name: "spec12-owner" });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"], "not dropped");
+});
+
+test("dispatch.sh starts no second session after a reboot: herdr's agent has no name, the new process has published one, beside the earlier boot's files (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)], agents: [{ name: NILSSON, tab_id: "w1:t1" }, { tab_id: "w1:t3" }] });
+	publishStale(o, "spec12-owner");
+	publish(o, "3333.json", { name: "spec12-owner" });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+});
+
+test("dispatch.sh neither starts nor lists as about to start approved work whose session is live only in a published file (#682)", () => {
+	const o = org();
+	o.work([{ n: 12, title: "Snapshot" }, { n: 13, title: "Search" }]);
+	publish(o, "3333.json", { name: "spec12-owner" });
+	const list = o.run(["--list"]);
+	assert.equal(list.code, 0, list.err);
+	assert.match(list.out, /1\. #13 Search/);
+	assert.doesNotMatch(list.out, /#12/);
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(13));
+});
+
+test("dispatch.sh restarts a session of which only stale published files are left (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)] });
+	publishStale(o, "spec12-owner");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(12));
+});
+
+test("dispatch.sh goes on with its round over a broken, an empty and a nameless published file (#682)", () => {
+	const o = org();
+	o.set({ kids: [listed(12)] });
+	publish(o, "3333.json", { name: null });
+	fs.writeFileSync(path.join(o.state, "pibbi", "sessions", "1.json"), '{"pid":');
+	fs.writeFileSync(path.join(o.state, "pibbi", "sessions", "2.json"), "");
+	fs.writeFileSync(path.join(o.state, "pibbi", "sessions", "4.json"), "[1]\n");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(12));
 });
 
 test("dispatch.sh leaves a parked session alone: not restarted, dropped or started anew, until it is dropped from parked (#457)", () => {
