@@ -55,6 +55,9 @@ describe("herr-nilsson's dispatcher on Gitea", { skip: noDocker, timeout: 10 * 6
 			`#!/usr/bin/env bash
 case "$1 $2" in
   "agent list") echo '{"result":{"agents":[{"name":"${NILSSON}","agent":"pi","workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p1"}]}}' ;;
+  "pane get") echo '{"result":{"pane":{"tab_id":"w1:t1"}}}' ;;
+  "pane list") echo '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","label":"tingfinn"}]}}' ;;
+  "pane process-info") echo "{\\"result\\":{\\"process_info\\":{\\"foreground_processes\\":[{\\"argv\\":[\\"tingfinn\\",\\"--decisions\\",\\"$(cat "${own}/board")\\"]}]}}}" ;;
   "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"${NILSSON}"}]}}' ;;
   "tab create") n=9; until mkdir "${own}/pane-$n" 2>/dev/null; do n=$((n + 1)); done
     echo "{\\"result\\":{\\"tab\\":{\\"tab_id\\":\\"w1:t$n\\"},\\"root_pane\\":{\\"pane_id\\":\\"w1:p$n\\"}}}" ;;
@@ -146,6 +149,12 @@ esac
 		assert.doesNotMatch(done.stdout, /could not read/);
 		const kid = read("sessions").kids.find((k: any) => k.repo === there);
 		assert.deepEqual([kid.pr, kid.branch], [Number(pr), "spec/1-elsewhere"]);
+	});
+
+	test("starting a board finds the one already watching this Gitea repo's files", () => {
+		fs.writeFileSync(path.join(own, "board"), file("decisions"));
+		const done = run("bash", [path.join(SKILL, "board-up.sh")], { HERDR_PANE_ID: "w1:p1" });
+		assert.deepEqual([done.status, done.stdout + done.stderr], [0, ""]);
 	});
 
 	test("given a new Priority from the card, when it is saved, then the issue has that one Priority", () => {
