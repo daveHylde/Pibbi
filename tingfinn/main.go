@@ -58,15 +58,19 @@ func main() {
 		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub repo or pass --repo owner/name)\n", err)
 		os.Exit(1)
 	}
-	c := gh.New(gh.ExecRunner{}, name)             // coverage-ignore: main has no test
-	c.Project = *project                           // coverage-ignore: main has no test
-	m := dash.New(c, name, *decisions, *sessions)  // coverage-ignore: main has no test; dash tests drive both paths through New
+	c := gh.New(gh.ExecRunner{}, name)                  // coverage-ignore: main has no test
+	c.Project = *project                                // coverage-ignore: main has no test
+	m := dash.New(c, name, *decisions, *sessions)       // coverage-ignore: main has no test; dash tests drive both paths through New
 	m.SlotsScript, m.TmpDir = *slots, dash.MachineTmp() // coverage-ignore: main has no test
 	if snapshot {
 		fmt.Print(m.Snapshot())
 		return
 	}
 	m.Remind = *remind
+	// not for a snapshot, which only prints // coverage-ignore: main has no test
+	if exe, err := os.Executable(); err == nil { // coverage-ignore: main has no test; tmpclean_board_test.go runs both
+		m.CleanTmp = dash.StartTmpClean(exe) // coverage-ignore: main has no test
+	} // coverage-ignore: main has no test
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	stopTrain, stopDispatch := func() {}, func() {} // coverage-ignore: main has no test
 	var rounds []*train.Stop                        // coverage-ignore: main has no test
@@ -115,8 +119,14 @@ func runCommand(args []string) { // coverage-ignore: main has no test; dash's co
 	c := dash.Commands{Herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, Now: time.Now, // coverage-ignore: main has no test
 		GitHub: func(repo string) *gh.Client { return gh.New(gh.ExecRunner{}, repo) },                           // coverage-ignore: main has no test
 		Repo:   func(cx context.Context) (string, error) { return gh.New(gh.ExecRunner{}, "").ResolveRepo(cx) }} // coverage-ignore: main has no test
-	out, err := c.Run(cx, args) // coverage-ignore: main has no test
-	if err != nil {             // coverage-ignore: main has no test
+	// the only place tmp-clean is told the machine's directories
+	c.TmpRoot = "/tmp"                // coverage-ignore: main has no test
+	c.CacheDir, _ = os.UserCacheDir() // coverage-ignore: main has no test
+	out, err := c.Run(cx, args)       // coverage-ignore: main has no test
+	if err != nil {                   // coverage-ignore: main has no test
+		if out != "" { // coverage-ignore: main has no test
+			fmt.Println(out) // coverage-ignore: main has no test
+		} // coverage-ignore: main has no test
 		fmt.Fprintln(os.Stderr, "tingfinn:", err) // coverage-ignore: main has no test
 		os.Exit(1)                                // coverage-ignore: main has no test
 	} // coverage-ignore: main has no test

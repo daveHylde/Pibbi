@@ -8,9 +8,9 @@
 ## State
 
 - Done: #574
-- In progress: #575 (worktree `../Pibbi.575-temp-cleaner`; closing the gaps below)
+- Done: #575
 - In progress: #577 (worktree `../Pibbi.577-runaway-command`; closing the gaps below)
-- Blocked: #576 (by #575)
+- In progress: #576 (timer live in dotfiles, still on the old rule until Pibbi is installed; left: read the dry run before the merge, `~/.cache/573-dry/list.txt`, and the first real run after the install)
 
 ## Open decisions
 

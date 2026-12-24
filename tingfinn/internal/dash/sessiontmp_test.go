@@ -1,7 +1,9 @@
 package dash
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,5 +52,12 @@ func TestSessionTmpFoldersTellWhoseSessionHasEnded(t *testing.T) {
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("got %v\nwant %v", got, want)
+	}
+}
+
+func TestSessionTmpWithoutAProcSaysNothingOfTheSession(t *testing.T) {
+	s := sessionTmp{PID: 1, Started: "1"}
+	if ended, err := s.check(t.TempDir()); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ended=%v, %v", ended, err)
 	}
 }

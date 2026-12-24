@@ -97,6 +97,9 @@ type Model struct {
 	started                    func(pid int) string
 	kill                       func(pid int, sig syscall.Signal) error
 	sleep                      func(time.Duration)
+	// CleanTmp starts a run of tmp-clean; nil starts none.
+	CleanTmp  func() error
+	cleanedAt time.Time
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
 	ReadyGate string
 	// SlotsScript is Pibbi's scripts/slots.ts; "" = no slots card and no order.

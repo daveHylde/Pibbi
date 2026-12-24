@@ -2,8 +2,9 @@ package dash
 
 // How full the temp directory's file system is: read every few seconds, always
 // shown in the slots card and mailed by the watch from tmpWarn, as is a disk
-// with little room left for the session folders. A command that fills either is
-// warned, then stopped (runaway.go). One of the watching boards acts.
+// with little room left for the session folders. From tmpWarn the board also
+// starts tmp-clean (tmpclean_board.go). A command that fills either is warned,
+// then stopped (runaway.go). One of the watching boards acts.
 
 import (
 	"cmp"
@@ -210,14 +211,15 @@ func (m *Model) tmpCmd() tea.Cmd {
 		return applyMsg(func(m *Model) tea.Cmd {
 			t.list, t.listing = m.tmp.list, m.tmp.listing
 			m.tmp = t
+			clean := m.cleanTmpCmd(t.pct()) // each open board's, not the leader's only
 			if !m.Watch {
-				return nil
+				return clean
 			}
 			m.leader = m.leads()
 			if !m.leader {
-				return nil
+				return clean
 			}
-			return tea.Batch(m.listCmd(), m.foldersCmd(), m.runawayCmd())
+			return tea.Batch(clean, m.listCmd(), m.foldersCmd(), m.runawayCmd())
 		})
 	}
 }

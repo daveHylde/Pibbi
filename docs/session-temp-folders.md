@@ -31,7 +31,8 @@ It is written to `.owner.json.tmp` and renamed, so it is whole or not there. A f
 made, or one whose making failed.
 
 **Ended.** A session has ended when its process is gone: no process `pid`, or field 22 of its `stat` is not `started`
-(the number was reused). Nothing is written at the end. So:
+(the number was reused). A `stat` that is there and cannot be read says nothing: the session has not ended. Nothing is
+written at the end. So:
 
 - Several folders can name one process (`/new`, `/resume` and `/fork` switch sessions inside it). None has ended
   while it runs.
@@ -39,6 +40,11 @@ made, or one whose making failed.
   process. Read the record again right before acting on it.
 - A process can outlive its session with a `TMPDIR` inside the folder (a background merge train, a dev server).
 - `jiti` in a folder is a link into the shared caches; never follow it.
+
+**Removal.** `tingfinn tmp-clean` ([rules](../tingfinn/README.md#cleaning-tmp)) removes an ended session's folder 24
+hours after it first saw the session gone, and keeps one whose record is there and cannot be read. It notes when it
+saw that in `<folder>/.ended`, one line: `<pid> <started> <Unix time>`.
+A note whose `pid` and `started` are not the record's counts for nothing, so a resumed session voids it.
 
 ## Who gets a folder
 
