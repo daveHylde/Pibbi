@@ -689,6 +689,29 @@ exit $status
 		}
 	});
 
+	test("a drain whose mark cannot be refreshed, though it is still there, ends with cannot write and leaves it whole", async (t) => {
+		const o = await fleet(t);
+		// The refresh's jq does as $FAKE/refresh says: fails, or prints nothing and succeeds. Each read of whose the mark is
+		// keeps a copy, so the last one is the mark as the command left it.
+		wrapJq(
+			o,
+			(jq) => `[[ "$*" != *'.since // 0'* ]] || cp "\${@: -1}" "$FAKE/seen"
+[[ "$*" == *'.expires = $expires'* ]] || exec ${jq} "$@"
+[ "$(cat "$FAKE/refresh")" = empty ]
+`,
+		);
+		for (const how of ["fails", "empty"]) {
+			fs.writeFileSync(path.join(o.T, "refresh"), `${how}\n`);
+			const r = await o.run(["--drain", NAME]);
+			assert.equal(r.code, 1, `${how}: ${r.out}${r.err}`);
+			assert.match(r.err, /cannot write .*drain\/spec7-owner\.json/, how);
+			assert.doesNotMatch(r.out + r.err, /called off/, how);
+			assert.equal(JSON.parse(o.read("seen")).name, NAME, how);
+			assert.deepEqual(o.files("drain"), [], how);
+			assert.ok(o.alive(o.first), how);
+		}
+	});
+
 	test("the command asks the session right before the quit: a plain restart refuses with every reason, a drain waits on", async (t) => {
 		const o = await fleet(t);
 		o.touch("subagent");
