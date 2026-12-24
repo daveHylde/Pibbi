@@ -272,9 +272,10 @@ func waitSnapshot(l waitItem, rank int) string {
 // waitDetail is a waiting row's every field, uncut, for the full-text box.
 func (m *Model) waitDetail(r ovRow) [][2]string {
 	w := *r.wait
-	t, gone := r.tab, false
-	if t == nil {
-		t, gone = m.waitTab(w)
+	// A line keeps its session's tab when the item has none live: not the item's.
+	t, gone := m.waitTab(w)
+	if t != nil && r.tab != nil {
+		t = r.tab
 	}
 	// A board line's own full text follows, its task first.
 	onIssue := r.full != nil

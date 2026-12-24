@@ -896,8 +896,9 @@ func (m *Model) noIssue(w int, bd *boardData, items []waitItem, rank map[*waitIt
 	return append(top, lines...), append([]boardHead{head}, heads...)
 }
 
-// attach makes it, numbered rank (0 = not ready), what l's line is about: the
-// keys act on the item, and the session column shows its tab.
+// attach makes it, numbered rank (0 = not ready), what l's line is about: a and
+// i act on the item, and the session column shows its tab. An item with no live
+// tab leaves the line its own session, when it has one.
 func (l *boardLine) attach(it *waitItem, rank int, ps *prSet) {
 	_, mark, _ := urgency(*it.r.wait)
 	switch {
@@ -910,10 +911,12 @@ func (l *boardLine) attach(it *waitItem, rank int, ps *prSet) {
 	own := l.r
 	l.r.key, l.r.alt, l.r.wait, l.r.mark, l.r.rank = it.r.key, own.key, it.r.wait, mark, rank
 	t := it.r.tab
-	if t == nil || own.tab == nil || own.tab.ID != t.ID || own.machine != it.r.machine {
-		l.r.agent = ""
+	if t != nil || own.tab == nil && own.agent == "" {
+		if own.tab == nil || own.tab.ID != t.ID || own.machine != it.r.machine {
+			l.r.agent = ""
+		}
+		l.r.tab, l.r.machine = t, it.r.machine
 	}
-	l.r.tab, l.r.machine = t, it.r.machine
 	switch {
 	case t != nil:
 		l.cell = &actLine{r: ovRow{tab: t}, g: agentGlyph(t.Status)}

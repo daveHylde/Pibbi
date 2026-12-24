@@ -153,7 +153,8 @@ has approved it.
   yellow = holds up something, not urgent, grey = holds up nothing; not set or unknown = no colour. The heading counts
   them (`▶ 3`). `tab` goes to `▶1`, then the next number, and round (in the input field `tab` keeps its meaning).
 
-  On a line with `▶` the session cell shows the item's tab, and `enter` goes to it, in any workspace of this machine;
+  On a line with `▶` the session cell shows the item's tab, and `enter` goes to it, in any workspace of this machine
+  (an item with no live tab leaves the cell, and `enter`, with the issue's own session);
   `a` answers the item, `w` and `M` are about it, and `i` gives the item in full and then the issue's own lines. A
   message about an item shows under its line. A second item on the same issue is a line nested under it, with its action
   as the title and its own tab and number. An item with no issue, or whose issue has no line (closed, in another repo,
