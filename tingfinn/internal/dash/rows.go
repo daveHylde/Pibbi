@@ -346,7 +346,8 @@ func otherTabs(cx context.Context, h nilsson.Herdr, machine string, tabs []nilss
 }
 
 // readPrompts reads whether something is open for the user in machine's tabs
-// that waiting names, and in the repo's wizard tabs.
+// that waiting names and in the repo's wizard tabs, and whether a prompt is
+// open beside the session of each other tab of the repo's.
 func readPrompts(cx context.Context, h nilsson.Herdr, machine string, tabs, others []nilsson.Tab, waiting []nilsson.Waiting) {
 	want := map[string]bool{}
 	for _, t := range tabs {
@@ -362,8 +363,7 @@ func readPrompts(cx context.Context, h nilsson.Herdr, machine string, tabs, othe
 			want[t.ID] = true
 		}
 	}
-	h.ReadPrompts(cx, machine, tabs, want)
-	h.ReadPrompts(cx, machine, others, want)
+	h.ReadPrompts(cx, machine, tabs, others, want)
 }
 
 // ovSetOthers stores machine's tabs outside the repo's workspace, read by a load
@@ -752,9 +752,14 @@ type liveWait struct {
 	wait nilsson.Waiting
 }
 
+// paneAsks is what the board and its mail say of a prompt beside a session:
+// never the screen's own text, which may be secret.
+const paneAsks = "a password, PIN or Enter prompt is open in a pane beside the session"
+
 // liveWaiting is what herdr shows waiting on the user that listed does not
-// name by tab: tabs whose agent is blocked, and wizard tabs, but for one read
-// to have nothing open.
+// name by tab: tabs whose agent is blocked, wizard tabs, but for one read to
+// have nothing open, and tabs with a prompt beside their session, but the
+// user's own.
 func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	named := m.waitingTabs(listed)
 	machines := make([]string, 0, len(m.ov.tabs))
@@ -777,6 +782,8 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 				if len(t.Agents) > 0 {
 					what = t.Agents[0] + " is " + what
 				}
+			case t.Asks && !(m.ov.doc != nil && m.ov.doc.IsYours(t)):
+				what = paneAsks
 			default:
 				continue
 			}

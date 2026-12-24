@@ -147,7 +147,7 @@ through; `ready-for-agent` ones with a Priority are started by the dispatcher in
 has approved it.
 
 - **What waits on you** (the decisions file's `waiting`, and what tingfinn finds itself: an open `you:` tab, a blocked
-  agent no item names): each is a `▶` on the line of the issue it is about, which stays under its Priority, in its place.
+  agent no item names, a typed prompt beside a session): each is a `▶` on the line of the issue it is about, which stays under its Priority, in its place.
   A ready item is `▶<n>`: the numbers follow herr-nilsson's order, most important first, then what tingfinn found. The
   mark has its urgency's colour, on the selected line too: red = you hold up the release or other running work now,
   yellow = holds up something, not urgent, grey = holds up nothing; not set or unknown = no colour. The heading counts
@@ -161,14 +161,26 @@ has approved it.
   as the title and its own tab and number. An item with no issue, or whose issue has no line (closed, in another repo,
   not on the project, the project not read yet or not readable), is a line under **No issue**.
 
-  Each numbered item has something open for you in its tab: a question, a dialog or a program that reads what you type.
+  Each numbered item has something open for you in its tab: a question, a dialog, a typed prompt or a program that
+  reads what you type.
   An item that has not is **not ready**: a dimmed `▶` without a number, not counted, not pinged, and herr-nilsson is
   mailed to fix it (Watch). That is an item that names no tab, whose tab no workspace of its machine has
   (`no live tab: <label>` in `i`), or whose tab was read and has nothing open: no pane herdr calls `blocked`, no pi
-  dialog on an agent's screen, no foreground program waiting in a terminal read (Linux, this machine). An item naming
+  dialog on an agent's screen, no typed prompt at the end of another pane's screen, no foreground program waiting in a
+  terminal read (Linux, this machine). An item naming
   herr-nilsson's own tab is never ready: a question for you opens in the tab of the session that owns the work. What
   cannot be read or told apart (`sudo` asking, a script on another machine, a tab not read yet) counts as ready.
   `snapshot` lists each item under **Waiting on you**, in full on one line, one that is not ready with why.
+
+  A **typed prompt** is read from the last 40 lines of a pane without an agent, on every machine, whoever asks (also
+  `sudo`, a helper outside the foreground or the pane's own shell): the last line asks for a password, passphrase,
+  passcode, PIN, OTP, one-time or verification code (also `passord`, `PIN-kode`) and ends in `:`, with at most a mask
+  after it; or it says `press` or `hit` `Enter`, `Return` or `any key`; or the screen ends in pinentry's PIN box.
+  Beside a session of the repo's workspace, at work or not, tingfinn finds it by itself, a parked session's too, but
+  not in a tab of yours (`yours`): the row, under `unranked`, and the mail say that such a prompt is open, never what
+  the screen says. Not found by itself: other wordings and languages, a security key's touch request, a prompt in a tab
+  without an agent, and one with a half-typed answer that is not masked. A log whose last line looks exactly like such
+  a prompt is taken for one.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
   through the `forge.Board` interface (`internal/forge`) so a Gitea backend can replace GitHub. Its open issues with
@@ -313,7 +325,7 @@ the note to `i`:
 | Note | Grace | Mail |
 |---|---|---|
 | red `!`, `unaccounted: no owner` (no session, no Waiting row, not yours) | 7 min | `unaccounted tab "<label>"[ on <machine>]: agent <name>` (or `no agent`) |
-| `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, unless nothing is open in it, or a blocked agent, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`) |
+| `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, unless nothing is open in it, a blocked agent, or a typed prompt beside a session, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`), for a prompt beside a session with `: a password, PIN or Enter prompt is open in a pane beside the session` |
 | `idle, not in Waiting on you` (a session idle, none of its PRs open, its issue on neither `waiting` nor `upcoming`; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
 | a dimmed `▶` on the board (an item that names no tab, whose tab does not exist, or with no question or prompt open in it) | 2 min | `not ready in Waiting on you: "<action>" (tab "<label>"[ on <machine>]): <why>` |
 | `agent gone` (a session's tab without its agent) | 10 min | `agent gone from tab "<label>": its session is not in Waiting on you` |
@@ -676,7 +688,7 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 | `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--priority-at <HH:MM>`) | Sets the goal, merge mode (dated today) or daily Priority card's time |
 
 `waiting add` reads herdr and refuses an item the user cannot act on: its tab must exist and have its agent blocked or
-a question or prompt open in it, or be a `wizard:` or `you:` tab; herr-nilsson's own tab is refused. When
+a question or [typed prompt](#what-it-shows) open in it, or be a `wizard:` or `you:` tab; herr-nilsson's own tab is refused. When
 herdr cannot be read, or cannot tell whether something is open, it refuses.
 
 `close` closes the tab of an issue's or PR's row when the issue is closed or its PR merged, or the PR named is

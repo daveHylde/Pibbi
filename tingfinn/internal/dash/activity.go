@@ -293,13 +293,13 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			case hasKid && (k.State == "gone" || k.State == "done"):
 				stale, l.own, l.kidPR = "finished, close the tab", ownDone, k.PR
 			// An open question is reported: a blocked tab, or a prompt in the user's.
-			case isAside && t.Status != "blocked" && !(isWizardTab(t.Label) && t.Prompt == nilsson.PromptOpen):
+			case isAside && t.Status != "blocked" && !t.Asks && !(isWizardTab(t.Label) && t.Prompt == nilsson.PromptOpen):
 				stale = "parked: " + clean1(aside.Reason)
 			case isKid(t.Label) && len(t.Agents) == 0:
 				stale, l.own = "agent gone", ownGone
 			case owned[mc+"\x00"+t.ID] || d != nil && d.IsYours(t): // theirs on any machine
 			case isWizardTab(t.Label) && t.Prompt == nilsson.PromptNone && t.Status == "working": // between two of the user's steps
-			case isWizardTab(t.Label) && t.Prompt != nilsson.PromptNone || t.Status == "blocked":
+			case isWizardTab(t.Label) && t.Prompt != nilsson.PromptNone || t.Status == "blocked" || t.Asks:
 				stale, l.own = "waits on you, not in Waiting on you", ownWait
 			case hasKid && t.Status != "working" && (parked[k.Issue] || parked[firstNum(l.refs)]):
 			case isWizardTab(t.Label) && t.Status != "working" && len(t.Agents) > 0 && parked[labelIssue(t.Label)]:

@@ -207,7 +207,11 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 		case ownGone:
 			r.raise(key, fmt.Sprintf("agent gone from tab %q%s: its session is not in Waiting on you", t.Label, where))
 		case ownWait:
-			r.raise(key, fmt.Sprintf("tab %q%s waits on the user (%s), not in Waiting on you", t.Label, where, who))
+			text := fmt.Sprintf("tab %q%s waits on the user (%s), not in Waiting on you", t.Label, where, who)
+			if t.Asks {
+				text += ": " + paneAsks
+			}
+			r.raise(key, text)
 		case ownDone:
 			r.raise(key, fmt.Sprintf("finished %s in tab %q%s: %s", l.r.agent, t.Label, where, note))
 		}
