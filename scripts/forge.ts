@@ -59,6 +59,9 @@ function gh(args: string[]): void {
  */
 const wantsKey = (args: string[]) => args[0] === "repo" && args[1] === "key";
 
+/** `forge repo gitea`: the repository as the work order names it when it is on Gitea, else an empty line. */
+const wantsGitea = (args: string[]) => args[0] === "repo" && args[1] === "gitea";
+
 function printKey(repo: string | undefined): void {
 	if (!repo) throw new Error("usage: forge repo key <owner/name>");
 	console.log(repo.replaceAll("/", "_"));
@@ -67,6 +70,7 @@ function printKey(repo: string | undefined): void {
 async function github(args: string[]): Promise<void> {
 	try {
 		if (wantsKey(args)) return printKey(args[2]);
+		if (wantsGitea(args)) return console.log("");
 		if (args[0] === "pr" && args[1] === "work-issues") return githubWorkIssues(args.slice(2));
 		if (runGitHubRest(args)) return;
 		if (!isThreadCommand(args)) return gh(args);
@@ -88,6 +92,7 @@ function main(args: string[]): void {
 		const path = address.path || remoteAddress()?.path;
 		const at = { ...address, path: path ?? "" };
 		if (wantsKey(args)) return printKey(giteaRepo(at, names));
+		if (wantsGitea(args)) return console.log(giteaRepo(at, names));
 		runGitea(args, at, names, explicit.repo);
 	} catch (error) {
 		console.error(`forge: ${(error as Error).message}`);

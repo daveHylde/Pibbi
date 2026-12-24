@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
@@ -61,11 +62,12 @@ func (i inRepo) Run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 // Client runs forge against one Gitea repo. It keeps what it read of each PR
-// until the PR changes, so one is read by one goroutine at a time.
+// until the PR changes.
 type Client struct {
-	*gh.Client // the triage issues, the runs, auto-merge off and a PR's state
-	r          gh.Runner // forge, without -R
-	in         gh.Runner // forge in the repo
+	*gh.Client            // the triage issues, the runs, auto-merge off and a PR's state
+	r          gh.Runner  // forge, without -R
+	in         gh.Runner  // forge in the repo
+	mu         sync.Mutex // guards what follows
 	prs        map[int]detail
 	merged     []time.Time
 	mergedRead bool
@@ -139,9 +141,9 @@ func (i closingIssue) repo() string { return i.Repository.Owner.Login + "/" + i.
 
 // detail is what only changes with the PR, read once until it does.
 type detail struct {
-	at          string // the PR's updatedAt and head when it was read
-	threads     int
-	AutoMerge   *struct {
+	at        string // the PR's updatedAt and head when it was read
+	threads   int
+	AutoMerge *struct {
 		EnabledAt time.Time `json:"enabledAt"`
 	} `json:"autoMergeRequest"`
 	ReviewDecision string `json:"reviewDecision"`
@@ -185,6 +187,8 @@ func (c *Client) detail(ctx context.Context, p listedPR) (detail, error) {
 // other error returns neither. The merged ones are read again only after a PR
 // has left the open list.
 func (c *Client) OpenPRs(ctx context.Context) ([]gh.OpenPR, []time.Time, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var list []listedPR
 	if err := c.read(ctx, &list, "pr", "list", "--state", "open", "--limit", "100", "--json",
 		"number,title,body,author,headRefName,headRefOid,isDraft,createdAt,updatedAt,labels,mergeStateStatus,statusCheckRollup"); err != nil {
@@ -208,16 +212,16 @@ func (c *Client) OpenPRs(ctx context.Context) ([]gh.OpenPR, []time.Time, error) 
 			return nil, nil, err
 		}
 		open[n.Number] = d
-		p := openPR(n, d)
+		p := c.openPR(n, d)
 		for _, i := range verify {
 			if slices.Contains(p.Closes, i.Number) || strings.HasPrefix(p.HeadRefName, fmt.Sprintf("spec/%d-", i.Number)) &&
-				!slices.ContainsFunc(d.Closing, func(c closingIssue) bool { return c.Number == i.Number }) {
+				!slices.ContainsFunc(d.Closing, func(x closingIssue) bool { return x.Number == i.Number }) {
 				p.VerifyIssue = fmt.Sprintf("#%d", i.Number)
 				break
 			}
 		}
 		for _, i := range d.Closing {
-			if p.VerifyIssue != "" || slices.Contains(p.Closes, i.Number) && c.same(i) {
+			if p.VerifyIssue != "" || c.same(i) {
 				continue
 			}
 			is, ok := flagged[i.URL]
@@ -266,7 +270,7 @@ func (c *Client) same(i closingIssue) bool {
 	return strings.HasSuffix(strings.ToLower("/"+c.in.(inRepo).repo), strings.ToLower("/"+i.repo()))
 }
 
-func openPR(n listedPR, d detail) gh.OpenPR {
+func (c *Client) openPR(n listedPR, d detail) gh.OpenPR {
 	p := gh.OpenPR{Number: n.Number, Title: n.Title, Author: n.Author.Login, HeadRefName: n.HeadRefName, IsDraft: n.IsDraft,
 		ReviewDecision: d.ReviewDecision, MergeState: n.MergeStateStatus, AutoMerge: d.AutoMerge != nil, OpenThreads: d.threads,
 		Moved: n.CreatedAt, MoreFiles: d.ChangedFiles > min(len(d.Files), 100), Landed: gh.TickedIssues(n.Body)}
@@ -294,7 +298,7 @@ func openPR(n listedPR, d detail) gh.OpenPR {
 		}
 	}
 	for _, i := range d.Closing {
-		if i.Repository.Name != "" {
+		if c.same(i) {
 			p.Closes = append(p.Closes, i.Number)
 		}
 	}
@@ -351,6 +355,8 @@ func (c *Client) Finished(ctx context.Context, n int) (bool, error) {
 }
 
 func (c *Client) landedOrDropped(ctx context.Context, n int) (done, dropped bool, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var item struct {
 		State string `json:"state"`
 		URL   string `json:"url"`

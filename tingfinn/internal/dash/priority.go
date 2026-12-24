@@ -757,7 +757,7 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		b.rows[headRow] = h.rows[0]
 	}
 	if len(lines) > 0 || len(heads) > 0 {
-		_, repo, _ := strings.Cut(m.docRepo(), "/")
+		repo := nilsson.RepoName(m.docRepo())
 		layoutBoard(b, ps, clean1(repo), headRow, lines, heads, snap)
 	}
 	switch {
