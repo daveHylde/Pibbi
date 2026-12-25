@@ -41,6 +41,9 @@ AgentManager.prototype.spawn = function (pi, ctx, type, prompt, options) {
 		if (tier) recordGuard(pi, "implementer-tier");
 		if (tier) options = { ...options, model: tier.model, thinkingLevel: options.thinkingLevel ?? (tier.thinkingLevel as typeof options.thinkingLevel) };
 	}
+	// Every subagent that can run commands has its session made here: command-cap.ts gives an idle one no turn of its own.
+	const created = options.onSessionCreated;
+	options = { ...options, onSessionCreated: (session) => (Object.assign(session, { pibbiSubagent: true }), created?.(session)) };
 	return spawn.call(this, pi, ctx, type, prompt, options);
 };
 

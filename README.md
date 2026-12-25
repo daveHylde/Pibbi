@@ -580,15 +580,18 @@ but room: cores and memory, by its size.
   raise it, never lower it.
 - **`--max`.** `heavy --max M <cmd>` states the largest size the job may get,
   for a job known to be light although its records say otherwise (a mostly idle
-  VM, say). `heavy` says both sizes when it caps one. Memory is not limited, so
-  too low a cap can overfill the machine. It is not below `--size`.
+  VM, say). `heavy` says both sizes when it caps one. A job is not held to
+  its size's memory, so too low a maximum can overfill the machine. It is not
+  below `--size`.
 - **Room.** A job starts when its cores and memory both fit beside the running
   ones. Part of the room is for S jobs only, and no larger job counts for more
   than the rest. A later job that fits passes one that does not, until that one
   has waited 10 minutes.
 - **Running.** The job is held to its cores and reads their number in
-  `HEAVY_CORES`; memory is not limited. A `heavy` inside it runs in the same
-  job.
+  `HEAVY_CORES`. A `heavy` inside it runs in the same job.
+- **Cap.** Whatever its size, a job may use 4096 processes and threads, 24 GB
+  of memory and 4 GB of swap. One that reaches either limit is stopped whole;
+  `heavy` says which on its error output and exits 137.
 - **A machine's numbers** are `room` in `~/.config/slots/<hostname>.json`
   (dotfiles' `slots/.config/slots/`): `cores`, `memoryGb`, and `small`, the part
   for S. The sizes are `SIZES` in `scripts/heavy-size.ts`.
@@ -596,6 +599,32 @@ but room: cores and memory, by its size.
 `scripts/slots.ts status --json` gives the room taken and each running or
 waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
 number of jobs at once.
+
+## Command caps
+
+A bash command has a **cap**: 2048 processes and threads, 12 GB of memory and 2 GB of swap. A command that reaches it
+is stopped with everything it started, detached processes included, and its result keeps the output so far and ends
+with the limit it reached. When the machine itself ran out of memory, the result says that instead. This holds for the
+main session and every subagent, `isolated` ones too ([`extensions/command-cap.ts`](extensions/command-cap.ts)).
+`!` and `!!` commands, the verify gate's checks and what a wizard step runs have the same cap.
+
+- A verify gate check stopped at its cap (the command's, or its heavy job's) is not a failed test: the round counts as
+  not verified, and the report says which limit.
+- A wizard step stopped at its cap says so in its stage log, also when no session waits for it any more.
+- Each command runs in a systemd user scope of its own, `pibbi-cmd-<id>.scope` in `agents.slice`, with a higher OOM
+  score than the session, so the kernel takes a command first.
+- In [herdr](https://herdr.dev), the scope is bound to herdr's: what a command leaves running ends when herdr's scope does.
+- Aborting or timing out a command, or interrupting a wizard step, ends everything in its scope, also a process that
+  left its process group.
+- A command inside a capped command shares that cap. A heavy job has a scope of its own.
+- A command left in the background is stopped at the cap too, and its session gets one message with the command and
+  the limit: an idle session starts a turn on it, a working one reads it at its next step, without losing what it is
+  doing. None for a command that ends by itself or that the session stops, or whose result already said so, and none
+  to a session that has ended. A finished subagent that is kept for resume gets the message without a turn, and reads
+  it when it is resumed; its parent is not told.
+- A background command that runs out of memory after its Pi has exited leaves a failed unit; the next Pi to run a
+  command clears it.
+- Without a user systemd (macOS, Windows, most containers) a command runs as before, without a cap.
 
 ## Heavy jobs on another machine
 

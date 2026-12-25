@@ -927,7 +927,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					const where = command ? "in the background (end it with kill -- -<the pid in `running`>)" : "in its pane";
 					return text(`${why}: the step has not finished and still runs ${where}; its result will be in ${logFile} and steps/${id}.done\n${tail}${await after()}`);
 				}
-				const report = secret && out.match(/^(received .*|secret .* not stored: .*|interrupted)$/gm)?.join("\n");
+				const report = secret && out.match(/^(received .*|secret .* not stored: .*|Stopped: .*|interrupted)$/gm)?.join("\n");
 				const code = ended ? readFileSync(marker, "utf8").trim() : "";
 				const result = report || `${ended ? `exit ${code}` : `the ${command ? "command" : "pane"} was closed before the step ended: it may have stopped halfway`}\n${tail}`;
 				if (code === "0") {

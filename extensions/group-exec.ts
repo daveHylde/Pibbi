@@ -4,12 +4,15 @@
  * children running; here a timeout takes every process of the group with it.
  * The timeout counts from spawn, or with `startSignal` from the command's signal,
  * so that a wait in line before the work starts has no cap; `signal` cancels it then, or at any later point.
+ * With `capped` it also runs under the cap a bash command has (command-cap.ts).
  *
  * Not an extension: verify-gate and the doctor import it.
  */
 
 import { spawn } from "node:child_process";
 import type { Readable } from "node:stream";
+
+import { scopedSpawn } from "./command-cap.ts";
 
 export interface GroupResult {
 	code: number;
@@ -21,6 +24,8 @@ export interface GroupResult {
 	started?: boolean;
 	/** Set when `signal` aborted: the group was killed, or nothing was spawned. */
 	aborted?: boolean;
+	/** With `capped`: why the command was stopped at its cap (`code` is then 137). */
+	stopped?: string;
 }
 
 /** Output kept per stream: the tail, which is what callers report. */
@@ -30,7 +35,7 @@ export function execGroup(
 	command: string,
 	args: string[],
 	// `startSignal`: the command gets a pipe on fd 3 and the timeout starts at its first write there, not at spawn.
-	options: { cwd?: string; timeout: number; env?: NodeJS.ProcessEnv; startSignal?: boolean; signal?: AbortSignal },
+	options: { cwd?: string; timeout: number; env?: NodeJS.ProcessEnv; startSignal?: boolean; signal?: AbortSignal; capped?: boolean },
 ): Promise<GroupResult> {
 	const cancel = options.signal;
 	if (cancel?.aborted) return Promise.resolve({ code: 1, stdout: "", stderr: "", killed: false, aborted: true, ...(options.startSignal && { started: false }) });
@@ -39,7 +44,12 @@ export function execGroup(
 		let stderr = "";
 		let killed = false;
 		let started = false;
-		const child = spawn(command, args, { cwd: options.cwd, env: options.env, detached: true, stdio: ["ignore", "pipe", "pipe", ...(options.startSignal ? ["pipe" as const] : [])] });
+		// The start signal keeps fd 3; the cap's mark comes after it.
+		const markFd = options.startSignal ? 4 : 3;
+		const scope = options.capped ? scopedSpawn(command, args, markFd, options.env) : undefined;
+		const pipes = (options.startSignal ? 1 : 0) + (scope ? 1 : 0);
+		const child = spawn(scope?.file ?? command, scope?.args ?? args, { cwd: options.cwd, env: scope?.env ?? options.env, detached: true, stdio: ["ignore", "pipe", "pipe", ...Array<"pipe">(pipes).fill("pipe")] });
+		if (scope) (child.stdio[markFd] as Readable).on("data", scope.mark);
 		let timer: NodeJS.Timeout | undefined;
 		let aborted = false;
 		const killGroup = () => {
@@ -47,6 +57,8 @@ export function execGroup(
 				if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
 			} catch { // coverage-ignore: the group is already gone
 			} // coverage-ignore: end of that catch
+			// Also what left the group.
+			scope?.kill();
 		};
 		const startTimer = () => {
 			timer = setTimeout(() => {
@@ -70,17 +82,27 @@ export function execGroup(
 		});
 		child.stdout!.on("data", (d: Buffer) => (stdout = (stdout + d.toString()).slice(-OUTPUT_CAP)));
 		child.stderr!.on("data", (d: Buffer) => (stderr = (stderr + d.toString()).slice(-OUTPUT_CAP)));
-		const end = (code: number, errors = stderr) => {
+		let ending = false;
+		const end = async (code: number, errors = stderr, sigkilled = false) => {
+			ending = true;
 			clearTimeout(timer);
+			const stopped = await scope?.stopped(sigkilled);
 			cancel?.removeEventListener("abort", abort);
-			resolve({ code, stdout, stderr: errors, killed, ...(start && { started }), ...(aborted && { aborted }) });
+			resolve({ code: stopped ? 137 : code, stdout, stderr: errors, killed, ...(start && { started }), ...(aborted && { aborted }), ...(stopped && { stopped }) });
 		};
 		child.on("error", (error) => {
-			end(1, `${stderr}${String(error)}`);
+			void end(1, `${stderr}${String(error)}`);
 		});
 		// `close` waits for the pipes, so a child still holding them keeps the timeout armed.
-		child.on("close", (code) => {
-			end(code ?? 1);
+		child.on("close", (code, signal) => {
+			if (ending) return;
+			// No scope could be made, so nothing ran: once more, as it is.
+			if (scope && !scope.ran && !killed && !aborted && code !== null) {
+				clearTimeout(timer);
+				cancel?.removeEventListener("abort", abort);
+				return resolve(execGroup(command, args, { ...options, capped: false }));
+			}
+			void end(code ?? 1, stderr, code === 137 || signal === "SIGKILL");
 		});
 	});
 }

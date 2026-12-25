@@ -312,10 +312,11 @@ export function gateCommand(json: string | undefined): string | undefined {
 // `heavy` ended without running it, so `code` and `output` are heavy's and say nothing about the code either.
 // `cancelled`: the round was cancelled while it waited or ran. `moved`: the full check passed, but the working tree
 // changed while it waited or ran, so no state has the pass.
+// `stopped`: why it was stopped at its cap on processes and memory (the command's, or its `heavy` job's).
 // `kind`: which of the two it is, unset where the repo names no targeted check. `why`: why that one ran, or did not
 // run again (a pass on this exact state).
 export type CheckKind = "targeted" | "full";
-export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string; unstarted?: boolean; cancelled?: boolean; moved?: boolean; kind?: CheckKind; why?: string };
+export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; stopped?: string; tmpFull?: string; unstarted?: boolean; cancelled?: boolean; moved?: boolean; kind?: CheckKind; why?: string };
 export const checkName = (kind: CheckKind | undefined): string => (kind === "targeted" ? "Targeted check" : kind === "full" ? "Full check" : "Checks");
 
 // The temp directory's file system, as `statfs` gives it.
@@ -414,7 +415,7 @@ export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckR
 		missing = true;
 		checksOk = undefined;
 	} else if (check === "unconfigured") missing = true;
-	else if (check?.killed) {
+	else if (check?.killed || check?.stopped) {
 		missing = true;
 		checksOk = undefined;
 	} else if (check && !check.ok) checksOk = false;
@@ -434,7 +435,13 @@ export function describeCheck(check: CheckResult): { note: string; status?: stri
 	if (check.cancelled) return { note, status: "NOT VERIFIED: the check was cancelled" };
 	if (check.tmpFull) return { note, status: `NOT VERIFIED: the temp directory is full (${check.tmpFull})` };
 	if (check.unstarted) return { note, status: `NOT VERIFIED: heavy did not start the check (exit ${check.code})` };
-	const result = check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`;
+	const result = check.killed
+		? "not verified (timed out)"
+		: check.stopped
+			? `not verified (${check.stopped.replace(/^S/, "s")})`
+			: check.ok
+				? "pass"
+				: `FAIL (exit ${check.code})`;
 	return { note, status: `${checkName(check.kind)} ${result}${check.why ? ` (${check.why})` : ""}` };
 }
 
