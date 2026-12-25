@@ -261,7 +261,11 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 		clearInterval(poll);
 		for (const watcher of watchers) watcher.close();
 		end();
-		if (memoryEvent) void scope.ask();
+		// The notices come in no order, so the one of the memory may be still to come. The count is final in an empty
+		// scope; where its file is gone too, systemd knows.
+		const memory = read("memory.events");
+		hitOwnMax ||= /^max [1-9]/m.test(memory);
+		if (memoryEvent || !/^oom_kill 0$/m.test(memory)) void scope.ask();
 	}
 	for (const file of ["pids.events", "memory.events", "cgroup.events"]) {
 		try {
