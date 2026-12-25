@@ -1116,8 +1116,8 @@ Subagents, workflows and `pi -p` runs are left alone.
 
 `/work` alone lists the open issues to pick from, by Priority (the project field
 on GitHub, a `priority:*` label on Gitea) and then age, without blocked ones and
-ones with an `on:` label. A session started on a branch `123-…` whose issue is
-open links itself. You are warned when the issue already carries another
+ones with an `on:` label. A session started on a branch `123-…` or `spec/123-…`
+(any `<type>/`) whose issue is open links itself. You are warned when the issue already carries another
 machine's label, or another session on this machine has it.
 
 Closing the session removes the label, but not while another session on this

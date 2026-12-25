@@ -1,12 +1,12 @@
 /**
  * `/work`: link this session to an issue. The issue gets the label `on:<machine>` and the working Status, and the herdr
  * tab the issue's number (task-name keeps it there). `/work <n>` links, `/work` alone lists the open issues by Priority,
- * and a session on a branch `<n>-…` links itself.
+ * and a session on a branch `<n>-…` or `<type>/<n>-…` (`spec/12-…`) links itself.
  *
  * `<machine>` is `pibbi.machines["<hostname>"]` in the agent settings, else the hostname up to its first dot.
  *
  * Closing the session removes the label, unless another session on this machine has the issue. Each link is a file
- * `${XDG_STATE_HOME:-~/.local/state}/pibbi/work/<pid>-<issue>.json`, so that the next start removes what a crash left.
+ * `${XDG_STATE_HOME:-~/.local/state}/pibbi/work/<pid>-<repo>-<issue>.json`, so that the next start removes what a crash left.
  *
  * Only the interactive session writes: subagents and `pi -p` runs are left alone. Forge calls run in the background.
  */
@@ -182,7 +182,7 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		}
 		enqueue(ctx, 0, async () => {
 			const git = await pi.exec("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: ctx.cwd, timeout: 5000 });
-			const n = Number(/^(\d+)-/.exec(git.stdout.trim())?.[1]);
+			const n = Number(/^(?:[a-z]+\/)?(\d+)-/.exec(git.stdout.trim())?.[1]);
 			if (n && linked === undefined) await link(ctx, n, "branch", false);
 		});
 	});

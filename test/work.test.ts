@@ -476,9 +476,14 @@ test("a session on an issue's branch links itself; a closed, unknown or pull req
 	await s.start();
 	assert.deepEqual(gh.issues[5].labels, [ON]);
 	assert.equal(gh.issues[5].item!.status, "In Progress");
+	for (const branch of ["spec/5-map-tiles", "feat/5-map-tiles"]) {
+		const typed = forge(tiles());
+		await session({ gh: typed, branch }).start();
+		assert.deepEqual(typed.issues[5].labels, [ON], branch);
+	}
 	assert.equal(s.tab.label, "#5 Map tiles");
 
-	for (const [branch, more] of [["5-x", { state: "CLOSED" }], ["5-x", { pr: true }], ["99-gone", {}], ["main", {}], ["spec/5-x", {}]] as const) {
+	for (const [branch, more] of [["5-x", { state: "CLOSED" }], ["5-x", { pr: true }], ["99-gone", {}], ["main", {}], ["fix/prod-triage-5", {}], ["a/b/5-x", {}]] as const) {
 		const fake = forge(tiles(more));
 		const other = session({ gh: fake, branch });
 		await other.start();
