@@ -12,6 +12,7 @@ import { inParts } from "./parts.ts";
 import verifyGate, { findHeavy } from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
+import { allDead, forty, scoped, smallCaps } from "./caps.ts";
 import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart, STRICT_GLOBS, strictPath } from "../extensions/verify-gate/lib.ts";
 
 const test = inParts(7); // also run by verify-gate.part*.test.ts
@@ -4535,3 +4536,67 @@ test("ciChecks is read at the branch's fork point: the branch cannot name or dro
 	expect(await dropped.verifyGate()).toContain("CI passed it on this commit");
 	expect(commands(dropped)).toEqual([]);
 });
+
+test("a check over its command cap is stopped, reported as that and not recorded as a failed test", scoped, async () => {
+	const pids = join(await tempDir("vg-cap-"), "pids");
+	await smallCaps(async () => {
+		// gateHost runs a check for real only through a `heavy`.
+		const h = await gateHost({ check: `echo before; ${forty(pids)}` }, {}, (await fakeHeavy(1)).path);
+		await h.write("a.ts", "2\n");
+		await h.taskDone();
+		const report = h.messages.at(-1)!;
+		expect(report).toContain("verify-gate round 1: not verified");
+		expect(report).toContain("Checks not verified (stopped: the command reached its limit of 20 processes and threads. All its processes were killed.)");
+		expect(report).toContain("before");
+		expect(report).not.toContain("FAIL");
+		expect(h.spawned).toEqual([]);
+		await allDead(pids);
+	});
+});
+
+test("a check through heavy that heavy stopped at the job's cap is reported as that", async () => {
+	const said = "the job reached its limit of 24 GB of memory. All its processes were killed.";
+	const heavy = await fakeHeavy(0, `echo >&3; echo 'heavy: stopped: ${said}' >&2; exit 137`);
+	const h = await gateHost({ check: "true" }, {}, heavy.path);
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.messages.at(-1)).toContain("verify-gate round 1: not verified");
+	expect(h.messages.at(-1)).toContain(`Checks not verified (stopped: ${said})`);
+	expect(h.messages.at(-1)).not.toContain("FAIL");
+});
+
+test("with heavy and a command cap, the start signal still arrives and the check keeps its exit code", scoped, async () => {
+	await smallCaps(async () => {
+		const heavy = await fakeHeavy(1);
+		const h = await gateHost({ check: "cat /proc/self/cgroup; ls /proc/$$/fd; exit 7", checkTimeoutMinutes: 0.01 }, {}, heavy.path);
+		await h.write("a.ts", "2\n");
+		await h.taskDone();
+		const report = h.messages.at(-1)!;
+		expect(report).toContain("pibbi-cmd-");
+		expect(report).toContain("exit 7");
+		expect(report).not.toMatch(/^[349]$/m);
+		expect(heavy.calls()).toBe("called\n");
+	});
+});
+
+test("execGroup capped: where no scope can be made, the command runs as before, exactly once", async () => {
+	const bin = await tempDir("vg-nocap-");
+	const ran = join(bin, "ran");
+	writeFileSync(join(bin, "systemd-run"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+	const r = await execGroup("bash", ["-c", `echo ran >>'${ran}'; echo out; echo err >&2; exit 4`], { timeout: 30_000, capped: true, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+	expect(r).toEqual({ code: 4, stdout: "out\n", stderr: "err\n", killed: false });
+	expect(readFileSync(ran, "utf8")).toBe("ran\n");
+});
+
+for (const stop of ["timeout", "cancel"] as const) {
+	test(`execGroup capped: ${stop} kills what left the process group too`, scoped, async () => {
+		const pids = join(await tempDir("vg-capstop-"), "pids");
+		await smallCaps(async () => {
+			const cancel = new AbortController();
+			if (stop === "cancel") setTimeout(() => cancel.abort(), 1000);
+			const r = await execGroup("bash", ["-c", `setsid sleep 30 >/dev/null 2>&1 & echo $! >'${pids}'; wait`], { timeout: stop === "timeout" ? 1000 : 30_000, capped: true, signal: cancel.signal });
+			expect(stop === "timeout" ? r.killed : r.aborted).toBe(true);
+			await allDead(pids);
+		});
+	});
+}

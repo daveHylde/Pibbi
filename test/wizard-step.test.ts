@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { pty, shellQuote } from "./pty.ts";
+import { allDead, forty, scoped, SMALL, smallCaps, STOPPED } from "./caps.ts";
 import { tmpDir } from "./sandbox.ts";
 
 const STEP = fileURLToPath(new URL("../extensions/wizard/step.sh", import.meta.url));
@@ -286,4 +287,67 @@ test("a script that leaves the terminal raw still lets Enter close its pane", as
 	t.send("\r");
 	await t.done;
 	assert.equal(marker(dir, "i"), "4");
+});
+
+/** `step.sh`, a process of its own, gets the small caps from a module loaded ahead of its cap runner. */
+function stepCaps<T>(run: () => Promise<T>) {
+	const preset = join(tmp(), "small-caps.mjs");
+	writeFileSync(preset, `globalThis[Symbol.for("pibbi.command-cap")] ??= ${JSON.stringify(SMALL)};`);
+	return smallCaps(run, { NODE_OPTIONS: `--import=${preset}` });
+}
+
+test("a command step over the cap is stopped with everything it started, and its log says which limit", scoped, async () => {
+	const pids = join(tmp(), "pids");
+	await stepCaps(async () => {
+		const { dir, r, log } = run("c", `echo before; ${forty(pids)}`);
+		assert.equal(r.status, 0);
+		assert.match(log, /\nbefore\n/);
+		assert.match(log, STOPPED);
+		assert.match(log, / exit 137 ===\n$/);
+		assert.equal(marker(dir, "c"), "137");
+		assert.ok(!existsSync(join(dir, "running")));
+		await allDead(pids);
+	});
+});
+
+test("an interactive step and a secret's sink over the cap are stopped, and the log says which limit", scoped, async () => {
+	await stepCaps(async () => {
+		for (const kind of ["interactive", "sink"]) {
+			const dir = tmp();
+			const pids = join(tmp(), "pids");
+			if (kind === "sink") await secret(dir, "API_TOKEN", forty(pids), TOKEN);
+			else {
+				const t = helper(dir, "s", "--interactive", forty(pids));
+				await t.waitFor(/Press Enter to close this pane: /);
+				t.send("\r");
+				await t.done;
+			}
+			assert.equal(marker(dir, "s"), "137", kind);
+			assert.match(logOf(dir), STOPPED, kind);
+			assert.ok(!everything(dir).includes(TOKEN));
+			await allDead(pids);
+		}
+	});
+});
+
+test("a step runs capped below the cap too, with the same output and exit code", scoped, async () => {
+	await stepCaps(async () => {
+		const { dir, log } = run("b", "cat /proc/self/cgroup; exit 3");
+		assert.match(log, /pibbi-cmd-[a-z0-9]+\.scope/);
+		assert.doesNotMatch(log, /Stopped:/);
+		assert.equal(marker(dir, "b"), "3");
+	});
+});
+
+test("a step where no scope can be made, or no node runs, runs as before, exactly once", () => {
+	for (const broken of ["systemd-run", "node"]) {
+		const bin = tmp();
+		const ran = join(bin, "ran");
+		writeFileSync(join(bin, broken), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		const dir = tmp();
+		spawnSync("bash", [STEP, dir, "n", `echo ran >>${ran}; echo out; exit 4`], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+		assert.equal(readFileSync(ran, "utf8"), "ran\n", broken);
+		assert.match(logOf(dir), /\nout\n/);
+		assert.equal(marker(dir, "n"), "4");
+	}
 });

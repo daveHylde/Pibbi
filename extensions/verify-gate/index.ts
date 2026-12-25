@@ -571,16 +571,20 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		if (sha && !signal.aborted) return { command, ok: true, code: 0, output: "", moved: await recordPass(c.state), kind, why: `CI passed it on this commit, ${sha.slice(0, 7)}` };
 		const args = [command, "check", ...plan.files];
 		const slots = heavy();
+		// Capped as a bash command is. A `heavy` job has a scope and caps of its own: in the command's is only its wait in line.
 		const r = slots
-			? await exec(slots, ["bash", "-c", HEAVY_START, "bash", ...args], { cwd: c.root, timeout: cap, startSignal: true, signal })
-			: await exec("bash", ["-c", ...args], { cwd: c.root, timeout: cap, signal });
+			? await exec(slots, ["bash", "-c", HEAVY_START, "bash", ...args], { cwd: c.root, timeout: cap, startSignal: true, signal, capped: true })
+			: await exec("bash", ["-c", ...args], { cwd: c.root, timeout: cap, signal, capped: true });
 		if (r.aborted) return { command, ok: false, code: r.code, output: "", cancelled: true };
 		const out = `${r.stdout}\n${r.stderr}`.trim();
+		// Stopped at its cap: the command's, or the `heavy` job's, which heavy says on stderr.
+		const byHeavy = r.code === 137 ? /^heavy: stopped: (.*)$/m.exec(r.stderr)?.[1] : undefined;
+		const stopped = r.stopped ?? (byHeavy && `Stopped: ${byHeavy}`);
 		// `heavy` gave up before running it: not the check's failure.
-		const unstarted = r.started === false;
-		const ok = !r.killed && !unstarted && r.code === 0;
+		const unstarted = !stopped && r.started === false;
+		const ok = !r.killed && !stopped && !unstarted && r.code === 0;
 		// Read right after the check, before the gate writes anything there itself.
-		const tmpFull = ok || unstarted ? undefined : await fullTemp(out);
+		const tmpFull = ok || unstarted || stopped ? undefined : await fullTemp(out);
 		// Failing output past the tail goes to a log file the report names; a passing check's output is never shown.
 		let tail = out;
 		if (!ok && out.length > CHECK_TAIL) {
@@ -590,17 +594,17 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 				.then(() => true, () => false);
 			tail = `…${out.slice(-CHECK_TAIL)}${saved ? `\n(full output: ${log})` : ""}`;
 		}
-		const output = (r.killed ? `(killed after ${cap / 60_000} minutes)\n` : "") + tail;
+		const output = (r.killed ? `(killed after ${cap / 60_000} minutes)\n` : "") + (stopped ? `(${stopped})\n` : "") + tail;
 		let moved = false;
 		if (!tree) {
 			if (ok) targetedPassed.set(c.root, c.state);
 		} else if (ok) moved = await recordPass(tree);
-		// a timeout, a full temp directory or a check `heavy` never started disproves nothing
-		else if (!r.killed && !tmpFull && !unstarted) {
+		// a timeout, a stop at a cap, a full temp directory or a check `heavy` never started disproves nothing
+		else if (!r.killed && !stopped && !tmpFull && !unstarted) {
 			if (!(await proofOwed(c.root))) await writeLine(c.root, { tree, fork: "" }, FULL_OWED);
 			if ((await readLine(c.root, FULL_PASS))?.tree === tree) await writeLine(c.root, undefined, FULL_PASS);
 		}
-		return { command, ok, code: r.code, output, killed: r.killed, tmpFull, unstarted, moved, kind, why };
+		return { command, ok, code: r.code, output, killed: r.killed, stopped, tmpFull, unstarted, moved, kind, why };
 	}
 
 	// Collapsed: the short summary (or the content itself when it is already short). Expanded: everything the agent got.
@@ -948,6 +952,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 						unstarted: !!ran?.unstarted,
 						cancelled: !!ran?.cancelled,
 						timedOut: !!ran?.killed,
+						stopped: ran?.stopped,
 						stalled: (!!ran?.killed && !ran.tmpFull) || reviewers.some((r) => retryable(reports[r] ?? "", "FINDINGS")),
 						noVerdict: reviewers.some((r) => !hasVerdict(reports[r] ?? "") && !staleAgent(reports[r] ?? "") && !retryable(reports[r] ?? "", "FINDINGS")),
 						proveMissing: j.prove === "not verified" && !staleAgent(proveReport ?? ""),
@@ -973,7 +978,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			const tmpFull = reports.find((r) => r.tmpFull)?.tmpFull;
 			const unstarted = reports.some((r) => r.unstarted);
 			const cancelled = reports.some((r) => r.cancelled);
-			const spared = !!tmpFull || unstarted || cancelled || reports.some((r) => r.timedOut);
+			const spared = !!tmpFull || unstarted || cancelled || reports.some((r) => r.timedOut || r.stopped);
 			if ((step === "done" || (step === "not verified" && !spared)) && failingHere().length > 0) {
 				await stillFailing(); // an earlier check or prove-it-works failure is unresolved
 				return result;
@@ -996,6 +1001,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					...(tmpFull ? [`NOT VERIFIED: the temp directory is full (${tmpFull}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round`] : []),
 					...(unstarted ? ["NOT VERIFIED: heavy did not start the check: its output says why, it says nothing about your code, and this round counts as no fix round"] : []),
 					...(cancelled ? ["NOT VERIFIED: the check was cancelled: it says nothing about your code, and this round counts as no fix round"] : []),
+					...(reports.some((r) => r.stopped) ? ["NOT VERIFIED: a check was stopped before it finished, its output says why, and this round counts as no fix round"] : []),
 					...(reports.some((r) => r.stale) ? ["Pibbi was updated under this session; restart pi (an agent type the gate launches is unknown now)"] : []),
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),

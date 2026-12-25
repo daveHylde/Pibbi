@@ -606,7 +606,11 @@ A bash command has a **cap**: 2048 processes and threads, 12 GB of memory and 2 
 is stopped with everything it started, detached processes included, and its result keeps the output so far and ends
 with the limit it reached. When the machine itself ran out of memory, the result says that instead. This holds for the
 main session and every subagent, `isolated` ones too ([`extensions/command-cap.ts`](extensions/command-cap.ts)).
-`!` and `!!` commands, the verify gate's checks and the wizard's commands have no cap.
+`!` and `!!` commands, the verify gate's checks and what a wizard step runs have the same cap.
+
+- A verify gate check stopped at its cap (the command's, or its heavy job's) is not a failed test: the round counts as
+  not verified, and the report says which limit.
+- A wizard step stopped at its cap says so in its stage log, also when no session waits for it any more.
 
 - Each command runs in a systemd user scope of its own, `pibbi-cmd-<id>.scope` in `agents.slice`, with a higher OOM
   score than the session, so the kernel takes a command first.
