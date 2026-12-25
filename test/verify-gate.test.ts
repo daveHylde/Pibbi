@@ -4540,7 +4540,8 @@ test("ciChecks is read at the branch's fork point: the branch cannot name or dro
 test("a check over its command cap is stopped, reported as that and not recorded as a failed test", scoped, async () => {
 	const pids = join(await tempDir("vg-cap-"), "pids");
 	await smallCaps(async () => {
-		const h = await gateHost({ check: `echo before; ${forty(pids)}` });
+		// gateHost runs a check for real only through a `heavy`.
+		const h = await gateHost({ check: `echo before; ${forty(pids)}` }, {}, (await fakeHeavy(1)).path);
 		await h.write("a.ts", "2\n");
 		await h.taskDone();
 		const report = h.messages.at(-1)!;

@@ -16,6 +16,9 @@
 # runs, <state dir>/running holds "<id> <pid>". The helper itself exits 0 whatever the step did: the code is in the
 # log and the marker. A pane it was started in with exec closes with it.
 #
+# Whatever a step runs has the cap on processes and memory a bash command has; at it, everything it started is killed
+# and the log says which limit, whether or not a session still waits.
+#
 # A command runs under `script` (a pty, so stderr and colours behave as in a terminal) and its output goes to the log.
 #
 # An interactive command has the pane to itself. Nothing it shows is logged, as it may repeat what the user types.
@@ -36,6 +39,14 @@ mkdir -p "$dir/steps"
 log=$dir/stage.log
 rm -f "$dir/steps/$id.done"
 printf '%s %s\n' "$id" "$$" >"$dir/running"
+
+# `capped` is "$@" under the cap a bash command has (cap-run.ts): a stop at it is said on the output and, unless $1 is
+# empty, added to the log $1. Without a node that can run that, "$@" as it is.
+under_cap() {
+	local run=(node --experimental-strip-types --no-warnings "${BASH_SOURCE[0]%/*}/cap-run.ts")
+	capped=("${@:2}")
+	! "${run[@]}" --probe </dev/null >/dev/null 2>&1 || capped=("${run[@]}" "$1" "${capped[@]}")
+}
 
 say() { printf '%s\n' "$*"; printf '%s\n' "$*" >>"$log"; }
 
@@ -61,11 +72,14 @@ interrupted() {
 }
 
 command_step() {
-	local pid
+	local pid line shell=${SHELL:-/bin/sh}
+	# the cap goes inside `script`, which stays outside it to relay what the command said up to the stop
+	under_cap '' "$shell" -c "$1"
+	printf -v line '%q ' "${capped[@]}"
 	# the log gets the output without the pty's carriage returns; the pane gets it unbuffered, so prompts show
 	exec 4> >(sed 's/\r$//' >>"$log")
 	pid=$!
-	script -qefc "$1" /dev/null | tee /dev/fd/4
+	SHELL=$BASH script -qefc "SHELL=$(printf %q "$shell") exec $line" /dev/null | tee /dev/fd/4
 	code=${PIPESTATUS[0]}
 	exec 4>&-
 	wait "$pid"
@@ -83,7 +97,8 @@ await() {
 }
 
 interactive_step() {
-	(trap - INT TERM HUP QUIT; exec bash -c "$1") <&0 &
+	under_cap "$log" bash -c "$1"
+	(trap - INT TERM HUP QUIT; exec "${capped[@]}") <&0 &
 	await $!
 	printf 'interactive: output not logged\n' >>"$log"
 	((code == 0)) && printf '\nDone. This pane closes by itself.\n' || printf '\nIt failed: exit %s. ' "$code"
@@ -154,7 +169,8 @@ secret_step() {
 			env_sink "${sink#env:}" >/dev/null 2>&1
 			code=$?
 		else
-			printf '%s' "$value" | (trap - INT TERM HUP QUIT; exec bash -c "$sink") >/dev/null 2>&1 &
+			under_cap "$log" bash -c "$sink"
+			printf '%s' "$value" | (trap - INT TERM HUP QUIT; exec "${capped[@]}") >/dev/null 2>&1 &
 			await $!
 		fi
 		say "received $name, ${#value} chars, sink exit $code"

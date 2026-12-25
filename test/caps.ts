@@ -17,7 +17,8 @@ export const STOPPED = /Stopped: the command reached its limit of 20 processes a
 
 /** Runs `run` with a reachable systemd, the small caps and `env`. */
 export async function smallCaps<T>(run: () => Promise<T>, env: Record<string, string> = {}): Promise<T> {
-	const set = { ...BUS, ...env };
+	// SMALL.self is no real unit: nothing to bind to, as there is outside herdr.
+	const set = { ...BUS, HERDR_PANE_ID: "", ...env };
 	const before = Object.keys(set).map((name) => [name, process.env[name]] as const);
 	const settings = { ...capSettings };
 	Object.assign(process.env, set);

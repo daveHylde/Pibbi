@@ -1,14 +1,15 @@
 /**
  * command-cap — each bash command runs in a systemd user scope of its own with a **cap** on processes and memory
  * (#760). A command that reaches it is stopped with everything it started, and its result says so. Only this module
- * knows about systemd: callers take `cappedBashOperations` as Pi's `BashOperations`.
+ * knows about systemd: callers take `cappedBashOperations` as Pi's `BashOperations`, or, where they spawn their own
+ * processes, `scopedSpawn` (#762: group-exec.ts, wizard/cap-run.ts).
  *
  * Pi's own exec still runs the command, so output, exit code, timeout, abort and idle-pipe waiting stay Pi's. Its shell
  * `exec`s `systemd-run`, so the pid Pi spawned stays the leader of the process group it kills. The scope's first shell
  * prints a mark with its cgroup before the command: no mark, nothing ran, and the command runs as without a cap.
  *
- * Importing it gives every session's plain bash tool the cap, `isolated` subagents included: they load no extensions,
- * but share `AgentSession` with the session that started them.
+ * Importing it gives every session's plain bash tool and `!` the cap, `isolated` subagents included: they load no
+ * extensions, but share `AgentSession` with the session that started them.
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -43,20 +44,22 @@ export const capSettings: Settings = ((globalThis as { [key: symbol]: unknown })
 /** A longer command does not fit in the environment variable that carries it to the scope. */
 const MAX_COMMAND_BYTES = 131_000;
 
-// The scope's first shell. No single quotes: it is quoted with them. Descriptor 3 holds the command's stderr, so what
-// systemd-run says never reaches the output.
-const INNER = [
-	"exec 2>&3 3>&-",
-	'echo "$_pibbi_oom" 2>/dev/null >/proc/self/oom_score_adj',
-	"read -r _pibbi_cgroup </proc/self/cgroup",
-	// Without the mark written the command must not run: it would run again.
-	'printf "\\001%s %s\\n" "$_pibbi_mark" "${_pibbi_cgroup#0::}" || exit 125',
-	'if [ -n "${_pibbi_bash_env+x}" ]; then export BASH_ENV="$_pibbi_bash_env"; fi',
-	'if [ -n "${_pibbi_invocation+x}" ]; then export INVOCATION_ID="$_pibbi_invocation"; else unset INVOCATION_ID; fi',
-	'set -- "$_pibbi_command"',
-	"unset _pibbi_cgroup _pibbi_oom _pibbi_mark _pibbi_bash_env _pibbi_invocation _pibbi_command",
-	'exec "$0" -c "$1"',
-].join("\n");
+// The scope's first shell. No single quotes: it is quoted with them. Descriptor `stderr` holds the command's, so what
+// systemd-run says never reaches the output. The mark goes to descriptor `mark`; `run` then runs the command.
+const inner = (stderr: number, mark: number, run: string[]) =>
+	[
+		`exec 2>&${stderr} ${stderr}>&-`,
+		'echo "$_pibbi_oom" 2>/dev/null >/proc/self/oom_score_adj',
+		"read -r _pibbi_cgroup </proc/self/cgroup",
+		// Without the mark written the command must not run: it would run again.
+		`printf "\\001%s %s\\n" "$_pibbi_mark" "\${_pibbi_cgroup#0::}" >&${mark} || exit 125`,
+		'if [ -n "${_pibbi_bash_env+x}" ]; then export BASH_ENV="$_pibbi_bash_env"; fi',
+		'if [ -n "${_pibbi_invocation+x}" ]; then export INVOCATION_ID="$_pibbi_invocation"; else unset INVOCATION_ID; fi',
+		...run,
+	].join("\n");
+const UNSET = "unset _pibbi_cgroup _pibbi_oom _pibbi_mark _pibbi_bash_env _pibbi_invocation _pibbi_command";
+// A bash command, taken from the environment; its mark is in the output.
+const BASH_INNER = inner(3, 1, ['set -- "$_pibbi_command"', UNSET, 'exec "$0" -c "$1"']);
 
 /** Above the session's and herdr's, so the kernel takes a command first. */
 function oomScore(): number {
@@ -80,12 +83,43 @@ function place(): { bind?: string } | undefined {
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
-function scopeCommand(unit: string, cap: Cap, bind: string | undefined): string {
+/** The bash line that runs `script` in the scope, with `params` as its arguments. */
+function scopeCommand(unit: string, cap: Cap, bind: string | undefined, stderr: number, script: string, params = ""): string {
 	const properties = [`TasksMax=${cap.tasks}`, `MemoryMax=${cap.memory}`, `MemorySwapMax=${cap.swap}`, "OOMPolicy=kill"];
 	if (bind) properties.push(`BindsTo=${bind}`, `After=${bind}`);
 	const args = ["--user", "--scope", "--quiet", "--expand-environment=no", `--slice=${capSettings.slice}`, `--unit=${unit}`];
 	for (const property of properties) args.push("-p", property);
-	return `exec 3>&2; exec systemd-run ${args.map(quote).join(" ")} -- "$0" -c ${quote(INNER)} "$0" 2>/dev/null`;
+	return `exec ${stderr}>&2; exec systemd-run ${args.map(quote).join(" ")} -- "$0" -c ${quote(script)} "$0"${params} 2>/dev/null`;
+}
+
+/** The scope one command is to get. */
+function newScope() {
+	const cap: Cap = { tasks: capSettings.tasks, memory: capSettings.memory, swap: capSettings.swap };
+	const id = randomBytes(8).toString("hex");
+	return { cap, id, unit: `pibbi-cmd-${id}.scope` };
+}
+
+/** `source` for the shell that makes the scope, what must reach the command but not the shells before it set aside. */
+function heldEnv(source: NodeJS.ProcessEnv, id: string): NodeJS.ProcessEnv {
+	const { BASH_ENV, INVOCATION_ID, ...env } = source;
+	Object.assign(env, { _pibbi_mark: id, _pibbi_oom: String(oomScore()) });
+	if (BASH_ENV !== undefined) env._pibbi_bash_env = BASH_ENV;
+	if (INVOCATION_ID !== undefined) env._pibbi_invocation = INVOCATION_ID;
+	return env;
+}
+
+/** Takes what arrives until the mark: then the watch on the scope it names, and what else had arrived. */
+function markReader({ cap, id, unit }: ReturnType<typeof newScope>) {
+	const mark = `\x01${id} `;
+	let held = Buffer.alloc(0);
+	return (data: Buffer) => {
+		held = Buffer.concat([held, data]);
+		const start = held.indexOf(mark);
+		const newline = start < 0 ? -1 : held.indexOf("\n", start);
+		if (newline < 0) return;
+		const scope = watchScope(unit, join("/sys/fs/cgroup", held.toString("utf8", start + mark.length, newline)), cap);
+		return { scope, rest: Buffer.concat([held.subarray(0, start), held.subarray(newline + 1)]) };
+	};
 }
 
 /** Pi's shell environment, for a caller that gives none. */
@@ -195,28 +229,19 @@ export function cappedBashOperations(options?: { shellPath?: string }): BashOper
 		async exec(command, cwd, run) {
 			const at = place();
 			if (!at || Buffer.byteLength(command) > MAX_COMMAND_BYTES) return local.exec(command, cwd, run);
-			const cap: Cap = { tasks: capSettings.tasks, memory: capSettings.memory, swap: capSettings.swap };
-			const id = randomBytes(8).toString("hex");
-			const unit = `pibbi-cmd-${id}.scope`;
-			const mark = `\x01${id} `;
-			const { BASH_ENV, INVOCATION_ID, ...env } = run.env ?? shellEnv();
-			Object.assign(env, { _pibbi_mark: id, _pibbi_command: command, _pibbi_oom: String(oomScore()) });
-			// Kept from the shells before the command's own.
-			if (BASH_ENV !== undefined) env._pibbi_bash_env = BASH_ENV;
-			if (INVOCATION_ID !== undefined) env._pibbi_invocation = INVOCATION_ID;
+			const made = newScope();
+			const env = heldEnv(run.env ?? shellEnv(), made.id);
+			env._pibbi_command = command;
 
 			let scope: ReturnType<typeof watchScope> | undefined;
-			let held = Buffer.alloc(0);
+			const read = markReader(made);
 			const onData = (data: Buffer) => {
 				if (scope) return run.onData(data);
-				// Until the mark, which may share a chunk with the command's stderr.
-				held = Buffer.concat([held, data]);
-				const start = held.indexOf(mark);
-				const newline = start < 0 ? -1 : held.indexOf("\n", start);
-				if (newline < 0) return;
-				scope = watchScope(unit, join("/sys/fs/cgroup", held.toString("utf8", start + mark.length, newline)), cap);
-				const rest = Buffer.concat([held.subarray(0, start), held.subarray(newline + 1)]);
-				if (rest.length) run.onData(rest);
+				// The mark may share a chunk with the command's stderr.
+				const marked = read(data);
+				if (!marked) return;
+				scope = marked.scope;
+				if (marked.rest.length) run.onData(marked.rest);
 			};
 			const tell = () => {
 				if (scope?.message) run.onData(Buffer.from(`\n${scope.message}\n`));
@@ -227,15 +252,10 @@ export function cappedBashOperations(options?: { shellPath?: string }): BashOper
 			// Just after Pi's own timeout: output from a process outside the group would keep Pi waiting for ever.
 			const timer = run.timeout ? setTimeout(kill, run.timeout * 1000 + 200).unref() : undefined;
 			try {
-				const result = await local.exec(scopeCommand(unit, cap, at.bind), cwd, { ...run, env, onData });
+				const result = await local.exec(scopeCommand(made.unit, made.cap, at.bind, 3, BASH_INNER), cwd, { ...run, env, onData });
 				// systemd-run failed, so nothing ran.
 				if (!scope) return await local.exec(command, cwd, run);
-				// A scope killed for memory takes its shell with it (SIGKILL).
-				if (result.exitCode === 137) await ended(scope);
-				else {
-					await new Promise(setImmediate);
-					scope.check();
-				}
+				await stopMessage(scope, result.exitCode === 137);
 				tell();
 				return scope.message ? { exitCode: 137 } : result;
 			} catch (error) {
@@ -247,6 +267,41 @@ export function cappedBashOperations(options?: { shellPath?: string }): BashOper
 				run.signal?.removeEventListener("abort", kill);
 			}
 		},
+	};
+}
+
+/** The message, if the command that just ended was stopped at its cap. `killed`: its shell was (SIGKILL), as one is for memory. */
+async function stopMessage(scope: ReturnType<typeof watchScope>, killed: boolean): Promise<string | undefined> {
+	if (killed) await ended(scope);
+	else {
+		await new Promise(setImmediate);
+		scope.check();
+	}
+	return scope.message;
+}
+
+/**
+ * `command args` in a capped scope, for a caller that spawns its own processes; nothing where this process makes none.
+ * The caller spawns `file` with `args` and `env`, detached or not as it would the command, with a pipe at descriptor
+ * `markFd` (3 or higher, below 9) whose data it gives to `mark`. Ended without `ran`: nothing ran.
+ */
+export function scopedSpawn(command: string, args: string[], markFd: number, env: NodeJS.ProcessEnv = process.env) {
+	const at = place();
+	if (!at) return;
+	const made = newScope();
+	const read = markReader(made);
+	let scope: ReturnType<typeof watchScope> | undefined;
+	const script = inner(9, markFd, [`exec ${markFd}>&-`, UNSET, 'exec "$@"']);
+	return {
+		file: "bash",
+		args: ["-c", scopeCommand(made.unit, made.cap, at.bind, 9, script, ' "$@"'), "bash", command, ...args],
+		env: heldEnv(env, made.id),
+		mark: (data: Buffer) => void (scope ??= read(data)?.scope),
+		get ran() {
+			return !!scope;
+		},
+		kill: () => scope?.kill(),
+		stopped: async (killed: boolean) => scope && stopMessage(scope, killed),
 	};
 }
 
@@ -276,6 +331,13 @@ proto._refreshToolRegistry = function (options: unknown) {
 		this._baseToolDefinitions.set("bash", Object.assign(definition, { pibbiCapped: true }));
 	}
 	return proto.__pibbiRefreshToolRegistry.call(this, options);
+};
+
+// `!` runs through `executeBash`, on Pi's local operations unless a `user_bash` handler gave others, which are kept.
+proto.__pibbiExecuteBash ??= proto.executeBash;
+proto.executeBash = function (command: string, onChunk: unknown, options?: { operations?: BashOperations }) {
+	const operations = options?.operations ?? cappedBashOperations({ shellPath: this.settingsManager.getShellPath() });
+	return proto.__pibbiExecuteBash.call(this, command, onChunk, { ...options, operations });
 };
 
 /** Nothing to register: loading it is what caps the sessions. */

@@ -3,14 +3,16 @@
  *
  * Core draws the `!` card into the chat container and no extension API removes it, so Enter on
  * `!!…` is consumed here before core dispatches it (only while the editor has focus and no
- * autocomplete list is open). The command runs through Pi's local bash backend; a bounded tail
- * of its output streams into a widget. While the panel is open the first Esc is its own, even
+ * autocomplete list is open). The command runs through Pi's local bash backend, capped
+ * (command-cap.ts); a bounded tail of its output streams into a widget. While the panel is open the first Esc is its own, even
  * with an agent turn streaming: it aborts a running command, or closes a finished panel, and
  * core never sees it. The next Esc reaches core's interrupt chain. Nothing reaches the session.
- * Single `!cmd` is left to core.
+ * Single `!cmd` is left to core (command-cap.ts caps it too).
  */
-import { createLocalBashOperations, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, isKeyRelease, matchesKey, replaceControlCharacters, stripTerminalSequences, truncateToWidth } from "@earendil-works/pi-tui";
+
+import { cappedBashOperations } from "./command-cap.ts";
 
 export const WIDGET_KEY = "pibbi-bang-panel";
 export const MAX_LINES = 15;
@@ -147,7 +149,7 @@ export default function (pi: ExtensionAPI) {
 			panel = current;
 			controller = abort;
 			requestRender();
-			createLocalBashOperations()
+			cappedBashOperations()
 				.exec(command, ctx.cwd, {
 					signal: abort.signal,
 					onData: (data) => {
