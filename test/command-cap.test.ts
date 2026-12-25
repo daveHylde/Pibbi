@@ -7,6 +7,7 @@ import { delimiter, join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { DefaultResourceLoader, SessionManager, SettingsManager, createAgentSession, createBashTool } from "@earendil-works/pi-coding-agent";
 import { tmpDir } from "./sandbox.ts";
 import { capSettings, cappedBashOperations } from "../extensions/command-cap.ts";
@@ -25,8 +26,8 @@ Object.assign(capSettings, { tasks: 20, memory: 64 * MB, swap: 0, self: "/user.s
 const dir = tmpDir("command-cap");
 const unique = () => `${process.pid}x${Math.random().toString(36).slice(2, 8)}`;
 
-/** The bash tool of a real session. Without extensions it is what an isolated subagent gets. */
-async function bashTool(settings: Record<string, unknown> = {}) {
+/** A real session. Without extensions it is what an isolated subagent gets. */
+async function newSession(settings: Record<string, unknown> = {}) {
 	const settingsManager = SettingsManager.inMemory(settings);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: dir,
@@ -41,7 +42,30 @@ async function bashTool(settings: Record<string, unknown> = {}) {
 	await resourceLoader.reload();
 	const { session } = await createAgentSession({ cwd: dir, agentDir: dir, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(dir) });
 	await session.bindExtensions({ uiContext: {} as never, mode: "print" });
+	return session;
+}
+
+async function bashTool(settings: Record<string, unknown> = {}) {
+	const session = await newSession(settings);
 	return session.agent.state.tools.find((tool) => tool.name === "bash")!;
+}
+
+/** A session with a model of the test's own: each request's messages land in `requests`. */
+async function talkingSession() {
+	const session = await newSession();
+	const faux = fauxProvider({ provider: `faux${unique()}` });
+	session.modelRuntime.registerNativeProvider(faux.provider);
+	await session.setModel(faux.getModel());
+	const requests: any[][] = [];
+	const answer = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => {
+		requests.push([...context.messages]);
+		return reply;
+	};
+	faux.setResponses(Array.from({ length: 10 }, () => answer(fauxAssistantMessage("noted"))));
+	const bash = session.agent.state.tools.find((tool) => tool.name === "bash")!;
+	/** The messages the session got about stopped commands. */
+	const wakes = () => session.messages.filter((m: any) => m.role === "custom" && m.customType === "command-cap").map((m: any) => String(m.content));
+	return { session, faux, requests, answer, bash, wakes };
 }
 
 /** Output of a call and whether it was an error. */
@@ -113,6 +137,124 @@ test("what runs in the background is stopped at the cap after its call returned"
 	assert.ok(await until(() => pidsIn(pids).length > 0));
 	assert.ok(await allDead(pidsIn(pids)));
 	assert.ok(await until(() => systemctl("show", unitOf(big.text), "-pActiveState").includes("=inactive")), "a failed unit stays");
+});
+
+const PROCESS_STOP = "Stopped: the command reached its limit of 20 processes and threads. All its processes were killed.";
+const MEMORY_STOP = "Stopped: the command reached its limit of 64 MB of memory. All its processes were killed.";
+const count = (text: string, part: string) => text.split(part).length - 1;
+
+test("a background command stopped at a cap wakes its idle session with one message", scoped, async () => {
+	for (const [work, stop] of [
+		[(file: string) => forty(file), PROCESS_STOP],
+		[(file: string) => `setsid sleep 30 >/dev/null 2>&1 & echo $! >${file}; head -c 200m /dev/zero | tail; sleep 30`, MEMORY_STOP],
+	] as const) {
+		const { session, bash, wakes, requests } = await talkingSession();
+		const pids = join(dir, unique());
+		const command = `{ sleep 1; ${work(pids)}; } >/dev/null 2>&1 &`;
+		assert.doesNotMatch((await run(command, { tool: bash })).text, /Stopped:/);
+		assert.ok(await until(() => requests.length === 1), "no turn was started");
+		await session.waitForIdle();
+		assert.ok(await allDead(pidsIn(pids)), "a process is left");
+		await sleep(500);
+		assert.equal(requests.length, 1);
+		assert.equal(wakes().length, 1);
+		assert.ok(wakes()[0].includes(command), wakes()[0]);
+		assert.ok(wakes()[0].includes(stop), wakes()[0]);
+		assert.ok(JSON.stringify(requests[0]).includes(stop), "the turn did not see it");
+	}
+});
+
+test("the message reaches a working session without cutting off its turn", scoped, async () => {
+	const { session, faux, requests, answer, wakes } = await talkingSession();
+	const call = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { command, reasoning: "test" }), { stopReason: "toolUse" });
+	faux.setResponses([
+		answer(call(`{ sleep 1; ${forty(join(dir, unique()))}; } >/dev/null 2>&1 &`)),
+		answer(call("sleep 4; echo worked on")),
+		answer(fauxAssistantMessage("done")),
+	]);
+	await session.prompt("go");
+	await session.waitForIdle();
+	assert.equal(requests.length, 3);
+	const seen = requests[2].map((message) => JSON.stringify(message));
+	const worked = seen.findIndex((text) => text.includes('"toolResult"') && text.includes("worked on"));
+	const stop = seen.findIndex((text) => text.includes(PROCESS_STOP));
+	assert.ok(worked >= 0 && stop > worked, `${worked} ${stop}`);
+	assert.equal(wakes().length, 1);
+});
+
+test("a command that ends by itself, is stopped by its session or says so in its result sends no message", scoped, async () => {
+	const { bash: tool, wakes, requests } = await talkingSession();
+	await run("{ sleep 0.5; echo over; } >/dev/null 2>&1 &", { tool });
+	const started = await run("sleep 30 >/dev/null 2>&1 & echo $!", { tool });
+	await run(`kill ${Number(started.text)}`, { tool });
+	await run("sleep 30", { tool, timeout: 1 });
+	const abort = new AbortController();
+	const running = run("sleep 30", { tool, signal: abort.signal });
+	await sleep(500);
+	abort.abort();
+	await running;
+	const told = await run(forty(join(dir, unique())), { tool });
+	assert.equal(count(told.text, PROCESS_STOP), 1);
+	await sleep(1500);
+	assert.deepEqual(wakes(), []);
+	assert.equal(requests.length, 0);
+});
+
+test("a command that reaches its cap as its call returns is told exactly once", scoped, async () => {
+	for (let round = 0; round < 5; round++) {
+		const { session, bash, wakes } = await talkingSession();
+		const pids = join(dir, unique());
+		const result = await run(`${forty(pids).replace(/; sleep 30$/, "")} >/dev/null 2>&1`, { tool: bash });
+		await sleep(700);
+		await session.waitForIdle();
+		assert.equal(count(result.text, PROCESS_STOP) + wakes().length, 1, `${result.text} ${wakes()}`);
+		assert.ok(await allDead(pidsIn(pids)));
+	}
+});
+
+test("a session that has ended gets no message, a reloaded one still does", scoped, async () => {
+	const ended = await talkingSession();
+	const reloaded = await talkingSession();
+	const pids = [join(dir, unique()), join(dir, unique())];
+	for (const [index, { bash }] of [ended, reloaded].entries()) await run(`{ sleep 1; ${forty(pids[index])}; } >/dev/null 2>&1 &`, { tool: bash });
+	ended.session.dispose();
+	await reloaded.session.reload();
+	assert.ok(await until(() => reloaded.requests.length === 1), "the reloaded session got none");
+	await reloaded.session.waitForIdle();
+	assert.equal(reloaded.wakes().length, 1);
+	assert.ok(await allDead(pids.flatMap(pidsIn)));
+	await sleep(500);
+	assert.deepEqual(ended.wakes(), []);
+	assert.equal(ended.requests.length, 0);
+});
+
+/** A process of its own that runs `command` capped and exits when its call has returned. */
+function otherPi(command: string) {
+	const script = join(dir, `pi-${unique()}.mjs`);
+	writeFileSync(
+		script,
+		`import { capSettings, cappedBashOperations } from ${JSON.stringify(MODULE)};
+Object.assign(capSettings, { tasks: 20, memory: ${64 * MB}, swap: 0, self: "/user.slice/pibbi-test.scope" });
+await cappedBashOperations().exec(${JSON.stringify(command)}, process.cwd(), { onData: (d) => process.stdout.write(d) });`,
+	);
+	return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", script], { cwd: dir, encoding: "utf8", timeout: 30_000 }).stdout;
+}
+
+test("a failed unit left by a Pi that has exited is cleared by the next, a live one's is not", scoped, async () => {
+	const state = (unit: string) => systemctl("show", unit, "-pActiveState").trim();
+	const left = unitOf(otherPi("cat /proc/self/cgroup; { sleep 1; head -c 200m /dev/zero | tail; } >/dev/null 2>&1 &"));
+	// This process stands for a live Pi that has yet to read why.
+	const mine = `pibbi-cmd-test${unique()}.scope`;
+	const properties = ["-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=kill"];
+	spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--slice=agents.slice", `--unit=${mine}`, `--description=Pibbi command of process ${process.pid}`, ...properties, "sh", "-c", "head -c 200m /dev/zero | tail"]);
+	try {
+		assert.ok(await until(() => state(left) === "ActiveState=failed" && state(mine) === "ActiveState=failed"), `${state(left)} ${state(mine)}`);
+		otherPi("true");
+		assert.equal(state(left), "ActiveState=inactive");
+		assert.equal(state(mine), "ActiveState=failed");
+	} finally {
+		spawnSync("systemctl", ["--user", "reset-failed", mine]);
+	}
 });
 
 test("memory that ran out outside the command's own cap is named as that", scoped, async () => {
@@ -258,6 +400,17 @@ test("the bash tool of the Transcript rows is capped too", scoped, () => {
 	const result = spawnSync(process.execPath, [fileURLToPath(new URL("command-cap-rows.mjs", import.meta.url))], { cwd: dir, env, encoding: "utf8", timeout: 30_000 });
 	assert.match(result.stdout, /pibbi-cmd-[a-z0-9]+\.scope/, result.stderr);
 	assert.match(result.stdout, /call=call/);
+});
+
+test("a session with the Transcript rows is told too, and the row's processes are gone", scoped, () => {
+	const env = { ...process.env, NODE_V8_COVERAGE: undefined, JITI_FS_CACHE: "false" };
+	const script = fileURLToPath(new URL("command-cap-rows.mjs", import.meta.url));
+	const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", script, forty(join(dir, unique()))], { cwd: dir, env, encoding: "utf8", timeout: 30_000 });
+	const told = JSON.parse(result.stdout || "{}");
+	assert.equal(told.running, true, result.stderr);
+	assert.equal(told.after, false);
+	assert.equal(told.messages.length, 1);
+	assert.ok(told.messages[0].includes(PROCESS_STOP), told.messages[0]);
 });
 
 test("where no scope can be made, the command runs as before, exactly once", async () => {
