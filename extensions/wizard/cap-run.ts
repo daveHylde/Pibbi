@@ -45,7 +45,7 @@ function run(scope: ReturnType<typeof scopedSpawn>): void {
 			setTimeout(() => {
 				scope?.kill();
 				child.kill("SIGKILL");
-			}, 1500).unref();
+			}, 1000).unref();
 		});
 	child.on("close", async (code, signal) => {
 		// No scope could be made, so nothing ran: once more, as it is.

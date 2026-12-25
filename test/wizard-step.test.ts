@@ -433,7 +433,7 @@ test("a TERM to a pane's group reaches its command once", scoped, async () => {
 	await stepCaps(async () => {
 		const dir = tmp();
 		const [terms, up, done] = ["terms", "up", "done"].map((name) => join(dir, name));
-		const t = inPane(dir, "i", "--interactive", `trap 'echo term >>${terms}' TERM; trap '' HUP; (trap '' TERM; exec sleep 1) & p=$!; echo >${up}; while kill -0 $p 2>/dev/null; do wait $p; done; echo >${done}`, "");
+		const t = inPane(dir, "i", "--interactive", `trap 'echo term >>${terms}' TERM; trap '' HUP; (trap '' TERM; exec sleep 3) & p=$!; echo >${up}; while kill -0 $p 2>/dev/null; do wait $p; done; echo >${done}`, "");
 		await appears(up);
 		process.kill(-Number(readFileSync(join(dir, "running"), "utf8").split(" ")[1]), "SIGTERM");
 		await t.done;
