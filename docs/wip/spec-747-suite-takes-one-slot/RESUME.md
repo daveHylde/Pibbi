@@ -7,7 +7,7 @@
 - After the merge: remove this worktree, delete local branch `747-suite-takes-one-slot`.
 - Open decisions: none
 - Last local check: typecheck and touched test files green, d427490
-- Draft PR's CI: running, d427490
+- Draft PR's CI: green, d427490
 
 ## State
 
