@@ -282,17 +282,17 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 			watcher.unref();
 			watchers.push(watcher);
 		} catch {
-			// The scope ended before it could be watched, or the user's watches are used up. Then look on an interval, and
-			// ask systemd why it ended, as no memory event is seen.
-			if (existsSync(dir)) {
-				memoryEvent = true;
-				poll ??= setInterval(() => {
-					hitOwnMax ||= /^max [1-9]/m.test(read("memory.events"));
-					check();
-				}, 500).unref();
-			}
+			// The scope ended before it could be watched, or the user's watches are used up. No memory event is seen then,
+			// so ask systemd why it ended.
+			memoryEvent = true;
 		}
 	}
+	// A notice can fail to come: the kernel may remove a scope before it counts it empty, and then tells nobody. So the
+	// scope is looked at on an interval too.
+	poll = setInterval(() => {
+		hitOwnMax ||= /^max [1-9]/m.test(read("memory.events"));
+		check();
+	}, 500).unref();
 	// A refusal before the watch was armed is in the file.
 	check();
 	return scope;

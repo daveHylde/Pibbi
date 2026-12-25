@@ -212,6 +212,35 @@ test("the message comes too when the kernel tells that the scope is empty before
 	}
 });
 
+test("a memory stop is told when no notice comes from the kernel, for a call and for the background", scoped, async (t) => {
+	// As when the kernel removes the scope before it counts it empty: the watches are armed and stay silent.
+	const real = fs.watch;
+	const silenced = t.mock.method(fs, "watch", ((path: string) => real(path, () => {})) as typeof fs.watch);
+	syncBuiltinESMExports();
+	const units: string[] = [];
+	try {
+		const { session, bash, wakes, requests } = await talkingSession();
+		const filler = "head -c 200m /dev/zero | tail";
+		const now = await run(`cat /proc/self/cgroup; ${filler}`, { tool: bash });
+		units.push(unitOf(now.text));
+		const later = await run(`cat /proc/self/cgroup; { sleep 1; ${filler}; sleep 30; } >/dev/null 2>&1 &`, { tool: bash });
+		units.push(unitOf(later.text));
+		await until(() => requests.length === 1);
+		await session.waitForIdle();
+		// Longer than the interval the scope is looked at on: a second message would have come.
+		await sleep(700);
+		assert.ok(silenced.mock.callCount() > 0, "the watches did not go through the wrapper");
+		assert.deepEqual(
+			{ call: now.text.includes(MEMORY_STOP), messages: wakes().map((wake) => wake.includes(MEMORY_STOP)) },
+			{ call: true, messages: [true] },
+		);
+	} finally {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+		if (units.length) spawnSync("systemctl", ["--user", "reset-failed", ...units]);
+	}
+});
+
 test("the message reaches a working session without cutting off its turn", scoped, async () => {
 	const { session, faux, requests, answer, wakes } = await talkingSession();
 	const call = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { command, reasoning: "test" }), { stopReason: "toolUse" });
