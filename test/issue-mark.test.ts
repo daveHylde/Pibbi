@@ -250,6 +250,10 @@ function session(opts: Opts) {
 const expanded = (skill: string, args: string) =>
 	`<skill name="${skill}" location="/s/${skill}/SKILL.md">\nReferences are relative to /s/${skill}.\n\nImplement #99.\n</skill>${args ? `\n\n${args}` : ""}`;
 
+/** `/implement… <args>` as Pi expands Pibbi's own prompt template, with a number in the template's text. */
+const templated = (skill: string, args: string) =>
+	`${fs.readFileSync(`prompts/${skill}.md`, "utf8").replace(/^---\n[\s\S]*?\n---\n+/, "").replaceAll("$ARGUMENTS", args).trim()}\n- See issue 98 and #99.`;
+
 const tiles = (more: Partial<FakeIssue> = {}) => ({ 5: { title: "Map tiles load slowly", ...more } });
 
 /** A state directory holding what a session of this machine left. */
@@ -690,6 +694,8 @@ test("every way the skills reach the agent links once, and the prompt is left as
 		"/implement-spec 5 — started by the dispatcher for herr-nilsson-jobbi, not 12",
 		"/skill:implement-spec\nhttps://github.com/o/r/issues/5 then 6",
 		expanded("implement", "Please do issue 5."),
+		templated("implement", "5 — only the zoom, not #12"),
+		templated("implement-spec", "https://github.com/o/r/issues/5"),
 		expanded("implement-spec", "#5, v2 of 3.5 in docs/wip/7-x (https://github.com/o/r/pull/8)"),
 	]) {
 		const gh = forge(tiles());
@@ -732,7 +738,7 @@ test("other skills, mentions and other messages never link, and nothing waits fo
 test("a start that names no issue only says that none was marked", async () => {
 	const gh = forge(tiles());
 	gh.answer = async () => assert.fail("the forge was called");
-	for (const text of ["/implement", expanded("implement-spec", ""), "/implement the v2 tiles, see https://github.com/o/r/pull/5", "/implement-spec the 5 remaining tickets"]) {
+	for (const text of ["/implement", expanded("implement-spec", ""), templated("implement-spec", ""), templated("implement", "the zoom"), "/implement the v2 tiles, see https://github.com/o/r/pull/5", "/implement-spec the 5 remaining tickets"]) {
 		const s = session({ gh });
 		await s.start();
 		await s.say(text);
@@ -781,7 +787,7 @@ test("a closed, unknown or pull request number is not marked, and is said", asyn
 });
 
 /** A real Pi session with the two skills, skill-commands and issue-mark loaded; its model answers at once. */
-async function piSession(gh: ReturnType<typeof forge>, commands: boolean) {
+async function piSession(gh: ReturnType<typeof forge>, commands: boolean, templates: string[] = []) {
 	const dir = temp("issue-mark-pi-");
 	STATES.push(dir);
 	const resourceLoader = new DefaultResourceLoader({
@@ -791,6 +797,8 @@ async function piSession(gh: ReturnType<typeof forge>, commands: boolean) {
 		noExtensions: true,
 		noSkills: true,
 		noContextFiles: true,
+		noPromptTemplates: true,
+		additionalPromptTemplatePaths: templates.map((file) => path.resolve(file)),
 		additionalSkillPaths: ["implement", "implement-spec"].map((name) => path.join(import.meta.dirname, "..", "skills", "engineering", name)),
 		extensionFactories: [
 			(pi) => {
@@ -821,6 +829,16 @@ async function piSession(gh: ReturnType<typeof forge>, commands: boolean) {
 }
 
 test("in a real Pi session each way of starting the skills links once, with the prompt as Pi would send it", async () => {
+	for (const skill of ["implement", "implement-spec"]) {
+		const gh = forge(tiles());
+		const session = await piSession(gh, true, ["prompts/implement.md", "prompts/implement-spec.md"]);
+		await session.prompt(`/${skill} 5`);
+		await new Promise((r) => setTimeout(r, 200));
+		assert.match(session.messages.flatMap((m: any) => (m.role === "user" ? [m.content[0].text] : [])).join(), /^Use the `implement/);
+		assert.deepEqual(gh.writes, [`label ${ON}`, `add ${ON} #5`, "board #5", "status #5"], `template ${skill}`);
+		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		session.dispose();
+	}
 	for (const [commands, how, text] of [
 		[true, "typed", "/implement 5"], // the command skill-commands registers, which forwards to /skill:
 		[false, "typed", "/implement-spec #5"], // no command: the input hook rewrites the bare name
