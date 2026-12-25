@@ -3,7 +3,8 @@
  * `on:<machine>` and the working Status, and the herdr tab the issue's number (task-name keeps it there).
  *
  * A start is recognised where its user message reaches the agent, so it is handled once however it was typed or sent:
- * a `<skill name="implement…">` block, or an unexpanded `/implement…` or `/skill:implement…` at the message's start. The
+ * the text of Pibbi's prompt templates (`prompts/implement*.md`), which is what a typed `/implement…` becomes, a
+ * `<skill name="implement…">` block, or an unexpanded `/implement…` or `/skill:implement…` at the message's start. The
  * first issue its arguments name (`123`, `#123` or an issue's URL; see ISSUE) is the one.
  *
  * `<machine>` is `pibbi.machines["<hostname>"]` in the agent settings, else the hostname up to its first dot.
@@ -52,15 +53,18 @@ interface Mark {
 
 // Anchored: a message that only mentions a skill starts none. A skill's own text never holds `\n</skill>`.
 const START = /^\s*(?:<skill name="(implement(?:-spec)?)"[^>]*>[\s\S]*?\n<\/skill>|\/(?:skill:)?(implement(?:-spec)?)(?=\s|$))([\s\S]*)$/;
+/** The templates' first line; what follows its paragraph is the template's own text, whose numbers name no issue. */
+const TEMPLATE = /^\s*Use the `(implement(?:-spec)?)` skill: read its `SKILL\.md` and follow it\. Context:((?:(?!\n\s*\n)[\s\S])*)/;
 /** An issue's URL or `#123` anywhere, a plain number only first or after issue, spec or ticket: "the 2 tickets" names none. */
 const ISSUE = /(https?:\/\/[^\s<>()]+?\/issues\/(\d+))(?!\w)|https?:\/\/\S+|(?:(?<![\w./-])#|^\s*|\b(?:issue|spec|ticket)\s+)(\d+)(?![\w/-]|\.\d)/gi;
 
 /** The skill this message starts and the first issue its arguments name; undefined when it starts neither skill. */
 function started(text: string): { skill: string; ref?: Ref } | undefined {
-	const start = START.exec(text);
-	if (!start) return undefined;
-	const skill = start[1] ?? start[2];
-	for (const [, url, ofUrl, bare] of start[3].matchAll(ISSUE)) {
+	const [, block, name, args] = START.exec(text) ?? [];
+	const [, template, context] = TEMPLATE.exec(text) ?? [];
+	const skill = block ?? name ?? template;
+	if (!skill) return undefined;
+	for (const [, url, ofUrl, bare] of (args ?? context).matchAll(ISSUE)) {
 		if (url) return { skill, ref: { issue: Number(ofUrl), repo: repoOf(new URL(url)) } };
 		if (bare) return { skill, ref: { issue: Number(bare) } };
 	}
