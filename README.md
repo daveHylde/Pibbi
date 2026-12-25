@@ -610,7 +610,12 @@ main session and every subagent, `isolated` ones too ([`extensions/command-cap.t
 - In [herdr](https://herdr.dev), the scope is bound to herdr's: what a command leaves running ends when herdr's scope does.
 - Aborting or timing out a command ends everything in its scope, also a process that left its process group.
 - A command inside a capped command shares that cap. A heavy job has a scope of its own.
-- A command left in the background is stopped at the cap too; its session is not told.
+- A command left in the background is stopped at the cap too, and its session gets one message with the command and
+  the limit: an idle session starts a turn on it, a working one reads it at its next step, without losing what it is
+  doing. None for a command that ends by itself or that the session stops, or whose result already said so, and none
+  to a session that has ended.
+- A background command that runs out of memory after its Pi has exited leaves a failed unit; the next Pi to run a
+  command clears it.
 - Without a user systemd (macOS, Windows, most containers) a command runs as before, without a cap.
 
 ## Heavy jobs on another machine

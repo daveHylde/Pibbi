@@ -587,7 +587,7 @@ function createMarkedBashTool(pi: ExtensionAPI, cwd: string) { // coverage-ignor
 	return {
 		...source,
 		async execute(id: string, params: any, ...more: any[]) {
-			const tool = createBashTool(cwd, { operations: cappedBashOperations(), spawnHook: (spawn: any) => ({ ...spawn, env: { ...spawn.env, [BACKGROUND_MARKER]: id } }) }); // coverage-ignore: tool-rows.ts runs only inside pi
+			const tool = createBashTool(cwd, { operations: cappedBashOperations({ session: more[2]?.sessionManager }), spawnHook: (spawn: any) => ({ ...spawn, env: { ...spawn.env, [BACKGROUND_MARKER]: id } }) }); // coverage-ignore: tool-rows.ts runs only inside pi
 			const execute = withCwdFallback((id2, params2, ...rest) => (tool.execute as any).call(tool, id2, params2, ...rest), () => recordGuard(pi, "cwd-fallback")); // coverage-ignore: tool-rows.ts runs only inside pi
 			// A failed or aborted call's processes are killed with it: watch only calls that returned.
 			const result = await execute(id, params, ...more);

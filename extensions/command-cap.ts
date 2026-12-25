@@ -1,6 +1,7 @@
 /**
  * command-cap — each bash command runs in a systemd user scope of its own with a **cap** on processes and memory
- * (#760). A command that reaches it is stopped with everything it started, and its result says so. Only this module
+ * (#760). A command that reaches it is stopped with everything it started, and its result says so; one left in the
+ * background that is stopped after its call returned sends its session a message instead (#761). Only this module
  * knows about systemd: callers take `cappedBashOperations` as Pi's `BashOperations`.
  *
  * Pi's own exec still runs the command, so output, exit code, timeout, abort and idle-pipe waiting stay Pi's. Its shell
@@ -39,6 +40,12 @@ export const capSettings: Settings = ((globalThis as { [key: symbol]: unknown })
 	swap: 2 * GB,
 	slice: "agents.slice",
 }) as Settings;
+
+/** The session of each session manager: what a tool call knows of its session, across a reload too. */
+const sessions: WeakMap<object, any> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.command-cap.sessions")] ??= new WeakMap()) as WeakMap<object, any>;
+
+/** In a unit's description, so that a later process can tell whether the one that reads why it failed still lives. */
+const OWNER = "Pibbi command of process ";
 
 /** A longer command does not fit in the environment variable that carries it to the scope. */
 const MAX_COMMAND_BYTES = 131_000;
@@ -83,7 +90,7 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 function scopeCommand(unit: string, cap: Cap, bind: string | undefined): string {
 	const properties = [`TasksMax=${cap.tasks}`, `MemoryMax=${cap.memory}`, `MemorySwapMax=${cap.swap}`, "OOMPolicy=kill"];
 	if (bind) properties.push(`BindsTo=${bind}`, `After=${bind}`);
-	const args = ["--user", "--scope", "--quiet", "--expand-environment=no", `--slice=${capSettings.slice}`, `--unit=${unit}`];
+	const args = ["--user", "--scope", "--quiet", "--expand-environment=no", `--slice=${capSettings.slice}`, `--unit=${unit}`, `--description=${OWNER}${process.pid}`];
 	for (const property of properties) args.push("-p", property);
 	return `exec 3>&2; exec systemd-run ${args.map(quote).join(" ")} -- "$0" -c ${quote(INNER)} "$0" 2>/dev/null`;
 }
@@ -101,6 +108,44 @@ const MACHINE_FULL = "Stopped: the machine ran out of memory, so the system kill
 
 const systemctl = (...args: string[]) =>
 	new Promise<string>((resolve) => execFile("systemctl", ["--user", ...args], (_error, stdout) => resolve(stdout)));
+
+function alive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM"; // coverage-ignore: the number is another user's process now
+	}
+}
+
+/**
+ * Clears the failed units of processes that have exited: a command left in the background that ran out of memory after
+ * its Pi was gone. A live process reads why its own failed, and clears it.
+ */
+async function sweep(): Promise<void> {
+	const failed = await systemctl("list-units", "--state=failed", "--plain", "--no-legend", "--full", "pibbi-cmd-*.scope");
+	const left = failed.split("\n").flatMap((line) => {
+		const [, unit, pid] = new RegExp(`^\\s*(\\S+\\.scope)\\s.*${OWNER}(\\d+)`).exec(line) ?? [];
+		return unit && !alive(Number(pid)) ? [unit] : [];
+	});
+	if (left.length) await systemctl("reset-failed", ...left);
+}
+let swept = false;
+
+/**
+ * Tells `session` that a command it left running was stopped: a turn of its own when idle, else at the working run's
+ * next request. A session that was disposed gets nothing.
+ */
+async function wake(session: any, command: string, stop: string): Promise<void> {
+	const shown = command.length > 500 ? `${command.slice(0, 500)} …` : command;
+	const content = `A command you left running in the background was stopped.\nCommand: ${shown}\n${stop}`;
+	try {
+		// A compaction outside a run: a turn started during it would be lost.
+		if (!session.isStreaming) await session.waitForIdle();
+		if (session.pibbiDisposed) return;
+		await session.sendCustomMessage({ customType: "command-cap", content, display: true }, { triggerTurn: true, deliverAs: "steer" });
+	} catch {} // coverage-ignore: a session with no model to start a turn with
+}
 
 /** Why the ended scope was killed for memory, if it was. Clears the failed unit that tells it. */
 async function memoryStop(unit: string, cap: Cap, hitOwnMax: boolean): Promise<string | undefined> {
@@ -131,6 +176,14 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 	let asked: Promise<void> | undefined;
 	let end!: () => void;
 	const gone = new Promise<void>((resolve) => (end = resolve));
+	let tell!: (message: string) => void;
+	const stoppedAtCap = new Promise<string>((resolve) => (tell = resolve));
+	/** The first reason stands. */
+	const stop = (message: string | undefined) => {
+		if (!message || scope.message) return;
+		scope.message = message;
+		tell(message);
+	};
 	const read = (file: string) => {
 		try {
 			return readFileSync(join(dir, file), "utf8");
@@ -148,14 +201,16 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 	const scope = {
 		/** The message, once the command was stopped at its cap. */
 		message: undefined as string | undefined,
+		/** Resolves with `message` when there is one. */
+		stopped: stoppedAtCap,
 		gone,
 		kill,
 		/** Asks systemd why the gone scope ended. */
-		ask: () => (asked ??= memoryStop(unit, cap, hitOwnMax).then((message) => void (scope.message ??= message))),
+		ask: () => (asked ??= memoryStop(unit, cap, hitOwnMax).then(stop)),
 		check,
 	};
 	function refuse() {
-		scope.message ??= stopped(`${cap.tasks} processes and threads`);
+		stop(stopped(`${cap.tasks} processes and threads`));
 		kill();
 	}
 	function check() {
@@ -188,13 +243,20 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 	return scope;
 }
 
-/** Pi's local bash operations, each command in a capped scope where one can be made. */
-export function cappedBashOperations(options?: { shellPath?: string }): BashOperations {
+/**
+ * Pi's local bash operations, each command in a capped scope where one can be made. `session` is the calling session's
+ * manager, which is told of a stop that comes after the call; `commandPrefix` is left out of that message.
+ */
+export function cappedBashOperations(options?: { shellPath?: string; session?: object; commandPrefix?: string }): BashOperations {
 	const local = createLocalBashOperations(options);
 	return {
 		async exec(command, cwd, run) {
 			const at = place();
 			if (!at || Buffer.byteLength(command) > MAX_COMMAND_BYTES) return local.exec(command, cwd, run);
+			if (!swept) {
+				swept = true;
+				void sweep();
+			}
 			const cap: Cap = { tasks: capSettings.tasks, memory: capSettings.memory, swap: capSettings.swap };
 			const id = randomBytes(8).toString("hex");
 			const unit = `pibbi-cmd-${id}.scope`;
@@ -237,7 +299,13 @@ export function cappedBashOperations(options?: { shellPath?: string }): BashOper
 					scope.check();
 				}
 				tell();
-				return scope.message ? { exitCode: 137 } : result;
+				if (scope.message) return { exitCode: 137 };
+				// Nothing was told, so a stop from here on is told to the session, once.
+				const session = options?.session && sessions.get(options.session);
+				const prefix = options?.commandPrefix ? `${options.commandPrefix}\n` : "";
+				const own = command.startsWith(prefix) ? command.slice(prefix.length) : command;
+				if (session) void scope.stopped.then((stop) => wake(session, own, stop));
+				return result;
 			} catch (error) {
 				kill();
 				tell();
@@ -261,17 +329,25 @@ async function ended(scope: ReturnType<typeof watchScope>): Promise<void> {
 	if (gone) await scope.ask();
 }
 
-// Pi builds the plain bash tool of a session in `_buildRuntime` and puts it in the registry here.
 const proto = AgentSession.prototype as any;
+proto.__pibbiDispose ??= proto.dispose;
+proto.dispose = function () {
+	this.pibbiDisposed = true;
+	return proto.__pibbiDispose.call(this);
+};
+
+// Pi builds the plain bash tool of a session in `_buildRuntime` and puts it in the registry here.
 proto.__pibbiRefreshToolRegistry ??= proto._refreshToolRegistry;
 proto._refreshToolRegistry = function (options: unknown) {
+	sessions.set(this.sessionManager, this);
 	const bash = this._baseToolDefinitions.get("bash");
 	if (bash && !bash.pibbiCapped && !this._baseToolsOverride) {
 		const shellPath = this.settingsManager.getShellPath();
+		const commandPrefix = this.settingsManager.getShellCommandPrefix();
 		const definition = createBashToolDefinition(this._cwd, {
-			commandPrefix: this.settingsManager.getShellCommandPrefix(),
+			commandPrefix,
 			shellPath,
-			operations: cappedBashOperations({ shellPath }),
+			operations: cappedBashOperations({ shellPath, session: this.sessionManager, commandPrefix }),
 		});
 		this._baseToolDefinitions.set("bash", Object.assign(definition, { pibbiCapped: true }));
 	}
