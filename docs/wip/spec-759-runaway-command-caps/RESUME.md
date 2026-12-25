@@ -4,7 +4,8 @@
 - Worktree: /home/david/repos/Pibbi.spec-759-runaway-command-caps; dotfiles part: branch `wip/pibbi-759` in ~/dotfiles.wip-pibbi-759, landed on dotfiles main at the end
 - Notes for implementers: /home/david/.pi/agent/herr-nilsson/spec-759-notes/design.md
 - Last local check: none. CI: none.
-- Next step: merge #762, then verify gate; ask herr-nilsson when dotfiles goes live
+- Next step: merge #762; mail herr-nilsson-pibbi for the verify_gate turn and wait for it (standing orders); merge main in first. #762, PR #776 and PR #777 all change `extensions/verify-gate/index.ts`: settle the merge order in the same mail
+- Pause (David, 25 Dec, standing orders): delete no branch or worktree, close no PR or issue. Ticket branches stay
 - Open decisions: when dotfiles `heavy` goes live (ask herr-nilsson)
 
 ## State
