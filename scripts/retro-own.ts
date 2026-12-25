@@ -70,11 +70,11 @@ const LIVE_WORDS = [
 	// accounts
 	`${ACCOUNTS}|signup|tenant|customer`,
 	// stored data
-	`${STORED}|db|postgres|postgresql|mysql|mariadb|sqlite|redis|mongo|schema|seed|snapshot|restore|retention|backup|dump|storage|bucket|volume|purge`,
+	`${STORED}|db|sql|postgres|postgresql|mysql|mariadb|sqlite|redis|mongo|mongodb|schema|seed|snapshot|restore|retention|backup|dump|storage|bucket|volume|purge`,
 	// running cost
 	`${COST}|pay|price|pricing|quota|cost|fee|spend`,
 	// git hooks
-	"githook|husky|precommit|prepush",
+	"githook|husky|precommit|prepush|prerebase|prereceive|postcommit|postmerge|postcheckout|postreceive|commitmsg",
 	// CI and checks, beside the configuration CHECK_FILE names
 	"ci|workflow|pipeline|check|lint|linter|gate|verify|verification|coverage|typecheck",
 ];
@@ -82,11 +82,17 @@ const LIVE_WORD = new RegExp(`^(?:${LIVE_WORDS.join("|")})(?:s|es)?$`);
 /** File types, hook paths and names with a digit in them, which no word of the table finds. */
 const LIVE_PATH = /k8s|\.(tf|tfvars|hcl|sql|sqlite|service|timer|socket|pem|key|crt|pub)(?![a-z])|(^|\/)(\.?git-?hooks|\.husky|hooks)\/|(^|\/)((pre|post)-(commit|push|merge|receive|checkout|rebase)\b|commit-msg$)/i;
 
-/** A path's words: between separators, at camelCase and at the end of a run of capitals, and without their digits. */
+/**
+ * A path's words: between separators, at camelCase and at the end of a run of capitals, each neighbouring pair of a
+ * segment joined as well (git-hook, MySQL), and all of them also without their digits.
+ */
 function wordsOf(path: string): string[] {
-	const whole = path.split(/[^A-Za-z0-9]+/);
-	const cased = whole.flatMap((word) => word.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])/));
-	return [...whole, ...cased, ...cased.flatMap((word) => word.split(/[0-9]+/))].map((word) => word.toLowerCase());
+	return path.split("/").flatMap((segment) => {
+		const whole = segment.split(/[^A-Za-z0-9]+/).filter(Boolean);
+		const cased = whole.flatMap((word) => word.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])/));
+		const joined = [whole, cased].flatMap((words) => words.slice(1).map((word, i) => words[i] + word));
+		return [...whole, ...cased, ...joined].flatMap((word) => [word, ...word.split(/[0-9]+/)]).map((word) => word.toLowerCase());
+	});
 }
 
 /** Production, access, stored data and the rest of the table. Documentation about them is not them. */

@@ -435,20 +435,43 @@ const CARD_WORDS = [
 	"ci", "workflow", "pipeline", "check", "lint", "gate", "verify", "coverage",
 ];
 
-/** `word` in each way a file name writes it; a plural need not be English. */
+/** Words of the table that a name may also write apart, in the capitals each part has of its own. */
+const CARD_COMPOUNDS = [
+	"git hook", "pre commit", "pre push", "pre rebase", "pre receive", "post commit", "post merge", "post checkout", "post receive", "commit msg",
+	"My SQL", "Postgre SQL", "Mongo DB", "sign up", "roll back", "roll out", "key store", "key ring", "type check", "back up", "fire wall", "work flow",
+];
+
+const capital = (word: string) => word[0].toUpperCase() + word.slice(1);
+const plural = (word: string) => (/[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : word.endsWith("ss") ? `${word}es` : `${word}s`);
+
+/** `word` in each way a file name writes it, its parts together and apart; a plural need not be English. */
 function written(word: string): string[] {
-	const [up, cap] = [word.toUpperCase(), word[0].toUpperCase() + word.slice(1)];
-	const plural = word.endsWith("y") && !/[aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : word.endsWith("ss") ? `${word}es` : `${word}s`;
+	const own = word.split(" ");
+	const parts = own.map((part) => part.toLowerCase());
+	const one = parts.join("");
+	const [up, cap, many] = [one.toUpperCase(), capital(one), plural(one)];
+	const forms = [
+		`zz/poll-${one}.sh`, `zz/${one}_poll.sh`, `zz/poll${cap}.ts`, `zz/${one}Poll.ts`, `zz/${cap}Poll.ts`, `zz/POLL_${up}.ts`, `zz/${up}Poll.ts`,
+		`zz/${one}2.ts`, `zz/${many}.json`, `zz/poll${cap}s.ts`, `zz/${up}s.txt`, `${one}/poll.sh`,
+	];
+	if (parts.length === 1) return forms;
+	const [kebab, snake, pascal, mixed] = [parts.join("-"), parts.join("_"), parts.map(capital).join(""), own.map(capital).join("")];
+	const camel = parts[0] + parts.slice(1).map(capital).join("");
 	return [
-		`zz/poll-${word}.sh`, `zz/${word}_poll.sh`, `zz/poll${cap}.ts`, `zz/${word}Poll.ts`, `zz/${cap}Poll.ts`, `zz/POLL_${up}.ts`, `zz/${up}Poll.ts`,
-		`zz/${word}2.ts`, `zz/${plural}.json`, `zz/poll${cap}s.ts`, `zz/${up}s.txt`, `${word}/poll.sh`,
+		...forms,
+		`zz/poll-${kebab}.sh`, `zz/install-${plural(kebab)}.sh`, `zz/${snake}.sh`, `zz/POLL_${snake.toUpperCase()}.ts`, `zz/${camel}.ts`, `zz/poll${pascal}.ts`,
+		`zz/${pascal}s.ts`, `zz/poll${mixed}.ts`, `zz/${mixed}Poll.ts`, `zz/${kebab}2.ts`, `${kebab}/poll.sh`,
 	];
 }
 
 test("given a word of #610's categories in a path, however it is written, then the fix is a card", () => {
-	assert.deepEqual(CARD_WORDS.flatMap(written).filter(urgentFor), []);
+	assert.deepEqual([...CARD_WORDS, ...CARD_COMPOUNDS].flatMap(written).filter(urgentFor), []);
+	const spelled = ["zz/install-git-hooks.sh", "zz/git-hook.sh", "zz/gitHook.ts", "zz/install-pre-commit.sh", "zz/pollMySQL.ts", "zz/poll-sql.sh"];
+	assert.deepEqual(spelled.filter(urgentFor), []);
 	const contained = ["product", "reproduce", "accessory", "keyboard", "monkey", "dbl", "hostile", "userland", "tokenizer", "circle", "checkerboard", "seedling"];
 	const others = contained.flatMap((word) => [`zz/${word}.sh`, `zz/poll-${word}.ts`, `zz/poll${word[0].toUpperCase()}${word.slice(1)}.ts`]);
+	// words are joined within one segment only
+	others.push("zz/git/hook.sh", "scripts/poll.sh", "scripts/changelog-join.ts");
 	assert.deepEqual(others.filter(urgentFor), others);
 	assert.deepEqual(["zz/prod.md", "docs/userAccounts.md"].filter(urgentFor), ["zz/prod.md", "docs/userAccounts.md"]);
 });
