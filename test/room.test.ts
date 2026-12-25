@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
@@ -50,6 +50,20 @@ async function hold(t: TestContext, heavy: string, n: number) {
 function record(dir: string, n: number, pid: number, size: string, cores: number, memoryGb: number, extra?: object) {
 	writeFileSync(join(dir, `slot.${n}`), `${pid} ${startTime(pid)} ${size} ${cores} ${memoryGb}\n${extra ? JSON.stringify(extra) : ""}\n`);
 }
+
+test("a held slot counts whatever disk its folder is on, and through a symlink", async (t) => {
+	// The checkout's own disk, btrfs on some machines, where stat gives another device than /proc/locks (#778); and tmpfs.
+	for (const parent of [process.cwd(), "/dev/shm"].filter((d) => existsSync(d))) {
+		const heavy = mkdtempSync(join(parent, ".room-test-"));
+		t.after(() => rmSync(heavy, { recursive: true, force: true }));
+		writeFileSync(join(heavy, "slot.1"), "");
+		const m = machine();
+		const link = join(m.dir, "link");
+		symlinkSync(heavy, link);
+		await hold(t, heavy, 1);
+		for (const dir of [heavy, link]) assert.equal(status({ ...m.env, SLOTS_HEAVY_DIR: dir }).heavy.used, 1, dir);
+	}
+});
 
 test("status --json gives the room taken and each running job; a held slot without a size counts as M", async (t) => {
 	const m = machine();

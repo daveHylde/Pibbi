@@ -1126,7 +1126,57 @@ branch, say) is not a `/name`: auto-naming carries on and herdr keeps its
 labels. Whenever the name changes to a task name or a `/name` inside herdr,
 this pane and its tab take the name as their label.
 
+While the session is linked to an issue ([Issue mark](#issue-mark)), the pane and tab label
+is `#<issue>` and at most two words of the name.
+
 Subagents, workflows and `pi -p` runs are left alone.
+
+### Issue mark
+
+Starting `/implement` or `/implement-spec` on an issue links the session to it,
+on GitHub and on Gitea:
+
+- The issue gets the label `on:<machine>`; the label is created when the repo
+  lacks it.
+- On GitHub the issue is added to the repo's board (its first open project) if
+  it is not on it, and its Status set to `In Progress` or `Doing`, whichever the
+  board has. Gitea boards are not covered by `forge`: no Status there. No field
+  is ever created, and Priority is neither read nor set.
+- The herdr tab is named after the issue.
+
+It counts however the skill is started: `/implement 123`, `/skill:implement #123`,
+a kickoff message, or the skill already expanded. The first issue the arguments
+name wins, as `#123` or an issue's URL (another repo's URL marks that repo's
+issue), or as a plain `123` that comes first or after "issue", "spec" or
+"ticket". Arguments that name none give one notice; a message that only
+mentions the skills does nothing. The prompt reaches the agent unchanged.
+
+Starting one on another issue moves the link. You are warned when the issue
+already carries another machine's label, or another session on this machine has
+it; a closed or unknown number is not marked.
+
+Closing the session removes the label, but not while another session on this
+machine has the issue; Status stays. A label a crash left is removed when the
+next session starts on that machine. A resumed session takes its issue again.
+Only the interactive session writes: subagents and `pi -p` runs do not. All
+forge calls run in the background, and an unreachable forge costs one warning
+line.
+
+**The machine's name** is `pibbi.machines` in the agent's `settings.json`, keyed
+by hostname, so one settings file can serve every machine:
+
+```json
+{ "pibbi": { "machines": { "desktop-jobbi": "desktop", "omarchy": "laptop" } } }
+```
+
+A host it does not name uses its hostname up to the first dot, in lower case.
+
+**For tools that match a herdr tab to an issue:** a linked session's tab (and
+pane) label is `#<issue>`, alone or followed by a space and at most two words:
+`^#(\d+)( |$)`. The local record of each link is
+`${XDG_STATE_HOME:-~/.local/state}/pibbi/issue-mark/<pid>-<repo, _ for />-<issue>.json`
+with `pid`, `started` (the process's start time), `host`, `repo`, `issue`,
+`label`, and `released` once only the removal of the label is left.
 
 ### herr-nilsson's board comes back by itself
 
