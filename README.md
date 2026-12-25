@@ -597,6 +597,27 @@ but room: cores and memory, by its size.
 waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
 number of jobs at once.
 
+## Command caps
+
+A bash command has a **cap**: 2048 processes and threads, 12 GB of memory and 2 GB of swap. A command that reaches it
+is stopped with everything it started, detached processes included, and its result keeps the output so far and ends
+with the limit it reached. When the machine itself ran out of memory, the result says that instead. This holds for the
+main session and every subagent, `isolated` ones too ([`extensions/command-cap.ts`](extensions/command-cap.ts)).
+`!` and `!!` commands, the verify gate's checks and the wizard's commands have no cap.
+
+- Each command runs in a systemd user scope of its own, `pibbi-cmd-<id>.scope` in `agents.slice`, with a higher OOM
+  score than the session, so the kernel takes a command first.
+- In [herdr](https://herdr.dev), the scope is bound to herdr's: what a command leaves running ends when herdr's scope does.
+- Aborting or timing out a command ends everything in its scope, also a process that left its process group.
+- A command inside a capped command shares that cap. A heavy job has a scope of its own.
+- A command left in the background is stopped at the cap too, and its session gets one message with the command and
+  the limit: an idle session starts a turn on it, a working one reads it at its next step, without losing what it is
+  doing. None for a command that ends by itself or that the session stops, or whose result already said so, and none
+  to a session that has ended.
+- A background command that runs out of memory after its Pi has exited leaves a failed unit; the next Pi to run a
+  command clears it.
+- Without a user systemd (macOS, Windows, most containers) a command runs as before, without a cap.
+
 ## Heavy jobs on another machine
 
 A heavy job that waits for room here can run on a second machine instead. Set

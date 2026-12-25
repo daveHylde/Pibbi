@@ -46,6 +46,14 @@ jobs:
           node-version: 22
       - name: Install upstream pi (${{ matrix.pi }})
         run: npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@${{ matrix.pi }}
+      # The tests of the command cap make systemd scopes; without this they skip and their lines are uncovered.
+      - name: A user systemd
+        run: |
+          sudo loginctl enable-linger "$USER"
+          runtime=/run/user/$(id -u)
+          for _ in $(seq 50); do [ -S "$runtime/bus" ] && break; sleep 0.2; done
+          echo "XDG_RUNTIME_DIR=$runtime" >>"$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >>"$GITHUB_ENV"
       - name: Unit tests with coverage
         run: npm run test:shard
         env:
