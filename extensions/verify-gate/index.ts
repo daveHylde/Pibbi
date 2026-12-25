@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, statSync } from "node:fs";
 import { mkdir, readFile, realpath, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -51,6 +50,7 @@ import {
 	taskStart,
 	type Verdict,
 } from "./lib.ts";
+import { findHeavy } from "../../scripts/lib/find-heavy.ts";
 import { execGroup } from "../group-exec.ts";
 import { cdDirs } from "../shell-cd.ts";
 import { recordGuard, USAGE_EVENT } from "../usage-stats.ts";
@@ -170,20 +170,6 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // What `heavy` runs: the signal on fd 3 that the slot is ours, then the check ("$@": its `bash -c` arguments), which
 // does not get fd 3.
 const HEAVY_START = 'echo >&3; exec bash -c "$@" 3>&-';
-
-/** The `heavy` slot command on `path`: the first executable file of that name in an absolute entry. */
-export function findHeavy(path: string | undefined): string | undefined {
-	for (const dir of (path ?? "").split(":").filter(isAbsolute)) {
-		const file = join(dir, "heavy");
-		try {
-			accessSync(file, constants.X_OK);
-			if (statSync(file).isFile()) return file;
-		} catch {
-			// Not here, or not executable.
-		}
-	}
-	return undefined;
-}
 
 // The prove-it-works agent: it must load skills and run the app, so the general agent, told to modify no files.
 const PROVER = "general-purpose";

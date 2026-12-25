@@ -3,7 +3,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ let started: number[];
 beforeEach(() => {
 	box = mkdtempSync(join(tmpdir(), "own-tmp-box-"));
 	out = mkdtempSync(join(tmpdir(), "own-tmp-out-"));
-	env = { ...process.env, TMPDIR: box };
+	env = { ...process.env, TMPDIR: box, HEAVY_SLOT: "1" }; // as under `heavy`, so that a real one on PATH refuses no case
 	delete env.NODE_TEST_CONTEXT; // a nested `node --test` would report to this one
 	started = [];
 });
@@ -61,6 +61,32 @@ async function going() {
 	const [pid, dir] = readFileSync(note, "utf8").split("\n");
 	started.push(Number(pid));
 	return { wrapper, pid: Number(pid), dir };
+}
+
+// A stand-in for `heavy` on a PATH of its own: the machine's is never asked.
+for (const [name, heavy, extra, refused] of [
+	["refused outside a slot where there is a heavy", true, {}, true],
+	["runs in a heavy slot", true, { HEAVY_SLOT: "1" }, false],
+	["runs in CI", true, { CI: "true" }, false],
+	["runs where there is no heavy", false, {}, false],
+] as const) {
+	test(`a test run is ${name}`, () => {
+		const bin = join(out, "bin");
+		mkdirSync(bin);
+		if (heavy) {
+			writeFileSync(join(bin, "heavy"), "#!/bin/sh\n");
+			chmodSync(join(bin, "heavy"), 0o755);
+		}
+		delete env.HEAVY_SLOT;
+		delete env.CI;
+		env = { ...env, PATH: bin, ...extra };
+		const ran = join(out, "ran");
+		const r = run(script(`fs.writeFileSync(${JSON.stringify(ran)}, "")`));
+		expect(r.status === 0).toBe(!refused);
+		expect(existsSync(ran)).toBe(!refused);
+		expect(r.stderr.includes("heavy npm run check:diff")).toBe(refused);
+		expect(readdirSync(box)).toEqual([]);
+	});
 }
 
 test("the command gets a temp directory of its own, which is removed afterwards", () => {

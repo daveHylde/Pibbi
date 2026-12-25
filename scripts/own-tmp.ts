@@ -1,9 +1,13 @@
 /**
  * Runs a test command with a temp directory of its own (#514, spec #354) and fails when something is left there,
  * so that a leak is caught in the change that makes it. package.json's scripts that run tests (`test`,
- * `check:diff`, and `test:shard` and `test:go`, which CI runs) run the node and the Go tests through it.
+ * `check:diff`, and `test:shard` and `test:go`, which CI runs) and scripts/targeted-check.ts run the node and the Go
+ * tests through it.
  *
  *   node --experimental-strip-types scripts/own-tmp.ts <command> [args...]
+ *
+ * Where there is a `heavy` and not in CI, it refuses to run outside a heavy slot (#747): the whole run takes one slot,
+ * where each Gitea test would otherwise queue a job of its own.
  *
  * The directory is removed afterwards. What a killed run left is removed by a later run, once neither its
  * process nor any process still pointed at its directory is alive. Nothing else in the temp directory is touched.
@@ -12,6 +16,7 @@ import { spawn } from "node:child_process";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
+import { findHeavy } from "./lib/find-heavy.ts";
 
 const PREFIX = "pibbi-test-run-";
 const RUN_DIR = new RegExp(`^${PREFIX}(\\d+)-[A-Za-z0-9]{6}$`);
@@ -77,6 +82,11 @@ function leftovers(dir: string): string[] {
 }
 
 const [command, ...args] = process.argv.slice(2);
+// Refused rather than started under `heavy`: the wait in line would be cut by the caller's own timeout.
+if (!process.env.HEAVY_SLOT && !process.env.CI && findHeavy(process.env.PATH)) {
+	console.error("own-tmp: not run: tests take one heavy slot, else each Gitea test queues a job of its own. Put `heavy` in front of the whole command, e.g. `heavy npm run check:diff`.");
+	process.exit(1);
+}
 removeKilledRuns();
 // The pid in the name is how a later run knows whose directory it is.
 const dir = mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`));
