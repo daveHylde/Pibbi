@@ -1117,8 +1117,9 @@ on GitHub and on Gitea:
 
 It counts however the skill is started: `/implement 123`, `/skill:implement #123`,
 a kickoff message, or the skill already expanded. The first issue the arguments
-name wins, as `123`, `#123` or an issue's URL (another repo's URL marks that
-repo's issue). Arguments that name none give one notice; a message that only
+name wins, as `#123` or an issue's URL (another repo's URL marks that repo's
+issue), or as a plain `123` that comes first or after "issue", "spec" or
+"ticket". Arguments that name none give one notice; a message that only
 mentions the skills does nothing. The prompt reaches the agent unchanged.
 
 Starting one on another issue moves the link. You are warned when the issue

@@ -532,6 +532,8 @@ test("a slow forge delays neither the start, the command nor the close", async (
 test("every way the skills reach the agent links once, and the prompt is left as it is", async () => {
 	for (const text of [
 		"/implement 5",
+		"/implement-spec the 2 remaining tickets of #5",
+		"/implement ticket 5",
 		"/skill:implement #5 and keep it small",
 		"/implement-spec 5 — started by the dispatcher for herr-nilsson-jobbi, not 12",
 		"/skill:implement-spec\nhttps://github.com/o/r/issues/5 then 6",
@@ -578,7 +580,7 @@ test("other skills, mentions and other messages never link, and nothing waits fo
 test("a start that names no issue only says that none was marked", async () => {
 	const gh = forge(tiles());
 	gh.answer = async () => assert.fail("the forge was called");
-	for (const text of ["/implement", expanded("implement-spec", ""), "/implement the v2 tiles, see https://github.com/o/r/pull/5"]) {
+	for (const text of ["/implement", expanded("implement-spec", ""), "/implement the v2 tiles, see https://github.com/o/r/pull/5", "/implement-spec the 5 remaining tickets"]) {
 		const s = session({ gh });
 		await s.start();
 		await s.say(text);
