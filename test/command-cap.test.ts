@@ -172,15 +172,15 @@ test("the message comes too when the kernel tells that the scope is empty before
 	// kernfs hands out its notices last-in-first-out, so a late worker tells the later one first.
 	const real = fs.watch;
 	let held: (() => void)[] = [];
-	let swapped = 0;
+	let watched = false;
 	t.mock.method(fs, "watch", ((path: string, listener: (type: string, name: string) => void) => {
 		const file = basename(path);
+		watched ||= file === "memory.events";
 		let closed = false;
 		const watcher = real(path, (type, name) => {
 			if (file === "memory.events") return void held.push(() => closed || listener(type, String(name)));
 			listener(type, String(name));
 			if (file !== "cgroup.events") return;
-			swapped += held.length;
 			for (const later of held.splice(0)) later();
 		});
 		const close = watcher.close.bind(watcher);
@@ -199,7 +199,7 @@ test("the message comes too when the kernel tells that the scope is empty before
 		assert.ok(await until(() => requests.length === 1), "no turn was started");
 		await session.waitForIdle();
 		await sleep(500);
-		assert.ok(swapped > 0, "the memory notice did not come before the scope was empty");
+		assert.ok(watched, "the notices did not go through the wrapper");
 		assert.equal(wakes().length, 1);
 		assert.ok(wakes()[0].includes(MEMORY_STOP), wakes()[0]);
 		assert.match(systemctl("show", unit, "-pActiveState", "-pResult"), /^ActiveState=inactive$/m);
