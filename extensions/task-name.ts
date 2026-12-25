@@ -12,7 +12,7 @@
  * Whenever the session name changes to a task name or a /name, inside herdr (HERDR_ENV=1) this pane and its tab get its first
  * three words as their label.
  *
- * While `/work` links the session to an issue (work.ts), the label is `#<issue>` and at most two words of the name, so the
+ * While the session is linked to an issue (issue-mark.ts), the label is `#<issue>` and at most two words of the name, so the
  * tab always carries the number; such a tab is labelled also in a pane that is a named herdr agent.
  *
  * Headless sessions (subagents, workflows, `pi -p`) are left alone: they share the pane of the session that started them.
@@ -69,7 +69,7 @@ export function namingPrompt(current: string | undefined, prompt: string): strin
 export default function (pi: ExtensionAPI) {
 	let manual = false; // the user named this session with /name
 	let autoName: string | undefined; // the last name this extension set
-	let issue: number | undefined; // the issue /work links the session to
+	let issue: number | undefined; // the issue the session is linked to (issue-mark.ts)
 	let submitted = ""; // the editor text at the last keypress: what Enter submits
 	let stopListening: (() => void) | undefined;
 
@@ -140,7 +140,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	// A new link gives the issue's title, which becomes the session's name unless you /name'd it.
-	pi.events.on("pibbi:work", (data) => {
+	pi.events.on("pibbi:issue-mark", (data) => {
 		const link = data as { issue: number; title?: string };
 		issue = link.issue;
 		if (link.title !== undefined && !manual) {

@@ -1,3 +1,6 @@
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { DefaultResourceLoader, SessionManager, SettingsManager, createAgentSession } from "@earendil-works/pi-coding-agent";
+import skillCommands from "../extensions/skill-commands.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -5,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import taskName from "../extensions/task-name.ts";
-import work from "../extensions/work.ts";
+import issueMark from "../extensions/issue-mark.ts";
 import { startedAt } from "../extensions/wizard/plan.ts";
 
 const HOST = "desktop-jobbi";
@@ -14,15 +17,15 @@ const FORGE = path.resolve("scripts/bin/forge");
 const temp = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
 /** An agent directory whose settings name the two machines. */
-const AGENT = temp("work-agent-");
+const AGENT = temp("issue-mark-agent-");
 fs.writeFileSync(path.join(AGENT, "settings.json"), JSON.stringify({ pibbi: { machines: { "desktop-jobbi": "desktop", omarchy: "laptop" } } }));
-const EMPTY_AGENT = temp("work-agent-");
+const EMPTY_AGENT = temp("issue-mark-agent-");
 const STATES: string[] = [];
 test.after(() => {
 	for (const dir of [AGENT, EMPTY_AGENT, ...STATES]) fs.rmSync(dir, { recursive: true, force: true });
 });
 const stateDir = () => {
-	const dir = temp("work-state-");
+	const dir = temp("issue-mark-state-");
 	STATES.push(dir);
 	return dir;
 };
@@ -31,11 +34,6 @@ interface FakeIssue {
 	title: string;
 	state?: string;
 	labels?: string[];
-	priority?: string;
-	/** An issue field's Priority, which wins over the project field's. */
-	own?: string;
-	created?: string;
-	blockedBy?: string[];
 	/** Undefined: not on the board. */
 	item?: { status?: string };
 	/** The number is a pull request's. */
@@ -43,7 +41,10 @@ interface FakeIssue {
 }
 
 /** The repo's forge, answering the `forge` calls the extension makes, on GitHub or on Gitea. */
-function forge(issues: Record<number, FakeIssue>, opts: { gitea?: boolean; working?: string; board?: boolean; labels?: string[] } = {}) {
+function forge(
+	issues: Record<number, FakeIssue>,
+	opts: { gitea?: boolean; working?: string; board?: boolean; labels?: string[]; others?: Record<string, Record<number, FakeIssue>> } = {},
+) {
 	const repo = opts.gitea ? "git.example.com/o/r" : "o/r";
 	const ok = (stdout: unknown) => ({ code: 0, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout), stderr: "" });
 	const fail = (stderr: string) => ({ code: 1, stdout: "", stderr: `${stderr}\n` });
@@ -63,7 +64,6 @@ function forge(issues: Record<number, FakeIssue>, opts: { gitea?: boolean; worki
 			if (fake.down || fake.broken?.test(line)) return fail("error connecting to api.github.com");
 			const [a, b] = args;
 			const flag = (name: string) => args[args.indexOf(name) + 1];
-			if (line === "repo gitea") return ok(opts.gitea ? `${repo}\n` : "\n");
 			if (a === "label" && b === "create") {
 				fake.repoLabels.add(args[2]);
 				fake.writes.push(`label ${args[2]}`);
@@ -71,14 +71,14 @@ function forge(issues: Record<number, FakeIssue>, opts: { gitea?: boolean; worki
 			}
 			if (a === "issue" && b === "view") {
 				const n = Number(args[2]);
-				const i = issues[n];
+				const at = args.includes("--repo") ? flag("--repo") : repo;
+				const i = (at === repo ? issues : opts.others?.[at])?.[n];
 				if (!i) return fail(opts.gitea ? `forge: GET /x: HTTP 404: {}` : `GraphQL: Could not resolve to an issue or pull request with the number of ${n}.`);
-				const url = `https://${opts.gitea ? repo : `github.com/${repo}`}/${i.pr ? "pull" : "issues"}/${n}`;
+				const url = `https://${opts.gitea ? at : `github.com/${at}`}/${i.pr ? "pull" : "issues"}/${n}`;
 				return ok({ title: i.title, state: i.state ?? "OPEN", labels: labelled(i.labels), url });
 			}
 			if (a === "issue" && b === "edit") {
-				assert.equal(flag("--repo"), repo);
-				const i = issues[Number(args[2])];
+				const i = (flag("--repo") === repo ? issues : opts.others![flag("--repo")])[Number(args[2])];
 				const add = args.includes("--add-label");
 				const name = flag(add ? "--add-label" : "--remove-label");
 				if (!fake.repoLabels.has(name)) return fail(`failed to update: '${name}' not found`);
@@ -86,20 +86,6 @@ function forge(issues: Record<number, FakeIssue>, opts: { gitea?: boolean; worki
 				if (add) i.labels.push(name);
 				fake.writes.push(`${add ? "add" : "remove"} ${name} #${args[2]}`);
 				return ok("");
-			}
-			if (a === "issue" && b === "list") {
-				assert.ok(opts.gitea);
-				return ok(
-					Object.entries(issues)
-						.filter(([, i]) => (i.state ?? "OPEN") === "OPEN")
-						.map(([n, i]) => ({
-							number: Number(n),
-							title: i.title,
-							createdAt: i.created ?? "2026-01-01T00:00:00Z",
-							labels: labelled(i.labels),
-							blockedBy: { nodes: (i.blockedBy ?? []).map((state) => ({ state })) },
-						})),
-				);
 			}
 			assert.equal(`${a} ${b}`, "api graphql", line);
 			assert.ok(!opts.gitea, "no board on Gitea");
@@ -111,14 +97,12 @@ function forge(issues: Record<number, FakeIssue>, opts: { gitea?: boolean; worki
 				}
 			const q = vars.query;
 			assert.doesNotMatch(q, /createProjectV2Field/);
-			for (const placeholder of ["owner={owner}", "name={repo}"])
-				if (args.includes(placeholder)) assert.equal(args[args.indexOf(placeholder) - 1], "-F", "gh fills it in only there");
-			const data = (d: unknown) => ok(args.includes("--slurp") ? [{ data: d }] : { data: d });
+			const data = (d: unknown) => ok({ data: d });
 			const boards = opts.board === false ? [] : [
 				{ id: "OLD", closed: true },
 				{ id: "P", closed: false, field: { id: "F-status", options: ["Todo", opts.working ?? "In Progress", "Done"].map((name) => ({ id: `O-${name}`, name })) } },
 			];
-			const items = (n: number, i: FakeIssue) => (i.item ? [{ id: `I-${n}`, project: { id: "P" }, fieldValueByName: i.priority ? { name: i.priority } : null }] : []);
+			const items = (n: number, i: FakeIssue) => (i.item ? [{ id: `I-${n}`, project: { id: "P" } }] : []);
 			if (q.includes("addProjectV2ItemById")) {
 				const n = Number(vars.content.slice(2));
 				issues[n].item = {};
@@ -131,20 +115,6 @@ function forge(issues: Record<number, FakeIssue>, opts: { gitea?: boolean; worki
 				issues[n].item!.status = vars.option.slice(2);
 				fake.writes.push(`status #${n}`);
 				return data({});
-			}
-			if (q.includes("issues(first")) {
-				const nodes = Object.entries(issues)
-					.filter(([, i]) => (i.state ?? "OPEN") === "OPEN")
-					.map(([n, i]) => ({
-						number: Number(n),
-						title: i.title,
-						createdAt: i.created ?? "2026-01-01T00:00:00Z",
-						labels: { nodes: labelled(i.labels) },
-						issueFieldValues: { nodes: i.own ? [{ name: i.own, field: { name: "Priority" } }] : [] },
-						blockedBy: { nodes: (i.blockedBy ?? []).map((state) => ({ state })) },
-						projectItems: { nodes: items(Number(n), i) },
-					}));
-				return data({ repository: { projectsV2: { nodes: boards }, issues: { pageInfo: { hasNextPage: false }, nodes } } });
 			}
 			const n = Number(vars.n);
 			return data({ repository: { projectsV2: { nodes: boards }, issue: { id: `C-${n}`, projectItems: { nodes: items(n, issues[n]) } } } });
@@ -159,7 +129,6 @@ interface Opts {
 	gh: Forge;
 	state?: string;
 	entries?: any[];
-	branch?: string;
 	mode?: string;
 	hasUI?: boolean;
 	pid?: number;
@@ -167,10 +136,9 @@ interface Opts {
 	agent?: string;
 	/** herdr's agent name of this pane. */
 	agentName?: string;
-	pick?: (options: string[]) => string | undefined;
 }
 
-/** A Pi session with task-name and work loaded, as the package loads them. */
+/** A Pi session with task-name and issue-mark loaded, as the package loads them. */
 function session(opts: Opts) {
 	process.env.HERDR_ENV = "1";
 	process.env.HERDR_PANE_ID = "w1:p1";
@@ -178,10 +146,8 @@ function session(opts: Opts) {
 	const state = opts.state ?? stateDir();
 	const handlers: Record<string, ((event: any, ctx: any) => unknown)[]> = {};
 	const listeners: Record<string, ((data: unknown) => void)[]> = {};
-	const commands: Record<string, (args: string, ctx: any) => Promise<void>> = {};
 	const entries: any[] = opts.entries ?? [];
 	const notes: string[] = [];
-	const offered: string[][] = [];
 	const tab = { label: "shell" };
 	let name: string | undefined;
 	const emit = async (event: string, payload: unknown) => {
@@ -193,10 +159,8 @@ function session(opts: Opts) {
 			on: (event: string, h: (data: unknown) => void) => (listeners[event] ??= []).push(h),
 			emit: (event: string, data: unknown) => listeners[event]?.forEach((l) => l(data)),
 		},
-		registerCommand: (command: string, def: any) => (commands[command] = def.handler),
 		exec: async (cmd: string, args: string[]) => {
 			const out = (stdout: string) => ({ code: 0, stdout, stderr: "" });
-			if (cmd === "git") return out(`${opts.branch ?? "main"}\n`);
 			if (cmd === "herdr") {
 				const line = args.join(" ");
 				const agents = opts.agentName ? [{ pane_id: "w1:p1", name: opts.agentName }] : [];
@@ -222,14 +186,13 @@ function session(opts: Opts) {
 		model: undefined,
 		ui: {
 			notify: (message: string) => notes.push(message),
-			select: async (_title: string, options: string[]) => (offered.push(options), opts.pick?.(options)),
 			onTerminalInput: () => () => {},
 			getEditorText: () => "",
 		},
 		sessionManager: { getEntries: () => entries },
 	};
 	taskName(pi as never);
-	work(pi as never, {
+	issueMark(pi as never, {
 		env: { XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: opts.agent ?? AGENT },
 		host: opts.host ?? HOST,
 		pid: opts.pid ?? process.pid,
@@ -238,7 +201,7 @@ function session(opts: Opts) {
 	const settle = () => new Promise((r) => setTimeout(r, 60));
 	const records = () => {
 		try {
-			return fs.readdirSync(path.join(state, "pibbi", "work"));
+			return fs.readdirSync(path.join(state, "pibbi", "issue-mark"));
 		} catch {
 			return [];
 		}
@@ -247,7 +210,6 @@ function session(opts: Opts) {
 		state,
 		entries,
 		notes,
-		offered,
 		tab,
 		records,
 		settle,
@@ -258,9 +220,14 @@ function session(opts: Opts) {
 			await emit("session_start", { reason: "startup" });
 			await settle();
 		},
-		async work(args: string) {
-			await commands.work(args, ctx);
+		/** A user message reaching the agent, as Pi announces it. */
+		async say(text: string, content: unknown = [{ type: "text", text }]) {
+			await emit("message_start", { message: { role: "user", content } });
 			await settle();
+		},
+		/** `/implement <args>`, expanded as Pi expands a skill. */
+		async implement(args: string, skill = "implement") {
+			await this.say(expanded(skill, args));
 		},
 		async stop(reason = "quit") {
 			await emit("session_shutdown", { reason });
@@ -269,23 +236,26 @@ function session(opts: Opts) {
 	};
 }
 
+const expanded = (skill: string, args: string) =>
+	`<skill name="${skill}" location="/s/${skill}/SKILL.md">\nReferences are relative to /s/${skill}.\n\nImplement #99.\n</skill>${args ? `\n\n${args}` : ""}`;
+
 const tiles = (more: Partial<FakeIssue> = {}) => ({ 5: { title: "Map tiles load slowly", ...more } });
 
 /** A state directory holding what a session of this machine left. */
 function leftover(record: Record<string, unknown> = {}) {
 	const state = stateDir();
-	fs.mkdirSync(path.join(state, "pibbi", "work"), { recursive: true });
+	fs.mkdirSync(path.join(state, "pibbi", "issue-mark"), { recursive: true });
 	const full = { pid: 4_194_000, started: "1", host: HOST, repo: "o/r", issue: 5, label: ON, ...record };
-	fs.writeFileSync(path.join(state, "pibbi", "work", `${full.pid}-o_r-${full.issue}.json`), JSON.stringify(full));
+	fs.writeFileSync(path.join(state, "pibbi", "issue-mark", `${full.pid}-o_r-${full.issue}.json`), JSON.stringify(full));
 	return state;
 }
 const liveRecord = { pid: process.pid, started: startedAt(process.pid) };
 
-test("/work sets the machine label and Status, adds the issue to the board and names the tab", async () => {
+test("/implement sets the machine label and Status, adds the issue to the board and names the tab", async () => {
 	const gh = forge(tiles());
 	const s = session({ gh });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	assert.deepEqual(gh.issues[5].labels, [ON]);
 	assert.deepEqual(gh.issues[5].item, { status: "In Progress" });
 	assert.deepEqual(gh.writes, [`label ${ON}`, `add ${ON} #5`, "board #5", "status #5"]);
@@ -299,7 +269,7 @@ test("the machine's name is the setting's, else the hostname up to its first dot
 		const gh = forge(tiles(), { labels: [label] });
 		const s = session({ gh, host, agent });
 		await s.start();
-		await s.work("5");
+		await s.implement("5");
 		assert.deepEqual(gh.issues[5].labels, [label]);
 		assert.ok(!gh.writes.includes(`label ${label}`), "an existing label is not created again");
 	}
@@ -309,23 +279,23 @@ test("the working status is Doing where the board calls it that, and a repo with
 	const doing = forge(tiles({ item: {} }), { working: "Doing" });
 	const a = session({ gh: doing });
 	await a.start();
-	await a.work("#5");
+	await a.implement("5");
 	assert.equal(doing.issues[5].item!.status, "Doing");
 
 	const bare = forge(tiles(), { board: false });
 	const b = session({ gh: bare });
 	await b.start();
-	await b.work("5");
+	await b.implement("5");
 	assert.deepEqual(bare.issues[5].labels, [ON]);
 	assert.equal(bare.issues[5].item, undefined);
 	assert.deepEqual(b.notes, []);
 });
 
-test("on Gitea /work creates the label and leaves the board alone", async () => {
+test("on Gitea a start creates the label and leaves the board alone", async () => {
 	const gh = forge(tiles(), { gitea: true });
 	const s = session({ gh });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	await s.stop();
 	assert.deepEqual(gh.writes, [`label ${ON}`, `add ${ON} #5`, `remove ${ON} #5`]);
 	assert.deepEqual(s.notes, []);
@@ -335,7 +305,7 @@ test("closing the session removes the label and keeps Status", async () => {
 	const gh = forge(tiles());
 	const s = session({ gh });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	await s.stop();
 	assert.deepEqual(gh.issues[5].labels, []);
 	assert.deepEqual(gh.issues[5].item, { status: "In Progress" });
@@ -347,11 +317,11 @@ test("the label stays until the last session of this machine that has the issue 
 	const state = stateDir();
 	const a = session({ gh, state });
 	await a.start();
-	await a.work("5");
+	await a.implement("5");
 	// Another live process of this machine: the parent stands for it.
 	const b = session({ gh, state, pid: process.ppid });
 	await b.start();
-	await b.work("5");
+	await b.implement("5");
 	assert.match(b.notes.join("\n"), /another session/);
 	await a.stop();
 	assert.deepEqual(gh.issues[5].labels, [ON]);
@@ -364,12 +334,12 @@ test("a session that links while the label is being removed keeps it", async () 
 	const gh = forge(tiles());
 	const s = session({ gh });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	const answer = gh.answer;
 	gh.answer = async (args) => {
 		const done = await answer(args);
 		if (args.includes("--remove-label"))
-			fs.writeFileSync(path.join(s.state, "pibbi", "work", "other.json"), JSON.stringify({ pid: process.ppid, started: startedAt(process.ppid), host: HOST, repo: "o/r", issue: 5, label: ON }));
+			fs.writeFileSync(path.join(s.state, "pibbi", "issue-mark", "other.json"), JSON.stringify({ pid: process.ppid, started: startedAt(process.ppid), host: HOST, repo: "o/r", issue: 5, label: ON }));
 		return done;
 	};
 	await s.stop();
@@ -380,7 +350,7 @@ test("a reload keeps the label, and a resume after a close puts it back without 
 	const gh = forge(tiles());
 	const s = session({ gh });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	await s.stop("reload");
 	assert.deepEqual(gh.issues[5].labels, [ON]);
 	const reloaded = session({ gh, state: s.state, entries: s.entries });
@@ -397,12 +367,12 @@ test("a reload keeps the label, and a resume after a close puts it back without 
 	assert.equal(resumed.tab.label, "#5");
 });
 
-test("/work on another issue removes the label from the one it leaves", async () => {
+test("starting a skill on another issue removes the label from the one it leaves", async () => {
 	const gh = forge({ ...tiles(), 6: { title: "Zoom" } });
 	const s = session({ gh });
 	await s.start();
-	await s.work("5");
-	await s.work("6");
+	await s.implement("5");
+	await s.implement("6", "implement-spec");
 	assert.deepEqual(gh.issues[5].labels, []);
 	assert.deepEqual(gh.issues[6].labels, [ON]);
 	assert.equal(s.tab.label, "#6 Zoom");
@@ -413,7 +383,7 @@ test("the tab keeps the issue's number through a /name, a prompt and a named her
 	const gh = forge(tiles());
 	const s = session({ gh, agentName: "mine" });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	assert.equal(s.tab.label, "#5 Map tiles");
 	await s.emit("input", { text: "now something else", source: "interactive" });
 	s.rename("#5 Map tiles");
@@ -424,7 +394,7 @@ test("the tab keeps the issue's number through a /name, a prompt and a named her
 	const t = session({ gh: forge(tiles()), entries: named });
 	t.rename("fix #12 zoom now");
 	await t.start();
-	await t.work("5");
+	await t.implement("5");
 	assert.equal(t.tab.label, "#5 fix zoom");
 	assert.equal(t.getName(), "fix #12 zoom now");
 });
@@ -446,8 +416,8 @@ test("a leftover of a crashed session is removed at the next start, one of anoth
 test("a leftover of an issue a live session has, or of a label that is gone, is only forgotten", async () => {
 	const gh = forge(tiles({ labels: [ON] }), { labels: [ON] });
 	const state = leftover();
-	fs.writeFileSync(path.join(state, "pibbi", "work", "live.json"), JSON.stringify({ ...liveRecord, host: HOST, repo: "o/r", issue: 5, label: ON }));
-	fs.writeFileSync(path.join(state, "pibbi", "work", "broken.json"), "{");
+	fs.writeFileSync(path.join(state, "pibbi", "issue-mark", "live.json"), JSON.stringify({ ...liveRecord, host: HOST, repo: "o/r", issue: 5, label: ON }));
+	fs.writeFileSync(path.join(state, "pibbi", "issue-mark", "broken.json"), "{");
 	const s = session({ gh, pid: process.ppid, state });
 	await s.start();
 	assert.deepEqual(gh.writes, []);
@@ -470,111 +440,28 @@ test("a leftover that cannot be removed is kept for the next start", async () =>
 	assert.match(s.notes[0], /not updated/);
 });
 
-test("a session on an issue's branch links itself; a closed, unknown or pull request number does not", async () => {
-	const gh = forge(tiles());
-	const s = session({ gh, branch: "5-map-tiles" });
-	await s.start();
-	assert.deepEqual(gh.issues[5].labels, [ON]);
-	assert.equal(gh.issues[5].item!.status, "In Progress");
-	for (const branch of ["spec/5-map-tiles", "feat/5-map-tiles"]) {
-		const typed = forge(tiles());
-		await session({ gh: typed, branch }).start();
-		assert.deepEqual(typed.issues[5].labels, [ON], branch);
-	}
-	assert.equal(s.tab.label, "#5 Map tiles");
-
-	for (const [branch, more] of [["5-x", { state: "CLOSED" }], ["5-x", { pr: true }], ["99-gone", {}], ["main", {}], ["fix/prod-triage-5", {}], ["a/b/5-x", {}]] as const) {
-		const fake = forge(tiles(more));
-		const other = session({ gh: fake, branch });
-		await other.start();
-		assert.deepEqual(fake.writes, [], branch);
-		assert.deepEqual(other.notes, [], branch);
-		assert.equal(other.getName(), undefined, branch);
-	}
-});
-
-test("/work warns about another machine's label, not about a leftover of its own", async () => {
+test("a start warns about another machine's label, not about a leftover of its own", async () => {
 	const elsewhere = forge(tiles({ labels: ["on:laptop"] }));
 	const a = session({ gh: elsewhere });
 	await a.start();
-	await a.work("5");
+	await a.implement("5");
 	assert.match(a.notes.join("\n"), /on:laptop/);
 
 	const stale = forge(tiles({ labels: [ON] }), { labels: [ON] });
 	const b = session({ gh: stale });
 	await b.start();
-	await b.work("5");
+	await b.implement("5");
 	assert.deepEqual(b.notes, []);
-});
-
-test("/work alone offers open issues by the project's Priority, then oldest, without blocked and marked ones", async () => {
-	const gh = forge({
-		1: { title: "none" },
-		2: { title: "low", priority: "Low", item: {} },
-		3: { title: "high, new", priority: "High", item: {}, created: "2026-03-01T00:00:00Z" },
-		4: { title: "high, old", own: "High", priority: "Low", item: {}, created: "2026-02-01T00:00:00Z" },
-		5: { title: "blocked", priority: "Urgent", item: {}, blockedBy: ["OPEN"] },
-		6: { title: "unblocked", priority: "Urgent", item: {}, blockedBy: ["CLOSED"] },
-		7: { title: "taken", priority: "Urgent", item: {}, labels: ["on:laptop"] },
-		9: { title: "closed", priority: "Urgent", state: "CLOSED" },
-	});
-	const s = session({ gh, pick: (options) => options[0] });
-	await s.start();
-	await s.work("");
-	assert.deepEqual(s.offered[0].map((o) => Number(/^#(\d+)/.exec(o)![1])), [6, 4, 3, 2, 1]);
-	assert.equal(s.offered[0][0], "#6 [Urgent] unblocked");
-	assert.deepEqual(gh.issues[6].labels, [ON]);
-	assert.deepEqual(gh.writes.filter((w) => !/#6|label/.test(w)), []);
-});
-
-test("on Gitea Priority is read from the priority labels", async () => {
-	const gh = forge(
-		{
-			1: { title: "none", labels: ["bug"] },
-			2: { title: "medium", labels: ["priority:medium"] },
-			3: { title: "urgent", labels: ["Priority:Urgent"] },
-			4: { title: "blocked", labels: ["priority:urgent"], blockedBy: ["OPEN"] },
-			5: { title: "taken", labels: ["on:laptop"] },
-		},
-		{ gitea: true },
-	);
-	const s = session({ gh });
-	await s.start();
-	await s.work("");
-	assert.deepEqual(s.offered[0], ["#3 [Urgent] urgent", "#2 [Medium] medium", "#1 none"]);
-	assert.deepEqual(gh.writes, [], "nothing was picked");
-});
-
-test("/work says when nothing is free, the list cannot be read, or its argument is no number", async () => {
-	const none = session({ gh: forge({}) });
-	await none.work("");
-	await none.work("tiles");
-	assert.match(none.notes[0], /no open issue/);
-	assert.match(none.notes[1], /issue number/);
-
-	const gh = forge(tiles());
-	gh.down = true;
-	const s = session({ gh });
-	await s.work("");
-	assert.match(s.notes[0], /could not be read/);
-
-	const closed = forge(tiles({ state: "CLOSED" }));
-	const t = session({ gh: closed });
-	await t.start();
-	await t.work("5");
-	assert.match(t.notes[0], /not an open issue/);
-	assert.deepEqual(closed.writes, []);
 });
 
 test("subagents and print mode never read or write the forge", async () => {
 	for (const opts of [{ hasUI: false }, { mode: "print" }, { mode: "json" }, { mode: "rpc" }]) {
 		const gh = forge(tiles({ labels: [ON] }));
 		gh.answer = async () => assert.fail("the forge was called");
-		const s = session({ gh, branch: "5-map-tiles", state: leftover(), ...opts });
+		const s = session({ gh, state: leftover(), ...opts });
 		await s.start();
-		await s.work("5");
-		await s.work("");
-		await s.stop();
+		await s.implement("5");
+				await s.stop();
 		assert.equal(s.records().length, 1);
 		assert.deepEqual(s.notes, []);
 	}
@@ -585,19 +472,16 @@ test("with the forge unreachable the tab is still named, one line says so, and t
 	gh.down = true;
 	const s = session({ gh });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	assert.equal(s.tab.label, "#5");
 	assert.equal(s.notes.length, 1);
 	assert.match(s.notes[0], /#5 not updated/);
 	assert.doesNotMatch(s.notes[0], /\n/);
 	await s.stop();
 
-	const stillDown = session({ gh, state: s.state, entries: s.entries, branch: "5-x" });
+	const stillDown = session({ gh, state: s.state, entries: s.entries });
 	await stillDown.start();
 	assert.equal(stillDown.tab.label, "#5");
-	const offline = session({ gh, branch: "5-x" });
-	await offline.start();
-	assert.deepEqual(offline.notes, [], "a branch link needs the forge, and says nothing without it");
 
 	gh.down = false;
 	const resumed = session({ gh, state: s.state, entries: s.entries });
@@ -611,7 +495,7 @@ test("a board that cannot be written leaves the label and says so", async () => 
 	gh.broken = /graphql/;
 	const s = session({ gh });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	assert.deepEqual(gh.issues[5].labels, [ON]);
 	assert.equal(s.notes.length, 1);
 });
@@ -620,9 +504,9 @@ test("a label that cannot be removed from the issue left behind is kept for late
 	const gh = forge({ ...tiles(), 6: { title: "Zoom" } });
 	const s = session({ gh });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	gh.broken = /--remove-label/;
-	await s.work("6");
+	await s.implement("6");
 	assert.deepEqual(gh.issues[6].labels, [ON]);
 	assert.equal(s.records().length, 2);
 	gh.broken = undefined;
@@ -636,11 +520,171 @@ test("a slow forge delays neither the start, the command nor the close", async (
 	const gh = forge(tiles());
 	let release!: () => void;
 	gh.hang = new Promise<void>((r) => (release = r));
-	const s = session({ gh, branch: "5-map-tiles" });
+	const s = session({ gh });
 	await s.start();
-	await s.work("5");
+	await s.implement("5");
 	await s.stop();
 	release();
 	await s.settle();
 	assert.deepEqual(gh.writes, [], "nothing is written for a closed session");
+});
+
+test("every way the skills reach the agent links once, and the prompt is left as it is", async () => {
+	for (const text of [
+		"/implement 5",
+		"/skill:implement #5 and keep it small",
+		"/implement-spec 5 — started by the dispatcher for herr-nilsson-jobbi, not 12",
+		"/skill:implement-spec\nhttps://github.com/o/r/issues/5 then 6",
+		expanded("implement", "Please do issue 5."),
+		expanded("implement-spec", "#5, v2 of 3.5 in docs/wip/7-x (https://github.com/o/r/pull/8)"),
+	]) {
+		const gh = forge(tiles());
+		const s = session({ gh });
+		await s.start();
+		const content = [{ type: "text", text }];
+		await s.say(text, content);
+		assert.deepEqual(content, [{ type: "text", text }]);
+		assert.deepEqual(gh.writes, [`label ${ON}`, `add ${ON} #5`, "board #5", "status #5"], text);
+		assert.equal(s.tab.label, "#5 Map tiles", text);
+		assert.deepEqual(s.notes, [], text);
+		await s.stop();
+	}
+	const s = session({ gh: forge(tiles()) });
+	await s.start();
+	await s.say("", "/implement 5"); // content as a plain string
+	assert.equal(s.tab.label, "#5 Map tiles");
+});
+
+test("other skills, mentions and other messages never link, and nothing waits for the forge", async () => {
+	const gh = forge(tiles());
+	gh.answer = async () => assert.fail("the forge was called");
+	const s = session({ gh });
+	await s.start();
+	for (const text of [
+		"/tdd 5",
+		"/implementation 5",
+		"/skill:spec-branch 5",
+		"please run /implement 5",
+		"Why did /implement-spec 5 fail?",
+		expanded("tdd", "/implement 5"),
+		"5",
+	])
+		await s.say(text);
+	await s.emit("message_start", { message: { role: "assistant", content: [{ type: "text", text: "/implement 5" }] } });
+	await s.settle();
+	assert.deepEqual(s.notes, []);
+});
+
+test("a start that names no issue only says that none was marked", async () => {
+	const gh = forge(tiles());
+	gh.answer = async () => assert.fail("the forge was called");
+	for (const text of ["/implement", expanded("implement-spec", ""), "/implement the v2 tiles, see https://github.com/o/r/pull/5"]) {
+		const s = session({ gh });
+		await s.start();
+		await s.say(text);
+		assert.equal(s.notes.length, 1, text);
+		assert.match(s.notes[0], /no issue.*marked/, text);
+		assert.equal(s.getName(), undefined);
+	}
+});
+
+test("a URL of another repo's issue marks that repo's issue, on GitHub and on Gitea", async () => {
+	for (const [gitea, url, name] of [
+		[false, "https://github.com/a/b/issues/7#issuecomment-1", "a/b"],
+		[true, "https://git.example.com/a/b/issues/7", "git.example.com/a/b"],
+	] as const) {
+		const theirs = { 7: { title: "Zoom" } as FakeIssue };
+		const gh = forge(tiles(), { gitea, others: { [name]: theirs } });
+		const s = session({ gh });
+		await s.start();
+		await s.implement(`${url} and 5`);
+		assert.deepEqual(theirs[7].labels, [ON]);
+		assert.equal(s.tab.label, "#7 Zoom");
+		await s.stop("reload");
+		const again = session({ gh, state: s.state, entries: s.entries });
+		await again.start();
+		await again.stop();
+		assert.deepEqual(theirs[7].labels, []);
+	}
+	const gh = forge(tiles());
+	const s = session({ gh });
+	await s.start();
+	await s.implement("https://github.com/x/gone/issues/7");
+	assert.match(s.notes[0], /not an open issue/);
+	assert.deepEqual(gh.writes, []);
+});
+
+test("a closed, unknown or pull request number is not marked, and is said", async () => {
+	for (const [n, more] of [["5", { state: "CLOSED" }], ["5", { pr: true }], ["99", {}]] as const) {
+		const gh = forge(tiles(more));
+		const s = session({ gh });
+		await s.start();
+		await s.implement(n);
+		assert.match(s.notes[0], /not an open issue/);
+		assert.deepEqual(gh.writes, []);
+		assert.equal(s.getName(), undefined);
+	}
+});
+
+/** A real Pi session with the two skills, skill-commands and issue-mark loaded; its model answers at once. */
+async function piSession(gh: ReturnType<typeof forge>, commands: boolean) {
+	const dir = temp("issue-mark-pi-");
+	STATES.push(dir);
+	const resourceLoader = new DefaultResourceLoader({
+		cwd: dir,
+		agentDir: dir,
+		settingsManager: SettingsManager.inMemory(),
+		noExtensions: true,
+		noSkills: true,
+		noContextFiles: true,
+		additionalSkillPaths: ["implement", "implement-spec"].map((name) => path.join(import.meta.dirname, "..", "skills", "engineering", name)),
+		extensionFactories: [
+			(pi) => {
+				const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+				pi.registerProvider("stub", {
+					baseUrl: "http://localhost",
+					apiKey: "stub",
+					api: "stub",
+					streamSimple: ((model: any) => {
+						const stream = createAssistantMessageEventStream();
+						stream.push({ type: "done", reason: "stop", message: { role: "assistant", content: [{ type: "text", text: "ok" }], api: model.api, provider: model.provider, model: model.id, usage, stopReason: "stop", timestamp: Date.now() } });
+						stream.end();
+						return stream;
+					}) as never,
+					models: [{ id: "stub", name: "Stub", reasoning: false, input: ["text"], cost: usage.cost, contextWindow: 128_000, maxTokens: 1024 }],
+				});
+				skillCommands(pi as never);
+				const faked = Object.create(pi, { exec: { value: async (_cmd: string, args: string[]) => gh.answer(args) } });
+				issueMark(faked, { env: { XDG_STATE_HOME: stateDir(), PI_CODING_AGENT_DIR: AGENT }, host: HOST, pid: process.pid, shutdownMs: 50 });
+			},
+		],
+	});
+	await resourceLoader.reload();
+	const { session } = await createAgentSession({ cwd: dir, agentDir: dir, resourceLoader, settingsManager: SettingsManager.inMemory({ enableSkillCommands: commands }), sessionManager: SessionManager.inMemory(dir), noTools: "all" });
+	await session.bindExtensions({ uiContext: { notify() {}, setStatus() {} } as never, mode: "tui" });
+	await session.setModel(session.modelRuntime.getModel("stub", "stub")!);
+	return session;
+}
+
+test("in a real Pi session each way of starting the skills links once, with the prompt as Pi would send it", async () => {
+	for (const [commands, how, text] of [
+		[true, "typed", "/implement 5"], // the command skill-commands registers, which forwards to /skill:
+		[false, "typed", "/implement-spec #5"], // no command: the input hook rewrites the bare name
+		[true, "typed", "/skill:implement-spec 5"],
+		[true, "sent", "/implement 5"], // another extension's literal text, which Pi does not expand
+		[true, "sent", expanded("implement", "5")],
+	] as const) {
+		const gh = forge(tiles());
+		const session = await piSession(gh, commands);
+		if (how === "typed") await session.prompt(text);
+		else await session.sendUserMessage(text);
+		await new Promise((r) => setTimeout(r, 200));
+		const prompts = session.messages.flatMap((m: any) => (m.role === "user" ? [m.content.map((c: any) => c.text).join("")] : []));
+		assert.equal(prompts.length, 1, text);
+		if (how === "typed") assert.match(prompts[0], /^<skill name="implement(-spec)?" [\s\S]*<\/skill>\n\n#?5$/, text);
+		else assert.equal(prompts[0], text);
+		assert.deepEqual(gh.writes, [`label ${ON}`, `add ${ON} #5`, "board #5", "status #5"], `${commands} ${text}`);
+		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		session.dispose();
+	}
 });

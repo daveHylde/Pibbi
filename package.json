@@ -44,7 +44,7 @@
       "./extensions/last-model.ts",
       "./extensions/claude-account.ts",
       "./extensions/task-name.ts",
-      "./extensions/work.ts",
+      "./extensions/issue-mark.ts",
       "./extensions/nilsson-inbox.ts",
       "./extensions/restart-quit.ts",
       "./extensions/drain.ts",

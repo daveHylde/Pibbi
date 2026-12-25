@@ -1,12 +1,16 @@
 /**
- * `/work`: link this session to an issue. The issue gets the label `on:<machine>` and the working Status, and the herdr
- * tab the issue's number (task-name keeps it there). `/work <n>` links, `/work` alone lists the open issues by Priority,
- * and a session on a branch `<n>-…` or `<type>/<n>-…` (`spec/12-…`) links itself.
+ * Starting `/implement` or `/implement-spec` on an issue links this session to it: the issue gets the label
+ * `on:<machine>` and the working Status, and the herdr tab the issue's number (task-name keeps it there).
+ *
+ * A start is recognised where its user message reaches the agent, so it is handled once however it was typed or sent:
+ * a `<skill name="implement…">` block, or an unexpanded `/implement…` or `/skill:implement…` at the message's start. The
+ * first issue its arguments name (`123`, `#123` or an issue's URL) is the one.
  *
  * `<machine>` is `pibbi.machines["<hostname>"]` in the agent settings, else the hostname up to its first dot.
  *
  * Closing the session removes the label, unless another session on this machine has the issue. Each link is a file
- * `${XDG_STATE_HOME:-~/.local/state}/pibbi/work/<pid>-<repo>-<issue>.json`, so that the next start removes what a crash left.
+ * `${XDG_STATE_HOME:-~/.local/state}/pibbi/issue-mark/<pid>-<repo>-<issue>.json`, so that the next start removes what a
+ * crash left.
  *
  * Only the interactive session writes: subagents and `pi -p` runs are left alone. Forge calls run in the background.
  */
@@ -17,15 +21,19 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { agentDirPath, isRecord, pibbiSettings } from "./settings-file.ts";
 import { startedAt } from "./wizard/plan.ts";
-import { addMark, type Forge, type Issue, MARK, openIssues, readIssue, removeMark, setWorking } from "./work-lib.ts";
+import { addMark, type Forge, type Issue, MARK, readIssue, removeMark, repoOf, setWorking } from "./issue-mark-lib.ts";
 
 const FORGE = join(fileURLToPath(import.meta.url), "../../scripts/bin/forge");
-const ENTRY = "pibbi-work";
+const ENTRY = "pibbi-issue-mark";
 /** task-name listens: it names the session and keeps the number on the herdr tab. */
-const WORK_EVENT = "pibbi:work";
+const LINK_EVENT = "pibbi:issue-mark";
 
-interface Link {
+interface Ref {
 	issue: number;
+	/** Set where a URL named it: it may be another repo's than the checkout's. */
+	repo?: string;
+}
+interface Link extends Ref {
 	/** The working Status has been set. */
 	status: boolean;
 }
@@ -40,10 +48,26 @@ interface Mark {
 	released?: boolean;
 }
 
+// Anchored: a message that only mentions a skill starts none. A skill's own text never holds `\n</skill>`.
+const START = /^\s*(?:<skill name="(implement(?:-spec)?)"[^>]*>[\s\S]*?\n<\/skill>|\/(?:skill:)?(implement(?:-spec)?)(?=\s|$))([\s\S]*)$/;
+/** An issue's URL, else a number on its own: not part of a version, a path, a branch or another URL. */
+const ISSUE = /(https?:\/\/[^\s<>()]+?\/issues\/(\d+))(?!\w)|https?:\/\/\S+|(?<![\w./-])#?(\d+)(?![\w/-]|\.\d)/g;
+
+/** The skill this message starts and the first issue its arguments name; undefined when it starts neither skill. */
+function started(text: string): { skill: string; ref?: Ref } | undefined {
+	const start = START.exec(text);
+	if (!start) return undefined;
+	const skill = start[1] ?? start[2];
+	for (const [, url, ofUrl, bare] of start[3].matchAll(ISSUE)) {
+		if (url) return { skill, ref: { issue: Number(ofUrl), repo: repoOf(new URL(url)) } };
+		if (bare) return { skill, ref: { issue: Number(bare) } };
+	}
+	return { skill };
+}
+
 export default function (pi: ExtensionAPI, { env = process.env, host = hostname(), pid = process.pid, shutdownMs = 2000 } = {}) {
-	const dir = join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "pibbi", "work");
+	const dir = join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "pibbi", "issue-mark");
 	let held: Mark | undefined;
-	let linked: number | undefined;
 	let closed = false;
 	let queue: Promise<unknown> = Promise.resolve();
 
@@ -56,7 +80,7 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 			return done.stdout;
 		};
 	const failed = (ctx: ExtensionContext, n: number, error: unknown) =>
-		ctx.ui.notify(`work: #${n} not updated on the forge: ${(error as Error).message.split("\n")[0]}`, "warning");
+		ctx.ui.notify(`issue-mark: #${n} not updated on the forge: ${(error as Error).message.split("\n")[0]}`, "warning");
 
 	function label(): string {
 		const short = host.split(".")[0];
@@ -116,28 +140,25 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		pi.appendEntry(ENTRY, link);
 	}
 
-	/** `how`: `asked` by /work, the `branch`'s own, or `again` after a reload or resume. */
-	async function link(ctx: ExtensionContext, n: number, how: "asked" | "branch" | "again", status: boolean) {
+	/** `again`: after a reload or resume, else a skill has just been started on it. */
+	async function link(ctx: ExtensionContext, { issue: n, repo }: Ref, again: boolean, status: boolean) {
 		const forge = forgeIn(ctx);
-		const announce = (title?: string) => {
-			linked = n;
-			pi.events.emit(WORK_EVENT, { issue: n, title });
-		};
+		const announce = (title: string) => pi.events.emit(LINK_EVENT, { issue: n, title });
 		let found: Issue | undefined;
 		try {
-			found = await readIssue(forge, n);
+			found = await readIssue(forge, n, repo);
 		} catch (error) {
-			if (how === "branch" || closed) return;
+			if (closed) return;
 			// Unreachable: the session is linked and its tab named all the same; the forge hears of it at the next start.
-			if (how === "asked") {
+			if (!again) {
 				announce("");
-				record({ issue: n, status: false });
+				record({ issue: n, repo, status: false });
 			}
 			throw error;
 		}
 		if (closed) return;
 		if (!found?.open) {
-			if (how === "asked") ctx.ui.notify(`work: #${n} is not an open issue here`, "warning");
+			if (!again) ctx.ui.notify(`issue-mark: #${n} is not an open issue of ${repo ?? "this repo"}: not marked`, "warning");
 			return;
 		}
 		const mine: Mark = { pid, started: startedAt(pid), host, repo: found.repo, issue: n, label: label() };
@@ -147,25 +168,24 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 			await release(forge, left).catch((error) => failed(ctx, left.issue, error));
 			if (closed) return;
 		}
-		if (how !== "again") {
+		if (!again) {
 			announce(found.title);
-			record({ issue: n, status });
+			record({ issue: n, repo, status });
 			const there = found.labels.filter((l) => l.startsWith(MARK) && l !== mine.label);
-			if (there.length) ctx.ui.notify(`work: #${n} is also marked ${there.join(", ")}`, "warning");
+			if (there.length) ctx.ui.notify(`issue-mark: #${n} is also marked ${there.join(", ")}`, "warning");
 		}
 		write(mine);
 		held = mine;
-		if (others(mine).length) ctx.ui.notify(`work: another session on this machine has #${n} too`, "warning");
+		if (others(mine).length) ctx.ui.notify(`issue-mark: another session on this machine has #${n} too`, "warning");
 		await addMark(forge, mine.repo, n, mine.label);
 		if (status || closed) return;
 		await setWorking(forge, mine.repo, n);
-		record({ issue: n, status: true });
+		record({ issue: n, repo, status: true });
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
 		closed = false;
 		held = undefined;
-		linked = undefined;
 		if (!interactive(ctx)) return;
 		const forge = forgeIn(ctx);
 		for (const left of marks().filter((m) => !alive(m))) enqueue(ctx, left.issue, () => release(forge, left));
@@ -173,41 +193,22 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 			.getEntries()
 			.filter((e) => e.type === "custom" && e.customType === ENTRY)
 			.at(-1) as { data?: Link } | undefined;
-		if (last?.data) {
-			const { issue, status } = last.data;
-			linked = issue;
-			pi.events.emit(WORK_EVENT, { issue }); // at once: the tab keeps its number without the forge
-			enqueue(ctx, issue, () => link(ctx, issue, "again", status));
-			return;
-		}
-		enqueue(ctx, 0, async () => {
-			const git = await pi.exec("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: ctx.cwd, timeout: 5000 });
-			const n = Number(/^(?:[a-z]+\/)?(\d+)-/.exec(git.stdout.trim())?.[1]);
-			if (n && linked === undefined) await link(ctx, n, "branch", false);
-		});
+		if (!last?.data) return;
+		const { status, ...ref } = last.data;
+		pi.events.emit(LINK_EVENT, { issue: ref.issue }); // at once: the tab keeps its number without the forge
+		enqueue(ctx, ref.issue, () => link(ctx, ref, true, status));
 	});
 
-	pi.registerCommand("work", {
-		description: "Link this session to an issue: /work <number>, or /work to pick one by Priority",
-		handler: async (args, ctx) => {
-			if (!interactive(ctx)) return;
-			let n = Number(/^\s*#?(\d+)\s*$/.exec(args)?.[1]);
-			if (!n) {
-				if (args.trim()) return ctx.ui.notify("work: /work <issue number>, or /work alone to pick one", "warning");
-				let options: string[];
-				try {
-					options = (await openIssues(forgeIn(ctx))).map((i) => `#${i.number} ${i.priority ? `[${i.priority}] ` : ""}${i.title}`);
-				} catch (error) {
-					return ctx.ui.notify(`work: the issues could not be read: ${(error as Error).message}`, "warning");
-				}
-				if (!options.length) return ctx.ui.notify("work: no open issue is free", "info");
-				const picked = await ctx.ui.select("Work on which issue?", options);
-				if (!picked) return;
-				n = Number(/^#(\d+)/.exec(picked)![1]);
-			}
-			linked = n;
-			enqueue(ctx, n, () => link(ctx, n, "asked", false));
-		},
+	// Where every start arrives, however it was typed or sent. Nothing is awaited: the prompt goes on as it is.
+	pi.on("message_start", (event, ctx) => {
+		const { message } = event;
+		if (!interactive(ctx) || message.role !== "user") return;
+		const { content } = message;
+		const start = started(typeof content === "string" ? content : content.map((part) => (part.type === "text" ? part.text : "")).join(""));
+		if (!start) return;
+		const { skill, ref } = start;
+		if (!ref) return ctx.ui.notify(`issue-mark: /${skill} names no issue: none marked`, "info");
+		enqueue(ctx, ref.issue, () => link(ctx, ref, false, false));
 	});
 
 	pi.on("session_shutdown", async (event, ctx) => {
