@@ -1617,11 +1617,15 @@ Set `targetedCheck` only where CI runs the full check on every PR.
 ### CI's result for HEAD
 
 A repo can name the CI check runs that together are its full check
-(`ciChecks`). Then, right before `verify_gate` would run a full check, it asks
-CI about the pushed commit, and a green answer counts as the full check passed:
-nothing runs locally, the pass is recorded, prove it works follows as after a
-local pass, and the report says `Full check pass (CI passed it on this commit,
-abc1234)`. It counts only when all of this holds:
+(`ciChecks`). Then, right before `verify_gate` would run a check, targeted or
+full, it asks CI about the pushed commit, and a green answer counts as that check
+passed: nothing runs locally. **Name `ciChecks` only where those runs cover the
+targeted check too.** In place of the targeted check, the round goes straight to
+the reviewers, no full pass is recorded, and the report says `Targeted check pass
+(CI passed the full check on this commit, abc1234)`; before the full check CI is
+asked again. In place of the full check, the pass is recorded, prove it works
+follows as after a local pass, and the report says `Full check pass (CI passed it
+on this commit, abc1234)`. CI counts only when all of this holds:
 
 - nothing is uncommitted: the working tree is HEAD's;
 - the branch changes no file under `.github/workflows/` since its fork point, so
@@ -1631,9 +1635,10 @@ abc1234)`. It counts only when all of this holds:
   completed with `success` on HEAD.
 
 Anything else (no answer, red, still running, skipped, cancelled, missing) runs
-the check locally. A PR, draft or not, does not matter. A check left to CI on an
-open PR (below) is left there first, without this lookup. `task_done` and
-`/verify` never ask. On Gitea, `forge api` does not cover check runs, so the
+the check locally. A PR, draft or not, does not matter. A full check left to CI
+on an open PR (below) is left there first, without this lookup. A check the gate
+does not run again anyway (passed on this state, or only docs changed) is not
+asked about. `task_done` and `/verify` never ask. On Gitea, `forge api` does not cover check runs, so the
 check runs locally there.
 
 ### On an open PR
@@ -1890,7 +1895,8 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   is not a list of globs runs the full check in every round, and the report says
   so.
 - `ciChecks`: a list of CI check-run names that together are the full check,
-  e.g. `["test", "lint"]`; green on HEAD, they stand for it
+  e.g. `["test", "lint"]`; green on HEAD, they stand for it and for the targeted
+  check, so name them only where they cover that one too
   ([above](#cis-result-for-head)). Read like `check`. Unset: CI is not asked. A
   value that is not a non-empty list of names is ignored and the report says so.
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
@@ -2454,7 +2460,7 @@ branch rules require `pi 1.7.0` and `pi latest`, so those names stay. Each shard
 artifact holds its `junit.xml`, with the time of every test. No step retries a
 failed test.
 
-After a fix it runs the targeted check instead: `typecheck`,
+After a fix it runs the targeted check instead (not run when CI passed on HEAD): `typecheck`,
 then the tests tied to the changed files (`scripts/targeted-check.ts`), or the
 whole suite when a changed code file is tied to none.
 

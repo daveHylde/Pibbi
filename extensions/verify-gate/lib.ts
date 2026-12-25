@@ -149,8 +149,8 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 // `warning`: past that, Node's setTimeout (2^31-1 ms) fires at once and would kill the check immediately.
 // `rereviewLines`: `pibbi.verifyGate.rereviewLines`, captured with the check so the branch cannot raise it; unset, the
 // gate uses REREVIEW_LINES. A value that is not a whole number of 0 or more keeps the default and adds a `warning`.
-// `ciChecks`: `pibbi.verifyGate.ciChecks`, the CI check-run names that together are the full check; a value that is no
-// non-empty list of names is ignored and adds a `warning`.
+// `ciChecks`: `pibbi.verifyGate.ciChecks`, the CI check-run names that together are the full check and cover the targeted
+// one; a value that is no non-empty list of names is ignored and adds a `warning`.
 export type CheckConfig = { command?: string; targeted?: string; strictPaths?: string[]; strictInvalid?: boolean; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; rereviewLines?: number; ciChecks?: string[]; warning?: string };
 export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
 	const cfg = verifyGateConfig(settings);
