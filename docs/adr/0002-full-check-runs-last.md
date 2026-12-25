@@ -16,3 +16,4 @@ In the seven days to 23 December 2026, 387 gate runs were on a branch whose chec
 - A repo that names no targeted check keeps the full check in every round.
 - So does a branch in the strict group (production, databases, login and access, secrets, deletion of data), where a late fault costs more than the repeats (#616).
 - Where a repo names `ciChecks`, `verify_gate` does not repeat locally a full check CI passed on HEAD, on a draft PR or none too (#733): with nothing uncommitted and no workflow file changed on the branch, CI's green runs are the pass. In doubt it runs locally.
+- There the targeted check is not run either (#766): it is part of what CI runs, so the round goes straight to the reviewers. That pass records no full pass; the full check still waits for a round with no open finding.

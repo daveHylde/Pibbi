@@ -79,9 +79,10 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // `pibbi-full-pass` in the worktree's git dir (missing or unreadable: none); where a targeted check is named, task_done
 // and verify_gate run no check on exactly that state again. A full check that fails there (not a timeout or a full temp
 // directory) drops the record.
-// Before it runs a full check, verify_gate (never task_done or /verify) asks CI through `forge` (`ciPassed`), where
-// `pibbi.verifyGate.ciChecks` names the check runs that together are the full check: all of them green on HEAD, with
-// nothing uncommitted and no workflow file changed on the branch, counts as a full pass and runs nothing.
+// Before it runs a check, targeted or full, verify_gate (never task_done or /verify) asks CI through `forge` (`ciPassed`),
+// where `pibbi.verifyGate.ciChecks` names the check runs that together are the full check (and cover the targeted one):
+// all of them green on HEAD, with nothing uncommitted and no workflow file changed on the branch, passes that check and
+// runs nothing. In place of the full check it counts as a full pass; in place of the targeted one it records none.
 // On an open PR verify_gate leaves that last full check to CI (`openPr`, looked up after the reviewers): only with a
 // recorded full pass on the branch, not on a strict one (this round's reviewers included), and not while its last full check or proof did not pass (`pibbi-full-owed`). A failing
 // check, targeted or full, goes straight back to the agent, nothing launched after it, and cannot be dismissed (an unchanged call runs it again, below); only its tail goes in the
@@ -548,7 +549,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	// One of the repo's checks, with the changed code files that still exist as its arguments (`"$@"`; none when the code
 	// changes are all deletions). No code changed (docs only): undefined, nothing runs.
 	// None configured: "unconfigured". A broken legacy config fails closed as a failed check.
-	// `signal` cancels it, waiting in line or running. `ci` (verify_gate): a full check CI passed on HEAD is not run.
+	// `signal` cancels it, waiting in line or running. `ci` (verify_gate): a check of either kind is not run when CI passed
+	// the full one on HEAD (the targeted check is part of what CI runs). Only the full check records a full pass from it.
 	async function runCheck(c: Change, plan: Plan, signal: AbortSignal, ci: boolean): Promise<CheckResult> {
 		if (!c.code) return undefined;
 		const { error } = c.check;
@@ -567,8 +569,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			if (!(await proofOwed(c.root))) await writeLine(c.root, undefined, FULL_OWED);
 			return false;
 		};
-		const sha = ci && tree ? await ciPassed(c) : undefined;
-		if (sha && !signal.aborted) return { command, ok: true, code: 0, output: "", moved: await recordPass(c.state), kind, why: `CI passed it on this commit, ${sha.slice(0, 7)}` };
+		const sha = ci ? await ciPassed(c) : undefined;
+		if (sha && !signal.aborted) {
+			const on = `this commit, ${sha.slice(0, 7)}`;
+			if (tree) return { command, ok: true, code: 0, output: "", moved: await recordPass(c.state), kind, why: `CI passed it on ${on}` };
+			targetedPassed.set(c.root, c.state);
+			return { command, ok: true, code: 0, output: "", kind, why: `CI passed the full check on ${on}` };
+		}
 		const args = [command, "check", ...plan.files];
 		const slots = heavy();
 		const r = slots
@@ -669,7 +676,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		name: "verify_gate",
 		label: "Verify gate",
 		description:
-			"Run the verify gate on everything the current branch of a repo changed since it forked from the default branch, and wait for the result: the repo's targeted check, reviewers sized by the diff, then, with no finding open, its full check (not run when CI already passed it on HEAD, where pibbi.verifyGate.ciChecks names its checks; left to CI when the branch has passed it before and has an open PR that is not a draft; a repo with no targeted check, or a branch in the strict group: the full check, then the reviewers), and its prove-it-works skill if configured. Used by /shippediduda before pushing.",
+			"Run the verify gate on everything the current branch of a repo changed since it forked from the default branch, and wait for the result: the repo's targeted check, reviewers sized by the diff, then, with no finding open, its full check (neither check is run when CI already passed the full one on HEAD, where pibbi.verifyGate.ciChecks names its checks; the full one is left to CI when the branch has passed it before and has an open PR that is not a draft; a repo with no targeted check, or a branch in the strict group: the full check, then the reviewers), and its prove-it-works skill if configured. Used by /shippediduda before pushing.",
 		promptSnippet: "Run the verify gate on a branch and wait for the result (/shippediduda calls it before pushing)",
 		parameters: Type.Object({ path: Type.String({ description: "Any path inside the repo/worktree being shipped" }) }),
 		// pi then runs the whole batch in order: the gate sees edits and commits sent before it, and later ones wait for it.
