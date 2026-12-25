@@ -1,0 +1,282 @@
+/**
+ * command-cap — each bash command runs in a systemd user scope of its own with a **cap** on processes and memory
+ * (#760). A command that reaches it is stopped with everything it started, and its result says so. Only this module
+ * knows about systemd: callers take `cappedBashOperations` as Pi's `BashOperations`.
+ *
+ * Pi's own exec still runs the command, so output, exit code, timeout, abort and idle-pipe waiting stay Pi's. Its shell
+ * `exec`s `systemd-run`, so the pid Pi spawned stays the leader of the process group it kills. The scope's first shell
+ * prints a mark with its cgroup before the command: no mark, nothing ran, and the command runs as without a cap.
+ *
+ * Importing it gives every session's plain bash tool the cap, `isolated` subagents included: they load no extensions,
+ * but share `AgentSession` with the session that started them.
+ */
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { AgentSession, type BashOperations, createBashToolDefinition, createLocalBashOperations, getAgentDir } from "@earendil-works/pi-coding-agent";
+
+const MB = 1024 ** 2;
+const GB = 1024 ** 3;
+
+interface Cap {
+	/** Processes and threads. */
+	tasks: number;
+	memory: number;
+	swap: number;
+}
+
+interface Settings extends Cap {
+	slice: string;
+	/** Stands for this process's cgroup path. */
+	self?: string;
+}
+
+// The caps are fixed; only tests set others. On globalThis: pi loads every extension as its own module instance.
+export const capSettings: Settings = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.command-cap")] ??= {
+	tasks: 2048,
+	memory: 12 * GB,
+	swap: 2 * GB,
+	slice: "agents.slice",
+}) as Settings;
+
+/** A longer command does not fit in the environment variable that carries it to the scope. */
+const MAX_COMMAND_BYTES = 131_000;
+
+// The scope's first shell. No single quotes: it is quoted with them. Descriptor 3 holds the command's stderr, so what
+// systemd-run says never reaches the output.
+const INNER = [
+	"exec 2>&3 3>&-",
+	'echo "$_pibbi_oom" 2>/dev/null >/proc/self/oom_score_adj',
+	"read -r _pibbi_cgroup </proc/self/cgroup",
+	// Without the mark written the command must not run: it would run again.
+	'printf "\\001%s %s\\n" "$_pibbi_mark" "${_pibbi_cgroup#0::}" || exit 125',
+	'if [ -n "${_pibbi_bash_env+x}" ]; then export BASH_ENV="$_pibbi_bash_env"; fi',
+	'if [ -n "${_pibbi_invocation+x}" ]; then export INVOCATION_ID="$_pibbi_invocation"; else unset INVOCATION_ID; fi',
+	'set -- "$_pibbi_command"',
+	"unset _pibbi_cgroup _pibbi_oom _pibbi_mark _pibbi_bash_env _pibbi_invocation _pibbi_command",
+	'exec "$0" -c "$1"',
+].join("\n");
+
+/** Above the session's and herdr's, so the kernel takes a command first. */
+function oomScore(): number {
+	const own = Number(readFileSync("/proc/self/oom_score_adj", "utf8"));
+	return Math.min(1000, Math.max(500, own + 100));
+}
+
+/** The slice and scope to bind to, or nothing where this process makes no command scope. */
+function place(): { bind?: string } | undefined {
+	let own = capSettings.self;
+	try {
+		own ??= /^0::(.*)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"))?.[1];
+	} catch {} // coverage-ignore: no /proc, so not Linux
+	if (!own) return;
+	const parts = own.split("/");
+	// Inside a capped command its cap is shared. A heavy job has a scope and caps of its own.
+	if (parts.some((part) => part === "agents-heavy.slice" || /^pibbi-cmd-[a-z0-9]+\.scope$/.test(part))) return;
+	const last = parts.at(-1)!;
+	return { bind: process.env.HERDR_PANE_ID && last.endsWith(".scope") ? last : undefined };
+}
+
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+function scopeCommand(unit: string, cap: Cap, bind: string | undefined): string {
+	const properties = [`TasksMax=${cap.tasks}`, `MemoryMax=${cap.memory}`, `MemorySwapMax=${cap.swap}`, "OOMPolicy=kill"];
+	if (bind) properties.push(`BindsTo=${bind}`, `After=${bind}`);
+	const args = ["--user", "--scope", "--quiet", "--expand-environment=no", `--slice=${capSettings.slice}`, `--unit=${unit}`];
+	for (const property of properties) args.push("-p", property);
+	return `exec 3>&2; exec systemd-run ${args.map(quote).join(" ")} -- "$0" -c ${quote(INNER)} "$0" 2>/dev/null`;
+}
+
+/** Pi's shell environment, for a caller that gives none. */
+function shellEnv(): NodeJS.ProcessEnv {
+	const bin = join(getAgentDir(), "bin");
+	const path = process.env.PATH ?? "";
+	return { ...process.env, PATH: path.split(delimiter).includes(bin) ? path : [bin, path].join(delimiter) };
+}
+
+const size = (bytes: number) => (bytes >= GB ? `${bytes / GB} GB` : `${bytes / MB} MB`);
+const stopped = (limit: string) => `Stopped: the command reached its limit of ${limit}. All its processes were killed.`;
+const MACHINE_FULL = "Stopped: the machine ran out of memory, so the system killed the command. All its processes were killed.";
+
+const systemctl = (...args: string[]) =>
+	new Promise<string>((resolve) => execFile("systemctl", ["--user", ...args], (_error, stdout) => resolve(stdout)));
+
+/** Why the ended scope was killed for memory, if it was. Clears the failed unit that tells it. */
+async function memoryStop(unit: string, cap: Cap, hitOwnMax: boolean): Promise<string | undefined> {
+	let unitState: Record<string, string> = {};
+	for (let tries = 0; tries < 50; tries++) {
+		const shown = await systemctl("show", unit, "-pActiveState", "-pResult", "-pMemoryPeak");
+		unitState = Object.fromEntries(shown.split("\n").map((line) => line.split("=")));
+		if (unitState.ActiveState !== "active" && unitState.ActiveState !== "deactivating") break;
+		await new Promise((resolve) => setTimeout(resolve, 100).unref()); // coverage-ignore: only when systemd has not yet seen the scope end
+	} // coverage-ignore: left this way only by a scope that never ends
+	if (unitState.Result !== "oom-kill") return;
+	await systemctl("reset-failed", unit);
+	// The kernel also kills a scope below its cap, when memory runs out elsewhere. Older systemd keeps no peak.
+	const peak = Number(unitState.MemoryPeak);
+	const own = Number.isFinite(peak) ? peak >= cap.memory * 0.99 : hitOwnMax;
+	return own ? stopped(`${size(cap.memory)} of memory`) : MACHINE_FULL;
+}
+
+/**
+ * Watches a command's scope until it is gone, which can be long after the call that made it: kills it when the kernel
+ * refuses it a process, and reads why a scope that ran out of memory ended.
+ */
+function watchScope(unit: string, dir: string, cap: Cap) {
+	const watchers: ReturnType<typeof watch>[] = [];
+	let done = false;
+	let memoryEvent = false;
+	let hitOwnMax = false;
+	let asked: Promise<void> | undefined;
+	let end!: () => void;
+	const gone = new Promise<void>((resolve) => (end = resolve));
+	const read = (file: string) => {
+		try {
+			return readFileSync(join(dir, file), "utf8");
+		} catch {
+			return "";
+		}
+	};
+	const kill = () => {
+		try {
+			writeFileSync(join(dir, "cgroup.kill"), "1");
+		} catch {
+			// Already gone.
+		}
+	};
+	const scope = {
+		/** The message, once the command was stopped at its cap. */
+		message: undefined as string | undefined,
+		gone,
+		kill,
+		/** Asks systemd why the gone scope ended. */
+		ask: () => (asked ??= memoryStop(unit, cap, hitOwnMax).then((message) => void (scope.message ??= message))),
+		check,
+	};
+	function refuse() {
+		scope.message ??= stopped(`${cap.tasks} processes and threads`);
+		kill();
+	}
+	function check() {
+		if (done) return;
+		if (/^max [1-9]/m.test(read("pids.events"))) refuse();
+		if (existsSync(dir) && !/^populated 0/m.test(read("cgroup.events"))) return;
+		done = true;
+		for (const watcher of watchers) watcher.close();
+		end();
+		if (memoryEvent) void scope.ask();
+	}
+	for (const file of ["pids.events", "memory.events", "cgroup.events"]) {
+		try {
+			const watcher = watch(join(dir, file), (type) => {
+				// "change" is the kernel's notice, "rename" the removal. A notice counts even when the file is already gone.
+				if (type === "change" && file === "pids.events") refuse();
+				if (type === "change" && file === "memory.events") {
+					memoryEvent = true;
+					hitOwnMax ||= /^max [1-9]/m.test(read(file));
+				}
+				check();
+			});
+			watcher.on("error", () => {});
+			watcher.unref();
+			watchers.push(watcher);
+		} catch {} // coverage-ignore: the scope ended before it could be watched
+	}
+	// A refusal before the watch was armed is in the file.
+	check();
+	return scope;
+}
+
+/** Pi's local bash operations, each command in a capped scope where one can be made. */
+export function cappedBashOperations(options?: { shellPath?: string }): BashOperations {
+	const local = createLocalBashOperations(options);
+	return {
+		async exec(command, cwd, run) {
+			const at = place();
+			if (!at || Buffer.byteLength(command) > MAX_COMMAND_BYTES) return local.exec(command, cwd, run);
+			const cap: Cap = { tasks: capSettings.tasks, memory: capSettings.memory, swap: capSettings.swap };
+			const id = randomBytes(8).toString("hex");
+			const unit = `pibbi-cmd-${id}.scope`;
+			const mark = `\x01${id} `;
+			const { BASH_ENV, INVOCATION_ID, ...env } = run.env ?? shellEnv();
+			Object.assign(env, { _pibbi_mark: id, _pibbi_command: command, _pibbi_oom: String(oomScore()) });
+			// Kept from the shells before the command's own.
+			if (BASH_ENV !== undefined) env._pibbi_bash_env = BASH_ENV;
+			if (INVOCATION_ID !== undefined) env._pibbi_invocation = INVOCATION_ID;
+
+			let scope: ReturnType<typeof watchScope> | undefined;
+			let held = Buffer.alloc(0);
+			const onData = (data: Buffer) => {
+				if (scope) return run.onData(data);
+				// Until the mark, which may share a chunk with the command's stderr.
+				held = Buffer.concat([held, data]);
+				const start = held.indexOf(mark);
+				const newline = start < 0 ? -1 : held.indexOf("\n", start);
+				if (newline < 0) return;
+				scope = watchScope(unit, join("/sys/fs/cgroup", held.toString("utf8", start + mark.length, newline)), cap);
+				const rest = Buffer.concat([held.subarray(0, start), held.subarray(newline + 1)]);
+				if (rest.length) run.onData(rest);
+			};
+			const tell = () => {
+				if (scope?.message) run.onData(Buffer.from(`\n${scope.message}\n`));
+			};
+			// Pi kills the process group; the scope also holds what left it, and a heavy job is bound to the scope.
+			const kill = () => scope?.kill();
+			run.signal?.addEventListener("abort", kill, { once: true });
+			// Just after Pi's own timeout: output from a process outside the group would keep Pi waiting for ever.
+			const timer = run.timeout ? setTimeout(kill, run.timeout * 1000 + 200).unref() : undefined;
+			try {
+				const result = await local.exec(scopeCommand(unit, cap, at.bind), cwd, { ...run, env, onData });
+				// systemd-run failed, so nothing ran.
+				if (!scope) return await local.exec(command, cwd, run);
+				// A scope killed for memory takes its shell with it (SIGKILL).
+				if (result.exitCode === 137) await ended(scope);
+				else {
+					await new Promise(setImmediate);
+					scope.check();
+				}
+				tell();
+				return scope.message ? { exitCode: 137 } : result;
+			} catch (error) {
+				kill();
+				tell();
+				throw error;
+			} finally {
+				clearTimeout(timer);
+				run.signal?.removeEventListener("abort", kill);
+			}
+		},
+	};
+}
+
+/** Waits a little for a killed command's scope to go, and then for why. */
+async function ended(scope: ReturnType<typeof watchScope>): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const gone = await Promise.race([
+		scope.gone.then(() => true),
+		new Promise<boolean>((resolve) => (timer = setTimeout(resolve, 2000, false))),
+	]);
+	clearTimeout(timer);
+	if (gone) await scope.ask();
+}
+
+// Pi builds the plain bash tool of a session in `_buildRuntime` and puts it in the registry here.
+const proto = AgentSession.prototype as any;
+proto.__pibbiRefreshToolRegistry ??= proto._refreshToolRegistry;
+proto._refreshToolRegistry = function (options: unknown) {
+	const bash = this._baseToolDefinitions.get("bash");
+	if (bash && !bash.pibbiCapped && !this._baseToolsOverride) {
+		const shellPath = this.settingsManager.getShellPath();
+		const definition = createBashToolDefinition(this._cwd, {
+			commandPrefix: this.settingsManager.getShellCommandPrefix(),
+			shellPath,
+			operations: cappedBashOperations({ shellPath }),
+		});
+		this._baseToolDefinitions.set("bash", Object.assign(definition, { pibbiCapped: true }));
+	}
+	return proto.__pibbiRefreshToolRegistry.call(this, options);
+};
+
+/** Nothing to register: loading it is what caps the sessions. */
+export default function () {}

@@ -40,6 +40,10 @@ _Avoid_: Minimum, override
 The most a command lets its job count for, whatever its earlier runs say. For a job known to be light.
 _Avoid_: Maximum, override
 
+**Cap**:
+The most processes and memory one command may use. A command that reaches it is stopped, with everything it started.
+_Avoid_: Size (what a heavy job is given to start), quota
+
 **Room**:
 The cores and memory all heavy jobs of a machine may use together. It is a fixed number, not what happens to be free.
 _Avoid_: Capacity, headroom, budget

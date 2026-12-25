@@ -12,26 +12,27 @@ import { tmpDir } from "./sandbox.ts";
 import { capSettings, cappedBashOperations } from "../extensions/command-cap.ts";
 
 const MB = 1024 * 1024;
+// The sandbox drops where the user's systemd listens.
+process.env.XDG_RUNTIME_DIR = `/run/user/${process.getuid!()}`;
+process.env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${process.env.XDG_RUNTIME_DIR}/bus`;
 const SCOPES = spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "true"]).status === 0;
 const scoped = { skip: SCOPES ? false : "no user systemd here: no scope can be made", timeout: 60_000 };
 const MODULE = fileURLToPath(new URL("../extensions/command-cap.ts", import.meta.url));
 
-// The tests may run below herdr or a heavy job's slice, where commands bind to herdr or make no scope.
-delete process.env.HERDR_PANE_ID;
+// The tests may run below a heavy job's slice, where commands make no scope.
 Object.assign(capSettings, { tasks: 20, memory: 64 * MB, swap: 0, self: "/user.slice/pibbi-test.scope" });
 
 const dir = tmpDir("command-cap");
 const unique = () => `${process.pid}x${Math.random().toString(36).slice(2, 8)}`;
 
 /** The bash tool of a real session. Without extensions it is what an isolated subagent gets. */
-async function bashTool(extensions: string[] = [], settings: Record<string, unknown> = {}) {
+async function bashTool(settings: Record<string, unknown> = {}) {
 	const settingsManager = SettingsManager.inMemory(settings);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: dir,
 		agentDir: dir,
 		settingsManager,
 		noExtensions: true,
-		additionalExtensionPaths: extensions,
 		noSkills: true,
 		noContextFiles: true,
 		noPromptTemplates: true,
@@ -104,6 +105,16 @@ test("a command over the memory cap is stopped with everything it started, and n
 	assert.match(systemctl("show", unitOf(stopped.text), "-pActiveState"), /=inactive/);
 });
 
+test("what runs in the background is stopped at the cap after its call returned", scoped, async () => {
+	const pids = join(dir, unique());
+	const many = await run(`{ sleep 1; ${forty(pids)}; } >/dev/null 2>&1 &`);
+	const big = await run("cat /proc/self/cgroup; { sleep 1; head -c 200m /dev/zero | tail; sleep 30; } >/dev/null 2>&1 &");
+	assert.equal(many.error || big.error, false);
+	assert.ok(await until(() => pidsIn(pids).length > 0));
+	assert.ok(await allDead(pidsIn(pids)));
+	assert.ok(await until(() => systemctl("show", unitOf(big.text), "-pActiveState").includes("=inactive")), "a failed unit stays");
+});
+
 test("memory that ran out outside the command's own cap is named as that", scoped, async () => {
 	// A slice of the test's own with less memory than the command's cap stands for a full machine.
 	const slice = `pibbitest${unique()}.slice`;
@@ -127,7 +138,7 @@ test("below the cap, output, exit code, shell variables and environment are as i
 	process.env.BASH_ENV = rc;
 	try {
 		const command = 'echo "$0 $SHLVL $- [$PFX] $#"; env | grep -v ^INVOCATION_ID= | sort; echo "${INVOCATION_ID-none}"; ls /proc/$$/fd; pwd; echo err >&2';
-		const mine = await run(command, { tool: await bashTool([], { shellCommandPrefix: "PFX=kept" }) });
+		const mine = await run(command, { tool: await bashTool({ shellCommandPrefix: "PFX=kept" }) });
 		const plain: any = await createBashTool(dir, { commandPrefix: "PFX=kept" }).execute("call", { command }, undefined);
 		// The plain tool has no session, so it sets no PI_* variables.
 		const lines = (text: string) => text.split("\n").filter((line) => !line.startsWith("PI_"));
@@ -168,8 +179,7 @@ test("below the cap, timeout, abort and background processes are as before", sco
 test("the command's processes have a higher OOM score than the session", scoped, async () => {
 	const own = Number(readFileSync("/proc/self/oom_score_adj", "utf8"));
 	const score = Number((await run("sh -c 'cat /proc/self/oom_score_adj'")).text);
-	assert.equal(score, 500);
-	assert.ok(score > own);
+	assert.ok(score >= 500 && score > own, `${score}, the session ${own}`);
 });
 
 test("a command inside a capped command shares its cap", scoped, async () => {
@@ -179,7 +189,10 @@ test("a command inside a capped command shares its cap", scoped, async () => {
 		`import { cappedBashOperations } from ${JSON.stringify(MODULE)};
 await cappedBashOperations().exec("cat /proc/self/cgroup", process.cwd(), { onData: (d) => process.stdout.write("inner " + d) });`,
 	);
+	// Node alone outgrows the small caps.
+	Object.assign(capSettings, { tasks: 100, memory: 1024 * MB });
 	const result = await run(`cat /proc/self/cgroup; "${process.execPath}" --experimental-strip-types --no-warnings ${script}`);
+	Object.assign(capSettings, { tasks: 20, memory: 64 * MB });
 	const [outer, inner] = result.text.trim().split("\n");
 	assert.match(outer, /pibbi-cmd-/);
 	assert.equal(inner, `inner ${outer}`);
@@ -239,11 +252,12 @@ setTimeout(() => {}, 30_000);`,
 	}
 });
 
-test("the bash tool of the Transcript rows is capped too", scoped, async () => {
-	const tool = await bashTool([fileURLToPath(new URL("../extensions/tool-rows.ts", import.meta.url))]);
-	const result = await run('cat /proc/self/cgroup; echo "call=$PIBBI_TOOL_CALL"', { tool });
-	assert.match(result.text, /pibbi-cmd-[a-z0-9]+\.scope/);
-	assert.match(result.text, /call=call/);
+test("the bash tool of the Transcript rows is capped too", scoped, () => {
+	// jiti compiles the extension, and this module with it, itself: its offsets would spoil the suite's coverage.
+	const env = { ...process.env, NODE_V8_COVERAGE: undefined, JITI_FS_CACHE: "false" };
+	const result = spawnSync(process.execPath, [fileURLToPath(new URL("command-cap-rows.mjs", import.meta.url))], { cwd: dir, env, encoding: "utf8", timeout: 30_000 });
+	assert.match(result.stdout, /pibbi-cmd-[a-z0-9]+\.scope/, result.stderr);
+	assert.match(result.stdout, /call=call/);
 });
 
 test("where no scope can be made, the command runs as before, exactly once", async () => {

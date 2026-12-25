@@ -89,6 +89,7 @@ import {
 	startOf,
 	statLine,
 } from "./tool-rows-lib.ts";
+import { cappedBashOperations } from "./command-cap.ts"; // coverage-ignore: tool-rows.ts runs only inside pi
 import { waitOrActivity as agentRight } from "./agent-slots.ts"; // coverage-ignore: tool-rows.ts runs only inside pi
 import { withCwdFallback } from "./cwd-fallback-lib.ts";
 import { recordGuard } from "./usage-stats.ts"; // coverage-ignore: tool-rows.ts runs only inside pi
@@ -580,13 +581,13 @@ containerProto.render = function (width: number): string[] {
 	return this.childLines.lines;
 };
 
-/** Pi's bash tool, marking each call's processes so the row can tell when its background jobs end, and rerouting to a fallback cwd when the session cwd has vanished. */
+/** Pi's bash tool, each command capped (command-cap.ts), marking each call's processes so the row can tell when its background jobs end, and rerouting to a fallback cwd when the session cwd has vanished. */
 function createMarkedBashTool(pi: ExtensionAPI, cwd: string) { // coverage-ignore: tool-rows.ts runs only inside pi
 	const source = createBashTool(cwd);
 	return {
 		...source,
 		async execute(id: string, params: any, ...more: any[]) {
-			const tool = createBashTool(cwd, { spawnHook: (spawn: any) => ({ ...spawn, env: { ...spawn.env, [BACKGROUND_MARKER]: id } }) });
+			const tool = createBashTool(cwd, { operations: cappedBashOperations(), spawnHook: (spawn: any) => ({ ...spawn, env: { ...spawn.env, [BACKGROUND_MARKER]: id } }) }); // coverage-ignore: tool-rows.ts runs only inside pi
 			const execute = withCwdFallback((id2, params2, ...rest) => (tool.execute as any).call(tool, id2, params2, ...rest), () => recordGuard(pi, "cwd-fallback")); // coverage-ignore: tool-rows.ts runs only inside pi
 			// A failed or aborted call's processes are killed with it: watch only calls that returned.
 			const result = await execute(id, params, ...more);
