@@ -12,6 +12,9 @@
  * Whenever the session name changes to a task name or a /name, inside herdr (HERDR_ENV=1) this pane and its tab get its first
  * three words as their label.
  *
+ * While the session is linked to an issue (issue-mark.ts), the label is `#<issue>` and at most two words of the name, so the
+ * tab always carries the number; such a tab is labelled also in a pane that is a named herdr agent.
+ *
  * Headless sessions (subagents, workflows, `pi -p`) are left alone: they share the pane of the session that started them.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -66,6 +69,7 @@ export function namingPrompt(current: string | undefined, prompt: string): strin
 export default function (pi: ExtensionAPI) {
 	let manual = false; // the user named this session with /name
 	let autoName: string | undefined; // the last name this extension set
+	let issue: number | undefined; // the issue the session is linked to (issue-mark.ts)
 	let submitted = ""; // the editor text at the last keypress: what Enter submits
 	let stopListening: (() => void) | undefined;
 
@@ -99,8 +103,8 @@ export default function (pi: ExtensionAPI) {
 		const env = herdrIds();
 		if (!env) return;
 		const ids = await currentIds(env);
-		if (await namedAgent(ids.pane)) return;
-		const label = shortName(name);
+		if (!issue && (await namedAgent(ids.pane))) return;
+		const label = issue ? shortName(`#${issue} ${name.replace(/#\d+\b/g, "")}`) : shortName(name);
 		const runs = [];
 		if (ids.pane) runs.push(pi.exec("herdr", ["pane", "rename", ids.pane, label], { timeout: 5000 }));
 		if (ids.tab) runs.push(pi.exec("herdr", ["tab", "rename", ids.tab, label], { timeout: 5000 }));
@@ -135,7 +139,20 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
+	// A new link gives the issue's title, which becomes the session's name unless you /name'd it.
+	pi.events.on("pibbi:issue-mark", (data) => {
+		const link = data as { issue: number; title?: string };
+		issue = link.issue;
+		if (link.title !== undefined && !manual) {
+			autoName = shortName(`#${issue} ${link.title}`);
+			pi.appendEntry(ENTRY, { manual: false, name: autoName });
+			pi.setSessionName(autoName);
+		}
+		void labelHerdr(pi.getSessionName() ?? "");
+	});
+
 	pi.on("session_start", async (_event, ctx) => {
+		issue = undefined;
 		if (!interactive(ctx)) return;
 		const last = ctx.sessionManager
 			.getEntries()

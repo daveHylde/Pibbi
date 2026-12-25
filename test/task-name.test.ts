@@ -30,6 +30,7 @@ function harness(opts: { reply: string; entries?: unknown[]; name?: string; agen
 	const keyListeners: ((data: string) => unknown)[] = [];
 	const pi = {
 		on: (n: string, h: any) => handlers.set(n, h),
+		events: { on: () => {} },
 		exec: async (cmd: string, args: string[]) => {
 			// `herdr agent list` and `pane current` answer from opts and are not logged: execs holds the renames.
 			if (cmd === "herdr" && args.join(" ") === "agent list")
