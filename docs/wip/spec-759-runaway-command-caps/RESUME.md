@@ -10,7 +10,7 @@
 ## State
 
 - Done: #760
-- In progress: #761
+- Done: #761
 - In progress: #762
 - Done: #763 (on dotfiles wip/pibbi-759, not live)
 - In progress: #764 (dotfiles, ADR 0003 here)
