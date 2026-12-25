@@ -26,7 +26,7 @@ function leadsSession(): boolean {
 		return Number(readFileSync("/proc/self/stat", "utf8").split(") ").pop()!.split(" ")[3]) === process.pid;
 	} catch {
 		return false; // coverage-ignore: no /proc, so not Linux
-	}
+	} // coverage-ignore: end of that catch
 }
 
 function say(message: string): void {
