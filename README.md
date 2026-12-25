@@ -2197,8 +2197,9 @@ A file that belongs to no part takes a card unless all of these hold:
   directly or through other files. A linked directory or a submodule they reach
   is read for what it names.
 - Its path is not on the by-name lists. A path is split into words (at
-  separators, camelCase, runs of capitals and digits), and a whole word, plural
-  included, counts in these groups: the retro's approvals, budgets and limits;
+  separators, camelCase, runs of capitals and digits), and a whole word, or two
+  neighbouring words of one name joined (`git-hook`, `MySQL`), plural included,
+  counts in these groups: the retro's approvals, budgets and limits;
   production and deployment (prod, release, rollout, staging, environment);
   infrastructure (terraform, docker, kubernetes, ansible, systemd, servers, DNS,
   network); access (ssh, iam, user, member, role, permission, policy, sudo,
@@ -2221,8 +2222,9 @@ so a name built while running, a module imported without a path, a whole
 directory, what only prose describes and a part kept outside that repo are not
 seen. By the same token it takes too much: a file that any of them merely
 mentions is a card, also when the mention is in a `.gitignore` they name. The
-name lists know these words and endings only: two words written together in
-lower case (`dbbackup`) are not split.
+name lists know these words and endings only: words run together in lower case
+that the lists do not have as one (`dbbackup`) are not split, and more than two
+words are not joined.
 
 A path not written plainly takes a card too. An urgent
 one whose title, what, cause or fix uses a word of those (drop, skip, raise,
