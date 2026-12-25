@@ -4,9 +4,10 @@
 - Worktree: /home/david/repos/Pibbi.spec-759-runaway-command-caps; dotfiles part: branch `wip/pibbi-759` in ~/dotfiles.wip-pibbi-759, landed on dotfiles main at the end
 - Notes for implementers: /home/david/.pi/agent/herr-nilsson/spec-759-notes/design.md
 - Last local check: typecheck and the 143 tests of the cap, bang-panel, verify-gate, wizard-step and tool-rows files, on the #762 merge
-- Next step: waiting for the verify_gate turn (q731898, asked 25 Dec 14:2x; the mail from herr-nilsson-pibbi ends it), then verify_gate, then the finishing commit removes this folder. #775 merges without conflict with #776 and #777
+- Next step: CI green here; #776 lands first (herr-nilsson, q731898), then merge main in, CI green, mail the head for the verify_gate turn; ship; #777 goes after us
+- After #775 merges (i731899): land dotfiles `wip/pibbi-759` on main myself (merge its main in first), check that a small `heavy` job runs with the caps, restart no herdr, mail herr-nilsson-pibbi the dotfiles commit
 - Pause (David, 25 Dec, standing orders): delete no branch or worktree, close no PR or issue. Ticket branches stay
-- Open decisions: when dotfiles `heavy` goes live (ask herr-nilsson)
+- Open decisions: none
 
 ## State
 

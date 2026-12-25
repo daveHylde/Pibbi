@@ -581,7 +581,7 @@ containerProto.render = function (width: number): string[] {
 	return this.childLines.lines;
 };
 
-/** Pi's bash tool, each command capped (command-cap.ts), marking each call's processes so the row can tell when its background jobs end, and rerouting to a fallback cwd when the session cwd has vanished. */
+/** Pi's bash tool, marking each call's processes so the row can tell when its background jobs end, and rerouting to a fallback cwd when the session cwd has vanished. */
 function createMarkedBashTool(pi: ExtensionAPI, cwd: string) { // coverage-ignore: tool-rows.ts runs only inside pi
 	const source = createBashTool(cwd);
 	return {
