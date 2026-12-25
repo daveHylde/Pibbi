@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -351,13 +351,94 @@ test("an interrupted capped step ends with all its processes, those that left it
 	await stepCaps(async () => {
 		const dir = tmp();
 		const pids = join(tmp(), "pids");
-		const script = `for i in 1 2 3; do setsid sleep 30 >/dev/null 2>&1 & echo $! >>${pids}; done; (echo $BASHPID >>${pids}; exec sleep 30) | (echo $BASHPID >>${pids}; echo at work; exec sleep 30)`;
+		const script = `trap 'sleep 2; echo >${dir}/CLEAN; exit 1' INT; for i in 1 2 3; do setsid sleep 30 >/dev/null 2>&1 & echo $! >>${pids}; done; (echo $BASHPID >>${pids}; exec sleep 30) | (echo $BASHPID >>${pids}; echo at work; exec sleep 30)`;
 		const t = inPane(dir, "i", "--interactive", script, "");
 		await t.waitFor(/at work/);
 		t.send("\x03");
 		await t.done;
 		assert.equal(marker(dir, "i"), "130");
+		assert.ok(existsSync(join(dir, "CLEAN")), "the cleanup was cut short");
 		await allDead(pids);
+	});
+});
+
+async function appears(file: string) {
+	for (const end = Date.now() + 10_000; !existsSync(file) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+	assert.ok(existsSync(file), `no ${file}`);
+}
+
+/** A `command` step, ended once `up` exists as wizard_run tells the agent to: `kill -- -<the pid in running>`. */
+async function endStep(dir: string, command: string, up: string) {
+	const step = spawn("bash", [STEP, dir, "c", command], { detached: true, stdio: "ignore" });
+	const closed = new Promise((resolve) => step.on("close", resolve));
+	await appears(up);
+	process.kill(-Number(readFileSync(join(dir, "running"), "utf8").split(" ")[1]), "SIGTERM");
+	await closed;
+}
+
+/** A process that left the command's process group and one that did not, both listed in `pids`. */
+const two = (pids: string, up: string) => `setsid sleep 30 >/dev/null 2>&1 & echo $! >>${pids}; sleep 30 & echo $! >>${pids}; echo >${up}; wait`;
+
+test("an ended command step gets the TERM to clean up, and what left its process group ends too", scoped, async () => {
+	await stepCaps(async () => {
+		const dir = tmp();
+		const [pids, up, trapped] = ["pids", "up", "trapped"].map((name) => join(dir, name));
+		await endStep(dir, `trap 'sleep 0.3; echo >${trapped}; exit 0' TERM; ${two(pids, up)}`, up);
+		assert.ok(existsSync(trapped), "the TERM trap did not run");
+		assert.equal(marker(dir, "c"), "130");
+		assert.match(logOf(dir), /\ninterrupted\n[\s\S]* exit 130 ===\n$/);
+		await allDead(pids);
+	});
+});
+
+test("an ended command step that ignores the TERM is killed with all its processes", scoped, async () => {
+	await stepCaps(async () => {
+		const dir = tmp();
+		const [pids, up] = ["pids", "up"].map((name) => join(dir, name));
+		await endStep(dir, `trap '' TERM HUP; ${two(pids, up)}`, up);
+		assert.equal(marker(dir, "c"), "130");
+		await allDead(pids);
+	});
+});
+
+test("an ended command step gets the TERM where no scope can be made, and one ended before its scope is there never runs", scoped, async () => {
+	await stepCaps(async () => {
+		const bin = tmp();
+		const env = { PATH: `${bin}:${process.env.PATH}` };
+		const before = process.env.PATH;
+		process.env.PATH = env.PATH;
+		try {
+			writeFileSync(join(bin, "systemd-run"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+			const dir = tmp();
+			const [pids, up, trapped] = ["pids", "up", "trapped"].map((name) => join(dir, name));
+			await endStep(dir, `trap 'echo >${trapped}; kill $(cat ${pids}); exit 0' TERM; ${two(pids, up)}`, up);
+			assert.ok(existsSync(trapped), "the TERM trap did not run");
+			assert.equal(marker(dir, "c"), "130");
+			await allDead(pids);
+
+			// A systemd that has not made the scope yet: the TERM comes before the scope's mark.
+			const early = tmp();
+			const asked = join(early, "asked");
+			writeFileSync(join(bin, "systemd-run"), `#!/bin/sh\n: >${asked}\nexec sleep 5\n`, { mode: 0o755 });
+			await endStep(early, `echo >${early}/RAN`, asked);
+			assert.equal(marker(early, "c"), "130");
+			assert.ok(!existsSync(join(early, "RAN")));
+		} finally {
+			process.env.PATH = before;
+		}
+	});
+});
+
+test("a TERM to a pane's group reaches its command once", scoped, async () => {
+	await stepCaps(async () => {
+		const dir = tmp();
+		const [terms, up, done] = ["terms", "up", "done"].map((name) => join(dir, name));
+		const t = inPane(dir, "i", "--interactive", `trap 'echo term >>${terms}' TERM; trap '' HUP; (trap '' TERM; exec sleep 1) & p=$!; echo >${up}; while kill -0 $p 2>/dev/null; do wait $p; done; echo >${done}`, "");
+		await appears(up);
+		process.kill(-Number(readFileSync(join(dir, "running"), "utf8").split(" ")[1]), "SIGTERM");
+		await t.done;
+		await appears(done);
+		assert.equal(readFileSync(terms, "utf8"), "term\n");
 	});
 });
 
