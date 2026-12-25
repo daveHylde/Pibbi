@@ -9,7 +9,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bangCommand, MAX_LINES, route, Tail } from "../extensions/bang-panel.ts";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { DefaultResourceLoader, SessionManager, SettingsManager, createAgentSession } from "@earendil-works/pi-coding-agent";
+
+import bangPanel, { bangCommand, MAX_LINES, route, Tail } from "../extensions/bang-panel.ts";
+import { allDead, forty, scoped, smallCaps, STOPPED } from "./caps.ts";
+import { tmpDir } from "./sandbox.ts";
 
 test("Enter with !! is consumed as a run of the command", () => {
 	assert.deepEqual(route("enter", "!!ls -la", "none", true), { kind: "run", command: "ls -la" });
@@ -58,4 +64,60 @@ test("Tail keeps only the last lines and counts the rest", () => {
 	assert.equal(lines.at(-1), "big 49");
 	assert.equal(hidden, 1050 - MAX_LINES);
 	assert.equal(tail.lines.length, MAX_LINES);
+});
+
+test("a !! command over the cap is stopped, and the panel says which limit", scoped, async () => {
+	const dir = tmpDir("bang-cap");
+	const pids = join(dir, "pids");
+	await smallCaps(async () => {
+		const events: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
+		let type = (_data: string) => {};
+		let panel = { render: (_width: number) => [] as string[] };
+		const tui = { requestRender() {}, getFocusedComponent: () => ({ isShowingAutocomplete: () => false }) };
+		const ctx = {
+			mode: "tui",
+			cwd: dir,
+			ui: {
+				theme: { fg: (_color: string, text: string) => text },
+				setWidget: (_key: string, make: (t: unknown) => typeof panel) => void (panel = make(tui)),
+				onTerminalInput: (handler: (data: string) => unknown) => void (type = handler),
+				getEditorText: () => `!!echo before; ${forty(pids)}`,
+				setEditorText() {},
+			},
+		};
+		bangPanel({ on: (name: string, handler: never) => void (events[name] = handler) } as never);
+		events.session_start({}, ctx);
+		type("\r");
+		const shown = () => panel.render(200).join("\n");
+		for (let i = 0; i < 200 && !shown().includes("esc dismiss"); i++) await sleep(50);
+		assert.match(shown(), /^before$/m);
+		assert.match(shown(), STOPPED);
+		assert.match(shown(), /exit 137/);
+		await allDead(pids);
+	});
+});
+
+test("a ! command over the cap is stopped, and its card's result says which limit", scoped, async () => {
+	const dir = tmpDir("bang-card-cap");
+	const pids = join(dir, "pids");
+	const settingsManager = SettingsManager.inMemory({ shellCommandPrefix: "PFX=kept" });
+	const none = { noExtensions: true, noSkills: true, noContextFiles: true, noPromptTemplates: true, noThemes: true };
+	const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager, ...none });
+	await resourceLoader.reload();
+	const { session } = await createAgentSession({ cwd: dir, agentDir: dir, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(dir) });
+	await smallCaps(async () => {
+		const stopped = await session.executeBash(`echo "$PFX"; ${forty(pids)}`);
+		assert.match(stopped.output, /^kept$/m);
+		assert.match(stopped.output, STOPPED);
+		assert.equal(stopped.exitCode, 137);
+		await allDead(pids);
+
+		const below = await session.executeBash("echo out; exit 3");
+		assert.deepEqual([below.output, below.exitCode, below.cancelled], ["out\n", 3, false]);
+		const running = session.executeBash("echo partial; sleep 30");
+		await sleep(500);
+		session.abortBash();
+		const aborted = await running;
+		assert.deepEqual([aborted.output, aborted.cancelled], ["partial\n", true]);
+	});
 });
