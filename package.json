@@ -26,6 +26,7 @@
       "./extensions/core-rules.ts",
       "./extensions/status-icons.ts",
       "./extensions/copy-last.ts",
+      "./extensions/command-cap.ts",
       "./extensions/tool-rows.ts",
       "./extensions/slim.ts",
       "./extensions/auto-continue/index.ts",
