@@ -4330,31 +4330,83 @@ const gitDirLines = (h: Host, name: string) => {
 	return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 };
 const ciSaid = (h: Host) => `CI passed it on this commit, ${headOf(h).slice(0, 7)}`;
+const ciSaidTargeted = (h: Host) => `CI passed the full check on this commit, ${headOf(h).slice(0, 7)}`;
+// A verify_gate round with a targeted check looks up every name twice: for the targeted check, then for the full one.
+const duringFull = (h: Host) => lookupsOf(h).length > ciChecks.length;
 
-test("green CI on HEAD counts as the full check, without any PR: no check is run and the pass is recorded", async () => {
+test("green CI on HEAD counts as both checks, without any PR: none is run, the reviewers are, and the pass is recorded", async () => {
 	const h = await targetedHost(ciBoth);
 	h.gh = ci();
 	const text = await h.verifyGate();
-	expect(commands(h)).toEqual(["targeted"]);
-	expect(text).toContain(`Full check pass (${ciSaid(h)})`);
+	expect(h.order).toEqual(["CombinedReviewer"]);
+	expect(h.execs).toEqual([]);
+	expect(text).toContain(`Targeted check pass (${ciSaidTargeted(h)}) · Full check pass (${ciSaid(h)})`);
 	expect(text).toContain("Passed: go ahead and push.");
-	expect(lookupsOf(h).map((args) => args[1])).toEqual(ciChecks.map((name) => `repos/{owner}/{repo}/commits/${headOf(h)}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`));
+	const paths = ciChecks.map((name) => `repos/{owner}/{repo}/commits/${headOf(h)}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`);
+	expect(lookupsOf(h).map((args) => args[1])).toEqual([...paths, ...paths]);
 	expect(gitDirLines(h, "pibbi-full-pass")).toHaveLength(1);
 	h.restart();
 	await h.newTask();
 	expect(await h.verifyGate()).toContain("already passed on this exact state");
 });
 
-test("green CI counts on a draft PR; a ready PR with a recorded full pass is left to CI before any check-run lookup", async () => {
+test("green CI counts on a draft PR; a ready PR with a recorded full pass takes the targeted check from CI and leaves the full one to it", async () => {
 	const draft = await fixAfterPass(ciBoth);
 	draft.gh = ci(greenAnswer, [pull({ draft: true })]);
 	expect(await draft.verifyGate()).toContain(`Full check pass (${ciSaid(draft)})`);
-	expect(commands(draft)).toEqual(["targeted"]);
+	expect(commands(draft)).toEqual([]);
 	const ready = await fixAfterPass(ciBoth);
 	ready.gh = ci(greenAnswer, [pull()]);
 	ready.ghCalls.length = 0;
-	expect(await ready.verifyGate()).toContain("left to CI on the open PR #12");
-	expect(lookupsOf(ready)).toEqual([]);
+	const text = await ready.verifyGate();
+	expect(text).toContain(`Targeted check pass (${ciSaidTargeted(ready)})`);
+	expect(text).toContain("left to CI on the open PR #12");
+	expect(commands(ready)).toEqual([]);
+	// the targeted check's lookups only
+	expect(lookupsOf(ready)).toHaveLength(ciChecks.length);
+});
+
+test("open findings after a targeted check from CI record no full pass; dismissing them asks CI for the full check only", async () => {
+	const h = await targetedHost(ciBoth);
+	h.gh = ci();
+	h.reply = finding;
+	const first = await h.verifyGate();
+	expect(first).toContain(`Targeted check pass (${ciSaidTargeted(h)})`);
+	expect(first).toContain("Full check not run: it runs once no finding is open");
+	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
+	expect(lookupsOf(h)).toHaveLength(ciChecks.length);
+	const second = await h.verifyGate();
+	expect(second).toContain(`Targeted check pass (passed on this state in an earlier round) · Full check pass (${ciSaid(h)})`);
+	expect(lookupsOf(h)).toHaveLength(2 * ciChecks.length);
+	expect(h.execs).toEqual([]);
+});
+
+test("CI green for the targeted check but not when asked again for the full one: the full check runs locally", async () => {
+	const h = await targetedHost(ciBoth);
+	h.gh = ci((name, sha) => (duringFull(h) ? undefined : greenAnswer(name, sha)));
+	const text = await h.verifyGate();
+	expect(commands(h)).toEqual(["full"]);
+	expect(text).toContain(`Targeted check pass (${ciSaidTargeted(h)}) · Full check pass`);
+	expect(text).not.toContain("CI passed it");
+});
+
+test("the checks run locally when CI is not green on HEAD, a change is uncommitted or a workflow file changed", async () => {
+	const red = await targetedHost(ciBoth);
+	red.gh = ci(() => undefined);
+	const dirty = await targetedHost(ciBoth);
+	await dirty.write("a.ts", "uncommitted\n");
+	dirty.gh = ci();
+	const workflow = await branchWith(".github/workflows/ci.yml", ciBoth);
+	await workflow.write("b.ts", "1\n");
+	workflow.commit("more");
+	workflow.gh = ci();
+	// a workflow file is a strict path too, so that branch gets the full check alone
+	for (const [what, h, ran] of [["red", red, ["targeted", "full"]], ["dirty", dirty, ["targeted", "full"]], ["workflow", workflow, ["full"]]] as const) {
+		const text = await h.verifyGate();
+		expect({ what, ran: commands(h), ci: text.includes("CI passed") }).toEqual({ what, ran, ci: false });
+	}
+	expect(lookupsOf(dirty)).toEqual([]);
+	expect(lookupsOf(workflow)).toEqual([]);
 });
 
 test("green CI stands for the full check of a repo with no targeted check, before the reviewers", async () => {
@@ -4429,7 +4481,20 @@ test("CI does not count on a branch that changes a workflow file, or whose diff 
 	expect(lookupsOf(unread)).toEqual([]);
 });
 
-test("a tree that changes during the CI lookup is not verified and records no full pass", async () => {
+test("a tree that changes during the full check's CI lookup is not verified and records no full pass", async () => {
+	const h = await targetedHost(ciBoth);
+	h.gh = ci((name, sha) => {
+		if (duringFull(h)) writeFileSync(join(h.dir, "late.ts"), "during the lookup\n");
+		return greenAnswer(name, sha);
+	});
+	const text = await h.verifyGate();
+	expect(duringFull(h)).toBe(true);
+	expect(text).toContain("round 1: not verified");
+	expect(text).toContain("the working tree changed during the full check");
+	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
+});
+
+test("a tree that changes during the targeted check's CI lookup is not verified and records no full pass", async () => {
 	const h = await targetedHost(ciBoth);
 	h.gh = ci((name, sha) => {
 		writeFileSync(join(h.dir, "late.ts"), "during the lookup\n");
@@ -4437,11 +4502,25 @@ test("a tree that changes during the CI lookup is not verified and records no fu
 	});
 	const text = await h.verifyGate();
 	expect(text).toContain("round 1: not verified");
-	expect(text).toContain("the working tree changed during the full check");
+	expect(text).toContain("the working tree changed after the snapshot the reviewers read");
+	expect(lookupsOf(h)).toHaveLength(ciChecks.length);
 	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
 });
 
-test("verify_gate cancelled during the CI lookup records no full pass and gives no go ahead", async () => {
+test("verify_gate cancelled during the full check's CI lookup records no full pass and gives no go ahead", async () => {
+	const h = await targetedHost(ciBoth);
+	const cancel = new AbortController();
+	h.gh = ci((name, sha) => {
+		if (duringFull(h)) cancel.abort();
+		return greenAnswer(name, sha);
+	});
+	const text = await h.verifyGate(cancel.signal);
+	expect(duringFull(h)).toBe(true);
+	expect(text).not.toContain("go ahead");
+	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
+});
+
+test("verify_gate cancelled during the targeted check's CI lookup records no full pass and gives no go ahead", async () => {
 	const h = await targetedHost(ciBoth);
 	const cancel = new AbortController();
 	h.gh = ci((name, sha) => {
@@ -4450,6 +4529,7 @@ test("verify_gate cancelled during the CI lookup records no full pass and gives 
 	});
 	const text = await h.verifyGate(cancel.signal);
 	expect(lookupsOf(h)).not.toEqual([]);
+	expect(text).not.toContain("CI passed");
 	expect(text).not.toContain("go ahead");
 	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
 });
@@ -4498,16 +4578,17 @@ test("prove it works runs after a full pass from CI, and a proof without a PASS 
 });
 
 test("no check-run lookup for task_done, /verify, or without ciChecks", async () => {
-	const rounds: [string, object, (h: Host) => Promise<unknown>][] = [
+	const rounds: [string, object, (h: Host) => Promise<unknown>, string?][] = [
 		["task_done", ciOnly, (h) => h.taskDone()],
+		["task_done with a targeted check", ciBoth, (h) => h.taskDone(), "targeted"],
 		["/verify", ciOnly, (h) => h.verify("")],
 		["unset", { check: "true # full" }, (h) => h.verifyGate()],
 	];
-	for (const [what, settings, round] of rounds) {
+	for (const [what, settings, round, ran = "full"] of rounds) {
 		const h = await branchWith("a.ts", settings);
 		h.gh = ci();
 		await round(h);
-		expect({ what, ran: commands(h), lookups: lookupsOf(h) }).toEqual({ what, ran: ["full"], lookups: [] });
+		expect({ what, ran: commands(h), lookups: lookupsOf(h) }).toEqual({ what, ran: [ran], lookups: [] });
 	}
 });
 
