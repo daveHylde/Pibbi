@@ -12,7 +12,7 @@
  * a line that does not hold that waiter (another user's) lets only S jobs within the part for S start, unless its own
  * waiter began to wait first.
  */
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Size, SIZES } from "./heavy-size.ts";
@@ -64,6 +64,21 @@ export function heavyDir(env: Env): string {
 
 const hex = (n: number) => n.toString(16).padStart(2, "0");
 
+/** The device of `dir` as /proc/locks writes it, from its mount: on btrfs stat gives another (#778). */
+function lockDevice(dir: string): string {
+	const real = `${realpathSync(dir)}/`;
+	let at = "";
+	let device = "";
+	for (const line of readFileSync("/proc/self/mountinfo", "utf8").split("\n")) {
+		const [, , dev, , point] = line.split(" ");
+		if (!point) continue;
+		const mount = point.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))).replace(/\/?$/, "/");
+		// The longest mount point is the one it is on; of two on the same point the later one covers the other.
+		if (real.startsWith(mount) && mount.length >= at.length) [at, device] = [mount, dev];
+	}
+	return device.split(":").map((n) => hex(Number(n))).join(":");
+}
+
 /** The slots a job holds, read from /proc/locks: a shared lock is a count probing, and takes nothing. */
 function lockedSlots(dir: string): number[] {
 	const held = new Set<string>();
@@ -71,6 +86,8 @@ function lockedSlots(dir: string): number[] {
 		const [, type, , mode, , file] = line.trim().split(/\s+/);
 		if (type === "FLOCK" && mode === "WRITE") held.add(file);
 	}
+	if (!existsSync(dir)) return [];
+	const device = lockDevice(dir);
 	return Array.from({ length: SLOTS }, (_, i) => i + 1).filter((n) => {
 		let file;
 		try {
@@ -81,9 +98,7 @@ function lockedSlots(dir: string): number[] {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
 			throw error;
 		}
-		const major = (file.dev >>> 8) & 0xfff;
-		const minor = (file.dev & 0xff) | ((file.dev >>> 12) & 0xfff00);
-		return held.has(`${hex(major)}:${hex(minor)}:${file.ino}`);
+		return held.has(`${device}:${file.ino}`);
 	});
 }
 
