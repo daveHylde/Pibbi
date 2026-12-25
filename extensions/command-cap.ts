@@ -17,6 +17,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { AgentSession, type BashOperations, createBashToolDefinition, createLocalBashOperations, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { isDisposed } from "./send-when-idle.ts";
 
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
@@ -168,7 +169,8 @@ let swept = false;
 
 /**
  * Tells `session` that a command it left running was stopped: a turn of its own when idle, else at the working run's
- * next request. A session that was disposed gets nothing.
+ * next request. An idle subagent (subagents.ts marks its session) gets it without a turn, which nobody would see and a
+ * resume would run into: it reads it when it goes on. A session that was disposed gets nothing.
  */
 async function wake(session: any, command: string, stop: string): Promise<void> {
 	const shown = command.length > 500 ? `${command.slice(0, 500)} …` : command;
@@ -176,8 +178,10 @@ async function wake(session: any, command: string, stop: string): Promise<void> 
 	try {
 		// A compaction outside a run: a turn started during it would be lost.
 		if (!session.isStreaming) await session.waitForIdle();
-		if (session.pibbiDisposed) return;
-		await session.sendCustomMessage({ customType: "command-cap", content, display: true }, { triggerTurn: true, deliverAs: "steer" });
+		if (isDisposed(session)) return;
+		// A working session needs `triggerTurn` too: without it Pi holds the message back until the turn has ended.
+		const triggerTurn = session.isStreaming || !session.pibbiSubagent;
+		await session.sendCustomMessage({ customType: "command-cap", content, display: true }, { triggerTurn, deliverAs: "steer" });
 	} catch {} // coverage-ignore: a session with no model to start a turn with
 }
 
@@ -188,7 +192,8 @@ async function memoryStop(unit: string, cap: Cap, hitOwnMax: boolean): Promise<s
 		const shown = await systemctl("show", unit, "-pActiveState", "-pResult", "-pMemoryPeak");
 		unitState = Object.fromEntries(shown.split("\n").map((line) => line.split("=")));
 		if (unitState.ActiveState !== "active" && unitState.ActiveState !== "deactivating") break;
-		await new Promise((resolve) => setTimeout(resolve, 100).unref()); // coverage-ignore: only when systemd has not yet seen the scope end
+		// Holds the process: a bare Node one (cap-run.ts) would else exit 0 here, before it has told of the stop.
+		await new Promise((resolve) => setTimeout(resolve, 100));
 	} // coverage-ignore: left this way only by a scope that never ends
 	if (unitState.Result !== "oom-kill") return;
 	await systemctl("reset-failed", unit);
@@ -205,6 +210,7 @@ async function memoryStop(unit: string, cap: Cap, hitOwnMax: boolean): Promise<s
 function watchScope(unit: string, dir: string, cap: Cap) {
 	const watchers: ReturnType<typeof watch>[] = [];
 	let done = false;
+	let poll: ReturnType<typeof setInterval> | undefined;
 	let memoryEvent = false;
 	let hitOwnMax = false;
 	let asked: Promise<void> | undefined;
@@ -252,6 +258,7 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 		if (/^max [1-9]/m.test(read("pids.events"))) refuse();
 		if (existsSync(dir) && !/^populated 0/m.test(read("cgroup.events"))) return;
 		done = true;
+		clearInterval(poll);
 		for (const watcher of watchers) watcher.close();
 		end();
 		if (memoryEvent) void scope.ask();
@@ -270,7 +277,17 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 			watcher.on("error", () => {});
 			watcher.unref();
 			watchers.push(watcher);
-		} catch {} // coverage-ignore: the scope ended before it could be watched
+		} catch {
+			// The scope ended before it could be watched, or the user's watches are used up. Then look on an interval, and
+			// ask systemd why it ended, as no memory event is seen.
+			if (existsSync(dir)) {
+				memoryEvent = true;
+				poll ??= setInterval(() => {
+					hitOwnMax ||= /^max [1-9]/m.test(read("memory.events"));
+					check();
+				}, 500).unref();
+			}
+		}
 	}
 	// A refusal before the watch was armed is in the file.
 	check();
@@ -385,11 +402,6 @@ async function ended(scope: ReturnType<typeof watchScope>): Promise<void> {
 }
 
 const proto = AgentSession.prototype as any;
-proto.__pibbiDispose ??= proto.dispose;
-proto.dispose = function () {
-	this.pibbiDisposed = true;
-	return proto.__pibbiDispose.call(this);
-};
 
 // Pi builds the plain bash tool of a session in `_buildRuntime` and puts it in the registry here.
 proto.__pibbiRefreshToolRegistry ??= proto._refreshToolRegistry;

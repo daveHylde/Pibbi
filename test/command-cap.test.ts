@@ -2,7 +2,8 @@
 // the test's own; small caps; a fixed number of short sleeps, never a fork loop.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -23,17 +24,19 @@ const MODULE = fileURLToPath(new URL("../extensions/command-cap.ts", import.meta
 // The tests may run below a heavy job's slice, where commands make no scope.
 Object.assign(capSettings, { tasks: 20, memory: 64 * MB, swap: 0, self: "/user.slice/pibbi-test.scope" });
 
+const SUBAGENTS = fileURLToPath(new URL("../extensions/subagents.ts", import.meta.url));
 const dir = tmpDir("command-cap");
 const unique = () => `${process.pid}x${Math.random().toString(36).slice(2, 8)}`;
 
 /** A real session. Without extensions it is what an isolated subagent gets. */
-async function newSession(settings: Record<string, unknown> = {}) {
+async function newSession(settings: Record<string, unknown> = {}, extensions: string[] = []) {
 	const settingsManager = SettingsManager.inMemory(settings);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: dir,
 		agentDir: dir,
 		settingsManager,
 		noExtensions: true,
+		additionalExtensionPaths: extensions,
 		noSkills: true,
 		noContextFiles: true,
 		noPromptTemplates: true,
@@ -41,7 +44,7 @@ async function newSession(settings: Record<string, unknown> = {}) {
 	});
 	await resourceLoader.reload();
 	const { session } = await createAgentSession({ cwd: dir, agentDir: dir, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(dir) });
-	await session.bindExtensions({ uiContext: {} as never, mode: "print" });
+	await session.bindExtensions(extensions.length ? { mode: "print" } : { uiContext: {} as never, mode: "print" });
 	return session;
 }
 
@@ -51,8 +54,8 @@ async function bashTool(settings: Record<string, unknown> = {}) {
 }
 
 /** A session with a model of the test's own: each request's messages land in `requests`. */
-async function talkingSession() {
-	const session = await newSession();
+async function talkingSession(extensions?: string[]) {
+	const session = await newSession({}, extensions);
 	const faux = fauxProvider({ provider: `faux${unique()}` });
 	session.modelRuntime.registerNativeProvider(faux.provider);
 	await session.setModel(faux.getModel());
@@ -212,20 +215,89 @@ test("a command that reaches its cap as its call returns is told exactly once", 
 	}
 });
 
-test("a session that has ended gets no message, a reloaded one still does", scoped, async () => {
-	const ended = await talkingSession();
-	const reloaded = await talkingSession();
+// command-cap.ts and send-when-idle.ts both learn that a session ended from its `dispose`, and Pi loads them in either
+// order, again on a reload. A query makes a module instance of its own, as a reload does.
+for (const order of [
+	["command-cap", "send-when-idle"],
+	["send-when-idle", "command-cap"],
+]) {
+	test(`a session that has ended gets no message, a reloaded one still does (${order.join(", then ")})`, scoped, async () => {
+		for (const name of order) await import(`../extensions/${name}.ts?${order.join()}`);
+		const ended = await talkingSession();
+		const reloaded = await talkingSession();
+		const pids = [join(dir, unique()), join(dir, unique())];
+		for (const [index, { bash }] of [ended, reloaded].entries()) await run(`{ sleep 1; ${forty(pids[index])}; } >/dev/null 2>&1 &`, { tool: bash });
+		ended.session.dispose();
+		await reloaded.session.reload();
+		assert.ok(await until(() => reloaded.requests.length === 1), "the reloaded session got none");
+		await reloaded.session.waitForIdle();
+		assert.equal(reloaded.wakes().length, 1);
+		assert.ok(await allDead(pids.flatMap(pidsIn)));
+		await sleep(500);
+		assert.deepEqual(ended.wakes(), []);
+		assert.equal(ended.requests.length, 0);
+	});
+}
+
+test("a finished subagent reads the message when it is resumed, without a turn of its own; a working one at its next step", scoped, async () => {
+	const { session, faux, requests, answer } = await talkingSession([SUBAGENTS]);
+	const call = (name: string, args: Record<string, string | boolean>) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+	const bash = (command: string) => answer(call("bash", { command, reasoning: "test" }));
+	const agent = { subagent_type: "general-purpose", description: "t", prompt: "go", run_in_background: false };
 	const pids = [join(dir, unique()), join(dir, unique())];
-	for (const [index, { bash }] of [ended, reloaded].entries()) await run(`{ sleep 1; ${forty(pids[index])}; } >/dev/null 2>&1 &`, { tool: bash });
-	ended.session.dispose();
-	await reloaded.session.reload();
-	assert.ok(await until(() => reloaded.requests.length === 1), "the reloaded session got none");
-	await reloaded.session.waitForIdle();
-	assert.equal(reloaded.wakes().length, 1);
-	assert.ok(await allDead(pids.flatMap(pidsIn)));
-	await sleep(500);
-	assert.deepEqual(ended.wakes(), []);
-	assert.equal(ended.requests.length, 0);
+	const background = (file: string) => `{ sleep 1; ${forty(file)}; } >/dev/null 2>&1 &`;
+	const seen = (index: number) => JSON.stringify(requests[index]);
+
+	faux.setResponses([
+		answer(call("Agent", agent)),
+		bash(background(pids[0])),
+		bash("sleep 4; echo worked on"),
+		answer(fauxAssistantMessage("child done")),
+		answer(fauxAssistantMessage("main done")),
+	]);
+	await session.prompt("go");
+	await session.waitForIdle();
+	assert.equal(requests.length, 5);
+	assert.ok(seen(2).indexOf(PROCESS_STOP) < 0 && seen(3).includes(PROCESS_STOP), "the working subagent did not read it at its next step");
+
+	faux.setResponses([answer(call("Agent", agent)), bash(background(pids[1])), answer(fauxAssistantMessage("child done")), answer(fauxAssistantMessage("main done"))]);
+	await session.prompt("again");
+	await session.waitForIdle();
+	assert.equal(requests.length, 9);
+	assert.ok(await until(() => pidsIn(pids[1]).length > 0));
+	assert.ok(await allDead(pidsIn(pids[1])));
+	await sleep(1000);
+	// Calls made, answered or not: an unwanted turn finds no answer queued.
+	assert.equal(faux.state.callCount, 9, "the finished subagent ran a turn");
+
+	const { agentId } = (session.messages.findLast((m: any) => m.toolName === "Agent") as any).details;
+	faux.setResponses([answer(call("Agent", { ...agent, resume: agentId })), answer(fauxAssistantMessage("child resumed")), answer(fauxAssistantMessage("main done"))]);
+	await session.prompt("resume");
+	await session.waitForIdle();
+	assert.equal(requests.length, 12);
+	assert.ok(seen(10).includes(PROCESS_STOP), "the resumed subagent did not read it");
+});
+
+test("where the scope cannot be watched, a command is stopped at its cap all the same and says which", scoped, async (t) => {
+	const { session, bash, wakes } = await talkingSession();
+	// As when the user's inotify limit is reached: the scope is there, its watch is refused.
+	t.mock.method(fs, "watch", () => {
+		throw Object.assign(new Error("System limit for number of file watchers reached"), { code: "ENOSPC" });
+	});
+	syncBuiltinESMExports();
+	try {
+		const many = await run(`${forty(join(dir, unique()))}; echo after`, { tool: bash });
+		assert.ok(many.error);
+		assert.ok(many.text.includes(PROCESS_STOP), many.text);
+		const big = await run("{ sleep 1; head -c 200m /dev/zero | tail; sleep 30; } >/dev/null 2>&1 &", { tool: bash });
+		assert.equal(big.error, false);
+		assert.ok(await until(() => wakes().length === 1), "no message");
+		assert.ok(wakes()[0].includes(MEMORY_STOP), wakes()[0]);
+		await session.waitForIdle();
+	} finally {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	}
 });
 
 /** A process of its own that runs `command` capped and exits when its call has returned. */

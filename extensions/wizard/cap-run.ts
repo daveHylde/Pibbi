@@ -2,7 +2,8 @@
  * `node cap-run.ts <log or ""> <command> [args…]`: step.sh runs what a wizard step runs through this, under the cap a
  * bash command has (command-cap.ts). It is a process of its own outside the command's scope, so the watch lives with the
  * step, which outlives the session that started it. At the cap it says why on its output and in <log>, and exits 137;
- * else it exits as the command did. `--probe`: loads, and exits 0.
+ * else it exits as the command did. A step that was interrupted also ends what left the command's process group, once
+ * the command has ended. `--probe`: loads, and exits 0.
  */
 import { spawn } from "node:child_process";
 import { appendFileSync, writeSync } from "node:fs";
@@ -34,6 +35,7 @@ function run(scope: ReturnType<typeof scopedSpawn>): void {
 		if (scope && !scope.ran && !signalled && code !== null) return run(undefined);
 		const stopped = await scope?.stopped(code === 137 || signal === "SIGKILL");
 		if (stopped) say(stopped);
+		if (signalled) scope?.kill();
 		process.exit(stopped ? 137 : signal ? 128 + constants.signals[signal] : (code ?? 1));
 	});
 }

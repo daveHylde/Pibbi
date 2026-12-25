@@ -37,6 +37,9 @@ const shared: Shared = ((globalThis as { [key: symbol]: unknown })[Symbol.for("p
 	disposed: new WeakSet<object>(),
 }) as Shared;
 
+/** Whether `session` has been disposed: the one record of it, as two wrappers of `dispose` would drop one another. */
+export const isDisposed = (session: object): boolean => shared.disposed.has(session);
+
 const proto = AgentSession.prototype as any;
 proto.__pibbiDispose ??= proto.dispose;
 proto.dispose = function (): void {
