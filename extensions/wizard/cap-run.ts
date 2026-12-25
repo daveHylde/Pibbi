@@ -6,7 +6,7 @@
  * the command has ended. `--probe`: loads, and exits 0.
  */
 import { spawn } from "node:child_process";
-import { appendFileSync, writeSync } from "node:fs";
+import { appendFileSync, readFileSync, writeSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { constants } from "node:os";
 import type { Readable } from "node:stream";
@@ -17,8 +17,17 @@ registerHooks({ resolve: (specifier, context, next) => (specifier === "@earendil
 const { scopedSpawn } = await import("../command-cap.ts");
 
 const [log, command, ...args] = process.argv.slice(2);
-// What stops a step signals the command too: it is for the command to end, or to clean up first.
+// A signalled command is left to end, or to clean up first. In a pane the signal reaches it too. Under `script` this
+// process leads a pty session of its own and gets `script`'s TERM alone, and a SIGKILL 2 s later.
 let signalled = false;
+
+function leadsSession(): boolean {
+	try {
+		return Number(readFileSync("/proc/self/stat", "utf8").split(") ").pop()!.split(" ")[3]) === process.pid;
+	} catch {
+		return false; // coverage-ignore: no /proc, so not Linux
+	}
+}
 
 function say(message: string): void {
 	try {
@@ -30,6 +39,14 @@ function say(message: string): void {
 function run(scope: ReturnType<typeof scopedSpawn>): void {
 	const child = spawn(scope?.file ?? command, scope?.args ?? args, { env: scope?.env, stdio: ["inherit", "inherit", "inherit", ...(scope ? ["pipe" as const] : [])] });
 	if (scope) (child.stdio[3] as Readable).on("data", scope.mark);
+	if (leadsSession())
+		process.once("SIGTERM", () => {
+			child.kill("SIGTERM");
+			setTimeout(() => {
+				scope?.kill();
+				child.kill("SIGKILL");
+			}, 1500).unref();
+		});
 	child.on("close", async (code, signal) => {
 		// No scope could be made, so nothing ran: once more, as it is.
 		if (scope && !scope.ran && !signalled && code !== null) return run(undefined);
