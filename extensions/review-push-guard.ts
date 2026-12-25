@@ -9,6 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cdDirs } from "./shell-cd.ts";
+import { blockCall } from "./usage-stats.ts";
 
 const run = promisify(execFile);
 
@@ -60,9 +61,6 @@ export default function reviewPushGuard(pi: ExtensionAPI): void {
 		if (at < 0) return;
 		const reason = await unpushedReason(reviewDir(command, at, ctx.cwd));
 		if (!reason) return;
-		return {
-			block: true,
-			reason: `Review reply/resolve blocked: ${reason}. Push in its own call, confirm the branch is even with its pushed copy, then reply and resolve.`,
-		};
+		return blockCall(pi, "review-push-guard", `Review reply/resolve blocked: ${reason}. Push in its own call, confirm the branch is even with its pushed copy, then reply and resolve.`);
 	});
 }

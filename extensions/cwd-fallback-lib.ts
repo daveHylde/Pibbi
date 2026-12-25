@@ -25,7 +25,7 @@ export function resolveFallbackCwd(dead: string, exists: (path: string) => boole
 }
 
 /** Wraps a shell tool's execute so a dead session cwd reroutes to a fallback instead of failing. */
-export function withCwdFallback(execute: ShellExecute): ShellExecute {
+export function withCwdFallback(execute: ShellExecute, onReroute?: () => void): ShellExecute {
 	// pi's shell tools call execute(toolCallId, params, signal, onUpdate, ctx); ctx carries the live cwd.
 	return async (id, params, ...rest) => {
 		const ctx = rest[2] as { cwd?: string } | undefined;
@@ -33,6 +33,7 @@ export function withCwdFallback(execute: ShellExecute): ShellExecute {
 		const cwd = ctx?.cwd;
 		if (!cwd || existsSync(cwd)) return execute(id, params, ...rest);
 		const fallback = resolveFallbackCwd(cwd);
+		onReroute?.();
 		const rerouted = [...rest];
 		// Copy descriptors, not a spread: pi's ctx has getters and non-enumerable members (tools, executeTool).
 		rerouted[2] = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(ctx), cwd: { value: fallback, enumerable: true } });

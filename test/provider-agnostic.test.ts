@@ -26,6 +26,8 @@ const POCOCK_SUITES = /^skills\/(engineering|productivity|misc|in-progress)\/([^
 const PIBBI_VENDOR = new Set(["pi-lsp", "pi-dap"]);
 /** `/account` exists to switch Claude Code's own `~/.claude-pi-<name>` profiles, so it cannot avoid the name. */
 const CLAUDE_ACCOUNT = new Set(["extensions/claude-account.ts", "extensions/claude-account-lib.ts", "test/claude-account.test.ts", "README.md", "package.json"]);
+/** The retro's protected and removable lists hold the identifiers of existing parts, some of which name Claude. */
+const PART_NAMES = "scripts/retro-protected.ts";
 const HISTORY = /^(CHANGELOG\.md$|changelog\.d\/(?!README\.md$)|docs\/(specs|wip)\/)/;
 
 function pocockSkill(file: string): string | undefined {
@@ -34,7 +36,7 @@ function pocockSkill(file: string): string | undefined {
 }
 
 function pibbiOwned(file: string, pocockSkills: Set<string>): boolean {
-	if (file === SELF || HISTORY.test(file) || CLAUDE_ACCOUNT.has(file)) return false;
+	if (file === SELF || file === PART_NAMES || HISTORY.test(file) || CLAUDE_ACCOUNT.has(file)) return false;
 	if (file === "skills/LICENSE" || pocockSkill(file) !== undefined) return false;
 	const prompt = /^prompts\/([^/]+)\.md$/.exec(file);
 	if (prompt && pocockSkills.has(prompt[1])) return false;

@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ASK_USER_ANSWER_EVENT, ASK_USER_ANSWER_RESULT_EVENT, type AskUserAnswerEventPayload, type AskUserAnswerResultEventPayload } from "../vendor/rpiv-ask-user-question/events.ts";
 import { trackedSend } from "./send-when-idle.ts";
+import { recordGuard } from "./usage-stats.ts";
 
 /** The folder holding every mailbox. */
 export function mailRoot(env: NodeJS.ProcessEnv = process.env): string {
@@ -250,7 +251,10 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 						if (event.note) notes.set(stem(mail.file), event.note);
 						break;
 					}
-					if (!taken) carry(toolCallId!, [mail]);
+					if (!taken) {
+						carry(toolCallId!, [mail]);
+						recordGuard(pi, "nilsson-mail");
+					}
 					taken = true;
 				} while (id === "all");
 			}
@@ -268,6 +272,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		if (!mail.length && !noted.length) return;
 		carry(event.toolCallId, mail);
 		const text = [...noted, ...(mail.length ? ["Mail that arrived while you worked:", ...mail.map(body)] : [])].join("\n\n");
+		recordGuard(pi, "nilsson-mail");
 		return { content: [...event.content, { type: "text" as const, text }] };
 	});
 	pi.on("message_end", (event) => {
@@ -302,6 +307,8 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 				sending = false;
 				if (outcome !== "received") return unclaim(mail);
 				reminders = reminders.filter((r) => !due.includes(r));
+				if (mail.length) recordGuard(pi, "nilsson-mail");
+				if (due.length) recordGuard(pi, "reread-reminder");
 				remove(mail.map((m) => m.file));
 			});
 		}, opts.intervalMs ?? 1000);

@@ -13,6 +13,7 @@ import { fakeStep } from "./fake-step.ts";
 import { pty } from "./pty.ts";
 import { tmpDir } from "./sandbox.ts";
 import { stripJuicesharp } from "./strip-juicesharp.ts";
+import { fired } from "./fired.ts";
 
 stripJuicesharp();
 const reducer = "@juicesharp/rpiv-todo/state/state-reducer.ts";
@@ -65,10 +66,12 @@ function load(opts: Opts = {}) {
 	const repoAsked: (string | undefined)[] = [];
 	let active = ["read"];
 	const blocked: boolean[] = [];
+	const guards = fired();
 	const pi = {
 		getActiveTools: () => active,
 		setActiveTools: (names: string[]) => (active = names),
 		events: { on: () => {}, emit: (n: string, e: any) => {
+			guards.emit(n, e);
 			if (n === "herdr:blocked") blocked.push(e.active);
 			if (n === ASK_USER_OPEN_EVENT && !opts.noCard) e.result = answerCard(e.ctx.user, e);
 		} },
@@ -131,7 +134,7 @@ function load(opts: Opts = {}) {
 		return notes.join("\n");
 	};
 	const todos = () => state.tasks.filter((t: any) => t.status !== "deleted").map((t: any) => `${t.subject}: ${t.status}`);
-	return { root, setWidget, screen, agentDir, repoAsked, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, drop: (name: string) => (active = active.filter((n) => n !== name)) };
+	return { guards, root, setWidget, screen, agentDir, repoAsked, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, drop: (name: string) => (active = active.filter((n) => n !== name)) };
 }
 
 const step = (id: string, more: { actor?: string; [key: string]: unknown } = {}) => ({ id, title: `Step ${id}`, actor: "agent", intro: `We need step ${id}.`, ...(more.actor === "you" ? { clicks: ["Do it"] } : {}), verify: "v", ...more });
@@ -156,6 +159,7 @@ test("the turn that calls wizard_start cannot use the tools it adds: it ends, an
 	const s = load();
 	assert.match((await s.call("wizard_start", { goal: "One" })).content[0].text, /end your turn now/);
 	assert.deepEqual(s.sent, ["Wizard one is open: go on with it."]);
+	assert.deepEqual(s.guards.take(), ["wizard-go-on"]);
 	await s.call("wizard_plan", { op: "stop" });
 	assert.doesNotMatch((await s.call("wizard_start", { goal: "Two" })).content[0].text, /end your turn/);
 	assert.equal(s.sent.length, 1);

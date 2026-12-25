@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { tmpDir } from "./sandbox.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import inbox, { ledgerPath, mailRoot, mailboxesFor, roleReminder, waiting } from "../extensions/nilsson-inbox.ts";
+import { fired } from "./fired.ts";
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
@@ -119,16 +120,17 @@ function harness(
 ) {
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => any>();
 	const sent: { text: string; options: unknown }[] = [];
+	const guards = fired();
 	const pi = {
 		on: (n: string, h: (e: unknown, ctx: unknown) => void) => handlers.set(n, h),
 		sendUserMessage: (text: string, options: unknown) => sent.push({ text, options }),
-		events: { on: () => () => {} },
+		events: { on: () => () => {}, emit: guards.emit },
 	};
 	inbox(pi as never, { intervalMs: opts.intervalMs ?? 10, env });
 	const idle = opts.idle;
 	const ctx = { hasUI: opts.hasUI ?? true, isIdle: typeof idle === "function" ? idle : () => idle ?? true, hasPendingMessages: () => false, sessionManager: { getBranch: (): unknown[] => [] }, ...opts.ctx };
 	const emit = (n: string, e: unknown = {}) => handlers.get(n)?.(e, ctx);
-	return { start: () => emit("session_start"), stop: () => emit("session_shutdown"), emit, sent };
+	return { guards, start: () => emit("session_start"), stop: () => emit("session_shutdown"), emit, sent };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 60));
@@ -144,6 +146,7 @@ test("the extension delivers any mailbox this pane claimed once the session is i
 	await tick();
 	idle.stop();
 	assert.deepEqual(idle.sent, [{ text: "hello", options: undefined }]);
+	assert.deepEqual(idle.guards.take(), ["nilsson-mail"]);
 
 	let busy = true;
 	let pending = false;
@@ -338,6 +341,20 @@ test("ledgerPath finds the repo's ledger in the agent dir, else undefined", () =
 
 const REMINDER = "Compacted: re-read the skill or prompt your kickoff names, its standing orders and your worktree's RESUME.md, then continue.";
 
+test("a delivered reminder records its guard once; a session owed none records nothing", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec5-owner"], { pane: "w1:p1" });
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: agentWithLedger() };
+	for (const [branch, names] of [[[kickoff], ["reread-reminder"]], [[], []]] as const) {
+		const h = harness(env, { ctx: { sessionManager: { getBranch: () => [...branch] } } });
+		h.start();
+		h.emit("session_compact");
+		await tick();
+		h.stop();
+		assert.deepEqual(h.guards.take(), names);
+	}
+});
+
 /** What a session_compact in `pane` sends, on the given session branch. */
 async function afterCompaction(state: string, pane: string, branch: unknown[]) {
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: pane, PI_CODING_AGENT_DIR: agentWithLedger() };
@@ -437,6 +454,7 @@ test("only urgent mail reaches a working session, on its next tool result, and l
 	await tick();
 	h.stop();
 	assert.deepEqual(h.sent, []);
+	assert.deepEqual(h.guards.take(), ["nilsson-mail", "nilsson-mail"], "one per mail appended to a result");
 });
 
 test("a question in flight to the session when it is withdrawn is followed by the withdrawal; a refused one is removed", async () => {

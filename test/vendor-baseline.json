@@ -1,11 +1,11 @@
 {
 	"vendor/pi-opencode-go-rotation/LICENSE": "23e149cfc98c06ae",
-	"vendor/pi-opencode-go-rotation/PATCHES.md": "c7ee77f12daf84c3",
+	"vendor/pi-opencode-go-rotation/PATCHES.md": "8016e71947d15a56",
 	"vendor/pi-opencode-go-rotation/README.md": "b993f1065ff79f46",
 	"vendor/pi-opencode-go-rotation/dist/config-store.d.ts": "c25388d569bfc20b",
 	"vendor/pi-opencode-go-rotation/dist/config-store.js": "c1b03679806f56eb",
 	"vendor/pi-opencode-go-rotation/dist/index.d.ts": "797df2772f2270f4",
-	"vendor/pi-opencode-go-rotation/dist/index.js": "30327bc5028fdea8",
+	"vendor/pi-opencode-go-rotation/dist/index.js": "a12a1611760a3bc5",
 	"vendor/pi-opencode-go-rotation/package.json": "c072716f940268ef",
 	"vendor/pi-starship/CHANGELOG.md": "1cf38d29d664f0e4",
 	"vendor/pi-starship/LICENSE": "d4b7cd04813140cf",

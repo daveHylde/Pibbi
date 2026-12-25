@@ -38,6 +38,7 @@ const EXCEPTIONS: Exception[] = [
 	{ file: "vendor/pi-starship/dist/chunks/commands-E3SOHGFN.ts", why: "shares a config as a gist, always on github.com" },
 	{ file: "vendor/pi-starship/src/runtime/github-pr.ts", only: '"gh.exe"', why: "Windows cannot run forge, a shell script" },
 	{ file: "vendor/pi-starship/dist/chunks/github-pr-7ACDA6O4.ts", only: '"gh.exe"', why: "Windows cannot run forge, a shell script" },
+	{ file: "scripts/setup-report.ts", only: "const ASKS_FORGE", why: "recognises the calls in session logs; runs none" },
 	{ file: "scripts/slim-sync", why: "opens PRs on Pibbi's own repo" },
 	{ file: "skills/pibbi/herr-nilsson/rollout.sh", why: "reads the CI of Pibbi's own repo" },
 	{ file: "tingfinn/internal/gh/gh.go", only: 'exec.CommandContext(ctx, "gh"', why: "the GitHub client's runner; a Gitea repo's client runs forge" },

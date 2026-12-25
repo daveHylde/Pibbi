@@ -290,7 +290,7 @@ registers `./vendor/pi-opencode-go-rotation/dist/index.js` in its manifest, so a
 second copy in `settings.json` `packages` (the npm package or the old local path
 fork) double-rotates and `/pibbi doctor` reports it as a twin.
 
-The copy carries nine local patches to the stall watchdog — a stall is not a
+The copy carries ten local patches to the stall watchdog — a stall is not a
 key-health signal, it rotates once (or stays on a free home key) and re-arms the
 turn with `Continue.` — all in
 `dist/index.js` (plus one line in `dist/index.d.ts`). Each is listed, with the
@@ -524,6 +524,8 @@ entries. Each keeps its upstream licence; the copies in `node_modules` carry the
 | `yaml` | 2.9.1 | ISC |
 
 Vendored from Pibbi's own tree, no upstream licence file: `vendor/pi-lsp/`, `vendor/pi-dap/`.
+`vendor/pi-lsp/index.ts` records Pibbi's `lsp-diagnostics` guard event when it appends diagnostics
+(`recordGuard` from `extensions/usage-stats.ts`, #606).
 
 ### Opt-in, not dependencies
 

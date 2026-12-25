@@ -37,7 +37,8 @@
 #     herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file), if any, then claims its own
 #     inbox, spec<n>-owner. The round's starts run side by side. A failed one is mailed to herr-nilsson and retried
 #     after DISPATCH_RETRY_S (600).
-#   - Nothing starts that David has not approved (below); the Priority card and the retro need no approval. With the
+#   - Nothing starts that David has not approved (below); the Priority card and the retro need no approval (the retro
+#     approves its own small and urgent fixes itself). With the
 #     approval record missing or unreadable nothing starts or restarts, and herr-nilsson is mailed that once.
 #   - With room for a new spec and nothing approved ready to start, one proposal opens: the session of the first
 #     unapproved issue of the order, spec<n>-owner, which asks David and builds only after his recorded yes
@@ -68,9 +69,10 @@
 #     <owner_repo>.priority-card.json beside the decisions file.
 #   - A session of another repo (`repo` in the sessions file) has its issue and spec PR read there and restarts in that
 #     repo's checkout under ~/repos (none: mailed, retried). New work of another repo is its own dispatcher's.
-#   - The automatic retro (scripts/retro-check.ts, state in <owner_repo>.retro.json beside the decisions file): each
-#     round asks it, without a model, what is due (new friction or an open retro note). `run` starts it in the background with a free agent slot and no
-#     pause; `card` starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
+#   - The automatic retro (scripts/retro-check.ts, one per machine, state in retro.json beside the decisions file): each
+#     round asks it, without a model, what is due (a day's first review when agents have worked, the next when the card
+#     is answered, at most five a day). `run` (also for a runaway loop) starts it in the background with a free
+#     agent slot and no pause; `card` claims the card and starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
 #     the script measure each accepted change whose PR merged seven days ago (`measure`).
 #   - Before and after each round, and every 60 s (DISPATCH_DROPPED_S) between rounds and while a round waits for its
 #     session starts (not while it starts a proposal or a card), work closed as not planned is looked for (REST, the
@@ -184,7 +186,7 @@ addfailed=$state/$notify.add-failed # "<n> <epoch>" per failed add to the projec
 card=${decisions%.decisions.json}.priority-card.json # the day of the last Priority card, and its issues
 card_agent=ask-priorities-${notify#herr-nilsson-}
 card_tab='ask priorities'
-retro_state=${decisions%.decisions.json}.retro.json
+retro_state=$(dirname "$decisions")/retro.json # one per machine
 retro_agent=ask-retro-${notify#herr-nilsson-}
 # An issue's Priority is its issue field named Priority, else the Priority field of its item on the board shown (the
 # rule of tingfinn/internal/gh/board.go); its parent's the same way. Fragment v fetches both.
@@ -867,8 +869,14 @@ list_ask() { # list_ask NAME TAB TITLE: a card session is listed at once, so its
 }
 
 retro_step() { # retro_step RC: the automatic retro. Measuring and the check call no model; RC is the round's status
-  local verdict prompt
-  "$retro" measure --state "$retro_state" >/dev/null 2>"$state/$notify.retro-err" || say "retro measure: $(cat "$state/$notify.retro-err")"
+  local verdict prompt out failures=$state/$notify.retro-measure-err
+  # In the background, without the lock, as the run below: a measurement may wait minutes for a setup report. Its
+  # failure is said by the next round.
+  if [ -s "$failures" ]; then
+    say "retro measure: $(cat "$failures")"
+    : >"$failures"
+  fi
+  (out=$("$retro" measure --state "$retro_state" 2>&1 >/dev/null) || printf '%s\n' "$out" >>"$failures") </dev/null >/dev/null 2>&1 9>&- &
   verdict=$("$retro" check --state "$retro_state" --checkout "$checkout" 2>"$state/$notify.retro-err") || { say "retro check: $(cat "$state/$notify.retro-err")"; return 0; }
   # it succeeds without the retro notes when GitHub cannot list them
   [ ! -s "$state/$notify.retro-err" ] || say "retro check: $(cat "$state/$notify.retro-err")"
@@ -876,7 +884,7 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
     run)
       may_start || return 0
       # In the background, without the lock: the models take minutes, and the script runs one at a time.
-      "$retro" run --state "$retro_state" --checkout "$checkout" </dev/null >>"$state/$notify.retro.log" 2>&1 9>&- &
+      "$retro" run --state "$retro_state" --checkout "$checkout" --notify "$notify" </dev/null >>"$state/$notify.retro.log" 2>&1 9>&- &
       ;;
     card)
       [ "$1" = 0 ] && [ -n "$ws" ] || return 0
@@ -884,12 +892,13 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
       ! jq -e --arg n "$retro_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 0
       may_start || return 0
       prompt="Run $mail claim $retro_agent, your inbox. Then read $here/retro-card.md and follow it: the automatic retro has one suggestion for the user, in $retro_state. The retro script is $retro. You report to $notify with $mail send $notify 'from $retro_agent: …'. First read the standing orders in ${decisions%.decisions.json}.orders.md if it exists; its rules bind you"
+      "$retro" opened --state "$retro_state" || return 0 # claimed before the tab: another dispatcher opens none
       if ! start "$retro_agent" "$ws" 'ask retro' "$prompt" "for the retro card"; then
+        "$retro" release --state "$retro_state"
         remember_failure "$failed" retro
         return 0
       fi
       free=$((free - 1))
-      "$retro" opened --state "$retro_state"
       list_ask "$retro_agent" 'ask retro' 'retro suggestion'
       ;;
   esac

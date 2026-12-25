@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, test } from "node:test";
 import { setSwitchedProfile } from "../extensions/profile-config.ts";
 import profilesExtension from "../extensions/profiles.ts";
+import { fired } from "./fired.ts";
+import { createJiti } from "jiti";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -32,11 +34,13 @@ const AVAILABLE = [
 ];
 
 /** The extension's `tool_call` answer for one call, and the call as it then runs. */
+const guards = fired();
 function toolCall(profile: string | undefined, input: Record<string, unknown>, toolName = "Agent", available = AVAILABLE) {
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 	profilesExtension({
 		on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, handler),
 		getSettings: () => ({ pibbi: { profile, profiles: PROFILES } }),
+		events: { emit: guards.emit },
 	} as never);
 	const call = { ...input };
 	const result = handlers.get("tool_call")?.({ toolName, input: call }, { modelRegistry: { getAvailable: () => available } });
@@ -100,6 +104,33 @@ test("Implementer is a full agent that pins no model or thinking of its own", ()
 	expect(front).toMatch(/^name: Implementer$/m);
 	expect(front).toMatch(/^prompt_mode: append$/m);
 	expect(front).not.toMatch(/^(model|thinking|tools):/m);
+});
+
+test("filling the tier and refusing a dispatch each record the guard once; a call left alone records nothing", () => {
+	guards.take();
+	dispatch("tiered", ticket);
+	expect(guards.take()).toEqual(["implementer-tier"]);
+	toolCall("tiered", ticket, "Agent", []);
+	expect(guards.take()).toEqual(["implementer-tier"]);
+	dispatch("plain", ticket);
+	dispatch("tiered", { ...ticket, model: "relay/big" });
+	expect(guards.take()).toEqual([]);
+});
+
+test("the tier a workflow's spawn gets, or is refused, records the guard too", async () => {
+	// jiti, as Pi loads extensions: pi-subagents is TypeScript under node_modules, which node does not load
+	// no cache: it would stay in this run's temp directory
+	const jiti = createJiti(import.meta.url, { fsCache: false });
+	await jiti.import("../extensions/subagents.ts");
+	const { AgentManager } = await jiti.import<{ AgentManager: { prototype: { spawn: Function } } }>("../node_modules/@tintinweb/pi-subagents/src/agent-manager.ts");
+	const start = (model: string) => {
+		const pi = { getSettings: () => ({ pibbi: { profile: "tiered", profiles: { tiered: { provider: "relay", model: "big", tiers: { standard: { model } } } } } }), events: { emit: guards.emit } };
+		// a manager that is none: the original spawn throws, after the guard has done its work
+		expect(() => AgentManager.prototype.spawn.call({}, pi, { modelRegistry: { getAvailable: () => AVAILABLE } }, "Implementer", "p", {})).toThrow();
+		expect(guards.take()).toEqual(["implementer-tier"]);
+	};
+	start("mid");
+	start("none");
 });
 
 // --- a real pi, a fake provider ------------------------------------------

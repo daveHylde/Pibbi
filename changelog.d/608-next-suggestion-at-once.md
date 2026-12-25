@@ -1,0 +1,3 @@
+### Changed
+
+- **The next retro suggestion comes when the last is answered, biggest gain first (#608).** The automatic retro no longer waits a day: after your yes or no the next run may start at once, at most five suggestions and five proposing runs in 24 hours, never two cards open. The proposer now returns several changes with the hours and tokens each should save a week; the script ranks them, keeps those not yet suggested for later runs, which read no area again, and the card says what the gain was calculated from. A run that finds nothing ends the day, unless new friction or a new note arrives. Verified by `test/retro-cards.test.ts`.

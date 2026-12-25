@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ledgerDir, pageProblems, readsNilssonMail } from "./nilsson-inbox.ts";
+import { blockCall, recordGuard } from "./usage-stats.ts";
 
 /** Seconds a herr-nilsson bash command may run. */
 const BASH_LIMIT = 30;
@@ -110,20 +111,21 @@ export default function herrNilssonGuard(pi: ExtensionAPI, opts: { env?: NodeJS.
 
 	pi.on("tool_call", async (event, ctx) => {
 		const input = event.input as Record<string, unknown>;
-		const refuse = (reason: string) => ({ block: true, reason });
-		if (event.toolName === "bash" && env.HERDR_PANE_ID && movesFocus(String(input.command ?? ""))) return refuse(NO_FOCUS);
+		const refuse = (name: string, reason: string) => blockCall(pi, name, reason);
+		if (event.toolName === "bash" && env.HERDR_PANE_ID && movesFocus(String(input.command ?? ""))) return refuse("no-focus-move", NO_FOCUS);
 		if (!ctx.hasUI || !isHerrNilsson()) return;
 		switch (event.toolName) {
 			case "ask_user_question":
 				return refuse(
+					"herr-nilsson-no-card",
 					"herr-nilsson opens no question card. Get it asked as a card in the owning session's tab: mail that session `ask the user: …` (`ask the user q<n>:` for a question it mailed), or start an `ask <slug>` session.",
 				);
 			case "Agent":
 				if (input.run_in_background !== false) return;
-				return refuse("herr-nilsson never waits on a subagent. Call it again without run_in_background: false; you are told when it finishes.");
+				return refuse("herr-nilsson-no-wait", "herr-nilsson never waits on a subagent. Call it again without run_in_background: false; you are told when it finishes.");
 			case "get_subagent_result":
 				if (input.wait !== true) return;
-				return refuse("herr-nilsson never waits on a subagent. Call it without wait, or end your turn: you are told when it finishes.");
+				return refuse("herr-nilsson-no-wait", "herr-nilsson never waits on a subagent. Call it without wait, or end your turn: you are told when it finishes.");
 			case "edit":
 			case "write": {
 				const own = follow(ledgerDir(env));
@@ -133,12 +135,13 @@ export default function herrNilssonGuard(pi: ExtensionAPI, opts: { env?: NodeJS.
 					if (page && !/\.(archive|pre-takeover)$/.test(page[1])) pages.set(event.toolCallId, path.join(own, page[1]));
 					return;
 				}
-				return refuse(`herr-nilsson writes only inside ${own} (a temp file goes in its tmp/). Give other work to a background subagent or a new session.`);
+				return refuse("herr-nilsson-own-folder", `herr-nilsson writes only inside ${own} (a temp file goes in its tmp/). Give other work to a background subagent or a new session.`);
 			}
 			case "bash": {
 				const asked = input.timeout;
 				if (typeof asked === "number" && asked > 0 && asked < BASH_LIMIT) return;
 				input.timeout = BASH_LIMIT;
+				recordGuard(pi, "herr-nilsson-bash-limit");
 				capped.add(event.toolCallId);
 			}
 		}
@@ -149,10 +152,13 @@ export default function herrNilssonGuard(pi: ExtensionAPI, opts: { env?: NodeJS.
 		if (base) {
 			pages.delete(event.toolCallId);
 			const problems = event.isError ? undefined : pageProblems(base);
-			return problems ? { content: [...event.content, { type: "text" as const, text: problems }] } : undefined;
+			if (!problems) return undefined;
+			recordGuard(pi, "herr-nilsson-page-limits");
+			return { content: [...event.content, { type: "text" as const, text: problems }] };
 		}
 		if (!capped.delete(event.toolCallId) || !event.isError) return;
 		if (!event.content.some((c) => c.type === "text" && c.text.includes(`Command timed out after ${BASH_LIMIT} seconds`))) return;
+		recordGuard(pi, "herr-nilsson-bash-stopped");
 		return { content: [...event.content, { type: "text" as const, text: STOPPED }] };
 	});
 }

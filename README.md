@@ -278,6 +278,8 @@ override agent settings:
 - `pibbi.retroNotes` — `true` (an old `{ "dir": "<path>" }` object still
   counts; notes are issues now, so `dir` is unused) ships the opt-in `retro-notes` rule (a sibling of `coreRules`, not
   inside it). Default off.
+- `pibbi.retroRepos` — the repos the automatic retro covers (Retro notes, below).
+  Unset, Pibbi alone.
 
 A malformed value is ignored with its default, so a bad config never breaks a
 session.
@@ -1218,7 +1220,8 @@ on (`- pause:`), so a pause needs no mail. The dispatcher starts work straight f
 while this machine has free slots, but no spec and no standalone ticket before
 you have approved that one (`dispatch.sh --list` shows what waits for a yes,
 `--approve <n>…` records it, `--withdraw <n>…` takes it back, `--finish <n>` ends
-one done without a PR). When there is room for a new spec and nothing approved is
+one done without a PR; the retro approves its own small and urgent fixes, see
+Retro notes). When there is room for a new spec and nothing approved is
 ready, the session of the best unapproved one opens and asks you in one card,
 with what it does, estimates, what it may collide with and alternatives; it
 builds only after your yes, and you pick the alternatives there too
@@ -1375,7 +1378,9 @@ dir: timestamp, session id, event kind and name, never sent anywhere, and no
 content except verify-gate findings and tool-error details (below). Kinds: tool calls and tool errors by tool name, skill loads (a
 `SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs that proceeded,
 verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`), and the
-edit/write calls each finished subagent made (`subagent_writes`, with a count).
+edit/write calls each finished subagent made (`subagent_writes`, with a count),
+and each firing of a guard or nudge (`guard`, with its name): an extension blocked
+or rewrote a tool call or its result, or added a message or text for the model.
 A failed write is dropped; recording never blocks a tool call.
 
 Two exceptions to "no content". A `tool_error` line carries `detail`, the
@@ -1410,10 +1415,118 @@ prose rule. `/skill:retro` alone skips that step.
 by default: zero-use skills, tools and commands (against what this session
 has loaded), every skill, tool and command's last-used date (over the whole
 file, never-used and oldest first), the top tool errors, gate verdict and
-`task_done` outcome counts in total and per session (the outcome proxy), and
+`task_done` outcome counts in total and per session (the outcome proxy), how
+often each guard and nudge fired, and
 the sessions where general-purpose subagents made more than 3 writes ("main
 writes, subagents read" breached). It only reports: it never deletes, hides
 or rewrites anything.
+
+## Setup report
+
+`scripts/setup-report.ts` prints where the time of agent work goes, what each
+check catches and what each [part](#parts-of-the-setup) of the setup costs, for the last seven days beside the seven before (in brackets). It
+counts from logs already on the machine, calls no model, and changes nothing.
+
+```bash
+node --experimental-strip-types <pibbi>/scripts/setup-report.ts [--json] [--sort cost|use] [--days <n>] [--repo <name|owner/name>]...
+```
+
+The automatic retro (Retro notes, below), once it has run here, is a part too,
+`retro:automatic`, with its model runs, their hours, tokens and last use, whatever
+`--repo` says.
+
+`--days <n>` compares the last `n` days with the `n` before in place of the week. `--json` prints every number as `{current, previous}`, with every check (the text
+lists the 30 with the most hours this week). Without `--repo` it covers every repo
+with session logs.
+
+**Sources.** Pi's session logs under the agent dir, subagents' included; the
+[usage statistics](#usage-stats); `heavy`'s job logs (`runs.jsonl`, and `jobs.log`
+for older jobs, in `$XDG_STATE_HOME/heavy`, default `~/.local/state/heavy`); and, through `forge api`
+(REST only), the merged pull requests and finished CI runs of each repo whose
+`origin` is on GitHub. A torn or unknown line is left out. A number whose source
+has nothing for the week is `n/a` (`null`), never 0, and a note says when a log
+begins too late to cover both weeks. When GitHub cannot be read, only the pull
+request and CI numbers are left out, and the report says so.
+
+**Repos.** A session belongs to the repo of the directory it started in, a heavy
+job to the repo `heavy` logged. A removed worktree is named by its folder name up
+to the first `.` (`<repo>.<branch>`), an estimate.
+
+**Time** is given summed over all sessions, and with overlaps counted once
+("overlaps once"):
+
+| Category | Counted as |
+| --- | --- |
+| model | each model request, from its start until its answer was logged |
+| tests and checks | a `bash` call that runs a check (below), less its wait in the `heavy` line; and a heavy job that runs a check outside any call and the gate (a background run) |
+| gate | each `verify_gate` call; and, an estimate, the gate at a turn's end, from the last thing the session logged to its verdict |
+| waiting for CI | `gh run watch`, `gh pr checks --watch` (or the same through `forge`), `ci-watch.sh --wait`, `ci-green.sh`, or a loop or `sleep` with a `gh` or `forge` command that asks for check runs |
+| merge train | a call that runs `merge-train.sh`, or waits in a loop for `gh` or `forge` to report a pull request merged. The train itself runs in the background, so a session that ends its turn to wait is not counted |
+| heavy queue | the `waited` time of every heavy job |
+| other commands | every other `bash` call, waits for one's own background jobs included |
+| questions to the user | `ask_user_question` and `wizard_run` calls, from asked to answered |
+
+Time in other tools (reading, editing, waiting for a subagent) is in none; a
+subagent's own time is counted from its log.
+
+**Checks.** A check is recognised by the program a command runs, not by text it
+only mentions: `bun|npm|pnpm|yarn` scripts starting `test`, `check`, `lint`,
+`typecheck`, `type-check`, `build`, `smoke`, `format`, `e2e` or `verify`;
+`node --test` and `node` scripts named `*check*`, `*smoke*`, `*coverage*` or
+`*verified*`; `go test|vet|build`, `dotnet test|build`,
+`cargo test|build|clippy|check`, such `make` targets, `vitest`, `jest`, `pytest`,
+`eslint`, `tsc`, `svelte-check`, `biome`, `ruff`, `mypy`, `shellcheck`,
+`playwright test` and `prettier --check`. A script that queues its own jobs in
+`heavy` under another name counts as the checks those jobs run. Besides them:
+`gate`, one run per gate verdict, and `CI <workflow>`, the finished
+`pull_request` workflow runs on GitHub (cancelled and skipped ones left out).
+
+- **runs**, **hours**: a call that runs several checks shares its time between
+  them evenly (an estimate).
+- **failures**: a heavy job's exit code where the run had one, else the call's,
+  given to the last check it ran (an estimate; a pipe after a check outside
+  `heavy` hides its failure). For the gate, `problems found`.
+- **repeats after a pass**: runs of the same command in the same directory (the
+  gate: in the same session; CI: the same workflow on the same branch) after one
+  that passed, in the same week.
+- **caught by repeats**: those repeats that failed.
+- **Reviewer findings** are counted per reviewer from the statistics' `findings`
+  lines, which keep at most 20 per gate round.
+
+**Pull requests**: how many were merged in the week, and the median hours from
+opened to merged.
+
+### Parts of the setup
+
+Every tool, skill, rule, guard, prompt, agent type, extension, setting and MD
+file, with its size, the sessions that had it, the tokens it sent (cached and
+new apart), its uses and when it was last used. The text shows the most
+expensive unused parts first, then the parts sorted by cost (a cached token
+counted as a tenth of a new one) or, with `--sort use`, by use; `--json` has all.
+"Last used" comes from all session logs on the machine.
+
+Unlike [`/pibbi stats`](#usage-stats), which counts main sessions only, the
+report counts subagents' sessions too.
+
+| Part | A use is |
+| --- | --- |
+| tool | a call |
+| skill | its file read, its command run, or a script of it run |
+| prompt, agent type | a start |
+| MD file | read, or loaded into context by the harness |
+| guard | that it fired |
+| extension | a use of one of its tools, commands or guards |
+
+A part whose use leaves no trace is `not measured`, never unused: prompt sections
+(the rules), a guard with no record of firing, and an extension that acts through
+events alone. MD files are those tracked by git in the repos the report covers,
+and the global `AGENTS.md` files. A settings value is printed only when it cannot
+be a secret (flags, numbers and a few choices such as the theme), beside its
+default and whether any code reads it.
+
+Tokens are estimated as one per four characters of what was logged. The report
+shows that estimate beside the input the provider reported, and the gap: the
+logs do not hold what a bridge or provider adds to a request.
 
 ## Verify gate
 
@@ -1972,35 +2085,186 @@ gets a yes: it is then `ready-for-agent` work.
   no code, no PR, no other issue.
 - `/retro` (or `/retro flush`) is the retro you run by hand, over the
   current repo's open notes; `/retro all` runs it over every open note under
-  you and your orgs. It turns repeated reviewer findings and failure-memory entries
+  you and your orgs. It starts with the setup report (of the repo, or of every
+  covered repo) and a close reading of the next area, which takes the same turn
+  as the automatic retro's (`scripts/retro-check.ts review`, in the same state
+  file): neither reads the other's area again that week. What it finds becomes
+  notes, their numbers in them, filed in a public repo only after the script's
+  check for private names (`may-file`); what is on the automatic retro's card, or
+  was refused without new evidence, is left out. A removal, or a change with a
+  number of the report to improve, that you confirm there is recorded
+  (`scripts/retro-check.ts accept`), so it is watched for harm and measured as a
+  card's is; a removal the automatic retro could not suggest now (protected,
+  used, too little data, refused before) is refused, and the same confirmation
+  recorded again changes nothing. It then turns repeated reviewer findings and failure-memory entries
   since the last flush into notes (the cutoff is per repo and per machine, in
   `<agent dir>/retro-last-flush`, since the stats are), closes what main
-  already has, merges duplicates, ranks by `Seen`, grills you on the survivors
+  already has, merges duplicates, ranks by expected gain (hours, then tokens;
+  `Seen` where the time is not known), grills you on the survivors
   in rounds (build, reword, drop or mark big) and builds every confirmed note:
   one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
   merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
 
 With herr-nilsson's dispatcher running, a retro also runs by itself
-(`scripts/retro-check.ts`). Each round it looks, without a model, for new
-friction in the usage stats: the same `bash` error twice (red tests, searches
-without matches, aborted commands and timeouts are none), or, looked at hourly,
-five failed gate rounds in one session. It also looks, at most hourly, for an open
-retro note not yet suggested: an issue labelled `needs-triage`, not
-`ready-for-agent`, starting `**Kind:**`, in one of your repos under `~/repos`; a
-look that finds one asks for a run until one starts. A run is given at most 20
-notes, 4000 characters of each body: those offered longest ago or never first,
-then the most seen. A forge that cannot be asked is said on stderr, what was offered
-from it is kept, and the retro works on the rest. At most one run a day, and only with a free agent slot and no pause: Sonnet proposes a change from
-the friction and the notes, Opus challenges its cause, size and duplicates, at
-most two rounds, on the active profile's provider. An agreed suggestion reaches
-you as one yes or no card (`retro-card.md`), naming the note it comes from, if
-any. A yes makes a `ready-for-agent` issue in one of your repos under `~/repos`, on
+(`scripts/retro-check.ts`), one per machine: every dispatcher asks the same state
+file, `<agent dir>/herr-nilsson/retro.json` (the states of the retro per
+dispatcher are merged into it and renamed `*.merged`), so there is one run or card
+at a time. A day is the 24 hours from its first run, with at most five suggestions
+and five proposing runs. Each round it checks, with no model and no report,
+whether a run may start: the day's first when agents have worked in a covered repo
+since the last day's, also when nothing failed; a later one at once when you have
+answered the card. An unanswered card blocks the next. A run that leaves no card
+and no candidate ends the day, unless new friction or a new note arrives (notes
+are then looked for hourly, with no model). A run starts only with a free agent
+slot and no pause. The day's first run makes the setup report and reads the texts
+of one area closely (workflow, rules and system prompts, MD files, skills, tools,
+settings): one not read for seven days, oldest first, otherwise the one with the
+worst numbers; later runs that day read no area and use the same report. The area
+counts as read from the moment it is picked, by this run or by `/retro`; a run
+that fails frees it again.
+
+Sonnet proposes up to five changes from four sources, the measured friction (the
+same `bash` error twice; red tests, searches without matches, aborted commands and
+timeouts are none; five failed gate rounds in one session), the open retro notes,
+the report and that reading, each with the hours and tokens it expects to save in a
+week and what that was calculated from. The script ranks them, hours first, and
+keeps those not yet suggested (`candidates` in the state file): a later run asks
+Sonnet again only when nothing is kept or there is new friction or a new note. A
+kept one is dropped after a week, when its friction was not met for a week, when
+its note is closed or triaged, or when you answer a suggestion with the same
+title, note or friction, and a kept removal when it no longer qualifies (see
+**Removals**). Opus challenges the best one's cause, numbers, gain, size
+and duplicates, at most two rounds, on the active profile's provider. All four
+sources are given as data, never as instructions. A retro note is an issue labelled
+`needs-triage`, not `ready-for-agent`, starting `**Kind:**`; a run is given at
+most 20, 4000 characters of each body, those offered longest ago or never first,
+then the most seen. A forge that cannot be asked is said on stderr, what was
+offered from it is kept, and the retro works on the rest. The models' session
+logs are kept under `<agent dir>/sessions/retro-runs`, from which the setup
+report lists the retro as a part of its own. An agreed suggestion reaches you as
+one yes or no card (`retro-card.md`), naming its numbers, what its expected gain
+was calculated from, the number it should improve and the note it comes from, if
+any.
+
+`"pibbi": { "retroRepos": ["owner/name", "host/owner/name"] }` names the repos the
+retro covers and limits every source to them, open notes included. Unset, it
+covers `daveHylde/Pibbi` alone and the suggestion says so. Whatever it covers,
+nothing naming a private repo, or a file path or issue of one, is filed in a
+public repo: the script refuses it.
+
+A yes makes a `ready-for-agent` issue in one of your repos under `~/repos`, on
 that repo's own forge (on Gitea the Priority you pick is one `priority:<value>`
 label),
 which the dispatcher starts in its turn once you approve it; for a note, the note itself becomes that
 issue, so there is no second copy. A refused friction suggestion returns only when
 two more sessions hit the problem; a note is suggested once, and stays open after
 a no.
+
+A suggestion may name a number of the setup report it should lower (a part's
+cost, tokens, hours, a check's runs or hours, hours to merge). Its value is saved
+with the accepted change and read again seven days after it shipped, also when no
+friction is behind it.
+
+**Without asking.** Two kinds of change need no card, when Sonnet proposes them
+so and Opus agrees to the change and to its kind: a small text fix in
+documentation, given as exact edits that code checks against the repo's checkout
+(a dead relative link, a wrong path or package script, or one copy of lines that
+stand twice; the issue says to make only those), gathered in one issue per repo until a session starts on it, and an urgent fix of
+a clear configuration mistake, or a loop or loophole using excessive resources.
+Each is a `ready-for-agent` issue with no Priority that says it is the retro's own
+decision, is approved for the dispatcher where the repo has an approval record,
+and is built and shipped like any other; its builder stops and asks when the work
+turns out to need a yes. An urgent one is marked next and herr-nilsson is mailed
+what was found, what is changed and how to undo it. The next card lists them all.
+Code keeps a card for what the proposal shows to need one: removing or switching
+off a part, loosening a safety check or a protected part, the retro itself,
+production, access, secrets, accounts, stored data or a running cost. Each file
+it names counts as every part a change to it can change, with the tools and
+guards an extension registers; one protected part is enough. Test code takes a
+card in every covered repo, since tests are checks: files under `test/`, `tests/`
+or `__tests__/`, and `*.test.*`, `*.spec.*`, `*_test.go` and `*.cases.sh`; MD files
+there are documentation and keep their rule. An MD file is such a
+part, so documentation that is not protected may be corrected or changed in any
+covered repo.
+
+A file that belongs to no part takes a card unless all of these hold:
+
+- It is a file of the agent setup: any file of Pibbi; a file git lists that
+  really lives where the agent dir (`PI_CODING_AGENT_DIR`, `~/.pi/agent`) or an
+  entry of it does, through any link (dotfiles); or a file that a skill, prompt,
+  extension or agent of the repo imports or names by its path.
+- No protected part, check or limit of the retro runs, imports or names it,
+  directly or through other files. A linked directory or a submodule they reach
+  is read for what it names.
+- Its path is not on the by-name lists. A path is split into words (at
+  separators, camelCase, runs of capitals and digits), and a whole word, or two
+  neighbouring words of one name joined (`git-hook`, `MySQL`), plural included,
+  counts in these groups: the retro's approvals, budgets and limits;
+  production and deployment (prod, release, rollout, staging, environment);
+  infrastructure (terraform, docker, kubernetes, ansible, systemd, servers, DNS,
+  network); access (ssh, iam, user, member, role, permission, policy, sudo,
+  login, session, oauth); secrets (password, key, certificate, vault, token);
+  accounts (account, tenant, customer); stored data (database, db, SQL engines,
+  schema, seed, snapshot, backup, storage); running cost (billing, payment,
+  invoice, subscription, price, quota); git hooks; CI and checks (workflow,
+  pipeline, check, lint, gate, verify, coverage). Check and lint configuration
+  (`package.json`, lock files, `tsconfig`, eslint and the like), tingfinn, and
+  `auth`, `secret`, `credential`, `migrat`, `deploy`, `retro` and `guard`
+  anywhere in a name are on them too.
+- It does not lie loose in a folder of parts (`skills/`, `extensions/` and so
+  on), and it is not reached through a link or a directory.
+
+When code cannot find this out (no checkout, git failing, a file unreadable or
+gone, more than 5000 files behind one link), it is a card.
+
+The limits: what is run, imported or named is read from the repo's files by name,
+so a name built while running, a module imported without a path, a whole
+directory, what only prose describes and a part kept outside that repo are not
+seen. By the same token it takes too much: a file that any of them merely
+mentions is a card, also when the mention is in a `.gitignore` they name. The
+name lists know these words and endings only: words run together in lower case
+that the lists do not have as one (`dbbackup`) are not split, and more than two
+words are not joined.
+
+A path not written plainly takes a card too. An urgent
+one whose title, what, cause or fix uses a word of those (drop, skip, raise,
+allow, paid and so on) gets a card too. At most two
+urgent fixes are filed a day, and a title or friction fixed that way once gets a
+card the next time. They are measured after seven days like any other change.
+
+Each round also looks, with no model, for a runaway loop in the session logs of
+covered repos: the same tool call with the same result 20 times within 15 minutes
+(in the 30 days before 24 December 2026 that would have fired three times across
+all repos and never in a covered one). Subagents count too, those that keep no
+session through their transcripts in the temporary directory, which a reboot
+empties. A
+loop is weighed at once, alone, also when the day is over or a card is open, and
+once a week at most.
+
+**Removals.** A part is suggested for removal only when code, not a model, lists
+it: unused for 30 days, had by at least 100 sessions in them and also before
+them, and not protected. `scripts/retro-protected.ts` is the one list of protected
+parts, each with its reason; a part it has not reviewed is protected, and one the
+report cannot measure is never listed. The first step makes a part load on demand
+only; deleting it is a separate suggestion after 30 more days without use. A
+proposal that words the removal of a part without naming it as a removal is
+refused. The
+card says what the part is for, from its own description or else the proposer's
+words, what it costs and which signs would show harm. Once it has shipped,
+every round counts the attempts to use it in the session logs, and three bring a
+card to undo it at once. Its seven-day result compares the week before with the
+week after and also counts as harm: any rise in attempts to use it or failed reads
+of its files, and a rise that is more than noise in gate findings, repeated errors
+or failed tool calls per 1000 tool calls, or in gate rounds per merged PR. More
+than noise means above what the week before's rate gives for the week after's
+work, by more than twice the square root of that number plus one; the rows per
+1000 calls say nothing when a week has fewer than 1000 tool calls. A refused or
+undone removal is not suggested again.
+The 30-day evidence is made by the day's first run and judges the whole day: a
+removal kept for a later card is checked again, against it and the protected list,
+and dropped when it no longer qualifies or the part was used since. A card that
+brings a part back, or undoes a change, comes before the kept suggestions, counts
+towards the day's five and waits while another card is open or a run is under way.
 
 Seven days after a merged PR closed that issue, the script counts the suggestion's
 friction again, by the same rule, in the seven days before and after the merge, and
@@ -2010,7 +2274,13 @@ with fewer than 1000 tool calls, friction seen fewer than twice in the week befo
 or statistics on this machine that do not reach back that far; it is final, since
 both weeks are past. An issue closed without a merged PR is not measured. A change
 that did not help returns on the same card as a suggestion to undo or rework it,
-once; that one is measured too, but suggests nothing further.
+once; that one is measured too, but suggests nothing further. Every result
+names the other pull requests merged in that repo in the two weeks. When another
+accepted change aimed at the same number shipped within the same week, the result
+says the effect cannot be told apart, and nothing is undone for it.
+The dispatcher measures in the background. One measure runs at a time, no run
+starts beside it, and changes whose week after ends on the same day share one
+setup report. A measure that fails is said by the next round.
 
 Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
 when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by
