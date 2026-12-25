@@ -8,6 +8,7 @@
 // The whole suite runs when a file is tied to no test, and without arguments: the gate passes none after only deletions
 // or a merge of the default branch. A file is tied by text, so a test that builds its path at run time is found only through the
 // directory it reads.
+// The tests run through own-tmp.ts, which refuses them outside a heavy slot: run this as `heavy node … targeted-check.ts`.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";

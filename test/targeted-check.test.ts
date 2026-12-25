@@ -12,9 +12,9 @@ import { parse } from "yaml";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/targeted-check.ts", import.meta.url));
 
-// `node scripts/own-tmp.ts CMD...` goes on to CMD, as the real one does.
+// `node scripts/own-tmp.ts CMD...` goes on to CMD, as the real one does, or with REAL_NODE to the real one.
 const STUB = `#!/bin/sh
-case "$2" in *own-tmp.ts) shift 2; exec "$@" ;; esac
+case "$2" in *own-tmp.ts) [ -n "$REAL_NODE" ] && exec "$REAL_NODE" "$@"; shift 2; exec "$@" ;; esac
 echo "\${0##*/} \${PWD##*/} $*" >>"$CALLS"
 exit \${STUB_EXIT:-0}
 `;
@@ -150,6 +150,16 @@ test("without Go installed, the Go tests are skipped as in the full check", () =
 	chmodSync(join(bin, "node"), 0o755);
 	const { status, tests, go } = run([], { PATH: bin });
 	assert.deepEqual({ status, tests, go }, { ...WHOLE, go: [] });
+});
+
+test("outside a heavy slot, the whole suite is refused before any test starts", () => {
+	const bin = join(root, "with-heavy");
+	mkdirSync(bin);
+	writeFileSync(join(bin, "heavy"), "#!/bin/sh\n"); // never the machine's
+	chmodSync(join(bin, "heavy"), 0o755);
+	const { status, tests, go } = run([], { PATH: [bin, root, process.env.PATH].join(delimiter), CI: "", REAL_NODE: process.execPath });
+	assert.notEqual(status, 0);
+	assert.deepEqual({ tests, go }, { tests: [], go: [] });
 });
 
 test("given a failing test run, the command fails", () => {

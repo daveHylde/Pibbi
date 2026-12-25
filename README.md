@@ -2440,7 +2440,9 @@ a manual `/pibbi doctor` refreshes it, so a problem you fixed stops warning.
 ## For contributors
 
 Pibbi's own checks need Node 22+ and a `pi` on `PATH`, and Docker for the Gitea tests.
-Where there is a `heavy`, run every test run below through it (`heavy npm test`):
+Where there is a `heavy`, run every test run below through it (`heavy npm test`).
+Outside CI, `npm test`, `test:go`, `check:diff` and the targeted check refuse to
+start any test outside a heavy slot, so that a whole run takes one slot:
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
