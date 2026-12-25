@@ -13,3 +13,4 @@ A fixed number of equal slots let one job use the whole machine, while others he
 ## Consequences
 
 - Work in containers and virtual machines is neither measured nor held. Such a command states a smallest size.
+- Every job, whatever its size, has one high limit on memory and processes (24 GB, 4,096), so that a runaway job cannot take down the machine. It is far above any real job, so it does not bring back what was rejected above: a job killed because its size was guessed too low.
