@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs, { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -139,7 +139,8 @@ test("what runs in the background is stopped at the cap after its call returned"
 	assert.equal(many.error || big.error, false);
 	assert.ok(await until(() => pidsIn(pids).length > 0));
 	assert.ok(await allDead(pidsIn(pids)));
-	assert.ok(await until(() => systemctl("show", unitOf(big.text), "-pActiveState").includes("=inactive")), "a failed unit stays");
+	const state = () => systemctl("show", unitOf(big.text), "-pActiveState", "-pResult");
+	assert.ok(await until(() => state().includes("ActiveState=inactive")), `a failed unit stays: ${state()}`);
 });
 
 const PROCESS_STOP = "Stopped: the command reached its limit of 20 processes and threads. All its processes were killed.";
@@ -164,6 +165,48 @@ test("a background command stopped at a cap wakes its idle session with one mess
 		assert.ok(wakes()[0].includes(command), wakes()[0]);
 		assert.ok(wakes()[0].includes(stop), wakes()[0]);
 		assert.ok(JSON.stringify(requests[0]).includes(stop), "the turn did not see it");
+	}
+});
+
+test("the message comes too when the kernel tells that the scope is empty before it tells of the memory", scoped, async (t) => {
+	// kernfs hands out its notices last-in-first-out, so a late worker tells the later one first.
+	const real = fs.watch;
+	let held: (() => void)[] = [];
+	let swapped = 0;
+	t.mock.method(fs, "watch", ((path: string, listener: (type: string, name: string) => void) => {
+		const file = basename(path);
+		let closed = false;
+		const watcher = real(path, (type, name) => {
+			if (file === "memory.events") return void held.push(() => closed || listener(type, String(name)));
+			listener(type, String(name));
+			if (file !== "cgroup.events") return;
+			swapped += held.length;
+			for (const later of held.splice(0)) later();
+		});
+		const close = watcher.close.bind(watcher);
+		watcher.close = () => {
+			closed = true;
+			close();
+		};
+		return watcher;
+	}) as typeof fs.watch);
+	syncBuiltinESMExports();
+	let unit = "";
+	try {
+		const { session, bash, wakes, requests } = await talkingSession();
+		const command = "cat /proc/self/cgroup; { sleep 1; head -c 200m /dev/zero | tail; sleep 30; } >/dev/null 2>&1 &";
+		unit = unitOf((await run(command, { tool: bash })).text);
+		assert.ok(await until(() => requests.length === 1), "no turn was started");
+		await session.waitForIdle();
+		await sleep(500);
+		assert.ok(swapped > 0, "the memory notice did not come before the scope was empty");
+		assert.equal(wakes().length, 1);
+		assert.ok(wakes()[0].includes(MEMORY_STOP), wakes()[0]);
+		assert.match(systemctl("show", unit, "-pActiveState", "-pResult"), /^ActiveState=inactive$/m);
+	} finally {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+		if (unit) spawnSync("systemctl", ["--user", "reset-failed", unit]);
 	}
 });
 
