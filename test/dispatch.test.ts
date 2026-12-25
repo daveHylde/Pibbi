@@ -30,6 +30,10 @@ const LONG_AGO = "2026-01-01T00:00:00.000Z";
 // An open issue as the order reads it: ready-for-agent unless `labels` says else; `tickets` are its open sub-issues.
 type Work = { n: number; title?: string; labels?: string[]; priority?: string; parent?: number; blockedBy?: number[]; tickets?: number[] };
 
+// The heavy slots go on tmpfs where there is one: on btrfs stat's device differs from /proc/locks', so a held slot reads free.
+const SHM = fs.existsSync("/dev/shm") ? fs.mkdtempSync("/dev/shm/pibbi-dispatch-") : undefined;
+if (SHM) process.on("exit", () => fs.rmSync(SHM, { recursive: true, force: true }));
+
 function org() {
 	const T = tmpDir("dispatch-");
 	const bin = path.join(T, "bin");
@@ -37,7 +41,7 @@ function org() {
 	const state = path.join(T, "state");
 	const agentDir = path.join(T, "agent");
 	const board = path.join(agentDir, "herr-nilsson");
-	const heavy = path.join(T, "heavy");
+	const heavy = SHM ? fs.mkdtempSync(path.join(SHM, "heavy-")) : path.join(T, "heavy");
 	for (const d of [bin, repo, board, heavy, path.join(state, "slots"), path.join(state, "herr-nilsson", "dispatch"), path.join(state, "herr-nilsson", "mail", NILSSON, "new"), path.join(state, "herr-nilsson", "mail", NILSSON, "tmp"), path.join(state, "herr-nilsson", "mail", NILSSON, "cur")]) fs.mkdirSync(d, { recursive: true });
 	fs.writeFileSync(path.join(state, "herr-nilsson", "mail", NILSSON, "pane"), "w1:p1\n");
 	for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/x.git"]]) assert.equal(spawnSync("git", args, { cwd: repo }).status, 0);
@@ -233,7 +237,7 @@ esac
 		fs.writeFileSync(path.join(T, "issues.json"), JSON.stringify({ data: { repository: { nameWithOwner: "o/x", ...Object.fromEntries(nodes) } } }));
 	};
 	const lookups = () => ghLog().split("\n").filter((l) => l.includes("closingIssuesReferences(first:20)")).length;
-	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, record, taken, proposal, proposed, room, entries, writeRecord, approve, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
+	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, heavy, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, record, taken, proposal, proposed, room, entries, writeRecord, approve, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
 }
 
 const live = (...names: string[]) => [{ name: NILSSON, tab_id: "w1:t1" }, ...names.map((name) => ({ name, tab_id: "w1:t9" }))];
@@ -335,7 +339,7 @@ test("dispatch.sh starts nothing with no free agent slot, and no spec with no fr
 test("dispatch.sh starts a spec while a heavy job waits and every heavy slot is busy", async () => {
 	const o = org();
 	o.machine({ heavy: 1 });
-	const slot = path.join(o.T, "heavy", "slot.1");
+	const slot = path.join(o.heavy, "slot.1");
 	fs.writeFileSync(slot, "");
 	const busy = spawn("flock", [slot, "sleep", "30"]);
 	try {
