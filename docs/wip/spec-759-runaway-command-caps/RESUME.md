@@ -12,5 +12,5 @@
 - In progress: #760
 - Blocked: #761 (by #760)
 - Blocked: #762 (by #760)
-- In progress: #763 (dotfiles)
+- Done: #763 (on dotfiles wip/pibbi-759, not live)
 - In progress: #764 (dotfiles, ADR 0003 here)
