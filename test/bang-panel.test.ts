@@ -66,33 +66,52 @@ test("Tail keeps only the last lines and counts the rest", () => {
 	assert.equal(tail.lines.length, MAX_LINES);
 });
 
+/** The panel in a session in `cwd` whose editor holds `text`: what the terminal sends, and what it shows. */
+function panelFor(cwd: string, text: string) {
+	const events: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
+	let input = (_data: string) => {};
+	let panel = { render: (_width: number) => [] as string[] };
+	const tui = { requestRender() {}, getFocusedComponent: () => ({ isShowingAutocomplete: () => false }) };
+	const ctx = {
+		mode: "tui",
+		cwd,
+		ui: {
+			theme: { fg: (_color: string, value: string) => value },
+			setWidget: (_key: string, make: (t: unknown) => typeof panel) => void (panel = make(tui)),
+			onTerminalInput: (handler: (data: string) => unknown) => void (input = handler),
+			getEditorText: () => text,
+			setEditorText() {},
+		},
+	};
+	bangPanel({ on: (name: string, handler: never) => void (events[name] = handler) } as never);
+	events.session_start({}, ctx);
+	return { type: (data: string) => input(data), shown: () => panel.render(200).join("\n") };
+}
+
 test("a !! command over the cap is stopped, and the panel says which limit", scoped, async () => {
 	const dir = tmpDir("bang-cap");
 	const pids = join(dir, "pids");
 	await smallCaps(async () => {
-		const events: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
-		let type = (_data: string) => {};
-		let panel = { render: (_width: number) => [] as string[] };
-		const tui = { requestRender() {}, getFocusedComponent: () => ({ isShowingAutocomplete: () => false }) };
-		const ctx = {
-			mode: "tui",
-			cwd: dir,
-			ui: {
-				theme: { fg: (_color: string, text: string) => text },
-				setWidget: (_key: string, make: (t: unknown) => typeof panel) => void (panel = make(tui)),
-				onTerminalInput: (handler: (data: string) => unknown) => void (type = handler),
-				getEditorText: () => `!!echo before; ${forty(pids)}`,
-				setEditorText() {},
-			},
-		};
-		bangPanel({ on: (name: string, handler: never) => void (events[name] = handler) } as never);
-		events.session_start({}, ctx);
+		const { type, shown } = panelFor(dir, `!!echo before; ${forty(pids)}`);
 		type("\r");
-		const shown = () => panel.render(200).join("\n");
 		for (let i = 0; i < 200 && !shown().includes("esc dismiss"); i++) await sleep(50);
 		assert.match(shown(), /^before$/m);
 		assert.match(shown(), STOPPED);
 		assert.match(shown(), /exit 137/);
+		await allDead(pids);
+	});
+});
+
+test("esc ends a capped !! command with all its processes, those that left its process group too", scoped, async () => {
+	const dir = tmpDir("bang-cap");
+	const pids = join(dir, "pids");
+	await smallCaps(async () => {
+		const { type, shown } = panelFor(dir, `!!for i in 1 2 3; do setsid sleep 30 >/dev/null 2>&1 & echo $! >>${pids}; done; echo at work; sleep 30`);
+		type("\r");
+		for (let i = 0; i < 200 && !/^at work$/m.test(shown()); i++) await sleep(50);
+		type("\x1b");
+		for (let i = 0; i < 200 && !shown().includes("esc dismiss"); i++) await sleep(50);
+		assert.match(shown(), /aborted · esc dismiss/);
 		await allDead(pids);
 	});
 });

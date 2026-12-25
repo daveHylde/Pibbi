@@ -290,10 +290,10 @@ test("a script that leaves the terminal raw still lets Enter close its pane", as
 });
 
 /** `step.sh`, a process of its own, gets the small caps from a module loaded ahead of its cap runner. */
-function stepCaps<T>(run: () => Promise<T>) {
+function stepCaps<T>(run: () => Promise<T>, env: Record<string, string> = {}) {
 	const preset = join(tmp(), "small-caps.mjs");
 	writeFileSync(preset, `globalThis[Symbol.for("pibbi.command-cap")] ??= ${JSON.stringify(SMALL)};`);
-	return smallCaps(run, { NODE_OPTIONS: `--import=${preset}` });
+	return smallCaps(run, { NODE_OPTIONS: `--import=${preset}`, ...env });
 }
 
 test("a command step over the cap is stopped with everything it started, and its log says which limit", scoped, async () => {
@@ -327,6 +327,37 @@ test("an interactive step and a secret's sink over the cap are stopped, and the 
 			assert.ok(!everything(dir).includes(TOKEN));
 			await allDead(pids);
 		}
+	});
+});
+
+test("a step over the cap is reported also when systemd has not yet seen the scope end", scoped, async () => {
+	const bin = tmp();
+	const asked = join(bin, "asked");
+	const real = spawnSync("bash", ["-c", "command -v systemctl"], { encoding: "utf8" }).stdout.trim();
+	// Answers "active" the first time it is asked about a unit, then as systemd does.
+	writeFileSync(join(bin, "systemctl"), `#!/bin/sh\ncase "$*" in *" show "*) [ -e ${asked} ] || { : >${asked}; echo ActiveState=active; exit 0; } ;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+	await stepCaps(
+		async () => {
+			const { dir, log } = run("m", "head -c 200m /dev/zero | tail");
+			assert.ok(existsSync(asked));
+			assert.match(log, /Stopped: the command reached its limit of 64 MB of memory\./);
+			assert.equal(marker(dir, "m"), "137");
+		},
+		{ PATH: `${bin}:${process.env.PATH}` },
+	);
+});
+
+test("an interrupted capped step ends with all its processes, those that left its process group too", scoped, async () => {
+	await stepCaps(async () => {
+		const dir = tmp();
+		const pids = join(tmp(), "pids");
+		const script = `for i in 1 2 3; do setsid sleep 30 >/dev/null 2>&1 & echo $! >>${pids}; done; (echo $BASHPID >>${pids}; exec sleep 30) | (echo $BASHPID >>${pids}; echo at work; exec sleep 30)`;
+		const t = inPane(dir, "i", "--interactive", script, "");
+		await t.waitFor(/at work/);
+		t.send("\x03");
+		await t.done;
+		assert.equal(marker(dir, "i"), "130");
+		await allDead(pids);
 	});
 });
 

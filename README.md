@@ -611,16 +611,17 @@ main session and every subagent, `isolated` ones too ([`extensions/command-cap.t
 - A verify gate check stopped at its cap (the command's, or its heavy job's) is not a failed test: the round counts as
   not verified, and the report says which limit.
 - A wizard step stopped at its cap says so in its stage log, also when no session waits for it any more.
-
 - Each command runs in a systemd user scope of its own, `pibbi-cmd-<id>.scope` in `agents.slice`, with a higher OOM
   score than the session, so the kernel takes a command first.
 - In [herdr](https://herdr.dev), the scope is bound to herdr's: what a command leaves running ends when herdr's scope does.
-- Aborting or timing out a command ends everything in its scope, also a process that left its process group.
+- Aborting or timing out a command, or interrupting a wizard step, ends everything in its scope, also a process that
+  left its process group.
 - A command inside a capped command shares that cap. A heavy job has a scope of its own.
 - A command left in the background is stopped at the cap too, and its session gets one message with the command and
   the limit: an idle session starts a turn on it, a working one reads it at its next step, without losing what it is
   doing. None for a command that ends by itself or that the session stops, or whose result already said so, and none
-  to a session that has ended.
+  to a session that has ended. A finished subagent that is kept for resume gets the message without a turn, and reads
+  it when it is resumed; its parent is not told.
 - A background command that runs out of memory after its Pi has exited leaves a failed unit; the next Pi to run a
   command clears it.
 - Without a user systemd (macOS, Windows, most containers) a command runs as before, without a cap.
