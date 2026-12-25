@@ -36,6 +36,8 @@ interface Ref {
 interface Link extends Ref {
 	/** The working Status has been set. */
 	status: boolean;
+	/** Asked for, but the forge has not answered yet: a session reloaded or closed before then starts it over. */
+	pending?: boolean;
 }
 interface Mark {
 	pid: number;
@@ -68,19 +70,26 @@ function started(text: string): { skill: string; ref?: Ref } | undefined {
 export default function (pi: ExtensionAPI, { env = process.env, host = hostname(), pid = process.pid, shutdownMs = 2000 } = {}) {
 	const dir = join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "pibbi", "issue-mark");
 	let held: Mark | undefined;
+	/** The last link that is no longer pending. */
+	let linked: Link | undefined;
 	let closed = false;
 	let queue: Promise<unknown> = Promise.resolve();
 
 	const interactive = (ctx: ExtensionContext) => ctx.hasUI && ctx.mode === "tui";
 	const forgeIn =
-		(ctx: ExtensionContext): Forge =>
+		({ cwd }: ExtensionContext): Forge =>
 		async (args) => {
-			const done = await pi.exec(FORGE, args, { cwd: ctx.cwd, timeout: 15_000 });
+			const done = await pi.exec(FORGE, args, { cwd, timeout: 15_000 });
 			if (done.code !== 0) throw new Error(done.stderr.trim().split("\n")[0] || `forge ${args[0]} ${args[1]} failed`);
 			return done.stdout;
 		};
-	const failed = (ctx: ExtensionContext, n: number, error: unknown) =>
-		ctx.ui.notify(`issue-mark: #${n} not updated on the forge: ${(error as Error).message.split("\n")[0]}`, "warning");
+	function failed(ctx: ExtensionContext, n: number, error: unknown) {
+		try {
+			ctx.ui.notify(`issue-mark: #${n} not updated on the forge: ${(error as Error).message.split("\n")[0]}`, "warning");
+		} catch {
+			// The session was reloaded or replaced meanwhile, and Pi refuses the old one's calls: the next start goes on.
+		}
+	}
 
 	function label(): string {
 		const short = host.split(".")[0];
@@ -136,11 +145,12 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		queue = queue.then(job).catch((error) => failed(ctx, n, error));
 	}
 
-	function record(link: Link) {
+	function record(link: Link | undefined) {
+		if (!link?.pending) linked = link;
 		pi.appendEntry(ENTRY, link);
 	}
 
-	/** `again`: after a reload or resume, else a skill has just been started on it. */
+	/** `again`: the link was made before a reload or resume, else a skill has been started on it. */
 	async function link(ctx: ExtensionContext, { issue: n, repo }: Ref, again: boolean, status: boolean) {
 		const forge = forgeIn(ctx);
 		const announce = (title: string) => pi.events.emit(LINK_EVENT, { issue: n, title });
@@ -158,7 +168,9 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		}
 		if (closed) return;
 		if (!found?.open) {
-			if (!again) ctx.ui.notify(`issue-mark: #${n} is not an open issue of ${repo ?? "this repo"}: not marked`, "warning");
+			if (again) return;
+			record(linked);
+			ctx.ui.notify(`issue-mark: #${n} is not an open issue of ${repo ?? "this repo"}: not marked`, "warning");
 			return;
 		}
 		const mine: Mark = { pid, started: startedAt(pid), host, repo: found.repo, issue: n, label: label() };
@@ -171,9 +183,9 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		if (!again) {
 			announce(found.title);
 			record({ issue: n, repo, status });
-			const there = found.labels.filter((l) => l.startsWith(MARK) && l !== mine.label);
-			if (there.length) ctx.ui.notify(`issue-mark: #${n} is also marked ${there.join(", ")}`, "warning");
 		}
+		const there = found.labels.filter((l) => l.startsWith(MARK) && l !== mine.label);
+		if (there.length) ctx.ui.notify(`issue-mark: #${n} is also marked ${there.join(", ")}`, "warning");
 		write(mine);
 		held = mine;
 		if (others(mine).length) ctx.ui.notify(`issue-mark: another session on this machine has #${n} too`, "warning");
@@ -185,16 +197,16 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 
 	pi.on("session_start", async (_event, ctx) => {
 		closed = false;
-		held = undefined;
 		if (!interactive(ctx)) return;
+		held = marks().find((m) => m.pid === pid && alive(m)); // from before a reload
 		const forge = forgeIn(ctx);
 		for (const left of marks().filter((m) => !alive(m))) enqueue(ctx, left.issue, () => release(forge, left));
-		const last = ctx.sessionManager
-			.getEntries()
-			.filter((e) => e.type === "custom" && e.customType === ENTRY)
-			.at(-1) as { data?: Link } | undefined;
-		if (!last?.data) return;
-		const { status, ...ref } = last.data;
+		const links = ctx.sessionManager.getEntries().flatMap((e) => (e.type === "custom" && e.customType === ENTRY ? [e.data as Link | undefined] : []));
+		linked = links.filter((l) => !l?.pending).at(-1);
+		const last = links.at(-1);
+		if (!last) return;
+		const { status, pending, ...ref } = last;
+		if (pending) return enqueue(ctx, ref.issue, () => link(ctx, ref, false, false));
 		pi.events.emit(LINK_EVENT, { issue: ref.issue }); // at once: the tab keeps its number without the forge
 		enqueue(ctx, ref.issue, () => link(ctx, ref, true, status));
 	});
@@ -208,6 +220,7 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		if (!start) return;
 		const { skill, ref } = start;
 		if (!ref) return ctx.ui.notify(`issue-mark: /${skill} names no issue: none marked`, "info");
+		record({ ...ref, status: false, pending: true });
 		enqueue(ctx, ref.issue, () => link(ctx, ref, false, false));
 	});
 

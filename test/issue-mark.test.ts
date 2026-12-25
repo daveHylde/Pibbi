@@ -149,6 +149,9 @@ function session(opts: Opts) {
 	const entries: any[] = opts.entries ?? [];
 	const notes: string[] = [];
 	const tab = { label: "shell" };
+	/** Set after a reload: Pi then refuses every call on the old session's `pi` and `ctx`. */
+	let stale = false;
+	const live = () => assert.ok(!stale, "This extension ctx is stale");
 	let name: string | undefined;
 	const emit = async (event: string, payload: unknown) => {
 		for (const handler of handlers[event] ?? []) await handler(payload, ctx);
@@ -160,6 +163,7 @@ function session(opts: Opts) {
 			emit: (event: string, data: unknown) => listeners[event]?.forEach((l) => l(data)),
 		},
 		exec: async (cmd: string, args: string[]) => {
+			live();
 			const out = (stdout: string) => ({ code: 0, stdout, stderr: "" });
 			if (cmd === "herdr") {
 				const line = args.join(" ");
@@ -177,7 +181,10 @@ function session(opts: Opts) {
 			name = n;
 			void emit("session_info_changed", { name: n });
 		},
-		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
+		appendEntry: (customType: string, data: unknown) => {
+			live();
+			entries.push({ type: "custom", customType, data });
+		},
 	};
 	const ctx = {
 		hasUI: opts.hasUI ?? true,
@@ -185,7 +192,10 @@ function session(opts: Opts) {
 		cwd: os.tmpdir(),
 		model: undefined,
 		ui: {
-			notify: (message: string) => notes.push(message),
+			notify: (message: string) => {
+				live();
+				notes.push(message);
+			},
 			onTerminalInput: () => () => {},
 			getEditorText: () => "",
 		},
@@ -231,6 +241,7 @@ function session(opts: Opts) {
 		},
 		async stop(reason = "quit") {
 			await emit("session_shutdown", { reason });
+			stale = reason === "reload";
 			await settle();
 		},
 	};
@@ -365,6 +376,147 @@ test("a reload keeps the label, and a resume after a close puts it back without 
 	assert.deepEqual(gh.issues[5].labels, [ON]);
 	assert.equal(gh.issues[5].item!.status, "Todo");
 	assert.equal(resumed.tab.label, "#5");
+});
+
+/** Holds the calls that match until `release`. */
+function hold(gh: Forge, match: RegExp) {
+	let release!: () => void;
+	const held = new Promise<void>((r) => (release = r));
+	const answer = gh.answer;
+	gh.answer = async (args) => {
+		if (match.test(args.join(" "))) await held;
+		return answer(args);
+	};
+	return () => {
+		gh.answer = answer;
+		release();
+	};
+}
+
+test("a reload while the forge is being called neither fails nor loses the link", async () => {
+	for (const call of [/issue view/, /--add-label/, /graphql/]) {
+		const gh = forge(tiles());
+		const release = hold(gh, call);
+		const s = session({ gh });
+		await s.start();
+		await s.implement("5");
+		await s.stop("reload");
+		const reloaded = session({ gh, state: s.state, entries: s.entries });
+		release(); // what the old session still does fails: Pi refuses its calls
+		await s.settle();
+		await reloaded.start();
+		assert.deepEqual(gh.issues[5].labels, [ON], String(call));
+		assert.deepEqual(gh.issues[5].item, { status: "In Progress" }, String(call));
+		assert.match(reloaded.tab.label, /^#5/);
+		await reloaded.stop();
+		assert.deepEqual(gh.issues[5].labels, [], String(call));
+	}
+});
+
+test("a reload between two issues still takes the label off the first", async () => {
+	const gh = forge({ ...tiles(), 6: { title: "Zoom" } });
+	const s = session({ gh });
+	await s.start();
+	await s.implement("5");
+	const release = hold(gh, /issue view 6/);
+	await s.implement("6");
+	await s.stop("reload");
+	release();
+	await s.settle();
+	const reloaded = session({ gh, state: s.state, entries: s.entries });
+	await reloaded.start();
+	assert.deepEqual(gh.issues[5].labels, []);
+	assert.deepEqual(gh.issues[6].labels, [ON]);
+});
+
+test("a session closed during a forge call writes nothing more", async () => {
+	const failing = forge(tiles());
+	const fail = hold(failing, /issue view/);
+	const a = session({ gh: failing });
+	await a.start();
+	await a.implement("5");
+	await a.stop();
+	failing.down = true;
+	fail();
+	await a.settle();
+	assert.deepEqual(a.notes, []);
+	assert.equal(a.tab.label, "shell");
+
+	const leaving = forge({ ...tiles(), 6: { title: "Zoom" } });
+	const b = session({ gh: leaving });
+	await b.start();
+	await b.implement("5");
+	const left = hold(leaving, /--remove-label/);
+	await b.implement("6");
+	await b.stop();
+	left();
+	await b.settle();
+	assert.deepEqual(leaving.issues[6].labels ?? [], []);
+	assert.deepEqual(b.records(), []);
+
+	const marking = forge(tiles());
+	const c = session({ gh: marking });
+	await c.start();
+	const marked = hold(marking, /--add-label/);
+	await c.implement("5");
+	await c.stop();
+	marked();
+	await c.settle();
+	assert.equal(marking.issues[5].item, undefined, "no Status for a closed session");
+	assert.deepEqual(marking.issues[5].labels, []);
+});
+
+test("a resume says nothing of an issue closed since, and warns when another machine has it", async () => {
+	const gh = forge(tiles(), { labels: ["on:laptop"] });
+	const s = session({ gh });
+	await s.start();
+	await s.implement("5");
+	await s.stop();
+	gh.issues[5].labels = ["on:laptop"];
+	const taken = session({ gh, state: s.state, entries: s.entries });
+	await taken.start();
+	assert.match(taken.notes.join("\n"), /also marked on:laptop/);
+	await taken.stop();
+
+	gh.issues[5].state = "CLOSED";
+	const closed = session({ gh, state: s.state, entries: s.entries });
+	await closed.start();
+	assert.deepEqual(closed.notes, []);
+	assert.deepEqual(gh.issues[5].labels, ["on:laptop"]);
+});
+
+test("a start on a number that is no open issue leaves the session on the issue it had", async () => {
+	const gh = forge(tiles());
+	const s = session({ gh });
+	await s.start();
+	await s.implement("5");
+	await s.implement("77");
+	assert.match(s.notes.join("\n"), /#77 is not an open issue/);
+	await s.stop();
+	const resumed = session({ gh, state: s.state, entries: s.entries });
+	await resumed.start();
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+	assert.deepEqual(resumed.notes, []);
+});
+
+test("a label that cannot be set for another reason than missing is not created", async () => {
+	const gh = forge(tiles());
+	gh.broken = /--add-label/;
+	const s = session({ gh });
+	await s.start();
+	await s.implement("5");
+	assert.deepEqual(gh.writes, []);
+	assert.equal(s.notes.length, 1);
+});
+
+test("a board without a working Status is left alone", async () => {
+	const gh = forge(tiles(), { working: "Started" });
+	const s = session({ gh });
+	await s.start();
+	await s.implement("5");
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+	assert.equal(gh.issues[5].item, undefined);
+	assert.deepEqual(s.notes, []);
 });
 
 test("starting a skill on another issue removes the label from the one it leaves", async () => {
