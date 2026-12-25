@@ -26,6 +26,8 @@ Object.assign(capSettings, { tasks: 20, memory: 64 * MB, swap: 0, self: "/user.s
 
 const SUBAGENTS = fileURLToPath(new URL("../extensions/subagents.ts", import.meta.url));
 const dir = tmpDir("command-cap");
+// A session with the subagents extension leaves jiti's cache and pi-subagents' run folder in the temp directory.
+process.env.TMPDIR = dir;
 const unique = () => `${process.pid}x${Math.random().toString(36).slice(2, 8)}`;
 
 /** A real session. Without extensions it is what an isolated subagent gets. */
