@@ -83,6 +83,14 @@ test("given six areas, when seven days pass, then each has been read and the old
 	assert.equal(read[7], "rules and system prompts");
 });
 
+test("given no folder for the state file, when the retro checks, then it makes the folder", () => {
+	const b = box();
+	const state = path.join(b.T, "fresh", "retro.json");
+	const r = b.run("check", "--state", state, "--checkout", b.repo);
+	assert.equal(r.code, 0);
+	assert.ok(fs.existsSync(state));
+});
+
 test("given two checks at once, when both look, then one run starts and one card opens", () => {
 	const b = box();
 	twice(b);

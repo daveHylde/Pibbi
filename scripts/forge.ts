@@ -53,7 +53,7 @@ function gh(args: string[]): void {
 }
 
 /**
- * `forge repo key <owner/name>`: what the repository's files in Pibbi's stores (standing orders, decisions, the merge
+ * `forge repo key <owner/name>`: what the repository's files in Pibbi's stores (decisions, the merge
  * train's state) are named by. GitHub: the name as given; Gitea: as the work order names it, its host included.
  */
 const wantsKey = (args: string[]) => args[0] === "repo" && args[1] === "key";

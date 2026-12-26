@@ -106,8 +106,6 @@ const add = (map: Map<number, number[]>, key: number, value: number) => map.set(
 
 /**
  * Which issues are tickets of a spec: `specParent` is a ticket's spec, `owner` the issue of the repo listed for `n`.
- * `hasTickets`: `n` has an open ticket here, the `tickets` of a spec. `isSpec`: that, or it
- * is started and its tickets are closed, its PR still to merge; anything else is a lone ticket.
  */
 export function specs(repo: string, issues: Map<number, Issue>) {
 	const specParent = ({ parent }: Issue) =>
@@ -117,9 +115,7 @@ export function specs(repo: string, issues: Map<number, Issue>) {
 		const spec = specParent(issues.get(n)!);
 		return spec && same(spec.repo, repo) && issues.has(spec.number) ? owner(spec.number) : n;
 	};
-	const hasTickets = (n: number) => [...issues.keys()].some((m) => m !== n && owner(m) === n);
-	const isSpec = (n: number) => hasTickets(n) || (!!issues.get(n)?.started && !!issues.get(n)!.subIssues);
-	return { specParent, owner, hasTickets, isSpec };
+	return { specParent, owner };
 }
 
 export function orderWork(input: WorkInput): WorkOrder {

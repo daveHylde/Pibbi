@@ -1889,6 +1889,7 @@ f=~/.pi/agent/herr-nilsson/retro.json    # its state file
 node --experimental-strip-types scripts/retro-check.ts check --state "$f" --checkout .    # none, run or card
 node --experimental-strip-types scripts/retro-check.ts run --state "$f" --checkout .
 node --experimental-strip-types scripts/retro-check.ts answer --state "$f" --home <owner/name> yes [--priority <name>]    # or: no
+node --experimental-strip-types scripts/retro-check.ts measure --state "$f"    # now and then: did shipped changes help?
 ```
 
 After `card`, the suggestion to answer is `suggestion` in the state file, its
@@ -1944,7 +1945,7 @@ a no.
 
 A suggestion may name a number of the setup report it should lower (a part's
 cost, tokens, hours, a check's runs or hours, hours to merge). Its value is saved
-with the accepted change and read again seven days after it shipped, also when no
+with the accepted change and read again by the first `measure` seven days after it shipped, also when no
 friction is behind it.
 
 **Without asking.** Two kinds of change need no card, when Sonnet proposes them
@@ -2011,7 +2012,7 @@ A path not written plainly takes a card too. An urgent
 one whose title, what, cause or fix uses a word of those (drop, skip, raise,
 allow, paid and so on) gets a card too. At most two
 urgent fixes are filed a day, and a title or friction fixed that way once gets a
-card the next time. They are measured after seven days like any other change.
+card the next time. `measure` reads them after seven days like any other change.
 
 `check` also looks, with no model, for a runaway loop in the session logs of
 covered repos: the same tool call with the same result 20 times within 15 minutes
@@ -2032,7 +2033,7 @@ proposal that words the removal of a part without naming it as a removal is
 refused. The
 card says what the part is for, from its own description or else the proposer's
 words, what it costs and which signs would show harm. Once it has shipped,
-every round counts the attempts to use it in the session logs, and three bring a
+`measure` counts the attempts to use it in the session logs, and three bring a
 card to undo it at once. Its seven-day result compares the week before with the
 week after and also counts as harm: any rise in attempts to use it or failed reads
 of its files, and a rise that is more than noise in gate findings, repeated errors

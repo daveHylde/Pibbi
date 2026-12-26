@@ -12,9 +12,9 @@
  * new friction or a new note arrives (`check` looks for notes hourly then). The card's session records the answer with `answer`: a yes files the work, or turns the note it comes from into the work.
  * A change both models call a small text fix or an urgent fix is filed without a card (retro-own.ts). `check` also
  * prints `run` for a runaway loop (retro-loops.ts), and that run weighs the loop alone, whatever the day's limits.
- * `measure` (every round, no model) compares each accepted change's friction in the seven days before and after its PR
+ * `measure` (no model) compares each accepted change's friction in the seven days before and after its PR
  * merged, per tool call, and the report's number it was to lower, and comments the result once on its issue; one that
- * did not help comes back as a suggestion to undo or rework it. It also counts, every round, the attempts to use a part
+ * did not help comes back as a suggestion to undo or rework it. It also counts the attempts to use a part
  * that was removed (retro-removals.ts): enough of them bring the card to undo that at once.
  *
  * Every source is limited to `pibbi.retroRepos` (retro-scope.ts), and nothing naming a private repo is filed in a public
@@ -1551,10 +1551,7 @@ async function main(argv: string[]): Promise<number> {
 		return refused ? 1 : 0;
 	}
 	let file = flags.state;
-	if ((verb === "review" || verb === "accept") && !file) {
-		file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "herr-nilsson", "retro.json");
-		mkdirSync(dirname(file), { recursive: true });
-	}
+	if ((verb === "review" || verb === "accept") && !file) file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "herr-nilsson", "retro.json");
 	if (!file || !["check", "run", "review", "accept", "measure", "opened", "release", "answer"].includes(verb)) return usage();
 	if ((verb === "check" || verb === "run" || verb === "review") && !flags.checkout) return usage();
 	if (verb === "answer" && (!flags.home || (words[0] !== "yes" && words[0] !== "no"))) return usage();
@@ -1562,6 +1559,7 @@ async function main(argv: string[]): Promise<number> {
 	const shared = join(dirname(file), "retro.json");
 	if (verb === "answer" && !existsSync(file) && file.endsWith(".retro.json") && existsSync(shared)) file = shared;
 	const now = process.env.DISPATCH_NOW ? Number(process.env.DISPATCH_NOW) * 1000 : Date.now();
+	mkdirSync(dirname(file), { recursive: true });
 	const first = locked(`${file}.lock`, () => {
 		mergeBoards(file);
 		if (load(file)) return false;
