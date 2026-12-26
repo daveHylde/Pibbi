@@ -509,32 +509,7 @@ tier. The session's model and its tiers come from the
 [active profile](#profiles), so switching profiles moves every subagent that
 pins none.
 
-## Agent slots
-
-Every working agent on the machine takes an agent slot, a main session or a
-subagent, and waits in line when none is free. An idle one holds none. The
-machine file's `agent` number says how many there are (`scripts/slots.ts
-status`); `extensions/agent-slots.ts` takes and gives them back.
-
-- A session keeps its slot while its command runs, or waits as a heavy job, and
-  gives it back when its run ends. A killed process's slots are free at once.
-- A session waiting for subagents (`Agent`, `get_subagent_result` with `wait`,
-  `verify_gate`) lends its slot to the first of them, and waits in line when it
-  goes on.
-- A turn you type never waits, also when the machine is full; one started by
-  CI or a finished subagent does. Typing a message ends a wait.
-- One that has waited 10 minutes goes first.
-
-A waiting session says `waiting for an agent slot (3 ahead)` in its status line,
-a waiting subagent in its row. Esc stops waiting. When the slot command or its
-files cannot be used, the agent works on without a slot and says so once.
-`PIBBI_AGENT_SLOTS=off` turns the whole thing off.
-
-Not counted: a subagent run with `isolated: true` or `extensions: false`, one
-whose definition's `extensions:` list leaves out `agent-slots`, and any pi
-started with `--no-extensions`.
-
-### Heavy jobs
+## Heavy jobs
 
 On a machine with dotfiles' `heavy`, every test run and build goes through it,
 however small, in every repo (the `process-waits` [core rule](#core-rules));

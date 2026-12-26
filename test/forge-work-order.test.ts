@@ -69,7 +69,7 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 `,
 			{ mode: 0o755 },
 		);
-		fs.writeFileSync(path.join(dir, "machine.json"), JSON.stringify({ spec: 3, agent: 8, heavy: 1, unfinishedSpecs: 20 }));
+		fs.writeFileSync(path.join(dir, "machine.json"), JSON.stringify({ heavy: 1 }));
 		env = {
 			...gitea.env,
 			PATH: `${bin}${path.delimiter}${gitea.env.PATH}`,
@@ -219,17 +219,6 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 		assert.equal(high.turn(), "next 1");
 		low.leave();
 		high.leave();
-
-		// And one count of spec slots, claimed from a checkout of each.
-		const one = path.join(dir, "one-spec.json");
-		fs.writeFileSync(one, JSON.stringify({ spec: 1, agent: 8, heavy: 1, unfinishedSpecs: 20 }));
-		const there = { SLOTS_MACHINE_FILE: one, XDG_STATE_HOME: path.join(dir, "one-spec") };
-		assert.equal(ok(["claim", "spec", "--spec", String(ids.spec)], app, there), "");
-		const refused = slots(["claim", "spec", "--spec", "1"], hub, there);
-		assert.equal(refused.status, 3, refused.stderr);
-		assert.match(refused.stderr, /tester\/app#1 waits: no free spec slot/);
-		ok(["release", "spec", "--spec", String(ids.spec)], app, there);
-		ok(["claim", "spec", "--spec", "1"], hub, there);
 	});
 
 	test("a named lock is held until its spec's pull request is merged or closed", async () => {

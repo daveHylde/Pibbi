@@ -80,7 +80,7 @@ export function machines(t: TestContext, { away = "there" as string | null, unit
 		rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 	});
 
-	const numbers = { spec: 9, agent: 9, heavy: 2, unfinishedSpecs: 9 };
+	const numbers = { heavy: 2 };
 	const room = { cores: 16, memoryGb: 32, small: { cores: 4, memoryGb: 4 } };
 	const machineFile = (file: string, extra: object) => write(file, JSON.stringify({ ...numbers, ...extra }));
 	machineFile(join(here, "machine.json"), away === null ? {} : { away });

@@ -16,8 +16,8 @@
  * The repo is the checkout's origin unless named: `owner/name` on GitHub, `host[:port]/owner/name` on Gitea (read by
  * lib/forge-work.ts), so that one owner and name on both are two repos. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
  * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. Work that needs a
- * named lock another spec holds waits (named-locks.ts). `slots.ts` hands its order, next and unnext here. At the limit on
- * unfinished specs (spec-slots.ts) new work waits, unless it is Urgent or unblocks a started spec. Each printed item
+ * named lock another spec holds waits (named-locks.ts). `slots.ts` hands its order, next and unnext here.
+ * Each printed item
  * says whether David approved it (approvals.ts), read fresh also with --cached; under a record it cannot read nobody is
  * approved and `approvals` says why.
  * With --json each waiting item also has `blocked`: an open issue blocks it.
@@ -45,8 +45,6 @@ import { active, approvalsFile, readApprovals } from "./approvals.ts";
 import { locked } from "./lock.ts";
 import { blockingHolds, heldLocks, holdText, type Lock, lockNames } from "./named-locks.ts";
 import { REFRESH, remember, storedWork } from "./slot-line.ts";
-import { machine } from "./slots.ts";
-import { unfinishedSpecs } from "./spec-slots.ts";
 
 export type Priority = "Urgent" | "High" | "Medium" | "Low";
 const PRIORITIES: readonly Priority[] = ["Urgent", "High", "Medium", "Low"];
@@ -72,7 +70,7 @@ export type Issue = {
 };
 export type Mark = { repo: string; issue: number; at: string };
 export type Hold = { issue: number; why: string };
-export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; locks: Lock[]; now: Date; unfinished?: { used: number; limit: number } };
+export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; locks: Lock[]; now: Date };
 export type Item = {
 	number: number;
 	title: string;
@@ -96,7 +94,6 @@ export type Item = {
 /** `prioritized`: every open issue with a counted Priority, its own or an inherited one. */
 export type WorkOrder = { order: Item[]; waiting: Item[]; circles: number[][]; prioritized: number[] };
 
-export const limitText = ({ used, limit }: { used: number; limit: number }) => `limit on unfinished specs (${used} of ${limit})`;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const rankOf = (priority: Priority | null) => (priority ? PRIORITIES.indexOf(priority) : NONE);
 
@@ -118,7 +115,7 @@ const add = (map: Map<number, number[]>, key: number, value: number) => map.set(
 
 /**
  * Which issues are tickets of a spec: `specParent` is a ticket's spec, `owner` the issue of the repo listed for `n`.
- * `hasTickets`: `n` has an open ticket here, the `tickets` a spec slot is claimed by. `isSpec`: that, or it
+ * `hasTickets`: `n` has an open ticket here, the `tickets` of a spec. `isSpec`: that, or it
  * is started and its tickets are closed, its PR still to merge; anything else is a lone ticket.
  */
 export function specs(repo: string, issues: Map<number, Issue>) {
@@ -135,7 +132,7 @@ export function specs(repo: string, issues: Map<number, Issue>) {
 }
 
 export function orderWork(input: WorkInput): WorkOrder {
-	const { repo, priorityField, marks, holds, pause, locks, now, unfinished } = input;
+	const { repo, priorityField, marks, holds, pause, locks, now } = input;
 	const issues = new Map(input.issues.map((i) => [i.number, i]));
 	const { specParent, owner, isSpec } = specs(repo, issues);
 
@@ -216,11 +213,6 @@ export function orderWork(input: WorkInput): WorkOrder {
 		const each = tickets.filter((t) => !t.blockedBy.length).map((t) => held([...own, ...lockNames(t.labels)]));
 		if (!taken.length && each.length && each.every((holds) => holds.length)) taken = [...new Set(each.flat())];
 		why.push(...taken.map(holdText).sort());
-		// At the limit new work waits, unless it is Urgent or unblocks a started spec or one of its tickets.
-		if (unfinished && unfinished.used >= unfinished.limit && !issue.started && rank !== 0) {
-			const helps = [...reach(blocks, group)].some((m) => !group.includes(m) && issues.get(owner(m))!.started && isSpec(owner(m)));
-			if (!helps) why.push(limitText(unfinished));
-		}
 		if (why.length) {
 			waiting.push({ ...item, blocked: issue.blockedBy.length > 0, reason: why.join("; ") });
 			continue;
@@ -504,9 +496,7 @@ export function main(args: string[]): number {
 			// What is stored keeps its marks: it may show as started what no longer is, and `next` asks the forge itself.
 			const stored = cached ? storedWork(repo) : undefined;
 			const work = stored && Date.now() >= stored.at && Date.now() - stored.at < REFRESH ? stored.work : readFresh(repo);
-			const used = unfinishedSpecs();
-			const unfinished = used === undefined ? undefined : { used, limit: machine().unfinishedSpecs };
-			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), locks: heldLocks(), now: new Date(), unfinished });
+			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), locks: heldLocks(), now: new Date() });
 			let approved = new Set<number>();
 			let approvals: string | undefined;
 			try {

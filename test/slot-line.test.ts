@@ -7,7 +7,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ask, leave } from "../scripts/slots.ts";
-import { unfinishedSpecs } from "../scripts/spec-slots.ts";
 import { tmpDir } from "./sandbox.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/slots.ts", import.meta.url));
@@ -72,7 +71,7 @@ case "$*" in *"refs("*) cat "${github}/$o.$n.branches" ;; *) cat "${github}/$o.$
 		SLOTS_MACHINE_FILE: join(dir, "machine.json"),
 	};
 	delete env.HERDR_PANE_ID;
-	const machine = (heavy: number, spec = 9) => writeFileSync(env.SLOTS_MACHINE_FILE!, JSON.stringify({ spec, agent: 1, heavy, unfinishedSpecs: 1 }));
+	const machine = (heavy: number) => writeFileSync(env.SLOTS_MACHINE_FILE!, JSON.stringify({ heavy }));
 	machine(1);
 
 	const checkout = (repo: string, branch = "main") => {
@@ -298,50 +297,6 @@ async function readAgain(w: ReturnType<typeof world>, repo: string, since: numbe
 	assert.ok(readAt(w, repo) > since, `${repo} was read again`);
 }
 
-test("counting unfinished specs reads a stored repo again only after an hour; a waiter after 6 minutes", async (t) => {
-	const w = world(t);
-	specs(w);
-	storedAgo(w, A, 7);
-	storedAgo(w, B, 61);
-	const before = w.calls();
-	const [a, b] = [readAt(w, A), readAt(w, B)];
-	assert.equal(unfinishedSpecs(w.env), 0);
-	await readAgain(w, B, b);
-	await sleep(500);
-	assert.equal(readAt(w, A), a, "7 minutes is new enough to count by");
-	assert.equal(w.calls(), before + 2);
-	w.job(A, "spec1-owner").turn();
-	await readAgain(w, A, a);
-});
-
-test("the count tries a repo that fails no more than hourly", async (t) => {
-	const w = world(t);
-	specs(w);
-	const before = w.calls();
-	const tried = (minutes: number) => {
-		storedAgo(w, A, 120);
-		writeFileSync(`${w.cache(A)}.try`, "");
-		utimesSync(`${w.cache(A)}.try`, new Date(), new Date(Date.now() - minutes * 60_000));
-	};
-	// A count that starts no read leaves what is stored as it is.
-	tried(7);
-	unfinishedSpecs(w.env);
-	await sleep(1000);
-	assert.equal(w.calls(), before, "tried 7 minutes ago");
-
-	tried(61);
-	const a = readAt(w, A);
-	unfinishedSpecs(w.env);
-	await readAgain(w, A, a);
-	// The same process asks again: what it started itself holds it back for the hour too.
-	storedAgo(w, A, 120);
-	const now = Date.now();
-	t.mock.method(Date, "now", () => now + 7 * 60_000);
-	unfinishedSpecs(w.env);
-	await sleep(1000);
-	assert.equal(w.calls(), before + 2);
-});
-
 test("a marks file that cannot be read makes the line first come, first served; a mark moves a spec up", (t) => {
 	const w = world(t);
 	specs(w);
@@ -377,11 +332,3 @@ test("the line command refuses what it does not know", (t) => {
 	assert.match(result.stderr, /usage/);
 });
 
-test("the line keeps whether a waiting agent is a subagent", (t) => {
-	const w = world(t);
-	const env = w.env;
-	ask({ kind: "agent", pid: process.pid, id: "sub", held: 1, subagent: true, cwd: w.checkout("o/r", "441-x") }, env);
-	const [waiter] = JSON.parse(readFileSync(join(env.XDG_STATE_HOME!, "slots", "line.json"), "utf8"));
-	assert.equal(waiter.subagent, true);
-	assert.deepEqual(waiter.who, { repo: "o/r", ticket: 441 });
-});

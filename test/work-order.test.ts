@@ -193,26 +193,6 @@ test("a circle that closes through a spec and its own ticket is one too", () => 
 	assert.deepEqual(result.order, []);
 });
 
-test("at the limit on unfinished specs only Urgent work and work that unblocks a started spec stays in line", () => {
-	const issues = [
-		issue(1, { priority: "Low", started: true, subIssues: 1, blockedBy: by(4) }),
-		issue(2, { priority: "High" }),
-		issue(3, { priority: "Urgent" }),
-		issue(4, { priority: "Low" }),
-		issue(10, { priority: "Low", started: true }),
-		issue(11, { parent: under(10), blockedBy: by(5) }),
-		issue(5, { priority: "Low" }),
-		issue(6, { priority: "Medium", blockedBy: by(3) }),
-	];
-	const result = order(issues, { unfinished: { used: 20, limit: 20 }, marks: [{ repo: REPO, issue: 2, at: "2026-12-22T02:00:00Z" }] });
-	// #1 and #10 are started; #4 unblocks #1, #5 a ticket of #10. Neither a mark nor being a lone ticket passes the limit.
-	assert.deepEqual(result.order.map((i) => i.number), [3, 10, 4, 5]);
-	assert.equal(result.waiting.find((i) => i.number === 2)?.reason, "limit on unfinished specs (20 of 20)");
-	assert.equal(result.waiting.find((i) => i.number === 6)?.reason, "blocked by #3; limit on unfinished specs (20 of 20)");
-	assert.ok(order(issues, { unfinished: { used: 19, limit: 20 } }).order.some((i) => i.number === 2), "under the limit");
-	assert.ok(order(issues).order.some((i) => i.number === 2), "a count nobody knows holds nothing back");
-});
-
 test("each waiting item says whether an issue blocks it; the items in line do not", () => {
 	const issues = [
 		issue(1, { priority: "Low" }),
@@ -510,21 +490,6 @@ test("a lock on only some tickets does not hold a spec back: only when all its u
 	assert.deepEqual(order(spec(10, { labels: db }), { locks: [held("db", 10)] }).order.map((i) => i.number), [10]);
 });
 
-test("the command counts a started spec until its PR is merged or closed, and holds new specs at the limit", () => {
-	const prio = () => list([{ name: "Low", field: { name: "Priority" } }]);
-	const nodes = [1, 2, 3, 4].map((n) => node(n, { issueFieldValues: prio(), subIssuesSummary: { total: 1 } }));
-	// #1 has an open PR, #2 a merged or closed one, #3 only its branch.
-	const { dir, state, env, run } = fake([issuePage(nodes)], [branchPage([branch("spec/1-a", 1, 1), branch("spec/2-b", 1, 0), branch("spec/3-c", 0, 0)])]);
-	fs.mkdirSync(path.join(dir, "config"));
-	const machine = path.join(dir, "machine.json");
-	fs.writeFileSync(machine, JSON.stringify({ spec: 1, agent: 1, heavy: 1, unfinishedSpecs: 2 }));
-	Object.assign(env, { SLOTS_MACHINE_FILE: machine });
-	const result = JSON.parse(run("--json").out);
-	assert.deepEqual(result.order.map((i: { number: number }) => i.number), [1, 3]);
-	assert.equal(result.waiting.find((i: { number: number }) => i.number === 4).reason, "limit on unfinished specs (2 of 2)");
-	assert.equal(JSON.parse(fs.readFileSync(path.join(state, "slots", "order", "o_r.json"), "utf8")).work.repo.toLowerCase(), "o/r", "the read is kept for status");
-});
-
 test("a read that cannot be kept still prints the order", () => {
 	const { state, run } = fake([issuePage([node(1, { issueFieldValues: list([{ name: "Low", field: { name: "Priority" } }]) })])]);
 	fs.mkdirSync(path.join(state, "slots"), { recursive: true });
@@ -605,7 +570,7 @@ test("order --cached answers from work stored under 6 minutes ago without callin
 	load();
 	assert.equal(calls(), 4 * one, "an unreadable one");
 
-	// Old enough that the count of unfinished specs would read it again too, had this read not stored it first.
+	// Old enough that the line would read it again too, had this read not stored it first.
 	age(2 * 3_600_000);
 	load();
 	await new Promise((done) => setTimeout(done, 1500));
