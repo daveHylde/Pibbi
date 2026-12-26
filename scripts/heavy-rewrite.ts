@@ -1,12 +1,13 @@
 /**
  * Puts `heavy` in front of the tests and builds in a shell command (#781): `rewrite` takes the command and returns the
  * one to run. extensions/heavy-in-front.ts applies it to Pi's bash calls; other harnesses run `heavy --rewrite`,
- * which is `slots.ts rewrite -- <command>`. Only the text is read: no files, no processes.
+ * which is `slots.ts rewrite -- <command>`. The rewrite reads only the text: no files, no processes.
  *
  * It errs towards leaving a command alone. A command it cannot read for certain comes back as it was, and inside
  * quotes, backticks, heredoc bodies, comments and `[[ ]]` nothing is ever changed.
  */
-import { basename } from "node:path";
+import { statSync } from "node:fs";
+import { basename, delimiter, resolve } from "node:path";
 import { WRAPPERS } from "./heavy-size.ts";
 
 interface Word {
@@ -33,7 +34,7 @@ function parse(text: string): Word[][] {
 	const commands: Word[][] = [];
 	const functions: string[] = [];
 	let pos = 0;
-	let heredocs: { tag: string; tabs: boolean }[] = [];
+	let heredocs: { tag: string; tabs: boolean; expands: boolean }[] = [];
 
 	const fail = (): never => {
 		throw new Unsure();
@@ -158,12 +159,14 @@ function parse(text: string): Word[][] {
 
 	/** After a newline: past the bodies of the heredocs its line opened. */
 	function bodies(): void {
-		for (const { tag, tabs } of heredocs) {
+		for (const { tag, tabs, expands } of heredocs) {
 			for (;;) {
 				if (pos >= text.length) fail();
 				const end = text.indexOf("\n", pos);
 				const line = text.slice(pos, end < 0 ? text.length : end);
 				pos = end < 0 ? text.length : end + 1;
+				// Bash joins such a line with the next one, which then does not end the heredoc.
+				if (expands && line.endsWith("\\")) fail();
 				if ((tabs ? line.replace(/^\t+/, "") : line) === tag) break;
 			}
 		}
@@ -192,7 +195,7 @@ function parse(text: string): Word[][] {
 		const at = pos;
 		const target = word();
 		if (pos === at) fail();
-		if (operator === "<<" || operator === "<<-") heredocs.push({ tag: target.value, tabs: operator === "<<-" });
+		if (operator === "<<" || operator === "<<-") heredocs.push({ tag: target.value, tabs: operator === "<<-", expands: text.slice(at, pos) === target.value });
 	}
 
 	/** Commands up to `end`: a `)`, or the end of the text. */
@@ -240,7 +243,7 @@ function parse(text: string): Word[][] {
 					else {
 						pos++;
 						blanks();
-						if (text[pos] !== ")" || words.length > 2 || (words.length === 2 && words[0]!.value !== "function")) fail();
+						if (text[pos] !== ")" || words.length > 1) fail();
 						pos++;
 						functions.push(last.value);
 						words = [];
@@ -253,6 +256,14 @@ function parse(text: string): Word[][] {
 				if (/^(\d+|\{\w+\})$/.test(text.slice(at, pos)) && /[<>]/.test(text[pos] ?? "")) continue;
 				const bare = text.slice(at, pos);
 				if (!words.length) {
+					// `function name`, with or without `()`.
+					if (bare === "function") {
+						blanks();
+						functions.push(word().value);
+						blanks();
+						pos += /^\([ \t]*\)/.exec(text.slice(pos))?.[0].length ?? 0;
+						continue;
+					}
 					if (LEADS.has(bare) || CLOSES.has(bare)) continue;
 					if (bare === "case" || bare === "coproc") fail();
 					if (bare === "[[") {
@@ -286,7 +297,7 @@ function parse(text: string): Word[][] {
 }
 
 const RUNNERS = new Set(
-	"bash bun bunx cargo docker dotnet go heavy jest mise next ng node npm npx nx playwright pnpm pytest python python3 rtk sh tofu terraform timeout turbo vite vitest yarn".split(" "),
+	"bash bun bunx cargo docker dotnet flock go heavy jest mise ng node npm npx nx playwright pnpm pytest python python3 rtk sh tofu timeout vite vitest yarn".split(" "),
 );
 
 /** Stays in front of `heavy`: the shell's own words, and what detaches the whole job. */
@@ -295,7 +306,7 @@ const OUTSIDE = new Set(["time", "nohup", "setsid", "exec", "command"]);
 /** A script of `run` that is a test or a build. `check:fast` is not: it takes its slot itself. */
 const SCRIPT = /^((test|build|e2e)(:[\w.-]+)*|check:diff|check:fix|smoke)$/;
 /** What keeps running: it would hold a slot for good. */
-const LASTING = /(^|:)(watch|dev|serve|ui)(:|$)|^--(watch|watchAll|ui)(=true)?$/;
+const LASTING = /(^|:)(watch|dev|serve|server|start|ui)(:|$)|^--(watch|watchAll|ui)(=true)?$/;
 /** Jobbi's integration tests take their lock first and a slot only then: a slot held for them is refused. */
 const INTEGRATION = /application[-.]integrationtests/i;
 
@@ -308,35 +319,59 @@ function operand(args: string[], values: string[] = []): number {
 	return i;
 }
 
-/** The values of `-t a,b`, `--target=a` and the like. */
-function option(args: string[], names: RegExp): string[] {
-	return args.flatMap((arg, i) => {
-		const [name, ...value] = arg.split("=");
-		if (!names.test(name!)) return [];
-		return (value.length ? value.join("=") : (args[i + 1] ?? "")).split(/[,\s]+/);
-	});
-}
-
 const BUILDS = /^(test(-[\w-]+)?|build|e2e)$/;
 
+/** A project or a file named in full: no variable, wildcard, negation or tag. */
+const NAMED = /^@?\w[\w./-]*$/;
+const FILE = /^[\w@.\/()[\]+-]*\.\w+$/;
+const known = (project: string) => NAMED.test(project) && !INTEGRATION.test(project);
+
+/** `check:fix` runs the tests of the files it is given. */
+const checksOnly = (files: string[]) => files.length > 0 && files.every((f) => f === "--" || (!f.startsWith("-") && FILE.test(f) && !INTEGRATION.test(f)));
+
+const NX_VALUE = /^(-t|--targets?|-p|--projects|-c|--configuration|--base|--head|--exclude|--parallel|--maxParallel|--output-?[sS]tyle|--filter)$/;
+const NX_FLAG = /^--(skip-?[nN]x-?[cC]ache|verbose|coverage|nx-?[bB]ail|no-cloud|all)$/;
+
+/** Whether `nx` runs a test or a build. A `test` target only where no project can be the integration tests. */
 function nx(args: string[]): boolean {
-	const [first = "", second = ""] = args.filter((a) => !a.startsWith("-"));
+	const words: string[] = [];
+	const options: [string, string][] = [];
+	let placed = true;
+	for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+		const arg = args[i]!;
+		if (!arg.startsWith("-")) {
+			words.push(arg);
+			continue;
+		}
+		const equals = arg.indexOf("=");
+		const name = equals < 0 ? arg : arg.slice(0, equals);
+		if (NX_VALUE.test(name)) options.push([name, equals >= 0 ? arg.slice(equals + 1) : args[i + 1]?.startsWith("-") ? "" : (args[++i] ?? "")]);
+		// Another flag may hide a `-p`, or take the next word.
+		else if (/[$`]/.test(name) || (equals < 0 && !NX_FLAG.test(arg) && args[i + 1]?.startsWith("-") === false)) placed = false;
+	}
+	const option = (names: RegExp) => options.flatMap(([name, value]) => (names.test(name) ? value.split(/[,\s]+/) : []));
+	const [first = "", second = ""] = words;
 	if (first === "affected" || first === "run-many") {
-		const targets = option(args, /^(-t|--targets?)$/);
-		if (!targets.some((t) => BUILDS.test(t))) return false;
+		const targets = option(/^(-t|--targets?)$/);
+		if (!targets.some((t) => BUILDS.test(t)) || !targets.every((t) => /^[\w-]+$/.test(t))) return false;
 		if (!targets.includes("test")) return true;
-		// The integration tests are among the `test` targets unless left out, and refuse a held slot.
-		const projects = option(args, /^(-p|--projects)$/);
-		if (first === "run-many" && projects.length) return !projects.some((p) => p.includes("*") || INTEGRATION.test(p));
-		return option(args, /^--exclude$/).some((p) => /integrationtest/i.test(p));
+		if (!placed || words.length !== 1) return false;
+		const projects = option(/^(-p|--projects)$/);
+		if (first === "run-many" && projects.length) return projects.every(known);
+		// The integration tests are among the `test` targets unless left out by name, and refuse a held slot.
+		const excluded = option(/^--exclude$/);
+		return excluded.includes("dotnet-application-integrationtests") && excluded.every((p) => /^(tag:)?[\w.-]+$/.test(p));
 	}
 	const [project = "", target = ""] = first === "run" ? second.split(":") : [second, first];
-	return BUILDS.test(target) && !INTEGRATION.test(project);
+	if (!BUILDS.test(target)) return false;
+	return target !== "test" || (placed && words.length === 2 && known(project));
 }
 
 /** A tool run by its name, by itself or through `npx`, `bun x` and the like. */
 function tool([name = "", ...args]: string[]): boolean {
 	const sub = args[operand(args)];
+	// `-w` watches here; elsewhere it names a workspace or sets the workers.
+	if (/^(ng|vite|vitest)$/.test(name) && args.includes("-w")) return false;
 	switch (name) {
 		case "vitest":
 			return sub !== "list" && sub !== "watch";
@@ -347,11 +382,8 @@ function tool([name = "", ...args]: string[]): boolean {
 			return sub === "test";
 		case "ng":
 			return sub === "build" || sub === "e2e";
-		case "next":
 		case "vite":
 			return sub === "build";
-		case "turbo":
-			return (sub === "run" ? args[operand(args) + 1] : sub)?.match(BUILDS) != null;
 		case "nx":
 			return nx(args);
 		default:
@@ -385,14 +417,13 @@ function heavyJob(words: string[]): boolean {
 			// Building the integration tests is a job like any other; only running them takes the lock.
 			return /^(build|publish|pack|msbuild)$/.test(args[0] ?? "") || (args[0] === "test" && !args.some((a) => INTEGRATION.test(a)));
 		case "cargo":
-			return /^(test|build|nextest|bench|llvm-cov)$/.test(args[args[0]?.startsWith("+") ? 1 : 0] ?? "");
+			return /^(test|build|nextest|bench)$/.test(args[args[0]?.startsWith("+") ? 1 : 0] ?? "");
 		case "tofu":
-		case "terraform":
 			return args[operand(args)] === "test";
 		case "docker": {
 			const [sub, ...after] = args;
 			if (sub === "build") return true;
-			if (sub === "buildx") return after[operand(after)] === "build" || after[operand(after)] === "bake";
+			if (sub === "buildx") return after[operand(after)] === "build";
 			return sub === "compose" && after[operand(after, ["-f", "--file", "-p", "--project-name", "--profile", "--env-file"])] === "build";
 		}
 		case "npm":
@@ -404,7 +435,9 @@ function heavyJob(words: string[]): boolean {
 			if (sub === "test" || (sub === "t" && name === "npm") || (sub === "build" && name === "bun")) return true;
 			if (sub === "run" || sub === "run-script") {
 				if (name === "bun" && after[0] === "nx") return nx(after.slice(1));
-				return script(after[operand(after)]) && !after.some((a) => INTEGRATION.test(a));
+				const [run, ...passed] = after.slice(operand(after));
+				if (run === "check:fix") return checksOnly(passed);
+				return script(run) && !after.some((a) => INTEGRATION.test(a));
 			}
 			if (sub === "x" || sub === "exec" || sub === "dlx") return tool(after.slice(operand(after)));
 			if (name === "npm") return false;
@@ -440,23 +473,27 @@ function unwrap(command: Word[]): { at: number; words: Word[]; heavy?: boolean }
 	const start = command[i];
 	if (!start) return;
 	let words = command.slice(i);
+	let at = start.at;
 	// Past what only runs another command, to the program.
 	for (;;) {
 		const head = words[0];
 		if (!head || head.dynamic) return;
 		const name = basename(head.value);
 		const values = words.map((w) => w.value);
-		if (name === "heavy") return { at: start.at, words, heavy: true };
+		if (name === "heavy") return { at, words, heavy: true };
 		if (ASSIGNMENT.test(head.value)) words = words.slice(1);
 		else if (name === "rtk") {
-			if (values[1] === "next") return { at: start.at, words }; // `rtk next` runs `next build`
 			words = words.slice(/^(proxy|err|test)$/.test(values[1] ?? "") ? 2 : 1);
 		} else if (name === "mise" && /^(x|exec)$/.test(values[1] ?? "") && values.includes("--")) words = words.slice(values.indexOf("--") + 1);
-		else if (name === "stdbuf") words = words.slice(1 + operand(values.slice(1), ["-i", "-o", "-e"]));
+		else if (name === "flock") {
+			// `heavy` goes after the lock: a slot held while waiting for it would be wasted.
+			words = words.slice(2 + operand(values.slice(1), ["-w", "--timeout", "--wait", "-E", "--conflict-exit-code"]));
+			if (words[0]) at = words[0].at;
+		} else if (name === "stdbuf") words = words.slice(1 + operand(values.slice(1), ["-i", "-o", "-e"]));
 		else if (Object.hasOwn(WRAPPERS, name) && !OUTSIDE.has(name)) {
 			const { values: taking, operands } = WRAPPERS[name]!;
 			words = words.slice(1 + operand(values.slice(1), taking) + operands);
-		} else return { at: start.at, words };
+		} else return { at, words };
 	}
 }
 
@@ -465,7 +502,7 @@ function place(command: Word[]): number | undefined {
 	const job = unwrap(command);
 	if (!job || job.heavy) return;
 	const values = job.words.map((w) => w.value);
-	return basename(values[0]!) === "rtk" || heavyJob(values) ? job.at : undefined;
+	return basename(values[0]!) === "rtk" && values[1] !== "next" || heavyJob(values) ? job.at : undefined;
 }
 
 /** Whether these words set `PATH` for good or for their command, without keeping the old one. */
@@ -480,64 +517,68 @@ function dropsPath(words: Word[]): boolean {
 	return false;
 }
 
+/** A `cd` into the integration tests: what runs there may be them. */
+const entersIntegration = (words: Word[]) => /^(cd|pushd)$/.test(words[0]?.value ?? "") && words.some((w) => INTEGRATION.test(w.value));
+
 /** The command to run: `command`, with `heavy` in front of each test and build in it. */
 export function rewrite(command: string): string {
 	let commands: Word[][];
 	try {
 		commands = parse(command);
-	} catch (error) {
-		if (error instanceof Unsure || error instanceof RangeError) return command; // RangeError: nested deeper than the stack
-		throw error; // coverage-ignore: a bug in parse, not an unreadable command
+	} catch {
+		return command;
 	}
-	if (commands.some(dropsPath)) return command; // `heavy` must still be found
-	const at = commands.flatMap((words) => place(words) ?? []).sort((a, b) => b - a);
-	return at.reduce((out, i) => `${out.slice(0, i)}heavy ${out.slice(i)}`, command);
+	// Where `PATH` is lost, `heavy` would not be found.
+	if (commands.some(dropsPath) || commands.some(entersIntegration)) return command;
+	const parts: string[] = [];
+	let from = 0;
+	for (const at of commands.flatMap((words) => place(words) ?? []).sort((a, b) => a - b)) {
+		parts.push(command.slice(from, at));
+		from = at;
+	}
+	return [...parts, command.slice(from)].join("heavy ");
 }
 
 /** Shell words and small tools: never what made a command busy. */
 const ASIDE = new Set(". [ cat cd echo eval exit export false head local printf pwd read return set shift sleep source tail tee test trap true ulimit unset wait".split(" "));
-/** Programs whose first argument is a subcommand. */
-const SUBCOMMANDS = new Set("bun bunx cargo docker dotnet gh git go gradle kubectl make mix mvn npm npx nx pnpm rtk terraform tofu turbo yarn".split(" "));
+/** The only arguments that are ever logged. */
+const SUBCOMMANDS = new Set("affected apply bench build buildx check ci clippy commit compose diff e2e exec fmt format init install lint log msbuild nextest nx pack plan publish pull push restore run run-many status test validate vet x".split(" "));
 const INTERPRETERS = new Set("bash node python python3 ruby sh tsx".split(" "));
-const PLAIN = /^[A-Za-z][\w.:-]{0,39}$/;
 
-function label([program = "", ...args]: string[]): string | undefined {
+const isFile = (path: string) => {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+};
+
+function label([program = "", ...args]: string[], cwd: string): string | undefined {
 	const name = basename(program);
 	if (ASIDE.has(name)) return;
-	if (!/^[\w.+-]{1,60}$/.test(name)) return "?";
-	if (INTERPRETERS.has(name)) {
-		for (let i = 0; i < args.length; i++) {
-			const arg = args[i]!;
-			if (arg === "--test") return `${name} --test`;
-			if (arg === "-m" && PLAIN.test(args[i + 1] ?? "")) return `${name} -m ${args[i + 1]}`;
-			if (/^(-[a-z]*c|-e|-p|--eval|--print)$/.test(arg)) return name; // code, not a script
-			const file = basename(arg);
-			if (!arg.startsWith("-") && /^[\w.-]+\.([cm]?[jt]sx?|py|rb|sh)$/.test(file)) return `${name} ${file}`;
-		}
-		return name;
-	}
-	// Only the word right after the program: further on, an option's value could pass for it.
-	const [sub = "", script = ""] = args;
-	if (!SUBCOMMANDS.has(name) || !PLAIN.test(sub)) return name;
-	if (sub === "nx" && name !== "nx") return label(args);
-	return (sub === "run" || sub === "run-script") && PLAIN.test(script) ? `${name} ${sub} ${script}` : `${name} ${sub}`;
+	const found = program.includes("/") ? isFile(resolve(cwd, program)) : (process.env.PATH ?? "").split(delimiter).some((dir) => isFile(resolve(cwd, dir, program)));
+	// A stray word, which can be a secret, stands where a program would.
+	if (!found) return "other";
+	const [first = "", second = ""] = args;
+	if (INTERPRETERS.has(name)) return first && !first.startsWith("-") && isFile(resolve(cwd, first)) ? `${name} ${basename(first)}` : name;
+	if (!SUBCOMMANDS.has(first)) return name;
+	return SUBCOMMANDS.has(second) ? `${name} ${first} ${second}` : `${name} ${first}`;
 }
 
 /**
- * The programs a command runs, each with its subcommand or script and never an argument, which can hold a secret.
- * `?` stands for a command that cannot be read.
+ * The programs a command run in `cwd` runs, each with a subcommand from a fixed list or the script an interpreter is
+ * given, and never another argument, which can hold a secret. `?` stands for a command that cannot be read.
  */
-export function programs(command: string): string[] {
+export function programs(command: string, cwd: string): string[] {
 	let commands: Word[][];
 	try {
 		commands = parse(command);
-	} catch (error) {
-		if (error instanceof Unsure || error instanceof RangeError) return ["?"];
-		throw error; // coverage-ignore: a bug in parse, not an unreadable command
+	} catch {
+		return ["?"];
 	}
 	const found = commands.flatMap((words) => {
 		const job = unwrap(words);
-		return (job && !job.heavy && label(job.words.map((w) => w.value))) || [];
+		return (job && !job.heavy && label(job.words.map((w) => w.value), cwd)) || [];
 	});
 	return [...new Set(found)];
 }

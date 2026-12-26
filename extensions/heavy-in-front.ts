@@ -10,7 +10,7 @@
  *
  * What the rewrite missed is logged, for its list to grow: a command of over 30 seconds that kept more than 2 cores
  * busy outside a `heavy` job, as one line in `$XDG_STATE_HOME/heavy/unwrapped.jsonl` with its programs and no
- * arguments. It is measured only where command-cap.ts gives the command a scope (Linux, not inside a `heavy` job).
+ * arguments (but a subcommand or script, scripts/heavy-rewrite.ts `programs`). It is measured only where command-cap.ts gives the command a scope (Linux, not inside a `heavy` job).
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -36,7 +36,7 @@ function log(command: string, cwd: string, ms: number, cpuUs: number, session: o
 		if (!on(session)) return;
 		const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "heavy");
 		mkdirSync(dir, { recursive: true });
-		const line = { at: new Date().toISOString(), cwd, seconds: Math.round(ms / 1000), cores: Math.round(cores * 10) / 10, programs: programs(command) };
+		const line = { at: new Date().toISOString(), cwd, seconds: Math.round(ms / 1000), cores: Math.round(cores * 10) / 10, programs: programs(command, cwd) };
 		appendFileSync(join(dir, "unwrapped.jsonl"), `${JSON.stringify(line)}\n`);
 	} catch {} // a log that cannot be written must not fail the command
 }

@@ -1,9 +1,11 @@
 // The rewrite that puts `heavy` in front of tests and builds (#781): a shell command in, the command to run out.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import "./sandbox.ts";
+import { tmpDir } from "./sandbox.ts";
 import { programs, rewrite } from "../scripts/heavy-rewrite.ts";
 
 const SLOTS = fileURLToPath(new URL("../scripts/slots.ts", import.meta.url));
@@ -37,8 +39,6 @@ const PREFIXED = [
 	"diff <(sort a) b && tee >(grep x) < <(^npm test)",
 	"^ng build",
 	"^vite build",
-	"^turbo run build",
-	"^npx turbo test",
 	"git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\" && ^npm test",
 	"echo \"a $(echo \")\") b\" ${#x} $# a#b && ^npm test",
 	"cat <<EOF > f\nit's (\nEOF\n^npm test",
@@ -69,7 +69,6 @@ const PREFIXED = [
 	"^rtk vitest",
 	"^rtk jest",
 	"^rtk playwright test",
-	"^rtk next",
 	"^rtk pytest -q",
 	"^rtk dotnet build",
 	"^rtk cargo test",
@@ -108,6 +107,23 @@ const PREFIXED = [
 	"^tests/heavy/line",
 	"^dotnet build libs/dotnet/application-integrationtests",
 	"^timeout 600 tests/heavy/run",
+	// nx test and check:fix where every project and file is named
+	"^bun run check:fix libs/a.ts 'apps/ui/src/app/[id]/page.tsx' 2>&1 | tail -20",
+	"^bun nx test -c production address-register --skip-nx-cache",
+	"^bun nx test address-register -- --filter \"$name\"",
+	"^bun nx affected -t lint,test --base=\"$base\" --parallel 3 --exclude dotnet-application-integrationtests",
+	"^bun nx affected -t lint,build",
+	"^bun nx test address-register --filter 'FullyQualifiedName~Search'",
+	// after flock's lock
+	"flock /tmp/l ^npm test",
+	"flock -w 600 /tmp/l ^timeout 600 dotnet build",
+	"timeout 900 flock -x \"$HOME/lock\" ^go test ./...",
+	"CI=1 flock /tmp/l ^env A=1 npm test",
+	// npm's -w names a workspace, jest's sets the workers
+	"^npm test -w ui",
+	"^npx jest -w 4",
+	"cat <<'EOF'\nfoo \\\nEOF\n^npm test",
+	"function f { ^npm test; }; f",
 ];
 
 const UNCHANGED = [
@@ -179,6 +195,50 @@ const UNCHANGED = [
 	"dotnet test libs/dotnet/application-integrationtests",
 	"scripts/flake-repro.sh ./bin/X.IntegrationTests 5",
 	"scripts/integration-replay-collection.sh x",
+	// Jobbi's integration tests may be among these
+	"bun run check:fix $(git diff --name-only)",
+	"bun run check:fix $files",
+	"bun run check:fix libs/*.cs",
+	"bun run check:fix libs/dotnet",
+	"bun run check:fix",
+	"bun nx test dotnet-application-integrationtests --filter A",
+	"bun nx test $p",
+	"bun nx test",
+	"bun nx run \"$p:test\"",
+	"bun nx run-many -t test -p \"$projects\"",
+	"bun nx run-many -t test -p tag:lib",
+	"bun nx run-many -t test -p companies-api jobbi-api",
+	"bun nx run-many -t test -p tag:integrationtest",
+	"bun nx run-many -t test -p 'dotnet-*'",
+	"bun nx run-many -t test $args -p jobbi-api",
+	"bun nx test -c production dotnet-application-integrationtests",
+	"bun nx test --unknown value dotnet-application-integrationtests",
+	"bun nx test address-register $FLAGS",
+	"bun nx affected -t test --exclude='*,!dotnet-application-integrationtests'",
+	"bun nx affected -t test --exclude=tag:integrationtest",
+	"bun nx affected -t test --exclude=dotnet-application-integrationtests \"$@\"",
+	"cd libs/dotnet/application-integrationtests && bun nx test jobbi-api",
+	"cd libs/dotnet/application-integrationtests && bun run check:fix A.cs",
+	"pushd libs/dotnet/application-integrationtests; dotnet test",
+	// rare runners
+	"next build",
+	"turbo run build",
+	"rtk next",
+	"terraform test",
+	"cargo llvm-cov",
+	"docker buildx bake",
+	// keeps running
+	"npm run test:server & npm run e2e:start",
+	"ng build -w",
+	"npx vite build -w",
+	"vitest -w",
+	// a function or a heredoc that would be read wrong
+	"function npm { echo from-function; }; npm test",
+	"function npm() { echo; }; npm test",
+	"cat <<EOF\nfoo \\\nEOF\nnpm test\nEOF",
+	"flock /tmp/l -c 'npm test'",
+	"flock 9",
+	"flock /tmp/l bun run check:fast",
 	// cannot be parsed with certainty
 	"npm test 'unterminated",
 	"npm test \\",
@@ -228,18 +288,26 @@ test("slots.ts rewrite without one command fails and prints nothing", () => {
 	}
 });
 
-test("programs names what a command runs, and no argument", () => {
+test("a long command is rewritten in good time", { timeout: 10_000 }, () => {
+	assert.equal(rewrite("npm test;".repeat(100_000)), "heavy npm test;".repeat(100_000));
+});
+
+test("programs names what a command runs, and nothing that can be an argument", () => {
+	const dir = tmpDir("heavy-programs");
+	for (const file of ["load-gen", "sim.ts", "run.sh", "deploy"]) writeFileSync(join(dir, file), "");
 	const cases: [string, string[]][] = [
-		["cd x && TOKEN=s3cret ./bin/load-gen --key s3cret | tee log", ["load-gen"]],
-		["timeout 60 node --experimental-strip-types scripts/sim.ts s3cret", ["node sim.ts"]],
-		["python3 -c 's3cret()' && python3 -m http.server s3cret", ["python3", "python3 -m http.server"]],
-		["bash -c 's3cret' ; go vet ./... ; git -c a.b=s3cret push", ["bash", "go vet", "git"]],
-		["npm run stress -- s3cret && bun nx lint ui", ["npm run stress", "nx lint"]],
+		["cd x && TOKEN=s3cret ./load-gen --key s3cret | tee log", ["load-gen"]],
+		["node sim.ts s3cret; bash run.sh s3cret; bash deploy -m s3cret", ["node sim.ts", "bash run.sh", "bash deploy"]],
+		["node dist/cli -m s3cret; node app --key s3cret.js", ["node"]],
+		["node --experimental-strip-types sim.ts; bash s3cret; node; python3 -c 's3cret()'", ["node", "bash", "python3"]],
+		["go vet ./... ; git -c a.b=s3cret push; git s3cret; npx s3cret", ["go vet", "git", "npx"]],
+		["npm run s3cret && npm run build && bun nx lint ui", ["npm run", "npm run build", "bun nx lint"]],
+		["env --chdir s3cret ./load-gen; TOKEN= s3cret ./load-gen; ./s3cret", ["other"]],
 		["curl s3cret; $S3CRET run", ["curl"]],
 		["cat <<EOF\ns3cret\nEOF", []],
+		["cat <<EOF\nfoo \\\nEOF\ns3cret\nEOF", ["?"]],
 		["heavy npm test", []],
-		["bash run.sh s3cret; node; node --watch", ["bash run.sh", "node"]],
 		["echo 's3cret", ["?"]],
 	];
-	for (const [command, expected] of cases) assert.deepEqual(programs(command), expected, command);
+	for (const [command, expected] of cases) assert.deepEqual(programs(command, dir), expected, command);
 });
