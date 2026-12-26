@@ -112,8 +112,8 @@ test("settings that cannot be read do not stop the command", { timeout: 60_000 }
 	assert.equal((await bash("npm test", { brokenSettings: true })).output, "npm ran");
 });
 
-test("a timeout on a command that got heavy says that it counted the wait", { timeout: 60_000 }, async () => {
-	const note = /the timeout counted the wait for a slot too.*`timeout 600 npm test`/;
+test("a timeout on a command that got heavy says that it counts any wait", { timeout: 60_000 }, async () => {
+	const note = /the timeout counts any wait for a slot too.*`timeout 600 npm test`/;
 	for (const extensions of [[], [ROWS]]) {
 		assert.match((await bash("sleep 3 && npm test", { extensions, timeout: 1 })).output, note);
 		assert.doesNotMatch((await bash("sleep 3 && echo done", { extensions, timeout: 1 })).output, note);

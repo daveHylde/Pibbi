@@ -326,8 +326,12 @@ const NAMED = /^@?\w[\w./-]*$/;
 const FILE = /^[\w@.\/()[\]+-]*\.\w+$/;
 const known = (project: string) => NAMED.test(project) && !INTEGRATION.test(project);
 
+/** A C# test file of a named test project. Any other C# file has its tests looked up by name, the integration tests too. */
+const CS_TEST = /(^|\/)(libs\/dotnet\/[\w-]*tests|apps\/tools\/[\w-]+-tests)\/.*Tests\.cs$/;
+
 /** `check:fix` runs the tests of the files it is given. */
-const checksOnly = (files: string[]) => files.length > 0 && files.every((f) => f === "--" || (!f.startsWith("-") && FILE.test(f) && !INTEGRATION.test(f)));
+const checksOnly = (files: string[]) =>
+	files.length > 0 && files.every((f) => f === "--" || (!f.startsWith("-") && FILE.test(f) && !INTEGRATION.test(f) && (!f.endsWith(".cs") || CS_TEST.test(f))));
 
 const NX_VALUE = /^(-t|--targets?|-p|--projects|-c|--configuration|--base|--head|--exclude|--parallel|--maxParallel|--output-?[sS]tyle|--filter)$/;
 const NX_FLAG = /^--(skip-?[nN]x-?[cC]ache|verbose|coverage|nx-?[bB]ail|no-cloud|all)$/;
@@ -354,8 +358,10 @@ function nx(args: string[]): boolean {
 	if (first === "affected" || first === "run-many") {
 		const targets = option(/^(-t|--targets?)$/);
 		if (!targets.some((t) => BUILDS.test(t)) || !targets.every((t) => /^[\w-]+$/.test(t))) return false;
+		// Nx reads the words after `-t build` as targets too.
+		if (words.length !== 1) return false;
 		if (!targets.includes("test")) return true;
-		if (!placed || words.length !== 1) return false;
+		if (!placed) return false;
 		const projects = option(/^(-p|--projects)$/);
 		if (first === "run-many" && projects.length) return projects.every(known);
 		// The integration tests are among the `test` targets unless left out by name, and refuse a held slot.
@@ -502,7 +508,7 @@ function place(command: Word[]): number | undefined {
 	const job = unwrap(command);
 	if (!job || job.heavy) return;
 	const values = job.words.map((w) => w.value);
-	return basename(values[0]!) === "rtk" && values[1] !== "next" || heavyJob(values) ? job.at : undefined;
+	return heavyJob(values) ? job.at : undefined;
 }
 
 /** Whether these words set `PATH` for good or for their command, without keeping the old one. */

@@ -108,6 +108,7 @@ const PREFIXED = [
 	"^dotnet build libs/dotnet/application-integrationtests",
 	"^timeout 600 tests/heavy/run",
 	// nx test and check:fix where every project and file is named
+	"^bun run check:fix libs/dotnet/application-unittests/Jobs/ATests.cs",
 	"^bun run check:fix libs/a.ts 'apps/ui/src/app/[id]/page.tsx' 2>&1 | tail -20",
 	"^bun nx test -c production address-register --skip-nx-cache",
 	"^bun nx test address-register -- --filter \"$name\"",
@@ -199,6 +200,14 @@ const UNCHANGED = [
 	"bun run check:fix $(git diff --name-only)",
 	"bun run check:fix $files",
 	"bun run check:fix libs/*.cs",
+	// check:fix looks a source file's tests up in every test project, the integration tests too
+	"bun run check:fix apps/apis/admin-api/Jobs/BronnoysundJob.cs",
+	"bun run check:fix libs/a.ts A.cs",
+	"bun run check:fix libs/dotnet/XunitRunnerConfigTests.cs",
+	"bun run check:fix libs/dotnet/application-unittests/Helper.cs",
+	// nx takes the words after -t as targets too
+	"bun nx affected -t build test",
+	"bun nx run-many -t build test -p a dotnet-application-integrationtests",
 	"bun run check:fix libs/dotnet",
 	"bun run check:fix",
 	"bun nx test dotnet-application-integrationtests --filter A",

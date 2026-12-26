@@ -56,7 +56,7 @@ const sessions: WeakMap<object, any> = ((globalThis as { [key: symbol]: unknown 
 /** The environments of the calls whose command was rewritten: a timeout of theirs says what it counted. */
 const rewritten: WeakSet<object> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.command-cap.rewritten")] ??= new WeakSet()) as WeakSet<object>;
 
-const WAIT_NOTE = "\nheavy: the timeout counted the wait for a slot too (`heavy` was added to this command). Put `timeout` inside the command, before the test or build: `timeout 600 npm test`.\n";
+const WAIT_NOTE = "\nheavy: the timeout counts any wait for a slot too (`heavy` was added to this command). Put `timeout` inside the command, before the test or build: `timeout 600 npm test`.\n";
 
 /** The `spawnHook` of a session's bash tool, `marks` added to the environment. Only the tool's calls pass it, not `!`. */
 export const bashSpawnHook = (sessionManager: object | undefined, marks?: NodeJS.ProcessEnv) => (spawn: { command: string; cwd: string; env: NodeJS.ProcessEnv }) => {
