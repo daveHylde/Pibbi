@@ -1129,9 +1129,11 @@ Starting one on another issue moves the link. You are warned when the issue
 already carries another machine's label, or another session on this machine has
 it; a closed or unknown number is not marked.
 
-Closing the session removes the label, but not while another session on this
-machine has the issue; Status stays. A label a crash left is removed when the
-next session starts on that machine. A resumed session takes its issue again.
+Closing the session removes its local record and the label, leaving the label
+while another session on this machine has the issue; Status stays. The shipping
+skill does the same after the linked issue's PR merges, while the tab stays open
+(shippediduda's `CLEANUP.md`). A label a crash left is removed when the next session starts on
+that machine. A resumed session takes its issue again.
 Only the interactive session writes: subagents and `pi -p` runs do not. All
 forge calls run in the background, and an unreachable forge costs one warning
 line.
@@ -1444,9 +1446,9 @@ once it is strict it stays so, also after the path that made it strict is gone.
 It is strict once any of these holds:
 
 - a changed path (a renamed file's old name too) is a built-in strict path:
-  migrations, CI config, infrastructure and deploy, auth and secrets. These are
-  the [merge train](skills/pibbi/merge-train/SKILL.md)'s risky paths without
-  package manifests and lockfiles. Docs do not count, agent prompts do;
+  migrations, CI config, infrastructure and deploy, auth and secrets. Docs do
+  not count, agent prompts do. This verify-gate group is separate from
+  `/shippediduda`'s repo-declared `needs-human` shipping review;
 - a changed path matches the repo's `strictPaths`;
 - a reviewer says so. Each ends its report with `STRICT: yes` or `STRICT: no`;
   any `yes`, or a missing or unclear line, counts;

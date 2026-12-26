@@ -1,5 +1,5 @@
-# Cases for test/ready-gate.test.ts: the merge-train skill's ready gate decides what happens to a ready PR.
-# Each test_ function runs in its own bash with $T a fresh temp dir and $GATE the script.
+# Cases for test/ready-gate.test.ts: the ready gate and bare shippediduda's merge check decide what happens to a PR.
+# Each test_ function runs in its own bash with $T a fresh temp dir and $GATE the ready-gate script.
 export GH_REST="${CASES%/*}/gh-rest.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -57,7 +57,7 @@ ready_pr() {
   local n=$1 branch=${2:-spec/7-thing}
   shift $(($# < 2 ? $# : 2))
   jq -n --argjson n "$n" --arg b "$branch" --args '{number: $n, title: "Thing", url: "https://github.com/o/r/pull/\($n)",
-    headRefOid: "sha\($n)", headRefName: $b, baseRefName: "main", isDraft: false, mergeable: "MERGEABLE",
+    headRefOid: "sha\($n)", headRefName: $b, baseRefName: "main", state: "OPEN", isDraft: false, mergeable: "MERGEABLE",
     mergeStateStatus: "CLEAN", labels: [$ARGS.positional[] | {name: .}], closingIssuesReferences: []}' \
     "$@" >"$T/gh/view-$n.json"
   echo '[{"databaseId":1,"workflowName":"CI","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
@@ -120,6 +120,9 @@ test_routes_needs_human_on_the_pr_or_a_closed_issue_to_verify() {
   ready_pr 12 fix-typo needs-human
   run_gate 12
   [ "$CODE" = 4 ] || fail "PR label: exit $CODE, not verify (4): $OUT"
+  ready_pr 12 fix-typo Needs-Human
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "mixed-case PR label: exit $CODE, not verify (4): $OUT"
   ready_pr 12 fix-typo
   closes 9
   echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-9.json"
@@ -451,7 +454,7 @@ test_a_draft_is_not_ready_and_stays_a_draft() {
     auto_merge $auto
     pr_is '.isDraft = true | .mergeStateStatus = "DRAFT"'
     run_gate 12
-    not_ready "it is a draft: run forge pr ready 12"
+    not_ready "it is a draft: once the user asked to ship it, run forge pr ready 12"
   done
   grep -q '^pr ready' "$T/gh.log" && fail "marked it ready itself"
   true
@@ -632,4 +635,93 @@ test_the_gate_queues_nothing_when_the_repos_files_cannot_be_named() {
   queued && fail "queued it"
   [ -e "$T/state/merge-train" ] && fail "wrote state: $(ls "$T/state/merge-train")"
   true
+}
+
+test_refuses_a_pr_labelled_on_hold_or_merge_later_and_says_why() {
+  setup_gate
+  for label in on-hold merge-later On-Hold; do
+    ready_pr 12 fix-typo "$label"
+    run_gate 12
+    [ "$CODE" = 1 ] || fail "$label: exit $CODE, not not-ready (1): $OUT"
+    [[ $OUT == "not-ready #12: it is labelled ${label,,}:"* ]] || fail "$label: stdout: $OUT"
+  done
+  queued && fail "queued a held PR"
+  true
+}
+
+# Bare shippediduda: merge itself where no train runs, and leave a running train's PR to it.
+run_check() {
+  OUT=$(cd "$T" && PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" bash "${GATE%/*}/../shippediduda/merge-check.sh" "$@" 2>&1)
+  CODE=$?
+}
+
+merged() { grep -q '^pr merge ' "$T/gh.log"; }
+
+test_merge_check_says_merge_where_no_train_runs() {
+  setup_gate
+  ready_pr 12 fix-typo ui
+  run_check 12
+  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12" ] || fail "exit $CODE: $OUT"
+  # A train that stopped leaves its lock file behind.
+  mkdir -p "$T/state/merge-train/o_r" && : >"$T/state/merge-train/o_r/lock"
+  run_check 12
+  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12" ] || fail "stopped train: exit $CODE: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+test_merge_check_leaves_the_merge_to_a_running_train() {
+  setup_gate
+  ready_pr 12 fix-typo
+  mkdir -p "$T/state/merge-train/o_r"
+  exec 8>"$T/state/merge-train/o_r/lock"
+  flock -n 8 || fail "cannot take the train's lock"
+  run_check 12
+  [ "$CODE" = 3 ] && [ "$OUT" = "train #12" ] || fail "exit $CODE: $OUT"
+  merged && fail "the check merged a train's PR"
+  true
+}
+
+test_merge_check_recognizes_merged_and_refuses_draft_or_closed() {
+  setup_gate
+  jq '.state = "MERGED"' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_check 12
+  [ "$CODE" = 0 ] && [ "$OUT" = "merged #12" ] || fail "merged: exit $CODE: $OUT"
+  jq '.state = "OPEN" | .isDraft = true' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_check 12
+  [ "$CODE" = 1 ] && [ "$OUT" = "held #12: it is a draft" ] || fail "draft: exit $CODE: $OUT"
+  jq '.state = "CLOSED" | .isDraft = false' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_check 12
+  [ "$CODE" = 1 ] && [ "$OUT" = "held #12: it is closed" ] || fail "closed: exit $CODE: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+test_merge_check_holds_a_labelled_pr_and_says_why() {
+  setup_gate
+  for label in on-hold merge-later On-Hold; do
+    ready_pr 12 fix-typo "$label"
+    run_check 12
+    [ "$CODE" = 1 ] || fail "$label: exit $CODE, not held (1): $OUT"
+    [[ $OUT == "held #12: "*"${label,,}"* ]] || fail "$label: stdout: $OUT"
+  done
+  ready_pr 12 fix-typo needs-human
+  run_check 12
+  [ "$CODE" = 1 ] && [[ $OUT == "held #12: needs-human on the PR"* ]] || fail "PR hold: exit $CODE: $OUT"
+  ready_pr 12
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-7.json"
+  run_check 12
+  [ "$CODE" = 1 ] && [ "$OUT" = "held #12: needs-human on issue #7; nothing was merged" ] || fail "spec issue: exit $CODE: $OUT"
+  echo '{"labels":[]}' >"$T/gh/issue-7.json"
+  run_check 12
+  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12" ] || fail "label removed: exit $CODE: $OUT"
+}
+
+test_merge_check_reports_a_forge_failure_as_no_answer() {
+  setup_gate
+  touch "$T/gh/fail-view"
+  run_check 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  run_check
+  [ "$CODE" = 2 ] || fail "no argument: exit $CODE: $OUT"
 }

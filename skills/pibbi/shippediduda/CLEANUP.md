@@ -1,7 +1,9 @@
-# shippediduda: cleanup mode (step 11)
+# shippediduda: cleanup (steps 10 and 11)
 
-The PR is the one named, else the current branch's (`forge pr view <n> --json number,state,headRefName,headRefOid`). Not `MERGED`: end the run with a note.
+The PR is the one named, else the current branch's (`forge pr view <n> --json number,state,headRefName,headRefOid,closingIssuesReferences,mergeCommit`). Not `MERGED`: end the run with a note.
 
 1. **Dev servers.** Stop the ones this session started from the worktree, by PID.
-2. **Worktree.** Uncommitted changes, or commits missing from the merged head (`git log --oneline <headRefOid>..HEAD`): keep it, say why. Else remove it from the main checkout with the repo's worktree tool (or `git worktree remove` where there is none), force-deleting the branch: git doesn't see a squash merge as merged.
-3. **Main checkout.** Pull it as in step 10.3 if the merge hasn't reached it.
+2. **Issues and machine label.** Check every `closingIssuesReferences` issue and the session's linked issue is closed; close any the merge left open with `forge issue close <N> --comment "Fixed by <merge commit URL>"`. Other referenced issues close only if fully resolved, else get a progress comment. A post-deploy issue stays open, merge commit filled in. For the session's linked issue, remove its `on:<machine>` label and its local issue-mark record as [`README.md`](../../../README.md#issue-mark) describes, so the open tab does not put the label back; leave the label while another live session on this machine has the issue. Status stays. The tab stays open.
+3. **Worktree and branch.** Uncommitted changes, or commits missing from the merged head (`git log --oneline <headRefOid>..HEAD`): keep them, say why. Else remove the worktree from the main checkout with the repo's worktree tool (or `git worktree remove` where there is none), force-deleting the local branch: git doesn't see a squash merge as merged. Delete the remote branch too if it still exists (`git push origin --delete <headRefName>`). Never use the merge command's `--delete-branch`: it checks out `<default>` in the main checkout.
+4. **Main checkout.** If the merge hasn't reached it, pull the checkout first in `git worktree list` when clean and on `<default>`: `git -C <main checkout> pull --ff-only`; else leave it and say so.
+5. **Report.** A few lines: PR and merge commit, issues closed or commented, machine label removed or kept for another session, worktree and local/remote branches removed, dev servers stopped, and anything kept with its reason. The tab stays open.

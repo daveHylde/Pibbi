@@ -95,7 +95,7 @@ _Avoid_: Quick test, partial check
 
 **Strict group**:
 Changes to production, databases, login and access, secrets, or deletion of data. They get the **full check** in every round.
-_Avoid_: Risky list (that is the merge gate's own)
+_Avoid_: Risky list (the shipping skill's repo-declared `needs-human` review is separate)
 
 **Setup**:
 Everything that shapes how agents work: tools, skills, rules, prompts, agent types, extensions, settings, MD files and the workflow.
