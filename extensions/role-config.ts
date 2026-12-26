@@ -14,7 +14,7 @@
  * the repo's `AGENTS.md` files and every non-Pibbi skill the role does not
  * list), `tools` (tool names or `*` patterns removed), `sections` (system-prompt
  * sections dropped), `skills` (skill names or `suite:<suite>`), `rules`
- * (core-rule ids or tags), `extensions` (`icons`, `lsp`, `dap`, `jev`),
+ * (core-rule ids or tags), `extensions` (`icons`, `lsp`, `dap`),
  * `prompts` (Pibbi prompt-template names) and `default: true` (the repo's
  * default role). The selection keys follow Pi's filter idiom: `!x` excludes, an
  * omitted key selects everything, an empty one selects nothing.
@@ -225,7 +225,7 @@ export function ruleAllowed(role: Pick<Role, "rules">, id: string, tag: string):
 	return allows(role.rules, [id, tag]);
 }
 
-/** A Pibbi extension id: `icons`, `lsp`, `dap`, `jev`. */
+/** A Pibbi extension id: `icons`, `lsp`, `dap`. */
 export function extensionEnabled(role: Pick<Role, "extensions">, id: string): boolean {
 	return allows(role.extensions, [id]);
 }
@@ -234,7 +234,6 @@ export function extensionEnabled(role: Pick<Role, "extensions">, id: string): bo
 const TOOL_GROUPS: Array<{ extension: string; pattern: string }> = [
 	{ extension: "lsp", pattern: "lsp_*" },
 	{ extension: "dap", pattern: "dbg_*" },
-	{ extension: "jev", pattern: "jev" },
 ];
 
 /** Tool patterns a role turns off: its removeTools plus the tools of each bundled extension it disables. */

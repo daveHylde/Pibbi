@@ -33,7 +33,6 @@ type Env = Record<string, string | undefined>;
 /** The key variables a shipped profile's provider reads, by provider. */
 const PROVIDER_ENV: Record<string, string> = {
 	openai: "OPENAI_API_KEY",
-	"opencode-go": "OPENCODE_API_KEY",
 };
 
 const MODEL_STEP = "model";

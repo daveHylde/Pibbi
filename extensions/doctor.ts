@@ -288,15 +288,6 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		hazard:
 			"Pi keeps the first extension's tool, so the npm package's card wins over Pibbi's vendored one and the icon-column band never shows",
 	},
-	jev: {
-		owns: "the jev tool",
-		hazard: "Pi keeps one registration per tool and fails the second extension",
-	},
-	"pi-opencode-go-rotation": {
-		owns: "OpenCode Go key rotation and the /opencode command",
-		hazard:
-			"both copies rotate the key on the same 429 and Pi renames the second /opencode to /opencode:1, so keys skip and the command is unpredictable",
-	},
 	...bundled({
 		"pi-subagents": "the Agent tool, the subagent fleet and /agents",
 		"rpiv-todo": "the todo tool",

@@ -166,10 +166,10 @@ test("enabledGroups: rebuilds groups from enable_tools results on the branch", (
 		result("enable_tools", "Enabled lsp: lsp_hover", { names: ["lsp_hover"], group: "lsp" }),
 		result("enable_tools", "Enabled chrome: chrome_tab", { names: ["chrome_tab"] }),
 		result("bash", "Enabled dbg: x"),
-		result("enable_tools", "Enabled jev: jev", { group: "jev" }, true),
+		result("enable_tools", "Enabled todo: todo", { group: "todo" }, true),
 		result("enable_tools", "Enabled bogus: ", { group: "bogus" }),
 	];
-	expect([...enabledGroups(branch, ["lsp", "chrome", "dbg", "jev"])].sort()).toEqual(["chrome", "lsp"]);
+	expect([...enabledGroups(branch, ["lsp", "chrome", "dbg", "todo"])].sort()).toEqual(["chrome", "lsp"]);
 	expect(enabledGroups([], ["lsp"]).size).toBe(0);
 });
 
@@ -276,11 +276,11 @@ test("readAttempts takes the old one-entry shape, and nothing from junk", () => 
 	for (const junk of [undefined, null, 3, "x"]) expect(readAttempts(junk)).toEqual({});
 });
 
-const KNOWN_GROUPS = ["chrome", "workflow", "jev", "memory", "lsp", "dbg"];
+const KNOWN_GROUPS = ["chrome", "workflow", "memory", "lsp", "dbg"];
 
 test("by default every known group but lsp starts lazy; a default group this load lacks drops out", () => {
 	const lazy = [...resolveLazyGroups(undefined, KNOWN_GROUPS)].sort();
-	expect(lazy).toEqual(["chrome", "dbg", "jev", "memory", "workflow"]);
+	expect(lazy).toEqual(["chrome", "dbg", "memory", "workflow"]);
 });
 
 test("a host lazyGroups list replaces the default and drops unknown names", () => {
@@ -295,8 +295,8 @@ test("host tool groups start lazy by default, beside the shipped lazy set", () =
 
 test("matchesAny: exact names and `prefix*` patterns", () => {
 	expect(matchesAny("chrome_click", ["chrome_*"])).toBe(true);
-	expect(matchesAny("jev", ["jev"])).toBe(true);
-	expect(matchesAny("jevx", ["jev"])).toBe(false);
+	expect(matchesAny("todo", ["todo"])).toBe(true);
+	expect(matchesAny("todox", ["todo"])).toBe(false);
 	expect(matchesAny("x", [])).toBe(false);
 });
 

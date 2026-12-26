@@ -534,14 +534,6 @@ async function checkPublished(): Promise<void> {
 		),
 		`${published.filter((file) => file.startsWith("vendor/rpiv-ask-user-question/")).length} files from the vendored card`,
 	);
-	// The key-rotation fork ships its built dist, manifest, licence and patch log together.
-	check(
-		"vendor/pi-opencode-go-rotation/ ships in the tarball",
-		["package.json", "LICENSE", "PATCHES.md", "dist/index.js", "dist/config-store.js"].every((file) =>
-			published.includes(`vendor/pi-opencode-go-rotation/${file}`),
-		),
-		`${published.filter((file) => file.startsWith("vendor/pi-opencode-go-rotation/")).length} files from the vendored rotation`,
-	);
 }
 
 /**
@@ -589,15 +581,6 @@ async function checkBundled(agentDir: string, cwd: string): Promise<void> {
 		"pi-web-access offers search but not fetch_content or source_check",
 		webTools.some((name) => name === "web_enable" || name === "web_search") && !webTools.some((name) => name === "fetch_content" || name === "source_check"),
 		webTools.join(", ") || "no web tools",
-	);
-
-	// The vendored key-rotation fork registers /opencode once, from inside the package.
-	const opencode = commands.filter((c) => c.name === "opencode" && c.source === "extension");
-	const opencodeEntry = path.join(PKG_ROOT, "vendor", "pi-opencode-go-rotation", "dist", "index.js");
-	check(
-		"vendored pi-opencode-go-rotation registers /opencode once, from vendor/",
-		opencode.length === 1 && opencode[0].sourceInfo?.path === opencodeEntry,
-		opencode.map((c) => c.sourceInfo?.path).join(", ") || "not found",
 	);
 }
 
@@ -1027,7 +1010,7 @@ async function runSmoke(): Promise<void> {
 		// The shipped designer preset: icons and light skills, engineering chain off.
 		await writeRoleState(designerAgentDir, "designer");
 
-		// A role file the user writes: one suite, one rule section, icons only (no LSP/DAP/jev tools).
+		// A role file the user writes: one suite, one rule section, icons only (no LSP/DAP tools).
 		await fs.mkdir(path.join(reviewerAgentDir, "roles"), { recursive: true });
 		await fs.writeFile(
 			path.join(reviewerAgentDir, "roles", "reviewer.md"),
@@ -1066,7 +1049,6 @@ async function runSmoke(): Promise<void> {
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
 		await checkProfile(profileAgentDir, plainCwd, stub.port);
 		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
-		await checkJev(defaultAgentDir, plainCwd);
 		await checkModelNames(defaultAgentDir, plainCwd);
 		await checkStarship(defaultAgentDir, plainCwd);
 		await checkSubagentPayload(root, plainCwd);
@@ -1262,19 +1244,6 @@ async function runStartupCheck(
 	check(`pi loads ${label} (${pi} -e, rpc mode)`, result.code === 0, result.stderr.trim());
 	check(`no extension load errors from ${label}`, !/failed to load extension/i.test(result.stderr));
 	check(`no extension warnings from ${label}`, !/extension warning/i.test(result.stderr));
-}
-
-/**
- * jev ships in the manifest and Pi loads it both ways: without `REQUESTY_API_KEY` it registers
- * nothing (the doctor's "disabled"), with one it registers the tool. Its gate and request shape are
- * unit-tested in `test/jev.test.ts`; this is the host loader's verdict on the shipped file.
- */
-async function checkJev(agentDir: string, cwd: string): Promise<void> {
-	const entry = "./extensions/jev.ts";
-	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as { pi?: { extensions?: string[] } };
-	check(`the manifest loads ${entry}`, (manifest.pi?.extensions ?? []).includes(entry));
-	await runStartupCheck(resolvePi(), agentDir, cwd, { entry: path.join(PKG_ROOT, entry), label: "extensions/jev.ts without a key", env: { REQUESTY_API_KEY: "" } });
-	await runStartupCheck(resolvePi(), agentDir, cwd, { entry: path.join(PKG_ROOT, entry), label: "extensions/jev.ts with a key", env: { REQUESTY_API_KEY: "smoke-key" } });
 }
 
 /** Default run: the extension registers and every shipped rule reaches the prompt. */
@@ -2016,7 +1985,7 @@ async function checkModelNames(agentDir: string, cwd: string): Promise<void> {
 	try {
 		const registry = {
 			find: () => ({ provider: "openai", id: "gpt-5.6-luna", name: "GPT 5.6 Luna (latest)" }),
-			getAvailable: () => [{ provider: "opencode-go", id: "glm-5.3-flash", name: "GLM 5.3 Flash", type: "chat" }],
+			getAvailable: () => [{ provider: "openrouter", id: "glm-5.3-flash", name: "GLM 5.3 Flash", type: "chat" }],
 		};
 		const call = async (args: string): Promise<string> => {
 			const lines: string[] = [];
@@ -2169,7 +2138,7 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 		getSettings: () => ({ packages: ["npm:@narumitw/pi-starship", "git:github.com/daveHylde/Pibbi"] }),
 	});
 	await registered?.options.handler?.("doctor", { hasUI: false, ui: { notify: () => {}, confirm: async () => false } });
-	// The host's own extensions dir may add twins of its own (a local jev.ts or slim.ts); pick the package one.
+	// The host's own extensions dir may add twins of its own (a local slim.ts); pick the package one.
 	const twinLine = report.split("\n").find((line) => line.startsWith("Twin: npm:")) ?? "";
 	check(
 		"the doctor reports the duplicate npm install",
