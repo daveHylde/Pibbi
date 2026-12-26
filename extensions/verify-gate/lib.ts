@@ -70,8 +70,7 @@ export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 }
 
 // The strict group (production, databases, login and access, secrets, deletion of data) gets the full check in every
-// round. Its built-in paths: the merge gate's risky list (`risky` in skills/pibbi/merge-train/ready-gate.sh) without
-// package manifests and lockfiles; a test holds the two together.
+// round. These are its built-in paths; package manifests and lockfiles are not among them.
 export const STRICT_GLOBS = [
 	"*[Mm]igrat*",
 	".github/*", ".gitlab-ci.yml", ".circleci/*", ".buildkite/*", "*azure-pipelines*", "*Jenkinsfile",

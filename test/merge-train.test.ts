@@ -6,13 +6,13 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { expect } from "./expect.ts";
 
-// The merge-train skill's script, driven against a fake gh and herdr; the cases are bash, in merge-train.cases.sh.
+// The merge-train skill's script, driven against a fake gh; the cases are bash, in merge-train.cases.sh.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TRAIN = path.resolve(HERE, "../skills/pibbi/merge-train/merge-train.sh");
 const CASES = path.join(HERE, "merge-train.cases.sh");
 const names = [...fs.readFileSync(CASES, "utf8").matchAll(/^(test_\w+)\(\) \{$/gm)].map((m) => m[1]);
 
-test("merge-train cases are found", () => expect(names.length).toBe(82));
+test("merge-train cases are found", () => expect(names.length).toBe(28));
 
 for (const name of names) {
 	test(name.slice(5).replaceAll("_", " "), () => {

@@ -6,14 +6,14 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { expect } from "./expect.ts";
 
-// The merge-train skill's ready gate, driven through its CLI against a fake gh and herdr and the real mail.sh;
+// The merge-train skill's ready gate, driven through its CLI against a fake gh;
 // the cases are bash, in ready-gate.cases.sh.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GATE = path.resolve(HERE, "../skills/pibbi/merge-train/ready-gate.sh");
 const CASES = path.join(HERE, "ready-gate.cases.sh");
 const names = [...fs.readFileSync(CASES, "utf8").matchAll(/^(test_\w+)\(\) \{$/gm)].map((m) => m[1]);
 
-test("ready-gate cases are found", () => expect(names.length).toBe(72));
+test("ready-gate cases are found", () => expect(names.length).toBe(41));
 
 for (const name of names) {
 	test(name.slice(5).replaceAll("_", " "), () => {

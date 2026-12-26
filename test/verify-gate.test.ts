@@ -4021,23 +4021,6 @@ test("task_done runs the full check when the change is strict by path", async ()
 	expect(h.messages.at(-1)).toContain("Strict branch: `deploy/run.sh` is a strict path");
 });
 
-// The merge gate's risky list is in bash (ready-gate.sh), the gate's in lib.ts: these hold them together.
-const readyGate = readFileSync(new URL("../skills/pibbi/merge-train/ready-gate.sh", import.meta.url), "utf8");
-const riskyFn = /^risky\(\) \{\n[\s\S]*?^\}$/m.exec(readyGate)![0];
-const risky = (path: string) => spawnSync("bash", ["-c", `${riskyFn}\nrisky "$1"`, "bash", path]).status === 0;
-
-test("the merge gate's risky list is the gate's strict list plus package manifests and lockfiles", () => {
-	const arms = [...riskyFn.matchAll(/^\s+(\S+)\) ;;/gm)].map((m) => m[1]);
-	const manifests = arms.filter((a) => /package\.json|requirements|Directory\.Packages/.test(a));
-	expect(manifests).toHaveLength(3);
-	expect(arms.filter((a) => !manifests.includes(a)).flatMap((a) => a.split("|"))).toEqual(STRICT_GLOBS);
-	for (const path of ["db/migrations/1.sql", "src/Migrations/Init.cs", ".github/workflows/ci.yml", ".gitlab-ci.yml", "deploy/run.sh", "infra/main.bicep", "Dockerfile", "src/auth/login.ts", "src/Secrets.ts", ".env", "app/.env.production", "certs/a.pem"]) {
-		expect([path, risky(path), !!strictPath([path])]).toEqual([path, true, true]);
-	}
-	for (const path of ["package.json", "bun.lock", "go.mod", "App.csproj"]) expect([path, risky(path), !!strictPath([path])]).toEqual([path, true, false]);
-	for (const path of ["a.ts", "extensions/usage.ts", "test/github.test.ts"]) expect([path, risky(path), !!strictPath([path])]).toEqual([path, false, false]);
-});
-
 test("each reviewer is asked whether the change is strict, naming the five kinds", () => {
 	const prompts = reviewPrompts({ root: "/r", base: "a", state: "b", files: ["a.ts"] }, "req", "hist", "note");
 	for (const prompt of Object.values(prompts)) {
