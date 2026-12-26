@@ -84,8 +84,9 @@ test("Pi's loader loads the extension, which puts the rewrite in the bash tool",
 	assert.equal(result.stdout, "0 function\n", result.stderr);
 });
 
-// The sessions below have the module imported here, as the one above has Pi's copy. None is an `isolated` subagent.
-test("a test or build runs through heavy, and the tool row keeps the command as typed", { timeout: 60_000 }, async () => {
+// The sessions below have the module imported here, as the one above has Pi's copy. An `isolated` subagent is stood in
+// for by a session that loads no extensions; none of these is a real subagent.
+test("a session with no extensions loaded, as an isolated subagent's, gets heavy, and the tool row keeps the command", { timeout: 60_000 }, async () => {
 	const { output, shown } = await bash("npm test");
 	assert.equal(output, "heavy: npm test\nnpm ran");
 	assert.deepEqual(shown, ["npm test"]);
