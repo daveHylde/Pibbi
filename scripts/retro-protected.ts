@@ -21,7 +21,7 @@ export const PROTECTED: Array<{ reason: string; parts: string[] }> = [
 		parts: [
 			"tool:dbg_*", "tool:vcc_recall", "tool:session_search", "tool:memory_*", "tool:mcp", "tool:mcp__*", "tool:handoff_session",
 			"extension:pi-dap", "extension:pi-mcp-adapter", "extension:pi-vcc", "extension:pi-hermes-memory", "extension:session-state", "extension:auto-continue",
-			"extension:restart-quit", "extension:rewind", "extension:resume-picker", "extension:handoff", "extension:queued-messages", "extension:session-tmp",
+			"extension:rewind", "extension:resume-picker", "extension:handoff", "extension:queued-messages", "extension:session-tmp",
 			"skill:diagnosing-bugs", "skill:handoff", "skill:auto-handoff", "skill:stop-local", "skill:omarchy-diagnose-crash",
 			"agent:Diagnoser",
 			"md:*runbook*", "md:*incident*", "md:*recover*", "md:*restore*", "md:*backup*", "md:*secur*", "md:*deploy*", "md:*FAILURES*", "md:*CLEANUP*",

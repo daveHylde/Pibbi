@@ -129,7 +129,7 @@ test("a new file or filter gets the size of the same kind of command in that rep
 		["node --experimental-strip-types --test test/a.test.ts", "node --experimental-strip-types --test --test-concurrency=4 --test-name-pattern=x test/b.test.ts"],
 		["node --experimental-strip-types scripts/own-tmp.ts node --test test/a.test.ts", "node --test test/b.test.ts"],
 		["node scripts/gen.ts 4", "node scripts/gen.ts 5"],
-		["go test ./internal/dash/", "go -C tingfinn test -count=1 ./..."],
+		["go test ./internal/dash/", "go -C tmp-clean test -count=1 ./..."],
 		["dotnet build libs/a/a.csproj", "dotnet build --no-restore libs/b/b.csproj"],
 		["bun nx test web", "bunx nx run api:test"],
 		["bun nx affected -t lint,test --base=abc1234", "bun nx affected --target lint,test -c ci"],

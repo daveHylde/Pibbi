@@ -399,7 +399,7 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 	type Repo = { nameWithOwner: string; issueFields: { nodes: { name?: string }[] }; projectsV2: List<Project | null>; issues: Page<IssueNode> };
 	const read = pages<Repo>(repo, ISSUES, (r) => r.issues);
 	const started = readStarted(repo);
-	// The board tingfinn shows: the lowest-numbered open linked project.
+	// The board shown: the lowest-numbered open linked project.
 	const board = visible(read[0].projectsV2).find((p) => !p.closed);
 	const issues = read.flatMap((r) => r.issues.nodes).map((n): Issue => {
 		const parent = n.parent;

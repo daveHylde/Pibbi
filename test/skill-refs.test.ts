@@ -43,8 +43,6 @@ const HANDOFFS = new Set([
 	"auto-handoff>implement",
 	"catch>to-spec",
 	"catch>to-tickets",
-	"herr-nilsson>triage",
-	"herr-nilsson>to-spec",
 	"spec-branch>shippediduda",
 ]);
 
