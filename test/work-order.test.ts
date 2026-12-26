@@ -213,7 +213,6 @@ const node = (number: number, over: Node = {}): Node => ({
 	number,
 	title: `issue ${number}`,
 	createdAt: day(1),
-	subIssuesSummary: { total: 0 },
 	labels: labels("ready-for-agent"),
 	issueFieldValues: prio("Low"),
 	parent: null,

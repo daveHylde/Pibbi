@@ -57,8 +57,6 @@ export type Issue = {
 	parent: (Ref & { open: boolean; labels: string[]; priority: Priority | null }) | null;
 	/** The open issues that block it, of this repo or another. */
 	blockedBy: Ref[];
-	/** Its sub-issues, open or closed. */
-	subIssues?: number;
 	/** It has a spec/<n>-… branch or PR that is neither merged nor closed. */
 	started: boolean;
 };
@@ -284,7 +282,6 @@ type IssueNode = {
 	number: number;
 	title: string;
 	createdAt: string;
-	subIssuesSummary: { total: number };
 	labels: Labels;
 	issueFieldValues: Values;
 	projectItems: ProjectItems;
@@ -303,7 +300,7 @@ const PROJECTS = 'projectsV2(first:50,orderBy:{field:NUMBER,direction:ASC}){tota
 const HEAD = "query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){";
 const ISSUES =
 	`${HEAD}nameWithOwner issueFields(first:50){nodes{... on IssueFieldSingleSelect{name}}} ${PROJECTS} ` +
-	"issues(first:100,after:$endCursor,states:OPEN){pageInfo{hasNextPage endCursor} nodes{number title createdAt subIssuesSummary{total} " +
+	"issues(first:100,after:$endCursor,states:OPEN){pageInfo{hasNextPage endCursor} nodes{number title createdAt " +
 	`${LABELS} ${VALUES} ${ITEMS} parent{number state repository{nameWithOwner} ${LABELS} ${VALUES} ${ITEMS}} ` +
 	"blockedBy(first:50){totalCount nodes{number state repository{nameWithOwner}}}}}}}";
 // refPrefix "refs/heads/spec/" would answer no associated pull requests at all.
@@ -394,7 +391,6 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 			blockedBy: whole(n.blockedBy)
 				.filter((b) => b.state === "OPEN")
 				.map((b) => ({ repo: b.repository.nameWithOwner, number: b.number })),
-			subIssues: n.subIssuesSummary.total,
 			started: started.has(n.number),
 		};
 	});

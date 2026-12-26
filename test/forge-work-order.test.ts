@@ -28,7 +28,6 @@ const GITHUB_ISSUES = {
 					number: 1,
 					title: "the GitHub spec",
 					createdAt: "2020-01-01T00:00:00Z",
-					subIssuesSummary: { total: 0 },
 					labels: list([{ name: "ready-for-agent" }]),
 					issueFieldValues: list([{ name: "Low", field: { name: "Priority" } }]),
 					projectItems: list([]),
