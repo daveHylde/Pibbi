@@ -40,7 +40,7 @@ The goal is met when you have shown what step 1 said. Then report what is differ
 Stop for the user in these cases only:
 
 - a merge (step 4)
-- production, deleting data that has no copy, spending money, or writing to people outside the repo
+- production, deleting data, spending money, or writing to people outside the repo; your own temp files and merged worktrees are not data
 - a choice only the user can make: what they want, or a cost they have to accept
 - a login, a secret or a dashboard: start a wizard
 - a blocker you have tried to get past, with what you tried
