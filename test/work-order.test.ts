@@ -27,7 +27,7 @@ const under = (number: number, over: Partial<NonNullable<Issue["parent"]>> = {})
 });
 const by = (...numbers: number[]) => numbers.map((number) => ({ repo: REPO, number }));
 
-const order = (issues: Issue[], over: Partial<WorkInput> = {}) => orderWork({ repo: REPO, priorityField: true, issues, marks: [], holds: [], pause: null, locks: [], now: NOW, ...over });
+const order = (issues: Issue[], over: Partial<WorkInput> = {}) => orderWork({ repo: REPO, priorityField: true, issues, marks: [], locks: [], now: NOW, ...over });
 const inLine = (issues: Issue[], over: Partial<WorkInput> = {}) => order(issues, over).order.map((i) => i.number);
 
 test("a Low ticket blocking an Urgent spec stands with the Urgent work, also through another ticket", () => {
@@ -117,7 +117,7 @@ test("a spec unblocks what its tickets unblock, not its own tickets", () => {
 	assert.deepEqual(result.order.map((i) => [i.number, i.unblocks]), [[10, 1], [2, 0]]);
 });
 
-test("labelled on-hold, blocked, held, paused or without a Priority: waiting, with the reason", () => {
+test("labelled on-hold, blocked or without a Priority: waiting, with the reason", () => {
 	const issues = [
 		issue(1, { priority: "Low", labels: ["ready-for-agent", "on-hold"] }),
 		issue(2, { priority: "Low", blockedBy: [...by(9), { repo: "o/other", number: 3 }] }),
@@ -127,20 +127,14 @@ test("labelled on-hold, blocked, held, paused or without a Priority: waiting, wi
 		issue(6, { labels: ["needs-triage"] }),
 		issue(9, { labels: ["ready-for-human"] }),
 	];
-	const holds = [{ issue: 4, why: "not before January" }];
-	const result = order(issues, { holds });
-	assert.deepEqual(result.order.map((i) => i.number), [5]);
+	const result = order(issues);
+	assert.deepEqual(result.order.map((i) => i.number), [4, 5]);
 	assert.deepEqual(Object.fromEntries(result.waiting.map((i) => [i.number, i.reason])), {
 		1: "labelled on-hold",
 		2: "blocked by #9, o/other#3",
 		3: "no Priority",
-		4: "held by the standing orders: not before January",
 	});
 
-	const paused = order(issues, { holds, pause: "moving house" });
-	assert.deepEqual(paused.order, []);
-	assert.equal(paused.waiting.find((i) => i.number === 5)?.reason, "paused: moving house");
-	assert.equal(paused.waiting.find((i) => i.number === 3)?.reason, "paused: moving house; no Priority");
 });
 
 test("a repo without a Priority field needs no Priority", () => {
@@ -151,7 +145,7 @@ test("a repo without a Priority field needs no Priority", () => {
 	]);
 });
 
-test("an item marked next stands first, the latest mark first, and never passes a blocker, hold or pause", () => {
+test("an item marked next stands first, the latest mark first, and never passes a blocker or on-hold", () => {
 	const issues = [
 		issue(1, { priority: "Urgent" }),
 		issue(2, { priority: "Low" }),
@@ -162,12 +156,11 @@ test("an item marked next stands first, the latest mark first, and never passes 
 	];
 	const mark = (n: number, hour: number, repo = REPO) => ({ repo, issue: n, at: `2026-12-22T0${hour}:00:00Z` });
 	const marks = [mark(2, 1), mark(3, 2), mark(4, 3), mark(5, 4), mark(6, 5), mark(1, 6, "o/other")];
-	const result = order(issues, { marks, holds: [{ issue: 6, why: "no" }] });
-	assert.deepEqual(result.order.map((i) => i.number), [3, 2, 1]);
-	assert.match(result.order[0].reason, /^next \(marked 2026-12-22T02:00:00Z\) · Low/);
+	const result = order(issues, { marks });
+	assert.deepEqual(result.order.map((i) => i.number), [6, 3, 2, 1]);
+	assert.match(result.order[1].reason, /^next \(marked 2026-12-22T02:00:00Z\) · Low/);
 	// The mark lifts nothing: #1 is Urgent by itself, and #4 stays waiting.
-	assert.deepEqual(result.waiting.map((i) => i.number), [6, 5, 4]);
-	assert.deepEqual(order(issues, { marks, pause: "x" }).order, []);
+	assert.deepEqual(result.waiting.map((i) => i.number), [5, 4]);
 });
 
 test("dependencies in a circle are named, their items wait, and the rest is ordered", () => {
@@ -209,7 +202,7 @@ test("each waiting item says whether an issue blocks it; the items in line do no
 	assert.ok(result.order.length > 0 && result.order.every((i) => !("blocked" in i)));
 });
 
-// The command: `gh` faked on PATH, answering in the shape GitHub does; marks and standing orders in a temp home.
+// The command: `gh` faked on PATH, answering in the shape GitHub does; marks in a temp home.
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../scripts/work-order.ts");
 
 const list = <T>(nodes: T[], totalCount = nodes.length) => ({ totalCount, nodes });
@@ -243,7 +236,7 @@ function fake(issues: unknown, branches: unknown = [branchPage([])]) {
 	const bin = path.join(dir, "bin");
 	const checkout = path.join(dir, "checkout");
 	const agent = path.join(dir, "agent");
-	for (const d of [bin, checkout, path.join(agent, "herr-nilsson")]) fs.mkdirSync(d, { recursive: true });
+	for (const d of [bin, checkout, agent]) fs.mkdirSync(d, { recursive: true });
 	spawnSync("git", ["init", "-q"], { cwd: checkout });
 	spawnSync("git", ["remote", "add", "origin", "git@github.com:O/R.git"], { cwd: checkout });
 	fs.writeFileSync(path.join(dir, "issues.json"), JSON.stringify(issues));
@@ -264,12 +257,11 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 		const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, ...args], { cwd: checkout, env, encoding: "utf8" });
 		return { code: r.status, out: r.stdout, err: r.stderr };
 	};
-	const orders = (text: string) => fs.writeFileSync(path.join(agent, "herr-nilsson", "O_R.orders.md"), text);
-	return { dir, state, checkout, env, run, orders };
+	return { dir, state, checkout, env, run };
 }
 
 test("the command reads GitHub and prints the order with each reason, also with --json", () => {
-	const { dir, run, orders } = fake(
+	const { dir, run } = fake(
 		[
 			issuePage(
 				[
@@ -290,15 +282,13 @@ test("the command reads GitHub and prints the order with each reason, also with 
 		// #5 is started through its open PR's branch, so #4 is its ticket; #7's branch has no PR yet; #9's PR was merged.
 		[branchPage([branch("spec/5-five", 2, 1), branch("spec/7-seven", 0, 0), branch("spec/9-nine", 1, 0), branch("spec/notes", 0, 0)])],
 	);
-	orders("- rule: x\n- hold-spec: #1 waits for David\n");
 	const json = run("--json");
 	assert.equal(json.code, 0, json.err);
 	const result = JSON.parse(json.out);
 	assert.equal(result.repo, "O/R");
-	assert.deepEqual(result.order.map((i: { number: number }) => i.number), [2, 7, 9]);
+	assert.deepEqual(result.order.map((i: { number: number }) => i.number), [2, 1, 7, 9]);
 	assert.deepEqual(result.waiting.map((i: { number: number; reason: string; blocked: boolean }) => [i.number, i.reason, i.blocked]), [
 		[3, "blocked by #2", true],
-		[1, "held by the standing orders: waits for David", false],
 		[6, "labelled on-hold", false],
 	]);
 	const text = run("order", "--repo", "O/R");
@@ -310,15 +300,13 @@ test("the command reads GitHub and prints the order with each reason, also with 
 	assert.doesNotMatch(log, /mutation/);
 });
 
-test("a repo without the field needs none, a pause line holds all, and circles are printed", () => {
+test("a repo without the field needs none, and circles are printed", () => {
 	const nodes = [node(1, { issueFieldValues: prio(), blockedBy: list([blocker(2)]) }), node(2, { issueFieldValues: prio(), blockedBy: list([blocker(1)]) }), node(3, { issueFieldValues: prio() })];
-	const { run, orders } = fake([issuePage(nodes, false, [])]);
+	const { run } = fake([issuePage(nodes, false, [])]);
 	const free = run();
 	assert.equal(free.code, 0, free.err);
 	assert.match(free.out, / 1\. #3 /);
 	assert.match(free.out, /\nDependency circles\n {2}#1, #2\n/);
-	orders("- pause: moving\n");
-	assert.match(run().out, /#3 issue 3 — paused: moving\n/);
 });
 
 test("a read from GitHub that fails or is partial exits non-zero and prints no order", () => {
@@ -340,10 +328,6 @@ test("a read from GitHub that fails or is partial exits non-zero and prints no o
 		assert.equal(r.out, "", name);
 		assert.match(r.err, message, name);
 	}
-	// Standing orders that are there but cannot be read might hold a pause.
-	const unreadable = fake(whole);
-	fs.mkdirSync(path.join(unreadable.dir, "agent", "herr-nilsson", "O_R.orders.md"));
-	assert.equal(unreadable.run().code, 1);
 });
 
 test("Priority comes from the issue field, else from the item on the lowest-numbered open linked project", () => {
@@ -578,7 +562,7 @@ test("order --cached answers from work stored under 6 minutes ago without callin
 	assert.ok(!fs.existsSync(`${file}.try`));
 });
 
-test("order --cached reads marks, holds and the pause fresh, and drops no mark from what it stored", () => {
+test("order --cached reads marks fresh, and drops no mark from what it stored", () => {
 	const gh = fake([issuePage([node(1), node(2), node(3)])], [branchPage([branch("spec/3-three", 0, 0)])]);
 	const { calls } = reads(gh);
 	const marks = path.join(gh.state, "pibbi", "next.json");
@@ -595,18 +579,15 @@ test("order --cached reads marks, holds and the pause fresh, and drops no mark f
 	assert.equal(load().order.find((i: { number: number }) => i.number === 3).next, null);
 	assert.deepEqual(readMarks(marks).map((m) => m.issue), [2, 3]);
 
-	gh.orders("- pause: out of quota\n- hold-spec: #1 David's\n");
-	assert.equal(load().waiting.find((i: { number: number }) => i.number === 1).reason, "paused: out of quota; held by the standing orders: David's");
 	assert.equal(calls(), after, "none of this calls gh");
 
-	gh.orders("");
 	assert.equal(gh.run("--json").code, 0);
 	assert.deepEqual(readMarks(marks).map((m) => m.issue), [2], "a fresh read drops it");
 });
 
 test("--cached is for order only", () => {
 	const { run } = fake([issuePage([node(1)])]);
-	for (const args of [["next", "1"], ["unnext", "1"], ["pause"]]) {
+	for (const args of [["next", "1"], ["unnext", "1"]]) {
 		const r = run(...args, "--cached");
 		assert.equal(r.code, 2, args.join(" "));
 		assert.match(r.err, /usage/);
@@ -657,32 +638,13 @@ test("order --cached finds what it stored under the name asked for, though GitHu
 	assert.equal(calls(), 2, "one read: the issues and the branches");
 });
 
-test("the command marks who David approved, read fresh also with --cached; a record it cannot read approves nobody and says so (#686)", () => {
-	const { run, state } = fake([issuePage([node(1, { issueFieldValues: prio("High") }), node(2, { issueFieldValues: prio("Low") })])]);
-	const record = path.join(state, "herr-nilsson", "dispatch", "o_r.approvals.json");
-	const approved = () => {
-		const r = run("--json", "--cached");
-		assert.equal(r.code, 0, r.err);
-		const { order, approvals } = JSON.parse(r.out);
-		return { approved: order.map((i: { approved: boolean }) => i.approved), approvals };
-	};
-	assert.deepEqual(approved(), { approved: [false, false], approvals: undefined });
-	fs.mkdirSync(path.dirname(record), { recursive: true });
-	fs.writeFileSync(record, JSON.stringify({ version: 1, repo: "O/R", entries: [{ issue: 2, approved: day(20), how: "x" }, { issue: 1, approved: day(20), how: "x", ended: day(21), end: "withdrawn" }] }));
-	assert.deepEqual(approved(), { approved: [false, true], approvals: undefined });
-	assert.match(run().out, / 2\. #2 [^\n]*ago · approved$/m);
-	assert.doesNotMatch(run().out, /#1 [^\n]*approved/);
-	fs.writeFileSync(record, "{");
-	const broken = approved();
-	assert.deepEqual(broken.approved, [false, false]);
-	assert.match(broken.approvals, /is not an approval record/);
-	assert.match(run().out, /is not an approval record/);
-});
-
-test("holds prints the hold-spec lines of the standing orders without reading GitHub (#686)", () => {
-	const { run, orders, dir } = fake([]);
-	assert.deepEqual(JSON.parse(run("holds").out), []);
-	orders("- hold-spec: #4 waits\n- pause: x\n* hold-spec: 7\n");
-	assert.deepEqual(JSON.parse(run("holds", "--repo", "O/R").out), [{ issue: 4, why: "waits" }, { issue: 7, why: "" }]);
-	assert.ok(!fs.existsSync(path.join(dir, "gh.log")));
+test("a leftover standing orders file holds nothing, and pause and holds are no commands (#786)", () => {
+	const { dir, checkout, env, run } = fake([issuePage([node(1)])]);
+	const agent = path.join(dir, "agent", "herr-nilsson");
+	fs.mkdirSync(agent, { recursive: true });
+	fs.writeFileSync(path.join(agent, "O_R.orders.md"), "- hold-spec: #1 waits\n- pause: moving\n");
+	assert.match(run().out, /^Order of O\/R\n 1\. #1 /);
+	for (const command of ["pause", "holds"]) assert.equal(run(command).code, 2, command);
+	const slots = spawnSync("node", ["--experimental-strip-types", path.join(path.dirname(SCRIPT), "slots.ts"), "pause"], { cwd: checkout, env, encoding: "utf8" });
+	assert.equal(slots.status, 2);
 });

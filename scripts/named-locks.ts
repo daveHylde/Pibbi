@@ -134,7 +134,7 @@ function needs(repo: string, of: number, now: Date) {
 		return s.number === number && same(s.repo, spec.repo);
 	});
 	const own = lockNames(labels);
-	const { order, waiting } = orderWork({ ...work, marks: readMarks(marksFile()), holds: [], pause: null, locks: [], now });
+	const { order, waiting } = orderWork({ ...work, marks: readMarks(marksFile()), locks: [], now });
 	// A spec of another repo, or one that is not listed, counts as started work without a Priority.
 	const listed = same(spec.repo, work.repo) ? [...order, ...waiting].find((i) => i.number === number) : undefined;
 	const rank: Rank = listed ?? { number, priority: null, started: true, unblocks: 0, next: null, createdAt: now.toISOString() };

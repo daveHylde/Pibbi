@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
- * The order of all of a repo's work (spec #437, ticket #439): `orderWork` calculates it, `readWork` and `readOrders` get
+ * The order of all of a repo's work (spec #437, ticket #439): `orderWork` calculates it, `readWork` gets
  * it the facts, and run as a command it prints it. It only reads the repo's forge and starts nothing; an `order` that reads
  * it also removes the marks of started items.
  *
@@ -10,16 +10,11 @@
  *                                                            lock is released is still looked up there every time)
  *   work-order.ts next <issue> [--repo <owner/name>]        puts it first until it starts; refused once started
  *   work-order.ts unnext <issue> [--repo <owner/name>]
- *   work-order.ts pause [--repo <owner/name>]               "paused: <why>" under a pause line, else nothing; reads no forge
- *   work-order.ts holds [--repo <owner/name>]               the hold-spec lines as JSON; reads no forge
  *
  * The repo is the checkout's origin unless named: `owner/name` on GitHub, `host[:port]/owner/name` on Gitea (read by
- * lib/forge-work.ts), so that one owner and name on both are two repos. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
- * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. Work that needs a
- * named lock another spec holds waits (named-locks.ts). `slots.ts` hands its order, next and unnext here.
- * Each printed item
- * says whether David approved it (approvals.ts), read fresh also with --cached; under a record it cannot read nobody is
- * approved and `approvals` says why.
+ * lib/forge-work.ts), so that one owner and name on both are two repos. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json.
+ * Work that needs a lock another spec holds waits
+ * (named-locks.ts). `slots.ts` hands its order, next and unnext here.
  * With --json each waiting item also has `blocked`: an open issue blocks it.
  *
  * An issue's Priority is its issue field named Priority, else the Priority field of its item on the board: the repo's
@@ -41,7 +36,6 @@ import { hostnames, isGitHub, onGitea, parseUrl, REPO_NAME } from "./lib/forge-a
 import { giteaRepo } from "./lib/forge-gitea.ts";
 import { runForge } from "./lib/forge-run.ts";
 import { readGiteaStarted, readGiteaWork } from "./lib/forge-work.ts";
-import { active, approvalsFile, readApprovals } from "./approvals.ts";
 import { locked } from "./lock.ts";
 import { blockingHolds, heldLocks, holdText, type Lock, lockNames } from "./named-locks.ts";
 import { REFRESH, remember, storedWork } from "./slot-line.ts";
@@ -69,8 +63,7 @@ export type Issue = {
 	started: boolean;
 };
 export type Mark = { repo: string; issue: number; at: string };
-export type Hold = { issue: number; why: string };
-export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; locks: Lock[]; now: Date };
+export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; locks: Lock[]; now: Date };
 export type Item = {
 	number: number;
 	title: string;
@@ -88,8 +81,6 @@ export type Item = {
 	blocked?: boolean;
 	/** In line: why it stands there. Waiting: what it waits for. */
 	reason: string;
-	/** David approved its start; set on what is printed. */
-	approved?: boolean;
 };
 /** `prioritized`: every open issue with a counted Priority, its own or an inherited one. */
 export type WorkOrder = { order: Item[]; waiting: Item[]; circles: number[][]; prioritized: number[] };
@@ -132,9 +123,9 @@ export function specs(repo: string, issues: Map<number, Issue>) {
 }
 
 export function orderWork(input: WorkInput): WorkOrder {
-	const { repo, priorityField, marks, holds, pause, locks, now } = input;
+	const { repo, priorityField, marks, locks, now } = input;
 	const issues = new Map(input.issues.map((i) => [i.number, i]));
-	const { specParent, owner, isSpec } = specs(repo, issues);
+	const { specParent, owner } = specs(repo, issues);
 
 	const blocks = new Map<number, number[]>();
 	for (const issue of issues.values()) {
@@ -196,9 +187,6 @@ export function orderWork(input: WorkInput): WorkOrder {
 		const item = { number: n, title: issue.title, priority, started: issue.started, tickets: group.filter((m) => m !== n).length, unblocks, next, createdAt: issue.createdAt };
 
 		const why: string[] = [];
-		if (pause !== null) why.push(`paused: ${pause}`);
-		const hold = holds.find((h) => h.issue === n);
-		if (hold) why.push(`held by the standing orders: ${hold.why}`);
 		if (issue.labels.includes("on-hold")) why.push("labelled on-hold");
 		if (issue.blockedBy.length) why.push(`blocked by ${issue.blockedBy.map((b) => `${same(b.repo, repo) ? "" : b.repo}#${b.number}`).join(", ")}`);
 		const circle = circleOf.get(n);
@@ -244,7 +232,7 @@ export const inOrder = (a: Rank, b: Rank) =>
 	Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
 	a.number - b.number;
 
-/** The file's text; undefined when there is none. Any other failure throws: a mark or a pause must not go unseen. */
+/** The file's text; undefined when there is none. Any other failure throws: a mark or a lock must not go unseen. */
 export function readIfThere(file: string): string | undefined {
 	try {
 		return readFileSync(file, "utf8");
@@ -288,15 +276,6 @@ export function dropMark(file: string, repo: string, ...issues: number[]): boole
 		const kept = marks.filter((m) => !issues.some((issue) => marked(m, repo, issue)));
 		return kept.length < marks.length ? kept : undefined;
 	});
-}
-
-/** herr-nilsson's standing orders for the repo. */
-export function readOrders(repo: string): { holds: Hold[]; pause: string | null } {
-	const agent = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
-	const text = readIfThere(join(agent, "herr-nilsson", `${repo.replaceAll("/", "_")}.orders.md`)) ?? "";
-	const holds = [...text.matchAll(/^[-*] *hold-spec: *#?(\d+)(?!\d)(.*)$/gm)].map((m) => ({ issue: Number(m[1]), why: m[2].trim() }));
-	const pause = /^[-*] *pause:(.*)$/m.exec(text);
-	return { holds, pause: pause ? pause[1].trim() : null };
 }
 
 type List<T> = { totalCount: number; nodes: T[] };
@@ -441,7 +420,7 @@ export function originRepo(cwd?: string, env = process.env): string {
 }
 
 function print(repo: string, { order, waiting, circles }: WorkOrder) {
-	const line = (i: Item) => `#${i.number} ${i.title} — ${i.reason}${i.approved ? " · approved" : ""}`;
+	const line = (i: Item) => `#${i.number} ${i.title} — ${i.reason}`;
 	const out = [`Order of ${repo}`, ...order.map((i, at) => `${String(at + 1).padStart(2)}. ${line(i)}`)];
 	if (waiting.length) out.push("Waiting", ...waiting.map((i) => `  ${line(i)}`));
 	if (circles.length) out.push("Dependency circles", ...circles.map((c) => `  ${c.map((n) => `#${n}`).join(", ")}`));
@@ -474,19 +453,14 @@ export function main(args: string[]): number {
 	const cached = rest.includes("--cached");
 	const [command = "order", target, ...extra] = rest.filter((a) => a !== "--json" && a !== "--cached");
 	const issue = Number(/^#?([1-9]\d*)$/.exec(target ?? "")?.[1]);
-	const usable = command === "order" ? target === undefined : command === "pause" || command === "holds" ? target === undefined && !json : (command === "next" || command === "unnext") && issue > 0 && !json;
+	const usable = command === "order" ? target === undefined : (command === "next" || command === "unnext") && issue > 0 && !json;
 	if (!usable || (cached && command !== "order") || extra.length || (at >= 0 && !REPO_NAME.test(named ?? ""))) {
-		console.error("usage: work-order.ts [order] [--json] [--cached] | next <issue> | unnext <issue> | pause | holds, each with [--repo <owner/name>]");
+		console.error("usage: work-order.ts [order] [--json] [--cached] | next <issue> | unnext <issue>, each with [--repo <owner/name>]");
 		return 2;
 	}
 	try {
 		const repo = named ?? originRepo();
-		if (command === "pause") {
-			const { pause } = readOrders(repo);
-			if (pause !== null) console.log(`paused: ${pause}`);
-		} else if (command === "holds") {
-			console.log(JSON.stringify(readOrders(repo).holds));
-		} else if (command === "next") {
+		if (command === "next") {
 			if (readStarted(repo).has(issue)) throw new Error(`#${issue} of ${repo} has started: a next mark ends when work starts`);
 			addMark(marksFile(), repo, issue, new Date());
 			console.log(`#${issue} of ${repo} is next`);
@@ -496,20 +470,9 @@ export function main(args: string[]): number {
 			// What is stored keeps its marks: it may show as started what no longer is, and `next` asks the forge itself.
 			const stored = cached ? storedWork(repo) : undefined;
 			const work = stored && Date.now() >= stored.at && Date.now() - stored.at < REFRESH ? stored.work : readFresh(repo);
-			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), locks: heldLocks(), now: new Date() });
-			let approved = new Set<number>();
-			let approvals: string | undefined;
-			try {
-				approved = active(readApprovals(approvalsFile(repo)) ?? []);
-			} catch (error) {
-				approvals = (error as Error).message;
-			}
-			for (const item of [...result.order, ...result.waiting]) item.approved = approved.has(item.number);
-			if (json) console.log(JSON.stringify({ repo: work.repo, ...result, approvals }));
-			else {
-				print(work.repo, result);
-				if (approvals) console.log(`Nothing is approved: ${approvals}`);
-			}
+			const result = orderWork({ ...work, marks: readMarks(marksFile()), locks: heldLocks(), now: new Date() });
+			if (json) console.log(JSON.stringify({ repo: work.repo, ...result }));
+			else print(work.repo, result);
 		}
 		return 0;
 	} catch (error) {

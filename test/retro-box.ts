@@ -276,13 +276,10 @@ export function log(b: Box, id: string, at: string, calls: { name: string; argum
 
 export const removal = (part: string) => suggestion({ title: `Load ${part.split(":")[1]} on demand`, kind: "skill", problems: [], remove: part });
 
-/** An approval record to add to, as a served repo has, and what the urgent fix wrote. */
+/** What the urgent fix wrote. */
 export function ownBox() {
 	const b = box();
 	const state = path.join(b.T, "home", "state");
-	const approvals = path.join(state, "herr-nilsson", "dispatch", "o_x.approvals.json");
-	fs.mkdirSync(path.dirname(approvals), { recursive: true });
-	fs.writeFileSync(approvals, JSON.stringify({ version: 1, repo: "o/x", entries: [] }));
 	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", labels: [], body: "" }));
 	// herr-nilsson's claimed inbox, and no real herdr
 	const inbox = path.join(state, "herr-nilsson", "mail", "herr-nilsson");
@@ -303,7 +300,6 @@ export function ownBox() {
 	write("README.md", `Read the [guide](docs/old.md) first.\nSee [kept](docs/kept.md).\nRun \`bun run typechek\` then.\n${REPEATED}\nOnce only, this line stands alone.\n${REPEATED}\n`);
 	return {
 		...b,
-		approved: () => json(approvals).entries.map((e: { issue: number }) => e.issue),
 		marked: () => (json(path.join(state, "pibbi", "next.json"))?.marks ?? []).map((m: { issue: number }) => m.issue),
 		mail,
 		filed: () => (gh().match(/^issue create .*$/gm) ?? []).length,

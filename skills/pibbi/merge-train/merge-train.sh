@@ -9,7 +9,8 @@
 #   - conflicts with main (DIRTY; on Gitea, which also says so while it is still checking, DIRTY two rounds in a row
 #     on one head);
 #   - stays BLOCKED with no check failing or running for 3 rounds (review or threads open);
-#   - is labelled needs-human: a human verifies it first, then the label comes off.
+#   - is labelled needs-human: a human verifies it first, then the label comes off;
+#   - is a draft: it is not finished.
 # Pulled and merged PRs are lines in that log, and status.json's last_pulled and last_merged.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
 # (schema in SKILL.md).
@@ -124,6 +125,7 @@ while :; do
   fi
   queued=$(jq -r '.[] | select(.autoMergeRequest != null) | "\(.number) \(.mergeStateStatus) \(.headRefOid)"' <<<"$prs")
   held=$(jq -r '.[] | select(.autoMergeRequest != null) | select([.labels[]?.name | ascii_downcase] | index("needs-human")) | .number' <<<"$prs")
+  drafts=$(jq -r '.[] | select(.autoMergeRequest != null and .isDraft) | .number' <<<"$prs")
   ci=() pulled=()
 
   # Tracked PRs that left the queue: merged, closed, or auto-merge turned off by someone.
@@ -148,6 +150,7 @@ while :; do
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
     [ "$mss" = DIRTY ] || rm -f "$state/dirty-$n"
     if grep -qx "$n" <<<"$held"; then pull "$n" "it is labelled needs-human: a human verifies it first" "approved"; continue; fi
+    if grep -qx "$n" <<<"$drafts"; then pull "$n" "it is a draft" "ready"; continue; fi
     if [ -n "${unread[$n]:-}" ]; then in_flight=1; continue; fi
     if [ "$mss" = DIRTY ]; then
       if [ $gitea = 0 ] || [ "$(cat "$state/dirty-$n" 2>/dev/null)" = "$sha" ]; then pull "$n" "it conflicts with main"

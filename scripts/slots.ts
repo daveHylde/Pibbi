@@ -8,7 +8,7 @@
  *   slots.ts line …                               who is next for a free slot: slot-line.ts
  *   slots.ts line fits heavy --size <s>           whether a job last in line would start now: yes or no
  *   slots.ts line size …                          the size of a heavy job, from its earlier runs: heavy-size.ts
- *   slots.ts order|next|unnext|pause …            the order of a repo's work, its next marks and its pause: work-order.ts
+ *   slots.ts order|next|unnext …                  the order of a repo's work and its next marks: work-order.ts
  *   slots.ts take <ticket>                        take the named locks its spec needs: all or none, exit 3 to wait
  *   slots.ts tickets <spec> [--json]              per open ticket: can start, or what it waits for
  *   slots.ts locks [--json] | unlock <lock>       the named locks held, and release one by hand: named-locks.ts
@@ -56,7 +56,7 @@ type Env = NodeJS.ProcessEnv;
 /** The laptop's numbers. */
 const DEFAULTS: Machine = { heavy: 2 };
 const USAGE =
-	"usage: slots.ts status [--json] | order [--json] [--cached] | next|unnext <issue> | pause | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
+	"usage: slots.ts status [--json] | order [--json] [--cached] | next|unnext <issue> | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
 
 export function machine(env: Env = process.env): Machine {
 	const file = env.SLOTS_MACHINE_FILE || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "slots", `${hostname()}.json`);
@@ -126,7 +126,7 @@ export function status(env: Env = process.env, at = new Date()): Status {
 function main(args: string[]): number {
 	const [command, ...rest] = args;
 	if (command === "line") return lineCommand(rest);
-	if (command === "order" || command === "next" || command === "unnext" || command === "pause") return workOrder(args);
+	if (command === "order" || command === "next" || command === "unnext") return workOrder(args);
 	if (command === "take" || command === "tickets" || command === "locks" || command === "unlock") return namedLocks(args, originRepo);
 	if (command === "status" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--json"))) {
 		const s = status();

@@ -7,8 +7,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, posix, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 
+import { MARK } from "../extensions/issue-mark-lib.ts";
 import { agentDirPath } from "../extensions/settings-file.ts";
 import { type Edit, editsOf, verified } from "./retro-edits.ts";
 import { protectedReason } from "./retro-protected.ts";
@@ -345,12 +345,21 @@ export function createLabel(forge: Forge, repo: string, label: string): void {
 	}
 }
 
-/** The open issue gathering this repo's small fixes, with its body. */
+/** Whether a session works on the issue, by its mark, or an open pull request is for it. */
+function started(repo: string, issue: number, labels: { name: string }[], forge: Forge): boolean {
+	if (labels.some((label) => label.name.startsWith(MARK))) return true;
+	// the mark goes when the session closes; its pull request stays
+	const prs = JSON.parse(forge(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json", "headRefName,closingIssuesReferences"])) as { headRefName: string; closingIssuesReferences: { number: number }[] }[];
+	const branch = new RegExp(`^(spec/)?${issue}-`);
+	return prs.some((pr) => branch.test(pr.headRefName) || pr.closingIssuesReferences.some((closed) => closed.number === issue));
+}
+
+/** The open issue gathering this repo's small fixes, with its body, while no session has started on it. */
 function gathering(ledger: Ledger, repo: string, forge: Forge): { issue: number; body: string } | undefined {
 	const known = ledger.small?.find((s) => s.repo === repo);
 	if (!known) return undefined;
-	const { state, body } = JSON.parse(forge(["issue", "view", String(known.issue), "-R", repo, "--json", "state,body"])) as { state: string; body: string };
-	return state === "OPEN" ? { issue: known.issue, body } : undefined;
+	const { state, body, labels } = JSON.parse(forge(["issue", "view", String(known.issue), "-R", repo, "--json", "state,body,labels"])) as { state: string; body: string; labels: { name: string }[] };
+	return state === "OPEN" && !started(repo, known.issue, labels, forge) ? { issue: known.issue, body } : undefined;
 }
 
 /** Files the fix, or adds a small one to its repo's issue, marks an urgent one next. */

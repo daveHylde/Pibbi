@@ -181,9 +181,9 @@ function lastWork(repo: string, env: Env, now: number): { at: number; work: Work
 /** What ranks a waiter beside its wait: David's own, its spec's place, or "none" when the order has no such spec. */
 type Standing = "own" | "none" | Item;
 
-/** The repo's work in order. Holds and the pause stop starting, not the jobs of what runs: what waits keeps its place. */
+/** The repo's work in order. What waits keeps its place. */
 export function itemsOf(read: Work, env: Env, now: number): Item[] {
-	const { order, waiting } = orderWork({ ...read, marks: readMarks(marksFile(env)), holds: [], pause: null, locks: [], now: new Date(now) });
+	const { order, waiting } = orderWork({ ...read, marks: readMarks(marksFile(env)), locks: [], now: new Date(now) });
 	return [...order, ...waiting];
 }
 

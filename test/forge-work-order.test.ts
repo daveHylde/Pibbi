@@ -1,6 +1,6 @@
 /**
  * The work order, slots, slot line and named locks on a throwaway Gitea (ticket #595): the commands run as their callers
- * run them. GitHub is a fake `gh` on PATH; state, standing orders and the machine file are the test's own.
+ * run them. GitHub is a fake `gh` on PATH; state and the machine file are the test's own.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -167,35 +167,17 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 
 	test("repositories of one owner and name on GitHub and Gitea are not mixed up", () => {
 		assert.equal(ok(["next", String(ids.low)]), `#${ids.low} of ${key} is next`);
-		fs.writeFileSync(path.join(dir, "agent/herr-nilsson/tester_app.orders.md"), "- pause: GitHub only\n");
 		const there = order();
 		assert.equal(there.order[0].number, ids.low);
 		const here = order(hub);
 		assert.equal(here.repo, "tester/app");
-		assert.deepEqual(numbers(here.order), []);
-		assert.equal(found(here.waiting, 1).reason, "paused: GitHub only");
-		assert.equal(ok(["pause"]), "");
 		// By name, from anywhere: the host says which.
 		assert.equal(order(hub, "--repo", key).order[0].number, ids.low);
 		assert.equal(order(app, "--repo", "tester/app").repo, "tester/app");
 		assert.equal(ok(["unnext", String(ids.low), "--repo", key], hub), `#${ids.low} of ${key} is no longer next`);
-		fs.rmSync(path.join(dir, "agent/herr-nilsson/tester_app.orders.md"));
 		assert.equal(slots(["order", "--repo", "github.com/tester/app"]).status, 2);
 		const cached = fs.readdirSync(path.join(dir, "state/slots/order")).filter((f) => f.endsWith(".json"));
 		assert.equal(cached.length, 2, cached.join());
-
-		// David's yes to one is no yes to the other: the Gitea checkout records its own.
-		const approvals = fileURLToPath(new URL("../scripts/approvals.ts", import.meta.url));
-		const approval = (command: string, cwd: string) => {
-			const done = run(process.execPath, ["--experimental-strip-types", approvals, command, String(ids.low)], cwd);
-			assert.equal(done.status, 0, done.stderr);
-		};
-		const approved = () => [order(), order(hub)].map((o) => [...o.order, ...o.waiting].some((i: any) => i.number === ids.low && i.approved));
-		approval("approve", app);
-		assert.deepEqual(approved(), [true, false]);
-		approval("withdraw", app);
-		approval("approve", hub);
-		assert.deepEqual(approved(), [false, true]);
 	});
 
 	test("specs of both forges share the machine's slots in one order", async (t) => {

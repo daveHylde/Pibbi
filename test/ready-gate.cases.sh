@@ -193,6 +193,16 @@ test_lists_what_is_missing() {
   [[ $OUT == *"2 unresolved review threads"* ]] || fail "thread count not named: $OUT"
 }
 
+test_a_draft_is_not_ready() {
+  setup_gate
+  jq '.isDraft = true' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  run_gate 12
+  [ "$CODE" = 1 ] || fail "exit $CODE, not not-ready (1): $OUT"
+  [[ $OUT == *"it is a draft"* ]] || fail "draft not named: $OUT"
+  queued && fail "queued a draft"
+  true
+}
+
 test_needs_human_and_red_ci_queue_nothing() {
   setup_gate
   ready_pr 12 spec/7-thing needs-human

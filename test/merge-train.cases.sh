@@ -84,6 +84,15 @@ test_a_failed_pr_is_rerun_once_then_pulled_and_the_train_moves_on() {
   grep -q '.*pulled #9' "$T/train.log" || fail "not reported: $(cat "$T/train.log")"
 }
 
+test_a_queued_draft_is_pulled() {
+  setup_train
+  echo "[$(pr 9 CLEAN | jq -c '.isDraft = true')]" >"$T/gh/prs.json"
+  checks 9 pass
+  run_train
+  grep -qx 'pr merge 9 --disable-auto' "$T/gh.log" || fail "did not pull the draft #9"
+  grep -q 'pulled #9 from the train: it is a draft' "$T/train.log" || fail "not reported: $(cat "$T/train.log")"
+}
+
 test_a_conflicting_pr_is_pulled() {
   setup_train
   echo "[$(pr 9 DIRTY)]" >"$T/gh/prs.json"

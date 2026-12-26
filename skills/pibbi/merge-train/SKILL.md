@@ -7,7 +7,7 @@ The **train** is `merge-train.sh` beside this file: a script, no model, that lan
 repo that have auto-merge on, one at a time. Each round (every 60 s) it brings the oldest BEHIND PR level with main, but only while no other
 queued PR has CI running, so every PR merges on its own green run instead of racing the others back behind main.
 A queued PR labelled `needs-human` (a human verifies it before it merges) is pulled at once: queue it again once
-the human approves and the label is off.
+the human approves and the label is off. So is a queued draft: queue it again once it is ready.
 
 ## 1. Queue a PR
 
