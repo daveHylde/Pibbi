@@ -12,6 +12,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { capSettings } from "../extensions/command-cap.ts";
 import { unwrapped } from "../extensions/heavy-in-front.ts";
 
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const EXTENSION = fileURLToPath(new URL("../extensions/heavy-in-front.ts", import.meta.url));
 // Registers a bash tool of its own, as in a main session and a normal subagent.
 const ROWS = fileURLToPath(new URL("../extensions/tool-rows.ts", import.meta.url));
@@ -41,8 +42,8 @@ writeFileSync(
 });`,
 );
 
-/** What the bash tool said when the model called it in a session with these extensions; none is an `isolated` subagent. */
-async function bash(command: string, { extensions = [EXTENSION], settings = {}, timeout, brokenSettings = false }: { extensions?: string[]; settings?: Record<string, unknown>; timeout?: number; brokenSettings?: boolean } = {}) {
+/** What the bash tool said when the model called it in a session with these extensions. */
+async function bash(command: string, { extensions = [], settings = {}, timeout, brokenSettings = false }: { extensions?: string[]; settings?: Record<string, unknown>; timeout?: number; brokenSettings?: boolean } = {}) {
 	const settingsManager = SettingsManager.inMemory(settings);
 	const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager, noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noContextFiles: true, noPromptTemplates: true, noThemes: true });
 	await resourceLoader.reload();
@@ -69,25 +70,35 @@ async function bash(command: string, { extensions = [EXTENSION], settings = {}, 
 	return { output: result.content.map((c: any) => c.text).join("").trim(), shown, asked: call.arguments.command, typedByUser };
 }
 
+test("Pi's loader loads the extension, which puts the rewrite in the bash tool", { timeout: 60_000 }, () => {
+	const load = `
+		import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+		const [dir, extension] = process.argv.slice(1);
+		const loader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager: SettingsManager.inMemory(), noExtensions: true, additionalExtensionPaths: [extension], noSkills: true, noContextFiles: true, noPromptTemplates: true, noThemes: true });
+		await loader.reload();
+		const { errors } = loader.getExtensions();
+		console.log(errors.length, typeof globalThis[Symbol.for("pibbi.command-cap")]?.rewrite);`;
+	// In a process without coverage: jiti compiles the extension's imports itself, and its offsets would spoil theirs.
+	const env = { ...process.env, NODE_V8_COVERAGE: undefined, JITI_FS_CACHE: "false" };
+	const result = spawnSync(process.execPath, ["--input-type=module", "-e", load, "--", dir, EXTENSION], { cwd: ROOT, env, encoding: "utf8", timeout: 50_000 });
+	assert.equal(result.stdout, "0 function\n", result.stderr);
+});
+
+// The sessions below have the module imported here, as the one above has Pi's copy. None is an `isolated` subagent.
 test("a test or build runs through heavy, and the tool row keeps the command as typed", { timeout: 60_000 }, async () => {
 	const { output, shown } = await bash("npm test");
 	assert.equal(output, "heavy: npm test\nnpm ran");
 	assert.deepEqual(shown, ["npm test"]);
+	assert.equal((await bash("echo npm test")).output, "npm test");
 });
 
-test("an isolated subagent's command does too, and another command is left alone", { timeout: 60_000 }, async () => {
-	assert.equal((await bash("npm test", { extensions: [] })).output, "heavy: npm test\nnpm ran");
-	assert.equal((await bash("echo npm test", { extensions: [] })).output, "npm test");
-});
-
-test("RTK's rewrite ends up under heavy exactly once, loaded before or after", { timeout: 60_000 }, async () => {
-	for (const extensions of [[rtk, EXTENSION], [EXTENSION, rtk]])
-		assert.equal((await bash("npm test", { extensions })).output, "heavy: rtk npm test\nrtk: npm test", extensions.join(" "));
+test("RTK's rewrite ends up under heavy exactly once", { timeout: 60_000 }, async () => {
+	assert.equal((await bash("npm test", { extensions: [rtk] })).output, "heavy: rtk npm test\nrtk: npm test");
 });
 
 test("tool-rows' bash tool does too, with RTK before or after", { timeout: 60_000 }, async () => {
-	assert.equal((await bash("npm test", { extensions: [ROWS, EXTENSION] })).output, "heavy: npm test\nnpm ran");
-	for (const extensions of [[rtk, ROWS, EXTENSION], [EXTENSION, ROWS, rtk]])
+	assert.equal((await bash("npm test", { extensions: [ROWS] })).output, "heavy: npm test\nnpm ran");
+	for (const extensions of [[rtk, ROWS], [ROWS, rtk]])
 		assert.equal((await bash("npm test", { extensions })).output, "heavy: rtk npm test\nrtk: npm test", extensions.join(" "));
 });
 
@@ -102,7 +113,7 @@ test("settings that cannot be read do not stop the command", { timeout: 60_000 }
 
 test("a timeout on a command that got heavy says that it counted the wait", { timeout: 60_000 }, async () => {
 	const note = /the timeout counted the wait for a slot too.*`timeout 600 npm test`/;
-	for (const extensions of [[], [ROWS, EXTENSION]]) {
+	for (const extensions of [[], [ROWS]]) {
 		assert.match((await bash("sleep 3 && npm test", { extensions, timeout: 1 })).output, note);
 		assert.doesNotMatch((await bash("sleep 3 && echo done", { extensions, timeout: 1 })).output, note);
 		assert.doesNotMatch((await bash("sleep 3 && heavy npm test", { extensions, timeout: 1 })).output, note);
