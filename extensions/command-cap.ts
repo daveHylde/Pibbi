@@ -33,6 +33,13 @@ interface Settings extends Cap {
 	slice: string;
 	/** Stands for this process's cgroup path. */
 	self?: string;
+	/**
+	 * Told what each of a session's commands used (#781, heavy-in-front.ts): its time, and the CPU time of its scope, read
+	 * every `period` ms while it ran, so at most that much short. A `heavy` job has a scope of its own and is not in it.
+	 */
+	ran?: { period: number; tell(command: string, cwd: string, ms: number, cpuUs: number, session: object): void };
+	/** What runs instead of a bash tool call's command (#781, heavy-in-front.ts). */
+	rewrite?(command: string, session: object): string;
 }
 
 // The caps are fixed; only tests set others. On globalThis: pi loads every extension as its own module instance.
@@ -45,6 +52,20 @@ export const capSettings: Settings = ((globalThis as { [key: symbol]: unknown })
 
 /** The session of each session manager: what a tool call knows of its session, across a reload too. */
 const sessions: WeakMap<object, any> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.command-cap.sessions")] ??= new WeakMap()) as WeakMap<object, any>;
+
+/** The environments of the calls whose command was rewritten: a timeout of theirs says what it counted. */
+const rewritten: WeakSet<object> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.command-cap.rewritten")] ??= new WeakSet()) as WeakSet<object>;
+
+const WAIT_NOTE = "\nheavy: the timeout counts any wait for a slot too (`heavy` was added to this command). Put `timeout` inside the command, before the test or build: `timeout 600 npm test`.\n";
+
+/** The `spawnHook` of a session's bash tool, `marks` added to the environment. Only the tool's calls pass it, not `!`. */
+export const bashSpawnHook = (sessionManager: object | undefined, marks?: NodeJS.ProcessEnv) => (spawn: { command: string; cwd: string; env: NodeJS.ProcessEnv }) => {
+	const session = sessionManager && sessions.get(sessionManager);
+	const command = (session && capSettings.rewrite?.(spawn.command, session)) || spawn.command;
+	const env = { ...spawn.env, ...marks };
+	if (command !== spawn.command) rewritten.add(env);
+	return { ...spawn, command, env };
+};
 
 /** In a unit's description, so that a later process can tell whether the one that reads why it failed still lives. */
 const OWNER = "Pibbi command of process ";
@@ -239,6 +260,8 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 		}
 	};
 	const scope = {
+		/** The CPU time of everything that has run in the scope, in µs; 0 once it is gone. */
+		cpu: () => Number(/^usage_usec (\d+)/m.exec(read("cpu.stat"))?.[1] ?? 0),
 		/** The message, once the command was stopped at its cap. */
 		message: undefined as string | undefined,
 		/** Resolves with `message` when there is one. */
@@ -304,7 +327,7 @@ function watchScope(unit: string, dir: string, cap: Cap) {
  */
 export function cappedBashOperations(options?: { shellPath?: string; session?: object; commandPrefix?: string }): BashOperations {
 	const local = createLocalBashOperations(options);
-	return {
+	const capped: BashOperations = {
 		async exec(command, cwd, run) {
 			const at = place();
 			if (!at || Buffer.byteLength(command) > MAX_COMMAND_BYTES) return local.exec(command, cwd, run);
@@ -318,12 +341,18 @@ export function cappedBashOperations(options?: { shellPath?: string; session?: o
 
 			let scope: ReturnType<typeof watchScope> | undefined;
 			const read = markReader(made);
+			const measure = options?.session ? capSettings.ran : undefined;
+			const started = Date.now();
+			let cpu = 0;
+			let sampler: ReturnType<typeof setInterval> | undefined;
+			const sample = () => (cpu = Math.max(cpu, scope?.cpu() ?? 0));
 			const onData = (data: Buffer) => {
 				if (scope) return run.onData(data);
 				// The mark may share a chunk with the command's stderr.
 				const marked = read(data);
 				if (!marked) return;
 				scope = marked.scope;
+				if (measure) sampler = setInterval(sample, measure.period).unref();
 				if (marked.rest.length) run.onData(marked.rest);
 			};
 			const tell = () => {
@@ -353,7 +382,21 @@ export function cappedBashOperations(options?: { shellPath?: string; session?: o
 				throw error;
 			} finally {
 				clearTimeout(timer);
+				clearInterval(sampler);
+				const session = options?.session && sessions.get(options.session);
+				sample();
+				if (measure && session && scope) measure.tell(command, cwd, Date.now() - started, cpu, session);
 				run.signal?.removeEventListener("abort", kill);
+			}
+		},
+	};
+	return {
+		async exec(command, cwd, run) {
+			try {
+				return await capped.exec(command, cwd, run);
+			} catch (error) {
+				if (run.env && rewritten.has(run.env) && String((error as Error).message).startsWith("timeout:")) run.onData(Buffer.from(WAIT_NOTE));
+				throw error;
 			}
 		},
 	};
@@ -419,6 +462,7 @@ proto._refreshToolRegistry = function (options: unknown) {
 			commandPrefix,
 			shellPath,
 			operations: cappedBashOperations({ shellPath, session: this.sessionManager, commandPrefix }),
+			spawnHook: bashSpawnHook(this.sessionManager),
 		});
 		this._baseToolDefinitions.set("bash", Object.assign(definition, { pibbiCapped: true }));
 	}

@@ -8,6 +8,7 @@
  *   slots.ts line …                               who is next for a free slot: slot-line.ts
  *   slots.ts line fits heavy --size <s>           whether a job last in line would start now: yes or no
  *   slots.ts line size …                          the size of a heavy job, from its earlier runs: heavy-size.ts
+ *   slots.ts rewrite -- <command>                 the command with `heavy` in front of its tests and builds: heavy-rewrite.ts
  *   slots.ts order|next|unnext …                  the order of a repo's work and its next marks: work-order.ts
  *   slots.ts take <ticket>                        take the named locks its spec needs: all or none, exit 3 to wait
  *   slots.ts tickets <spec> [--json]              per open ticket: can start, or what it waits for
@@ -32,6 +33,7 @@ import type { Size } from "./heavy-size.ts";
 import { cost, isRoom, type Job, type Room, runningJobs, used } from "./room.ts";
 import { lineCommand, readLine, SILENT } from "./slot-line.ts";
 import { originRepo, main as workOrder } from "./work-order.ts";
+import { rewrite } from "./heavy-rewrite.ts";
 
 export { heldLocks, takeLocks, ticketStates, unlock } from "./named-locks.ts";
 
@@ -56,7 +58,7 @@ type Env = NodeJS.ProcessEnv;
 /** The laptop's numbers. */
 const DEFAULTS: Machine = { heavy: 2 };
 const USAGE =
-	"usage: slots.ts status [--json] | order [--json] [--cached] | next|unnext <issue> | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
+	"usage: slots.ts status [--json] | order [--json] [--cached] | next|unnext <issue> | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>] | rewrite -- <command>";
 
 export function machine(env: Env = process.env): Machine {
 	const file = env.SLOTS_MACHINE_FILE || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "slots", `${hostname()}.json`);
@@ -126,6 +128,10 @@ export function status(env: Env = process.env, at = new Date()): Status {
 function main(args: string[]): number {
 	const [command, ...rest] = args;
 	if (command === "line") return lineCommand(rest);
+	if (command === "rewrite" && rest.length === 2 && rest[0] === "--") {
+		process.stdout.write(rewrite(rest[1]!));
+		return 0;
+	}
 	if (command === "order" || command === "next" || command === "unnext") return workOrder(args);
 	if (command === "take" || command === "tickets" || command === "locks" || command === "unlock") return namedLocks(args, originRepo);
 	if (command === "status" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--json"))) {
