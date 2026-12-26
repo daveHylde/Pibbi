@@ -33,6 +33,11 @@ interface Settings extends Cap {
 	slice: string;
 	/** Stands for this process's cgroup path. */
 	self?: string;
+	/**
+	 * Told what each of a session's commands used (#781, heavy-in-front.ts): its time, and the CPU time of its scope, read
+	 * every `period` ms while it ran, so at most that much short. A `heavy` job has a scope of its own and is not in it.
+	 */
+	ran?: { period: number; tell(command: string, cwd: string, ms: number, cpuUs: number, session: object): void };
 }
 
 // The caps are fixed; only tests set others. On globalThis: pi loads every extension as its own module instance.
@@ -239,6 +244,8 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 		}
 	};
 	const scope = {
+		/** The CPU time of everything that has run in the scope, in µs; 0 once it is gone. */
+		cpu: () => Number(/^usage_usec (\d+)/m.exec(read("cpu.stat"))?.[1] ?? 0),
 		/** The message, once the command was stopped at its cap. */
 		message: undefined as string | undefined,
 		/** Resolves with `message` when there is one. */
@@ -318,12 +325,18 @@ export function cappedBashOperations(options?: { shellPath?: string; session?: o
 
 			let scope: ReturnType<typeof watchScope> | undefined;
 			const read = markReader(made);
+			const measure = options?.session ? capSettings.ran : undefined;
+			const started = Date.now();
+			let cpu = 0;
+			let sampler: ReturnType<typeof setInterval> | undefined;
+			const sample = () => (cpu = Math.max(cpu, scope?.cpu() ?? 0));
 			const onData = (data: Buffer) => {
 				if (scope) return run.onData(data);
 				// The mark may share a chunk with the command's stderr.
 				const marked = read(data);
 				if (!marked) return;
 				scope = marked.scope;
+				if (measure) sampler = setInterval(sample, measure.period).unref();
 				if (marked.rest.length) run.onData(marked.rest);
 			};
 			const tell = () => {
@@ -353,6 +366,10 @@ export function cappedBashOperations(options?: { shellPath?: string; session?: o
 				throw error;
 			} finally {
 				clearTimeout(timer);
+				clearInterval(sampler);
+				const session = options?.session && sessions.get(options.session);
+				sample();
+				if (measure && session && scope) measure.tell(command, cwd, Date.now() - started, cpu, session);
 				run.signal?.removeEventListener("abort", kill);
 			}
 		},

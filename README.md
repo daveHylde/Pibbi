@@ -600,6 +600,24 @@ but room: cores and memory, by its size.
 waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
 number of jobs at once.
 
+### Tests and builds take a slot by themselves
+
+In a Pi session with `heavy` on PATH, each bash command is rewritten before it runs: `heavy` goes directly before each
+test and build, after env assignments and before `timeout` (`cd x && CI=1 heavy timeout 600 npm test`), for the main
+session and every subagent ([`extensions/heavy-in-front.ts`](extensions/heavy-in-front.ts)). It works with
+pi-rtk-optimizer, whose command the slot goes in front of. The tool row shows the command as the agent wrote it.
+
+- The list of tests and builds is [`scripts/heavy-rewrite.ts`](scripts/heavy-rewrite.ts). Lint, formatting and type
+  checks are not on it.
+- Unchanged: a command that has `heavy`, Jobbi's integration tests and `check:fast` (their scripts take the slot),
+  anything in quotes or a heredoc (`bash -c 'npm test'`), and a command that cannot be read for certain.
+- The wait for a slot counts against a timeout on the tool call, not against a `timeout` in the command.
+- A command of over 30 seconds that kept more than 2 cores busy outside a `heavy` job is a line in
+  `~/.local/state/heavy/unwrapped.jsonl`, with its programs and no arguments. It is measured where the command has a
+  scope of its own (below): not on macOS, nor in a session that itself runs in a `heavy` job.
+- `"pibbi": { "heavyInFront": false }` in Pi's `settings.json` turns it off.
+- Other harnesses: `heavy --rewrite '<command>'` prints the command to run.
+
 ## Command caps
 
 A bash command has a **cap**: 2048 processes and threads, 12 GB of memory and 2 GB of swap. A command that reaches it
