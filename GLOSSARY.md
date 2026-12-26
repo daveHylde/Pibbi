@@ -1,6 +1,6 @@
 # Pibbi
 
-How agent work is shared out on David's machines: what may run at once, in what order, what its sessions tell each other, how their work is checked, and where its repositories live.
+How agent work is shared out on David's machines: what may run at once, in what order, how their work is checked, and where its repositories live.
 
 ## Language
 
@@ -59,7 +59,7 @@ A mark by David that puts one item at the front of the **order** until it starts
 _Avoid_: Pin, bump
 
 **Runaway command**:
-A session's command that reaches the cap on processes or memory that it runs under. It is stopped with everything it started and its result says so; the session never is. Nothing watches what fills the temp directory or a session's folder.
+A session's command that reaches the cap on processes or memory that it runs under. It is stopped with everything it started and its result says so; the session never is.
 _Avoid_: Rogue process, leak
 
 **Lock**:
@@ -95,7 +95,6 @@ _Avoid_: Quick test, partial check
 
 **Strict group**:
 Changes to production, databases, login and access, secrets, or deletion of data. They get the **full check** in every round.
-_Avoid_: Risky list (the shipping skill's repo-declared `needs-human` review is separate)
 
 **Setup**:
 Everything that shapes how agents work: tools, skills, rules, prompts, agent types, extensions, settings, MD files and the workflow.
