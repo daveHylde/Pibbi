@@ -24,7 +24,7 @@ function setup(extra: Record<string, unknown> = { room: ROOM }) {
 	mkdirSync(join(heavy, "sizes"), { recursive: true });
 	for (let i = 1; i <= 8; i++) writeFileSync(join(heavy, `slot.${i}`), "");
 	const file = join(home, "machine.json");
-	writeFileSync(file, JSON.stringify({ spec: 9, agent: 9, heavy: 2, unfinishedSpecs: 9, ...extra }));
+	writeFileSync(file, JSON.stringify({ heavy: 2, ...extra }));
 	const { HERDR_PANE_ID: _, ...rest } = process.env;
 	const env: NodeJS.ProcessEnv = { ...rest, XDG_STATE_HOME: join(home, "state"), SLOTS_HEAVY_DIR: heavy, SLOTS_MACHINE_FILE: file };
 	return { env, heavy, file };

@@ -48,7 +48,7 @@ function session({ hasUI = true, pane = "w1:p1", pollMs = 60_000 } = {}) {
 		isIdle: () => facts.idle,
 		hasPendingMessages: () => facts.queued,
 		sessionManager: {
-			getSessionFile: () => {
+			getSessionName: () => undefined, getSessionFile: () => {
 				if (facts.fileError) throw new Error(facts.fileError);
 				return "/sessions/a.jsonl";
 			},
@@ -111,7 +111,6 @@ test("an idle session publishes a safe state, and shutting down removes it", () 
 	assert.equal(state.pid, process.pid);
 	assert.equal(state.pane, "w1:p1");
 	assert.equal(state.name, null);
-	assert.equal(state.agentSession, false);
 	assert.equal(state.sessionFile, "/sessions/a.jsonl");
 	assert.match(state.loaded!, /^[0-9a-f]{40}$/);
 	assert.equal(state.installed, state.loaded);
@@ -119,40 +118,6 @@ test("an idle session publishes a safe state, and shutting down removes it", () 
 	assert.deepEqual([state.safe, state.reasons], [true, []]);
 	s.fire("session_shutdown");
 	assert.equal(existsSync(s.file), false);
-});
-
-test("a session that opens drops what was kept to start its conversation again, and only that", () => {
-	const s = session();
-	const failed = join(s.env.XDG_STATE_HOME, "pibbi", "failed");
-	mkdirSync(failed, { recursive: true });
-	writeFileSync(join(failed, "mine.json"), JSON.stringify({ session: s.read().sessionFile }));
-	writeFileSync(join(failed, "other.json"), JSON.stringify({ session: "/other.jsonl" }));
-	writeFileSync(join(failed, "broken.json"), "{");
-	s.fire("session_start");
-	assert.deepEqual([existsSync(join(failed, "mine.json")), existsSync(join(failed, "other.json"))], [false, true]);
-});
-
-test("a session whose pane claimed a mailbox is an agent session under that name", () => {
-	const s = session();
-	const box = join(s.env.XDG_STATE_HOME, "herr-nilsson", "mail", "worker-1");
-	mkdirSync(box, { recursive: true });
-	writeFileSync(join(box, "pane"), "w1:p1\n");
-	s.settle();
-	assert.deepEqual([s.read().agentSession, s.read().name], [true, "worker-1"]);
-});
-
-test("the box ci-watch.sh claims makes no agent session, and never hides the real name", () => {
-	const s = session();
-	const claim = (name: string) => {
-		const box = join(s.env.XDG_STATE_HOME, "herr-nilsson", "mail", name);
-		mkdirSync(box, { recursive: true });
-		writeFileSync(join(box, "pane"), "w1:p1\n");
-		s.settle();
-	};
-	claim("ci-w1_p1");
-	assert.deepEqual([s.read().agentSession, s.read().name], [false, null]);
-	claim("herr-nilsson-x");
-	assert.deepEqual([s.read().agentSession, s.read().name], [true, "herr-nilsson-x"]);
 });
 
 test("a headless session (a subagent, `pi -p`) publishes nothing and removes nothing", () => {
@@ -285,7 +250,7 @@ test("an idle session finds out by itself that it runs old code, says so once, a
 	// `/new` runs the extension again in the same process, which still has the old code
 	let start: ((e: unknown, ctx: unknown) => void) | undefined;
 	sessionState({ on: (name: string, h: any) => name === "session_start" && (start = h), events: { on: () => () => {} } } as any, { env: s.env, root: s.install });
-	start?.({}, { hasUI: true, isIdle: () => true, hasPendingMessages: () => false, sessionManager: { getSessionFile: () => undefined }, ui: { notify: () => {}, getEditorText: () => "" } });
+	start?.({}, { hasUI: true, isIdle: () => true, hasPendingMessages: () => false, sessionManager: { getSessionName: () => undefined, getSessionFile: () => undefined }, ui: { notify: () => {}, getEditorText: () => "" } });
 	assert.equal(s.read().loaded, loaded);
 	rmSync(s.file);
 });

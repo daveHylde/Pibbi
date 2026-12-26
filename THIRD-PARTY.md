@@ -231,16 +231,6 @@ is upstream's code, untouched.
   Esc, an outside `cancel` and a submit with nothing in it say the card was closed
   without an answer and is neither a yes nor a no. Upstream says `User declined to
   answer questions`, which a session recorded as the user's no.
-- **P14 — a withdrawal closes the card with its id** (`answer-channel.ts`, `events.ts`,
-  `ask-user-question.ts`, `tool/types.ts`, `tool/response-envelope.ts`,
-  `view/transcript.ts`): the tool takes an optional `id` (`q17`), and an answer-channel
-  payload with `withdrawn` closes the open card carrying that id, dropping what was
-  chosen or typed. A payload with the id `all` closes one open card, with any id or none,
-  per event. The result and the transcript line say who withdrew it and why. A
-  listener may set `note` on the payload, delivered with the mail when no card takes it.
-  `view/components/submit-picker.ts`, `view/transcript.ts` and `answer-channel.ts` use
-  no parameter properties, so Node's type stripping loads them in tests and coverage
-  counts their own lines.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`
@@ -258,7 +248,7 @@ npm pack @juicesharp/rpiv-ask-user-question@$V            # → juicesharp-rpiv-
 tar -xzf juicesharp-rpiv-ask-user-question-$V.tgz         # → package/
 rm -rf vendor/rpiv-ask-user-question                      # the whole tree, patches included
 mv package vendor/rpiv-ask-user-question                  # keep locales/, docs/, LICENSE
-# re-apply P1–P14 above by hand; open-request.ts, view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
+# re-apply P1–P13 above by hand; open-request.ts, view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
 npm install --no-audit --no-fund                          # its deps may have moved
 node -e 'const fs=require("fs"),f="package-lock.json";fs.writeFileSync(f,JSON.stringify(JSON.parse(fs.readFileSync(f,"utf8")),null,"\t")+"\n")'
                                                           # npm re-indents the lockfile; back to tabs
@@ -445,7 +435,7 @@ One for ADR numbers, since parallel specs took the same one:
 
 The rest of Pibbi's delta lives in:
 
-- `skills/pibbi/`: Pibbi's own skills (`auto-handoff`, `catch`, `herr-nilsson`,
+- `skills/pibbi/`: Pibbi's own skills (`auto-handoff`, `catch`,
   `shippediduda`, `spec-branch`, `spin-up-local`, `stop-local`, `merge-train`) and their README.
 - `prompts/`: the wrappers `to-spec`, `implement`, `implement-spec`, `retro`,
   `triage` and `spec-n-ticket`, each adding Pibbi's instructions on top of his

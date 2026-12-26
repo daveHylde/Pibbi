@@ -11,7 +11,6 @@ import { apiCommands } from "./forge-api.ts";
 import { issueCommands } from "./forge-issues.ts";
 import { prCommands } from "./forge-prs.ts";
 import { runCommands } from "./forge-runs.ts";
-import { trainCommands } from "./forge-train.ts";
 
 /** An option of a command, under its `gh` name. Without `flag` it takes a value; `many` collects every one. */
 export interface Option {
@@ -237,7 +236,7 @@ export function printJson(value: unknown, jq: string | undefined): void {
 /** The command `args` name, where Gitea's side has it, and the arguments after the name. */
 export function commandOf(args: string[]): { name: string; command: Command | undefined; rest: string[] } {
 	// Built here: the command files import this one.
-	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands, ...apiCommands, ...trainCommands };
+	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands, ...apiCommands, };
 	// `api`'s path may follow its options.
 	if (args[0] === "api") return { name: "api", command: commands.api, rest: args.slice(1) };
 	const name = args.slice(0, 2).join(" ");

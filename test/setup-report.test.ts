@@ -437,7 +437,7 @@ test("given a part whose use leaves no trace, when the report runs, then it says
 	assert.equal(rule.uses, null);
 	assert.deepEqual(part(report, "guard:read-limit").uses, { current: 1, previous: null });
 	// A guard with no event yet may only never have been recorded.
-	assert.equal(part(report, "guard:drain").uses, null);
+	assert.equal(part(report, "guard:review-push-guard").uses, null);
 	assert.match(f.run(), /not measured/);
 });
 

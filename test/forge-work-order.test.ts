@@ -1,6 +1,6 @@
 /**
  * The work order, slots, slot line and named locks on a throwaway Gitea (ticket #595): the commands run as their callers
- * run them. GitHub is a fake `gh` on PATH; state, standing orders and the machine file are the test's own.
+ * run them. GitHub is a fake `gh` on PATH; state and the machine file are the test's own.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -28,7 +28,6 @@ const GITHUB_ISSUES = {
 					number: 1,
 					title: "the GitHub spec",
 					createdAt: "2020-01-01T00:00:00Z",
-					subIssuesSummary: { total: 0 },
 					labels: list([{ name: "ready-for-agent" }]),
 					issueFieldValues: list([{ name: "Low", field: { name: "Priority" } }]),
 					projectItems: list([]),
@@ -69,7 +68,7 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 `,
 			{ mode: 0o755 },
 		);
-		fs.writeFileSync(path.join(dir, "machine.json"), JSON.stringify({ spec: 3, agent: 8, heavy: 1, unfinishedSpecs: 20 }));
+		fs.writeFileSync(path.join(dir, "machine.json"), JSON.stringify({ heavy: 1 }));
 		env = {
 			...gitea.env,
 			PATH: `${bin}${path.delimiter}${gitea.env.PATH}`,
@@ -167,35 +166,17 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 
 	test("repositories of one owner and name on GitHub and Gitea are not mixed up", () => {
 		assert.equal(ok(["next", String(ids.low)]), `#${ids.low} of ${key} is next`);
-		fs.writeFileSync(path.join(dir, "agent/herr-nilsson/tester_app.orders.md"), "- pause: GitHub only\n");
 		const there = order();
 		assert.equal(there.order[0].number, ids.low);
 		const here = order(hub);
 		assert.equal(here.repo, "tester/app");
-		assert.deepEqual(numbers(here.order), []);
-		assert.equal(found(here.waiting, 1).reason, "paused: GitHub only");
-		assert.equal(ok(["pause"]), "");
 		// By name, from anywhere: the host says which.
 		assert.equal(order(hub, "--repo", key).order[0].number, ids.low);
 		assert.equal(order(app, "--repo", "tester/app").repo, "tester/app");
 		assert.equal(ok(["unnext", String(ids.low), "--repo", key], hub), `#${ids.low} of ${key} is no longer next`);
-		fs.rmSync(path.join(dir, "agent/herr-nilsson/tester_app.orders.md"));
 		assert.equal(slots(["order", "--repo", "github.com/tester/app"]).status, 2);
 		const cached = fs.readdirSync(path.join(dir, "state/slots/order")).filter((f) => f.endsWith(".json"));
 		assert.equal(cached.length, 2, cached.join());
-
-		// David's yes to one is no yes to the other: the Gitea checkout records its own.
-		const approvals = fileURLToPath(new URL("../scripts/approvals.ts", import.meta.url));
-		const approval = (command: string, cwd: string) => {
-			const done = run(process.execPath, ["--experimental-strip-types", approvals, command, String(ids.low)], cwd);
-			assert.equal(done.status, 0, done.stderr);
-		};
-		const approved = () => [order(), order(hub)].map((o) => [...o.order, ...o.waiting].some((i: any) => i.number === ids.low && i.approved));
-		approval("approve", app);
-		assert.deepEqual(approved(), [true, false]);
-		approval("withdraw", app);
-		approval("approve", hub);
-		assert.deepEqual(approved(), [false, true]);
 	});
 
 	test("specs of both forges share the machine's slots in one order", async (t) => {
@@ -219,17 +200,6 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 		assert.equal(high.turn(), "next 1");
 		low.leave();
 		high.leave();
-
-		// And one count of spec slots, claimed from a checkout of each.
-		const one = path.join(dir, "one-spec.json");
-		fs.writeFileSync(one, JSON.stringify({ spec: 1, agent: 8, heavy: 1, unfinishedSpecs: 20 }));
-		const there = { SLOTS_MACHINE_FILE: one, XDG_STATE_HOME: path.join(dir, "one-spec") };
-		assert.equal(ok(["claim", "spec", "--spec", String(ids.spec)], app, there), "");
-		const refused = slots(["claim", "spec", "--spec", "1"], hub, there);
-		assert.equal(refused.status, 3, refused.stderr);
-		assert.match(refused.stderr, /tester\/app#1 waits: no free spec slot/);
-		ok(["release", "spec", "--spec", String(ids.spec)], app, there);
-		ok(["claim", "spec", "--spec", "1"], hub, there);
 	});
 
 	test("a named lock is held until its spec's pull request is merged or closed", async () => {

@@ -23,7 +23,6 @@ ask_user_question({
     },
     // … 1-12 questions total
   ],
-  id?: string                      // the question's mail id (`q17`): `withdraw q<n>` closes only the card carrying it
 })
 ```
 
@@ -83,7 +82,6 @@ code. The `content[0].text` string is written for the model, not for a log.
     cancelled: boolean,
     globalNote?: string,          // Submit-tab note; present even when cancelled is true
     unanswered?: number[],        // indexes of questions left blank on a partial submit
-    withdrawn?: { by: string, reason: string, mail?: string }, // the card was withdrawn
     error?: QuestionnaireError,    // one of the codes above
   }
 }
@@ -105,9 +103,7 @@ signal. Partial submission is allowed: the questions left blank are named in an
 `unanswered: "<question>", …` segment after the answers (before any global note), and their
 indexes are in `details.unanswered`. Both are absent when every question is answered.
 A cancelled result reads as that string in text; its note, if any, survives only
-in `details.globalNote`. A withdrawn card is the exception: its result is cancelled with no
-answers and no note, its text says who withdrew the question and why and that the user did
-not answer (neither a yes nor a no), and `details.withdrawn` holds both.
+in `details.globalNote`.
 
 ## Terminal program status
 
@@ -189,14 +185,6 @@ pi.events.on(ASK_USER_ANSWER_RESULT_EVENT, (v: AskUserAnswerResultEventPayload) 
 
 Indexes are 0-based into the prompt's `questions` and each question's `options`. Per-question
 `notes` are accepted too; notes are trimmed and dropped when blank, as in the dialog.
-
-A withdrawal names the card by the question `id` it was opened with, and needs no
-`toolCallId`: `{ id: "q17", withdrawn: { by, reason, mail? } }` (`mail`: the whole message
-when it says more, added to the result). The verdict carries the closed card's `toolCallId`.
-The id `all` closes one open card,
-with any id or none, per event: emit it until the verdict refuses it.
-Pibbi's `nilsson-inbox` sends it for a `withdraw q<n>: <reason>` mail, and `all` for a
-`withdraw all:` one.
 
 - **When:** from the moment the prompt event is emitted — answering straight from the
   prompt listener works, and no dialog is shown — until the questionnaire closes.

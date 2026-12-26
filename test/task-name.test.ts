@@ -92,11 +92,11 @@ test("a new task names the session and labels the herdr pane and tab", async () 
 	]);
 });
 
-test("a named herdr agent keeps its labels: herr-nilsson-<repo> stays herr-nilsson-<repo> whatever the task", async () => {
+test("a named herdr agent keeps its labels: merge-watch-<repo> stays merge-watch-<repo> whatever the task", async () => {
 	process.env.HERDR_ENV = "1";
 	process.env.HERDR_PANE_ID = "w1:p1";
 	process.env.HERDR_TAB_ID = "w1:t1";
-	const h = harness({ reply: "Merge train watch", agents: [{ pane_id: "w1:p1", name: "herr-nilsson-pibbi" }, { pane_id: "w1:p2" }] });
+	const h = harness({ reply: "Merge train watch", agents: [{ pane_id: "w1:p1", name: "merge-watch-pibbi" }, { pane_id: "w1:p2" }] });
 	await h.fire("session_start", {});
 	await h.fire("input", { text: "watch the merge train", source: "interactive" });
 	await h.settle();

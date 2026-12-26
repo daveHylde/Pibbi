@@ -262,13 +262,3 @@ test("in a real pi, a script's explicit model is kept, also when it is the sessi
 	const seen = await realDispatch({ standard: { model: "mid" } }, workflowCall(', model: "fake/main"'));
 	expect(models(seen)).toEqual({ main: "main", child: "main" });
 });
-
-test("in a real pi, on a machine with one agent slot a workflow's child gets it and the session is told the result", async () => {
-	const dir = tmpDir("one-slot-");
-	const machine = join(dir, "machine.json");
-	writeFileSync(machine, JSON.stringify({ spec: 1, agent: 1, heavy: 1, unfinishedSpecs: 1 }));
-	const env = { SLOTS_MACHINE_FILE: machine, SLOTS_HEAVY_DIR: dir, XDG_STATE_HOME: join(dir, "state") };
-	const seen = await realDispatch({ standard: { model: "mid" } }, WORKFLOW_CALL, env);
-	expect(seen.child).toBe("mid");
-	expect(seen.told).toContain('Workflow \\"t\\" completed');
-});

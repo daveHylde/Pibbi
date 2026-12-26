@@ -203,12 +203,12 @@ test("a heavy that cannot start the job there is a `skip` with its reason, not a
 
 test("without room there it waits and runs once there is; a room gone at the start is `full`", async (t) => {
 	const m = machines(t);
-	write(join(m.there, "machine.json"), JSON.stringify({ spec: 9, agent: 9, heavy: 0, unfinishedSpecs: 9 }));
+	write(join(m.there, "machine.json"), JSON.stringify({ heavy: 0 }));
 	const sent = m.send();
 	await new Promise((resolve) => setTimeout(resolve, 3000));
 	assert.equal(sent.messages.length, 0, sent.messages.join());
 	write(join(m.there, "full"), "");
-	write(join(m.there, "machine.json"), JSON.stringify({ spec: 9, agent: 9, heavy: 2, unfinishedSpecs: 9 }));
+	write(join(m.there, "machine.json"), JSON.stringify({ heavy: 2 }));
 	await sent.until("full");
 	assert.deepEqual(sent.messages, ["ready", "full"]);
 	assert.equal(sent.stderr, "", "nothing of it is shown");
@@ -279,7 +279,7 @@ test("code the other machine does not take is a skip", async (t) => {
 
 test("an .env file that appears while the job waits for room there keeps it here", async (t) => {
 	const m = machines(t);
-	const room = (heavy: number) => write(join(m.there, "machine.json"), JSON.stringify({ spec: 9, agent: 9, heavy, unfinishedSpecs: 9 }));
+	const room = (heavy: number) => write(join(m.there, "machine.json"), JSON.stringify({ heavy }));
 	room(0);
 	const sent = m.send();
 	await sent.until(() => existsSync(join(m.cache, "repo.git")));

@@ -14,7 +14,7 @@ import { findHeavy } from "../scripts/lib/find-heavy.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
 import { allDead, forty, scoped, smallCaps } from "./caps.ts";
-import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart, STRICT_GLOBS, strictPath } from "../extensions/verify-gate/lib.ts";
+import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 const test = inParts(7); // also run by verify-gate.part*.test.ts
 
@@ -4019,23 +4019,6 @@ test("task_done runs the full check when the change is strict by path", async ()
 	await h.taskDone();
 	expect(commands(h)).toEqual(["full"]);
 	expect(h.messages.at(-1)).toContain("Strict branch: `deploy/run.sh` is a strict path");
-});
-
-// The merge gate's risky list is in bash (ready-gate.sh), the gate's in lib.ts: these hold them together.
-const readyGate = readFileSync(new URL("../skills/pibbi/merge-train/ready-gate.sh", import.meta.url), "utf8");
-const riskyFn = /^risky\(\) \{\n[\s\S]*?^\}$/m.exec(readyGate)![0];
-const risky = (path: string) => spawnSync("bash", ["-c", `${riskyFn}\nrisky "$1"`, "bash", path]).status === 0;
-
-test("the merge gate's risky list is the gate's strict list plus package manifests and lockfiles", () => {
-	const arms = [...riskyFn.matchAll(/^\s+(\S+)\) ;;/gm)].map((m) => m[1]);
-	const manifests = arms.filter((a) => /package\.json|requirements|Directory\.Packages/.test(a));
-	expect(manifests).toHaveLength(3);
-	expect(arms.filter((a) => !manifests.includes(a)).flatMap((a) => a.split("|"))).toEqual(STRICT_GLOBS);
-	for (const path of ["db/migrations/1.sql", "src/Migrations/Init.cs", ".github/workflows/ci.yml", ".gitlab-ci.yml", "deploy/run.sh", "infra/main.bicep", "Dockerfile", "src/auth/login.ts", "src/Secrets.ts", ".env", "app/.env.production", "certs/a.pem"]) {
-		expect([path, risky(path), !!strictPath([path])]).toEqual([path, true, true]);
-	}
-	for (const path of ["package.json", "bun.lock", "go.mod", "App.csproj"]) expect([path, risky(path), !!strictPath([path])]).toEqual([path, true, false]);
-	for (const path of ["a.ts", "extensions/usage.ts", "test/github.test.ts"]) expect([path, risky(path), !!strictPath([path])]).toEqual([path, false, false]);
 });
 
 test("each reviewer is asked whether the change is strict, naming the five kinds", () => {

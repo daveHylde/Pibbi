@@ -9,9 +9,6 @@
  * `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else `~/.local/state/pibbi/wizards`. The plan file is written
  * only through {@link applyOp}, which validates every write. The session shows the steps as Pi's todos (index.ts).
  *
- * A step with `applies` is done only once a verify of it has passed (op `passed`) with nothing run since; index.ts
- * then records its applies (applied.ts).
- *
  * A failed step stops the plan: it stays failed until it has passed after all. {@link applyOp} lets nothing else run,
  * finish or be skipped meanwhile; the way on is a fix step (op `fix`), then the failed step again. The third fix of a
  * step that fails is the last ({@link gaveUp}).
@@ -21,22 +18,11 @@
  * `wizard_run` applies on exit 0) after the resume; while the re-verify is open nothing else runs. A step that had only
  * asked the user, with nothing but a verify run (`unrun`), goes back to what it was and gets no `check`.
  *
- * A wizard may carry the id of the mail question that asks for it (`question`). Op `withdraw`, when that question was
- * taken back, holds it (`withdrawn`): nothing is run, added or skipped, and only a running step's end is recorded, until the
- * plan is drafted anew (op `set`) and either the user approves it (op `approve`) or it carries the id of a new question.
- * One thing still runs: the verify of a running step with
- * `applies` (index.ts's `wizard_run`), so that what it changed on a live system can be set done and recorded; a step whose
- * run the user was asked for and that never started (`unrun`) changed nothing, and gets neither.
- *
- * A `withdraw all` mail holds the open wizard the same way, with or without a question id; `heard` keeps the mails it was
- * held by, so that one announced again holds no later plan.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { Apply } from "./applied.ts";
 
 export const ACTORS = ["you", "agent"] as const;
-export const STAGES = ["staging", "prod"] as const;
 export const STATUSES = ["pending", "running", "done", "failed", "skipped"] as const;
 export const SIGNOFFS = ["production", "irreversible"] as const;
 /** Failed fixes of one step after which the wizard stops. */
@@ -65,8 +51,6 @@ export interface Step {
 	target?: string;
 	/** On a step with a sign-off: whether it can be undone, and how. */
 	undo?: string;
-	/** The issues it applies to a live system, each in one stage: recorded once its verify has passed. */
-	applies?: Apply[];
 	status: Status;
 	/** Why a step was added to the drafted plan (a fix step, say). */
 	added?: string;
@@ -80,7 +64,7 @@ export interface Step {
 	failedFixes?: number;
 	/** Set by a resume: the step must pass a verify before it is done. reverify: it was done; cut-off: it was left running. */
 	check?: "reverify" | "cut-off";
-	/** On a step with `check` or `applies`: its verify has passed; on one with `applies`, with nothing run since. */
+	/** On a step with `check`: its verify has passed. */
 	passed?: boolean;
 }
 
@@ -89,30 +73,10 @@ export interface Plan {
 	steps: Step[];
 	/** Something of the plan has run: it is no longer replaced whole. */
 	ran?: boolean;
-	/** The id of the mail question that asks for this wizard (`q17`); its cards carry it. */
-	question?: string;
-	/** Set once that question was withdrawn, until the redraft is approved or carries a new question. redrafted: `set` has replaced the plan since. */
-	withdrawn?: { question?: string; by: string; reason: string; redrafted?: boolean };
-	heard?: string[];
 }
 
-/** What a withdrawn wizard with an applying step running still lets happen; empty without one, and for the step `unrun`, which never started. */
-export function stillVerify(plan: Plan, unrun?: string): string {
-	const s = plan.steps.find((s) => s.status === "running" && s.applies && s.id !== unrun);
-	return s
-		? ` Step ${s.id} is still running and applies ${applied(s.applies!)}: its verify alone is still allowed (wizard_run with command and verify: true); once it has passed, set the step done, which records the apply, before any redraft.`
-		: "";
-}
-
-/** What every refused run of the withdrawn wizard of `plan` says. */
-export const refusal = (plan: Plan, unrun?: string) =>
-	`${plan.withdrawn!.question ? `The wizard's question ${plan.withdrawn!.question}` : "The wizard"} was withdrawn by ${plan.withdrawn!.by}: ${plan.withdrawn!.reason}. The user did not answer it: this is neither a yes nor a no. ` +
-	`No step runs until the user approves a new plan (wizard_plan op set, then approve), or the redraft has the id of a new request that asks for it (op question); op stop leaves the wizard unfinished.${stillVerify(plan, unrun)}`;
-
-export const appliesToProd = (step: Step): boolean => !!step.applies?.some((a) => a.stage === "prod");
-
-/** Whether the user is asked before each run of `step`: one that applies to prod counts as one with a sign-off, whoever its actor is. */
-export const needsSignoff = (step: Step): boolean => !!(step.signoff || step.risky || appliesToProd(step));
+/** Whether the user is asked before each run of `step`. */
+export const needsSignoff = (step: Step): boolean => !!(step.signoff || step.risky);
 
 /** Whether the failure that led from `before` to `after` was the last fix its step gets. */
 export const gaveUp = (before: Plan, after: Plan): boolean =>
@@ -123,7 +87,6 @@ export type StepInput = Omit<Step, "status"> & { status?: Status };
 
 export type PlanOp =
 	| { op: "set"; steps: StepInput[] }
-	| { op: "approve" }
 	/** `reason`: why it is skipped. */
 	| { op: "status"; id: string; status: Status; reason?: string }
 	| { op: "add"; after: string; step: StepInput }
@@ -131,10 +94,7 @@ export type PlanOp =
 	/** `unrun`: the step left running that never got further than its question to the user. */
 	| { op: "resume"; unrun?: string }
 	/** The step's verify passed; `passed: false`: it is run again, so the last pass no longer counts. */
-	| { op: "passed"; id: string; passed?: boolean }
-	| { op: "question"; question: string }
-	/** The plan's question was taken back, or all questions were, by the mail `mail`. */
-	| { op: "withdraw"; by: string; reason: string; mail?: string };
+	| { op: "passed"; id: string; passed?: boolean };
 
 type Env = Record<string, string | undefined>;
 
@@ -253,14 +213,6 @@ function checkStep(input: StepInput, others: Step[]): Step {
 		Object.assign(step, { signoff: input.signoff, target: text("target"), undo: text("undo") });
 	}
 	if (input.added?.trim()) step.added = input.added.trim();
-	if (input.applies !== undefined) {
-		const applies = Array.isArray(input.applies) ? input.applies : [undefined];
-		if (!applies.every((a) => Number.isInteger(a?.issue) && a!.issue > 0 && STAGES.includes(a!.stage as (typeof STAGES)[number])))
-			throw new Error(`step ${id}: applies names each issue by its number with a stage, ${STAGES.join(" or ")}: ${JSON.stringify(input.applies)}`);
-		if (applies.length) step.applies = applies.map((a) => ({ issue: a!.issue, stage: a!.stage }));
-	}
-	if (step.actor === "agent" && !step.signoff && step.applies?.some((a) => a.stage === "prod"))
-		throw new Error(`step ${id} applies to prod: give it signoff ${SIGNOFFS.join(" or ")}, with target and undo`);
 	for (const field of ["title", "verify", "target", "undo", "added"] as const)
 		if (step[field]) checkLength(step[field], field, `step ${id}'s ${field}`, field === "verify" ? 5 : 1);
 	return step;
@@ -333,35 +285,18 @@ function checkVerify(plan: Plan, step: Step, status: Status): void {
 		throw new Error(`step ${step.id} must pass its verify first: set it running and run the verify with wizard_run (verify: true)`);
 }
 
-/** Lifts a withdrawal from a redrafted plan that a new question asks for. */
-function release(plan: Plan): Plan {
-	const { withdrawn, ...rest } = plan;
-	return withdrawn?.redrafted && plan.question && plan.question !== withdrawn.question ? rest : plan;
-}
-
 /** The plan after `op`, or an Error saying why the write is invalid. The input plan is never changed. */
-export function applyOp(plan: Plan, op: PlanOp, unrun?: string): Plan {
+export function applyOp(plan: Plan, op: PlanOp): Plan {
 	const steps = plan.steps.map((s) => ({ ...s }));
-	const held = plan.withdrawn;
-	if (held) {
-		const ends = op.op === "status" && (op.status === "done" || op.status === "failed") && steps.find((s) => s.id === op.id)?.status === "running" && !(op.status === "done" && op.id === unrun);
-		if (op.op === "add" || op.op === "fix" || (op.op === "status" && !ends) || (op.op === "approve" && !held.redrafted)) throw new Error(refusal(plan, unrun));
-		if (op.op === "resume") return plan;
-	}
 	switch (op.op) {
 		case "set": {
-			if (!held && (plan.ran || steps.some((s) => s.status === "running" || s.status === "done" || s.status === "failed")))
+			if (plan.ran || steps.some((s) => s.status === "running" || s.status === "done" || s.status === "failed"))
 				throw new Error("the plan has run something: amend it with add, fix or status skipped");
 			if (!op.steps?.length) throw new Error("a plan needs at least one step");
 			const next: Step[] = [];
 			for (const s of op.steps) next.push(checkStep(s, next));
 			const { ran: _, ...draft } = plan;
-			return release({ ...draft, steps: next, ...(held ? { withdrawn: { ...held, redrafted: true } } : {}) });
-		}
-		case "approve": {
-			const { withdrawn, ...fresh } = plan;
-			if (!withdrawn) throw new Error("only a withdrawn wizard has its plan approved: a drafted one runs as it is");
-			return { ...fresh, steps };
+			return { ...draft, steps: next };
 		}
 		case "status": {
 			if (!STATUSES.includes(op.status)) throw new Error(`status must be one of ${STATUSES.join(", ")}`);
@@ -371,8 +306,6 @@ export function applyOp(plan: Plan, op: PlanOp, unrun?: string): Plan {
 			checkFailures(plan, steps[i], op.status);
 			checkVerify(plan, steps[i], op.status);
 			if (op.status === "done" && steps[i].status !== "running") throw new Error(`step ${op.id} is not running: a step is done only after it ran and its verify passed`);
-			if (op.status === "done" && steps[i].applies && !steps[i].passed)
-				throw new Error(`step ${op.id} applies ${applied(steps[i].applies!)}: run its verify with wizard_run (verify: true) before setting it done`);
 			if (op.status === "skipped") {
 				const reason = op.reason?.trim();
 				if (!reason) throw new Error(`step ${op.id}: skipped needs a reason`);
@@ -425,25 +358,14 @@ export function applyOp(plan: Plan, op: PlanOp, unrun?: string): Plan {
 		}
 		case "passed": {
 			const s = steps[find(plan, op.id)];
-			if (s.status !== "running" || (!s.check && !s.applies)) throw new Error(`step ${op.id} has no open verify`);
+			if (s.status !== "running" || !s.check) throw new Error(`step ${op.id} has no open verify`);
 			s.passed = op.passed ?? true;
 			return { ...plan, steps };
-		}
-		case "question":
-			if (!/^q\d+$/.test(op.question ?? "")) throw new Error("question is the id mail.sh printed for the mail that asks for the wizard, like q17");
-			return release({ ...plan, question: op.question });
-		case "withdraw": {
-			const { question, ...rest } = plan;
-			const heard = op.mail ? { heard: [...(plan.heard ?? []), op.mail] } : {};
-			return { ...rest, ...heard, withdrawn: { question: question ?? held?.question, by: op.by, reason: op.reason } };
 		}
 		default:
 			throw new Error(`unknown op "${(op as { op: string }).op}"`);
 	}
 }
-
-/** The applies of a step as the user reads them: `#7 prod, #8 staging`. */
-export const applied = (applies: Apply[]): string => applies.map((a) => `#${a.issue} ${a.stage}`).join(", ");
 
 const CHECK = { reverify: "  (re-verifying)", "cut-off": "  (cut off: verify it first)" };
 
@@ -457,9 +379,8 @@ function current(plan: Plan): Step | undefined {
 /** The plan as text, for the agent. */
 export function renderPlan(plan: Plan): string {
 	const lines = [`Goal: ${plan.goal}`, `Progress: ${plan.steps.filter((s) => s.status === "done").length}/${plan.steps.length}`];
-	if (plan.withdrawn) lines.push(`WITHDRAWN by ${plan.withdrawn.by}: ${plan.withdrawn.reason}. Nothing runs until the user approves a new plan or a new request asks for it.`);
 	lines.push("");
-	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${needsSignoff(s) ? "  (asks you first)" : ""}${s.applies ? `  (applies ${applied(s.applies)})` : ""}${s.added ? `  (added: ${s.added})` : ""}${s.skipped ? `  (skipped: ${s.skipped})` : ""}${s.check ? CHECK[s.check] : ""}`);
+	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${needsSignoff(s) ? "  (asks you first)" : ""}${s.added ? `  (added: ${s.added})` : ""}${s.skipped ? `  (skipped: ${s.skipped})` : ""}${s.check ? CHECK[s.check] : ""}`);
 	const step = current(plan);
 	if (step) lines.push("", `Step ${step.id}: ${step.title}`, `  verify: ${step.verify}`);
 	lines.push("");

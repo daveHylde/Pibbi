@@ -25,7 +25,7 @@ exec sh "$script" "$@"
 function started(script: string, env: Record<string, string>) {
 	const dir = mkdtempSync(join(tmpdir(), "pibbi-test-limit-"));
 	try {
-		mkdirSync(join(dir, "tingfinn"));
+		mkdirSync(join(dir, "tmp-clean"));
 		for (const name of ["node", "go"]) {
 			writeFileSync(join(dir, name), STUB);
 			chmodSync(join(dir, name), 0o755);

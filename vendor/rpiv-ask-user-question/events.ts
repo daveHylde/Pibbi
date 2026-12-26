@@ -90,14 +90,8 @@ export interface AskUserPromptOption {
 export const ASK_USER_ANSWER_EVENT = "rpiv:ask-user:answer" as const;
 
 export interface AskUserAnswerEventPayload {
-	/** The questionnaire to answer — `toolCallId` from its prompt event. Required unless `withdrawn` is set. */
-	toolCallId?: string;
-	/** With `withdrawn`: the question id the card carries, in place of `toolCallId`. */
-	id?: string;
-	/** Close the card with this `id` (`all`: one of those open) as withdrawn; the model is told who and why, and that the user did not answer. */
-	withdrawn?: { by: string; reason: string; mail?: string };
-	/** With `withdrawn`: set by a listener (Pibbi's wizard) and delivered with the mail when no card takes the withdrawal. */
-	note?: string;
+	/** The questionnaire to answer — `toolCallId` from its prompt event. */
+	toolCallId: string;
 	/** Echoed back on the verdict so an emitter can pair it with this request. */
 	requestId?: string;
 	/** One entry per question. Omitted (or empty) only with `cancel`. */

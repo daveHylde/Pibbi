@@ -1,20 +1,18 @@
 /**
- * The waiting line for slots (spec #437, ticket #440): who may try for a free one. It never gives a heavy or agent
- * slot: the caller takes it (dotfiles' `heavy` its flocks, `claim` an agent slot), so nothing here can let more run than
- * there are slots, or than the room takes.
+ * The waiting line for heavy slots (spec #437, ticket #440): who may try for a free one. It never gives a slot: the
+ * caller takes it (dotfiles' `heavy` its flocks), so nothing here can let more run than there are slots, or than the
+ * room takes.
  *
- * In order: a job that has waited 10 minutes, the longest first; herr-nilsson's and David's own; then by their spec's
- * place in the order (work-order.ts), a spec not found in it last; then first come, first served. When the order or
- * whom a waiter works for cannot be read, the whole line is first come, first served.
+ * In order: a job that has waited 10 minutes, the longest first; David's own; then by their spec's place in the order
+ * (work-order.ts), a spec not found in it last; then first come, first served. When the order or whom a waiter works for
+ * cannot be read, the whole line is first come, first served.
  *
  * Where the machine file has a room, a heavy job is next while its size fits beside the running ones and those before it
  * that start: several at once, and one behind a job that does not fit yet passes it (room.ts). `line wait` is one
  * process per waiting job, which says so five times a second until the job holds its slot; `line turn heavy` answers an
  * earlier `heavy`, whose job states no size and counts as M.
  *
- * A subagent or a heavy job of a spec is next only if its spec holds a spec slot or can take one (spec-slots.ts). A heavy
- * job that got its slot stays in the file as running until its process ends, so its spec keeps its slot. No waiter takes
- * a spec slot before a slot of its own line is free for it.
+ * A heavy job that got its slot stays in the file as running until its process ends.
  *
  * The line is `${XDG_STATE_HOME:-~/.local/state}/slots/line.json`. Each repo's order is read from its forge into
  * `slots/order/`; the line reads one by a process of its own, at most every 6 minutes, so asking never waits for it.
@@ -28,11 +26,10 @@ import { type Size, sizeCommand } from "./heavy-size.ts";
 import { REPO_NAME } from "./lib/forge-address.ts";
 import { locked } from "./lock.ts";
 import { machine, startTime, storeDir } from "./slots.ts";
-import { admit } from "./spec-slots.ts";
 import { cost, isSize, LONG_WAIT, runningJobs, saves, used, walk } from "./room.ts";
 import { inOrder, type Item, marksFile, orderWork, originRepo, readMarks, readWork } from "./work-order.ts";
 
-export type LineKind = "heavy" | "agent";
+export type LineKind = "heavy";
 
 export interface Ask {
 	kind: LineKind;
@@ -51,10 +48,6 @@ export interface Ask {
 	size?: Size;
 	command?: string;
 	ci?: boolean;
-	/** An agent asking is a subagent. Only kept on the waiter. */
-	subagent?: boolean;
-	/** A subagent with an agent slot lent to it: only its spec's spec slot is left to get. */
-	lent?: boolean;
 }
 
 export interface Answer {
@@ -68,9 +61,9 @@ export interface Answer {
 	ahead: number;
 }
 
-/** David's own (herr-nilsson too), or a spec, or a ticket whose parent is; null: nobody could tell. */
+/** David's own, or a spec, or a ticket whose parent is; null: nobody could tell. */
 export type Who = "own" | { repo: string | null; spec?: number; ticket?: number } | null;
-export type Waiter = { kind: LineKind; pid: number; id: string; start: string; since: number; seen: number; slots?: number; who: Who; subagent?: boolean; running?: boolean; size?: Size; command?: string; repo?: string | null; ci?: boolean };
+export type Waiter = { kind: LineKind; pid: number; id: string; start: string; since: number; seen: number; slots?: number; who: Who; running?: boolean; size?: Size; command?: string; repo?: string | null; ci?: boolean };
 type Work = ReturnType<typeof readWork>;
 type Env = NodeJS.ProcessEnv;
 
@@ -130,16 +123,16 @@ export function readJson<T>(file: string): T | undefined {
 	}
 }
 
-/** True when nobody has begun a read of the repo within `age`. */
-function due(file: string, age = REFRESH): boolean {
+/** True when nobody has begun a read of the repo within REFRESH. */
+function due(file: string): boolean {
 	try {
-		return Date.now() - statSync(`${file}.try`).mtimeMs >= age;
+		return Date.now() - statSync(`${file}.try`).mtimeMs >= REFRESH;
 	} catch {
 		return true;
 	}
 }
 
-/** Keeps the work just read of a repo, for the line, the count of unfinished specs and `order --cached`. */
+/** Keeps the work just read of a repo, for the line and `order --cached`. */
 export function remember(work: Work, env: Env = process.env, repo = work.repo): void {
 	const file = orderFile(repo, env);
 	mkdirSync(join(storeDir(env), "order"), { recursive: true, mode: 0o700 });
@@ -174,11 +167,11 @@ const started = new Map<string, number>();
 /** The repo's work as last read, of any age; undefined when none is stored or it cannot be read. */
 export const storedWork = (repo: string, env: Env = process.env) => readJson<{ at: number; work: Work }>(orderFile(repo, env));
 
-/** The repo's work as last read, of any age; one missing or `age` old is read again in the background. */
-export function lastWork(repo: string, env: Env, now: number, age = REFRESH): { at: number; work: Work } | undefined {
+/** The repo's work as last read, of any age; one missing or REFRESH old is read again in the background. */
+function lastWork(repo: string, env: Env, now: number): { at: number; work: Work } | undefined {
 	const file = orderFile(repo, env);
 	const cached = storedWork(repo, env);
-	if ((!cached || now - cached.at >= age) && Date.now() - (started.get(file) ?? 0) >= age && due(file, age)) {
+	if ((!cached || now - cached.at >= REFRESH) && Date.now() - (started.get(file) ?? 0) >= REFRESH && due(file)) {
 		started.set(file, Date.now());
 		spawn(process.execPath, ["--experimental-strip-types", SLOTS, "line", "refresh", "--repo", repo], { env, detached: true, stdio: "ignore" }).unref();
 	}
@@ -188,9 +181,9 @@ export function lastWork(repo: string, env: Env, now: number, age = REFRESH): { 
 /** What ranks a waiter beside its wait: David's own, its spec's place, or "none" when the order has no such spec. */
 type Standing = "own" | "none" | Item;
 
-/** The repo's work in order. Holds and the pause stop starting, not the jobs of what runs: what waits keeps its place. */
+/** The repo's work in order. What waits keeps its place. */
 export function itemsOf(read: Work, env: Env, now: number): Item[] {
-	const { order, waiting } = orderWork({ ...read, marks: readMarks(marksFile(env)), holds: [], pause: null, locks: [], now: new Date(now) });
+	const { order, waiting } = orderWork({ ...read, marks: readMarks(marksFile(env)), locks: [], now: new Date(now) });
 	return [...order, ...waiting];
 }
 
@@ -271,7 +264,7 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 	const who = before?.who ?? whoFor(question.cwd ?? process.cwd(), env);
 	const { size, command, ci } = question;
 	const repo = size ? (before ? before.repo : repoOf(question.cwd ?? process.cwd(), env)) : undefined;
-	const me: Waiter = { kind, pid, id, start, since: before?.since ?? now - (question.waited ?? 0) * 1000, seen: now, slots: question.slots, who, subagent: question.subagent, size, command, repo, ci };
+	const me: Waiter = { kind, pid, id, start, since: before?.since ?? now - (question.waited ?? 0) * 1000, seen: now, slots: question.slots, who, size, command, repo, ci };
 	const line = change(env, (all) => [...all.filter((w) => !is(w, kind, pid, id)), me]);
 
 	const config = machine(env);
@@ -281,10 +274,8 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 	const jobs = room ? runningJobs(env) : [];
 	const holding = new Set(jobs.map((job) => job.pid)); // took its slot, and its line entry not yet marked
 	const ranked = rank(line.filter((w) => w.kind === kind && !w.running && now - w.seen < SILENT && (w.pid === pid || !holding.has(w.pid))), env, now);
-	// On a full machine the agent line is counted as with one slot less, so that a waiter still hears its place.
-	const counted = kind === "agent" ? Math.min(held, total - 1) : held;
-	const usable = (w: Waiter) => !!room || (w.slots ?? total) > counted;
-	const free = question.lent ? Number.POSITIVE_INFINITY : slots - held;
+	const usable = (w: Waiter) => !!room || (w.slots ?? total) > held;
+	const free = slots - held;
 	// An earlier `heavy` states no size, and takes a slot only while fewer are held than the number.
 	const earlier = !!room && !question.size;
 	let save = false as boolean;
@@ -299,15 +290,9 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 		save = turn === "save";
 		return turn === "go" && !(earlier && held >= slots);
 	};
-	let answer: { next: boolean; ahead: number };
-	try {
-		answer = admit(ranked, me, usable, pick, env, now, question.lent);
-	} catch (error) {
-		console.error(`slots: spec slots not checked: ${(error as Error).message}`); // what cannot be read stops no work
-		const open = ranked.filter(usable);
-		const ahead = ranked.slice(0, ranked.indexOf(me)).filter(usable).length;
-		answer = { next: pick(open, ahead), ahead };
-	}
+	const open = ranked.filter(usable);
+	const ahead = ranked.slice(0, ranked.indexOf(me)).filter(usable).length;
+	const answer = { next: pick(open, ahead), ahead };
 	// Never "0 ahead" to an earlier `heavy` that waits: as head of the line it would keep the gate the others need.
 	return { slots, ...answer, ...(earlier && !answer.next && { ahead: Math.max(1, answer.ahead) }), ...(save && { save }) };
 }
@@ -343,7 +328,7 @@ export async function waitForTurn(question: Omit<Ask, "kind" | "held">, env: Env
 
 /**
  * `line fits`: whether a heavy job of the size, last in line, would start now. It asks without joining the line.
- * Without a room: while fewer jobs run than the machine's number and nobody waits. Spec slots are not asked.
+ * Without a room: while fewer jobs run than the machine's number and nobody waits.
  */
 export function fits(size: Size, env: Env = process.env, at: Date = new Date()): boolean {
 	const now = at.getTime();
@@ -363,7 +348,7 @@ export function leave(kind: LineKind, holder: { pid: number; id: string }, env: 
 	change(env, (line) => line.flatMap((w) => (!is(w, kind, holder.pid, holder.id) ? [w] : kind === "heavy" ? [{ ...w, running: true }] : [])));
 }
 
-const USAGE = "usage: slots.ts line turn <heavy|agent> --pid <n> --id <s> --held <n> [--slots <n>] [--waited <seconds>] | line wait heavy --pid <n> --id <s> --size <S|M|L|XL|XXL> [--waited <seconds>] [--command <text>] [--ci 1] | line leave <heavy|agent> --pid <n> --id <s> | line fits heavy --size <S|M|L|XL|XXL> | line refresh --repo <owner/name> | line size … (heavy-size.ts)";
+const USAGE = "usage: slots.ts line turn heavy --pid <n> --id <s> --held <n> [--slots <n>] [--waited <seconds>] | line wait heavy --pid <n> --id <s> --size <S|M|L|XL|XXL> [--waited <seconds>] [--command <text>] [--ci 1] | line leave heavy --pid <n> --id <s> | line fits heavy --size <S|M|L|XL|XXL> | line refresh --repo <owner/name> | line size … (heavy-size.ts)";
 
 /** `slots.ts line …`; its exit code. */
 export function lineCommand(args: string[]): number {
@@ -383,8 +368,8 @@ export function lineCommand(args: string[]): number {
 	else if (kind === "heavy" && pid! > 0 && id && whole && command === "wait" && isSize(size)) {
 		void waitForTurn({ pid: pid!, id, size, waited, command: given.get("--command"), ci: given.has("--ci") });
 	}
-	else if ((kind === "heavy" || kind === "agent") && pid! > 0 && id && whole && command === "leave") leave(kind, { pid: pid!, id });
-	else if ((kind === "heavy" || kind === "agent") && pid! > 0 && id && whole && command === "turn" && held !== undefined) {
+	else if (kind === "heavy" && pid! > 0 && id && whole && command === "leave") leave(kind, { pid: pid!, id });
+	else if (kind === "heavy" && pid! > 0 && id && whole && command === "turn" && held !== undefined) {
 		const answer = ask({ kind, pid: pid!, id, held, slots, waited });
 		console.log(answer.next ? `next ${answer.slots}` : `wait ${answer.slots} ${answer.ahead}`);
 	} else {

@@ -14,7 +14,6 @@ type Listed = {
 	labels: Label[];
 	blockedBy: { nodes: Link[] };
 	parent: Link | null;
-	subIssuesSummary: { total: number };
 };
 
 /** One `forge` call on the repo, its answer parsed; throws when there is none. */
@@ -45,7 +44,7 @@ export function readGiteaStarted(repo: string): Set<number> {
 }
 
 export function readGiteaWork(repo: string): { repo: string; priorityField: boolean; issues: Issue[] } {
-	const fields = "number,title,createdAt,labels,blockedBy,parent,subIssuesSummary";
+	const fields = "number,title,createdAt,labels,blockedBy,parent";
 	const listed = ask<Listed[]>(repo, ["issue", "list", "--state", "open", ...ALL, "--json", fields]);
 	const priorityField = ask<Label[]>(repo, ["label", "list", ...ALL, "--json", "name"]).some((l) => PRIORITY_LABEL.test(l.name));
 	const started = readGiteaStarted(repo);
@@ -76,7 +75,6 @@ export function readGiteaWork(repo: string): { repo: string; priorityField: bool
 			priority: priorityOf(labelsOf(i.parent.number)),
 		},
 		blockedBy: i.blockedBy.nodes.filter((b) => b.state === "OPEN").map((b) => ({ repo: repoOf(b.url), number: b.number })),
-		subIssues: i.subIssuesSummary.total,
 		started: started.has(i.number),
 	}));
 	return { repo, priorityField, issues };

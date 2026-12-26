@@ -17,7 +17,7 @@ import { coveredCwd, RETRO_SESSIONS } from "./retro-scope.ts";
 
 export const LOOP_CALLS = 20;
 export const LOOP_SPAN = 15 * 60_000;
-/** A dispatcher round longer than the span, so that no loop falls between two looks. */
+/** Longer than the span, so that no loop falls between two looks. */
 const LOOK_BACK = LOOP_SPAN + 5 * 60_000;
 const TAIL = 1024 * 1024;
 
