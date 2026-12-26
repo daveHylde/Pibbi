@@ -435,7 +435,7 @@ One for ADR numbers, since parallel specs took the same one:
 
 The rest of Pibbi's delta lives in:
 
-- `skills/pibbi/`: Pibbi's own skills (`auto-handoff`, `catch`,
+- `skills/pibbi/`: Pibbi's own skills (`auto-handoff`, `own`, `catch`,
   `shippediduda`, `spec-branch`, `spin-up-local`, `stop-local`, `merge-train`) and their README.
 - `prompts/`: the wrappers `to-spec`, `implement`, `implement-spec`, `retro`,
   `triage` and `spec-n-ticket`, each adding Pibbi's instructions on top of his
