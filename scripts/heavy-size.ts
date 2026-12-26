@@ -83,7 +83,7 @@ function portable(word: string, cwd: string, repo: string): string {
 }
 
 // Commands that run another command: the options of theirs that take a value, and the operands before the command.
-const WRAPPERS: Record<string, { values: string[]; operands: number }> = {
+export const WRAPPERS: Record<string, { values: string[]; operands: number }> = {
 	timeout: { values: ["-k", "-s", "--kill-after", "--signal"], operands: 1 },
 	nice: { values: ["-n"], operands: 0 },
 	taskset: { values: ["-c", "--cpu-list"], operands: 0 },
@@ -91,6 +91,7 @@ const WRAPPERS: Record<string, { values: string[]; operands: number }> = {
 	heavy: { values: ["--size", "--max"], operands: 0 },
 	nohup: { values: [], operands: 0 },
 	time: { values: [], operands: 0 },
+	rtk: { values: [], operands: 0 }, // pi-rtk-optimizer's prefix: `rtk npm test` is sized as `npm test`
 };
 // What the verify gate has `heavy` run (extensions/verify-gate): its arguments are those of the `bash -c` it execs.
 const GATE = 'echo >&3; exec bash -c "$@" 3>&-';
