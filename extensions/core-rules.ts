@@ -155,7 +155,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Main decides and writes code; delegate reading, waiting, inlining one targeted check.",
 			"Codebase questions, pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web, long docs → Researcher; browser → Browser; hard bug → Diagnoser. Independent readers in parallel.",
 			"General-purpose subagents only make small, fully specified mechanical writes; one writer per change; open reading goes to Explore or Researcher.",
-			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A mid-build requirement waits for the next batch unless it invalidates the current one.",
+			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
 			"Filter bulk output before reading; subagent reports ≤12 lines; verify claims by one targeted check.",
 			"Run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that.",
 		].join("\n"),
