@@ -14,7 +14,7 @@ import { findHeavy } from "../scripts/lib/find-heavy.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
 import { allDead, forty, scoped, smallCaps } from "./caps.ts";
-import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart, STRICT_GLOBS, strictPath } from "../extensions/verify-gate/lib.ts";
+import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 const test = inParts(7); // also run by verify-gate.part*.test.ts
 

@@ -221,8 +221,6 @@ async function running(opts: Opts = {}, steps: object[] = [step("1"), step("2")]
 	return { ...s, wdir, file, statuses, set };
 }
 
-const gate = { signoff: "production", target: "t", undo: "no" };
-
 test("set starts the wizard: its steps are the session's todos, and an ordinary step runs without any card", async () => {
 	const s = load({ noCard: true });
 	await s.call("wizard_start", { goal: "Goal" });
@@ -609,12 +607,6 @@ test("Later, on the card before a page or after it, stops the wizard to be resum
 		assert.equal(s.opened().length, replies.length - 1);
 	}
 });
-
-/** Another go at the same step, after the wizard was stopped. */
-async function resumed(s: Awaited<ReturnType<typeof theirs>>) {
-	await s.call("wizard_start", { resume: "goal" });
-	await s.set("1", "running");
-}
 
 test("one Go covers one pane that takes several secrets, each to its own sink, and none is anywhere else", async () => {
 	const dir = tmpDir("wizard-sinks-");

@@ -211,7 +211,7 @@ maintainer checklist is [`docs/RELEASE.md`](docs/RELEASE.md).
 
 Each session with a user publishes `~/.local/state/pibbi/sessions/<pid>.json`
 (`$XDG_STATE_HOME` if set): the Pibbi commit it loaded and the one installed, its
-herdr pane, whether it is an agent session (its pane claimed a mailbox other than a `ci-` one), since
+herdr pane, since
 when it is idle, and whether a restart would lose nothing (`safe`, with
 `reasons`). It is not safe in a turn, with queued messages, an open question or
 wizard, unsent text, running subagents or verify gate, a finished subagent whose
@@ -432,7 +432,7 @@ rotate on the same 429 and Pi renames the second `/opencode` to `/opencode:1`;
 ## Subagents
 
 Subagents run on the least capable tier that fits: cheap for routine and
-mechanical work (status and CI checks, mail routing, codegen, renames, fixtures,
+mechanical work (status and CI checks, codegen, renames, fixtures,
 Explore lookups, wizard runs), standard for ticket implementation, strong for
 design, hard bugs and review. A tier the active profile declares is passed as
 the dispatch's `model` — the [`subagent-dispatch`](#core-rules) rule lists each
@@ -1882,15 +1882,23 @@ gets a yes: it is then `ready-for-agent` work.
   merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
 
 The automatic retro (`scripts/retro-check.ts`) has nothing that runs it by
-itself; run `retro-check.ts check` and `run` by hand. There is one run or card
-at a time. A day is the 24 hours from its first run, with at most five suggestions
-and five proposing runs. Each round it checks, with no model and no report,
+itself. Run it by hand, from a Pibbi checkout:
+
+```sh
+f=~/.pi/agent/herr-nilsson/retro.json    # its state file
+node --experimental-strip-types scripts/retro-check.ts check --state "$f" --checkout .    # none, run or card
+node --experimental-strip-types scripts/retro-check.ts run --state "$f" --checkout .
+node --experimental-strip-types scripts/retro-check.ts answer --state "$f" --home <owner/name> yes [--priority <name>]    # or: no
+```
+
+After `card`, the suggestion to answer is `suggestion` in the state file, its
+`title` and `body`. There is one run or card at a time. A day is the 24 hours from its first run, with at most five suggestions
+and five proposing runs. `check` says, with no model and no report,
 whether a run may start: the day's first when agents have worked in a covered repo
 since the last day's, also when nothing failed; a later one at once when you have
 answered the card. An unanswered card blocks the next. A run that leaves no card
 and no candidate ends the day, unless new friction or a new note arrives (notes
-are then looked for hourly, with no model). A run starts only with a free agent
-slot and no pause. The day's first run makes the setup report and reads the texts
+are then looked for hourly, with no model). The day's first run makes the setup report and reads the texts
 of one area closely (workflow, rules and system prompts, MD files, skills, tools,
 settings): one not read for seven days, oldest first, otherwise the one with the
 worst numbers; later runs that day read no area and use the same report. The area
@@ -1916,7 +1924,7 @@ then the most seen. A forge that cannot be asked is said on stderr, what was
 offered from it is kept, and the retro works on the rest. The models' session
 logs are kept under `<agent dir>/sessions/retro-runs`, from which the setup
 report lists the retro as a part of its own. An agreed suggestion reaches you as
-one yes or no card (`retro-card.md`), naming its numbers, what its expected gain
+one yes or no card, naming its numbers, what its expected gain
 was calculated from, the number it should improve and the note it comes from, if
 any.
 
@@ -2005,7 +2013,7 @@ allow, paid and so on) gets a card too. At most two
 urgent fixes are filed a day, and a title or friction fixed that way once gets a
 card the next time. They are measured after seven days like any other change.
 
-Each round also looks, with no model, for a runaway loop in the session logs of
+`check` also looks, with no model, for a runaway loop in the session logs of
 covered repos: the same tool call with the same result 20 times within 15 minutes
 (in the 30 days before 24 December 2026 that would have fired three times across
 all repos and never in a covered one). Subagents count too, those that keep no

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type TestContext, test } from "node:test";
@@ -284,18 +284,6 @@ test("GitHub is read in the background, at most every 6 minutes, and the line do
 	w.refresh(A);
 	assert.equal(w.calls(), 4, "read again");
 });
-
-/** Stores the repo's work as read `minutes` ago, with no read begun since. */
-function storedAgo(w: ReturnType<typeof world>, repo: string, minutes: number) {
-	const stored = JSON.parse(readFileSync(w.cache(repo), "utf8"));
-	writeFileSync(w.cache(repo), JSON.stringify({ ...stored, at: Date.now() - minutes * 60_000 }));
-	rmSync(`${w.cache(repo)}.try`, { force: true });
-}
-const readAt = (w: ReturnType<typeof world>, repo: string): number => JSON.parse(readFileSync(w.cache(repo), "utf8")).at;
-async function readAgain(w: ReturnType<typeof world>, repo: string, since: number) {
-	for (let i = 0; i < 100 && readAt(w, repo) <= since; i++) await sleep(100);
-	assert.ok(readAt(w, repo) > since, `${repo} was read again`);
-}
 
 test("a marks file that cannot be read makes the line first come, first served; a mark moves a spec up", (t) => {
 	const w = world(t);

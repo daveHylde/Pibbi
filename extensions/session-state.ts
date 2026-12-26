@@ -6,7 +6,7 @@
  * takes a file only when its `pid` still runs the process that started at `started`. `/pibbi doctor` lists the
  * sessions on old code.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

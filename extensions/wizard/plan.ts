@@ -286,7 +286,7 @@ function checkVerify(plan: Plan, step: Step, status: Status): void {
 }
 
 /** The plan after `op`, or an Error saying why the write is invalid. The input plan is never changed. */
-export function applyOp(plan: Plan, op: PlanOp, unrun?: string): Plan {
+export function applyOp(plan: Plan, op: PlanOp): Plan {
 	const steps = plan.steps.map((s) => ({ ...s }));
 	switch (op.op) {
 		case "set": {

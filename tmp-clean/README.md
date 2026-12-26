@@ -4,6 +4,8 @@
 on `/tmp` (always, whatever `TMPDIR` says) and on `<cache>/pibbi/`
 ([session temp folders](../docs/session-temp-folders.md)).
 
+## Cleaning /tmp
+
 **Deleting is off** until Pi's `settings.json` (in `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) has
 `"pibbi": {"tmpClean": true}`, the JSON boolean; a missing or unreadable file, invalid JSON or any other value is off.
 While off, a run without `-n` removes and writes nothing (no `.ended` note, log or lock), prints one line (that deleting

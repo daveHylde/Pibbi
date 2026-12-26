@@ -59,7 +59,7 @@ A mark by David that puts one item at the front of the **order** until it starts
 _Avoid_: Pin, bump
 
 **Runaway command**:
-A session's command that fills the temp directory (from 80%) or its session's folder (from 50 GB) and still writes. Its session is warned and it is stopped; the session never is. A session folder of 50 GB or more is warned about also when no command writes in it.
+A session's command that reaches the cap on processes or memory that it runs under. It is stopped with everything it started and its result says so; the session never is. Nothing watches what fills the temp directory or a session's folder.
 _Avoid_: Rogue process, leak
 
 **Lock**:

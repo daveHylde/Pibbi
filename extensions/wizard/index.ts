@@ -340,8 +340,6 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	/** The state directory of the wizard this session runs. */
 	let open: string | undefined;
 	let registered = false;
-	/** To tell the user in the tab, outside any tool call. */
-	let ui: ExtensionContext["ui"] | undefined;
 	// Not Pi's queue: an interrupt would put the message in the input field.
 	const send = idleSender(pi);
 	const line = goalLine(() => open);
@@ -369,7 +367,6 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		if (open) throw new Error(`Wizard ${basename(open)} is open in this session: finish it first, or stop it if the user says so (wizard_plan op stop).`);
 		const { dir, plan } = "resume" in goal ? reviveWizard(env, goal.resume) : { dir: createWizard(env, ctx.cwd, goal.goal, goal.brief), plan: undefined };
 		attach(dir, ctx.sessionManager.getSessionId());
-		ui = ctx.ui;
 		return [`Wizard ${basename(dir)} is open in this session. State: ${dir}.`, KICKOFF, ...(plan ? [resumePrompt(dir, plan)] : [])].join(" ");
 	};
 
@@ -377,7 +374,6 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		// what a crash left signed in
 		for (const dir of allWizardDirs(env)) if (abandoned(dir)) await removeBrowser(exec, dir).catch(() => {});
 		if (!ctx.hasUI) return;
-		ui = ctx.ui;
 		line.place(ctx);
 		const session = ctx.sessionManager.getSessionId();
 		for (const dir of wizardDirs(env)) {
@@ -618,7 +614,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 						writePlan(planFile, applyOp(plan!, { op: "passed", id: step.id }));
 					}
 				}
-				const next = applyOp(readPlan(planFile) ?? newPlan(""), op, unrunStep(dir));
+				const next = applyOp(readPlan(planFile) ?? newPlan(""), op);
 				if (op.op === "status" && op.status === "running") {
 					const busy = runningStep(dir);
 					if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${join(dir, "stage.log")}`);
