@@ -292,8 +292,14 @@ test("a long command is rewritten in good time", { timeout: 10_000 }, () => {
 	assert.equal(rewrite("npm test;".repeat(100_000)), "heavy npm test;".repeat(100_000));
 });
 
-test("programs names what a command runs, and nothing that can be an argument", () => {
+test("programs names what a command runs, and nothing that can be an argument", (t) => {
 	const dir = tmpDir("heavy-programs");
+	// Its own programs, so the names do not hang on what this machine has installed.
+	const bin = tmpDir("heavy-programs-bin");
+	for (const file of ["bash", "bun", "curl", "env", "git", "go", "node", "npm", "npx", "python3"]) writeFileSync(join(bin, file), "", { mode: 0o755 });
+	const path = process.env.PATH;
+	t.after(() => { process.env.PATH = path; });
+	process.env.PATH = bin;
 	for (const file of ["load-gen", "sim.ts", "run.sh", "deploy"]) writeFileSync(join(dir, file), "");
 	const cases: [string, string[]][] = [
 		["cd x && TOKEN=s3cret ./load-gen --key s3cret | tee log", ["load-gen"]],
