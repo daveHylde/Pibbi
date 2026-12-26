@@ -1827,7 +1827,7 @@ request segment shows only GitHub's.
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them in
-`skills/pibbi/` (47 in total). Nothing is required from you: they are
+`skills/pibbi/` (48 in total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
@@ -1837,7 +1837,7 @@ the skill is model-invocable) as soon as the package loads.
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
-| `pibbi/` | 7 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `spin-up-local`, `stop-local`, `merge-train` |
+| `pibbi/` | 8 | Pibbi's own: `shippediduda`, `own`, `spec-branch`, `auto-handoff`, `catch`, `spin-up-local`, `stop-local`, `merge-train` |
 
 The everyday loop, out of the box:
 
