@@ -77,7 +77,7 @@ export const STRICT_GLOBS = [
 	"*infra/*", "*deploy*", "*Deploy*", "*terraform/*", "*.tf", "*.tfvars", "*.bicep", "*k8s/*", "*helm/*", "*charts/*", "*Dockerfile*", "*docker-compose*", "*compose.yml", "*compose.yaml",
 	"*[Aa]uth*", "*[Ss]ecret*", "*[Cc]redential*", "*[Pp]assword*", "*.env", "*.env.*", "*.pem", "*.key",
 ];
-// A glob over a whole repo-relative path, as the merge gate's `case` reads it: `*` crosses `/`; `**/` also matches no
+// A glob over a whole repo-relative path: `*` crosses `/`; `**/` also matches no
 // directory and `{a,b}` either of them. Throws on a glob that is no pattern.
 function globRegExp(glob: string): RegExp {
 	const source = (g: string): string =>

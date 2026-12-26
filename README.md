@@ -236,12 +236,12 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
-| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
-| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Where there is a `heavy`, every test run and build goes through it, however small; lint, format and type checks run directly. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume, stopped subagents too, on your word or once the session runs again on that provider (after an account swap, say), since the limit is then lifted; if a subagent hits it again, wait for either. |
+| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. No `git stash` in a worktree, since all worktrees share one stash. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Tests and builds take `heavy` by themselves ([Heavy jobs](#heavy-jobs)); a runner it does not know gets it typed in front. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume, stopped subagents too, on your word or once the session runs again on that provider (after an account swap, say), since the limit is then lifted; if a subagent hits it again, wait for either. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), and a mid-build requirement queued for the next batch; run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
@@ -952,7 +952,7 @@ always be past the point.
 This extension never nudges the agent to hand off. Handing off is for the move
 from planning to implementation: the `auto-handoff` skill does it once
 `/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
-ticket too). A long session compacts instead, implementation sessions included.
+ticket too). A long session compacts instead.
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -1950,8 +1950,8 @@ most 20, 4000 characters of each body, those offered longest ago or never first,
 then the most seen. A forge that cannot be asked is said on stderr, what was
 offered from it is kept, and the retro works on the rest. The models' session
 logs are kept under `<agent dir>/sessions/retro-runs`, from which the setup
-report lists the retro as a part of its own. An agreed suggestion reaches you as
-one yes or no card, naming its numbers, what its expected gain
+report lists the retro as a part of its own. An agreed suggestion waits in the
+state file for your yes or no, naming its numbers, what its expected gain
 was calculated from, the number it should improve and the note it comes from, if
 any.
 

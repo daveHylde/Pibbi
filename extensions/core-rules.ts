@@ -86,6 +86,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Change repos only in a worktree on its own branch, even a one-line fix, never the primary checkout. Read-only work: anywhere.",
 			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`, at the path it reports. No repo or tool: stop and ask.",
 			"A repo a context file exempts (live config like dotfiles) changes as it says.",
+			"No `git stash` in a worktree: all worktrees share one stash.",
 			"After a merge to main, rebuild any local binary from the main checkout.",
 			"When done, stop subagents and background processes you started, delete your temp files, remove your worktrees whose branch merged or was dropped unless a skill keeps them; an unshipped branch's worktree stays.",
 		].join("\n"),
@@ -98,8 +99,8 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Wait only on processes you started: keep the PID (`cmd & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: shared machine.",
 			"Time out waits near expected runtime; past 3×, investigate.",
-			"Tests and builds take `heavy` by themselves (may wait), except in quotes, `$(...)`, `bash -c`: type it. `timeout` goes in the command.",
-			"On a usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once, report the reset time, never retry or send \"continue\". Resume, stopped subagents too, when the user says so, or once you run again on that provider: the limit is lifted, whatever its reset time. A subagent hits it again → wait for either.",
+			"Tests and builds take `heavy` by themselves (may wait), except in quotes, `$(...)`, `bash -c`, `make`, `gradlew`: type it. `timeout` goes in the command.",
+			"Usage-limit or rate-limit error: stop at once, report the reset time, never retry. Resume, stopped subagents too, when the user says so or once you run again on that provider; a subagent hits it again → wait for either.",
 		].join("\n"),
 	},
 	{
@@ -142,7 +143,7 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets and fixes (`Implementer`, no `model`), strong for design, hard bugs and review.",
 			"A tier the profile sets → pass its tier-line `provider/model` as `model`; unset → inherit the session's model and thinking.",
-			"No other model pin unless the task demands that exact model, saying why; leave `model:`/`thinking:` unset in copied agent definitions.",
+			"No other model pin unless the task demands that exact model, saying why.",
 		].join("\n"),
 	},
 	{
@@ -153,8 +154,8 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Main decides and writes code; delegate reading, waiting, inlining one targeted check.",
 			"Codebase questions, pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web, long docs → Researcher; browser → Browser; hard bug → Diagnoser. Independent readers in parallel.",
-			"General-purpose subagents only make small, fully specified mechanical writes; tickets go to `Implementer`; one writer per change; open reading goes to Explore or Researcher.",
-			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
+			"General-purpose subagents only make small, fully specified mechanical writes; one writer per change; open reading goes to Explore or Researcher.",
+			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A mid-build requirement waits for the next batch unless it invalidates the current one.",
 			"Filter bulk output before reading; subagent reports ≤12 lines; verify claims by one targeted check.",
 			"Run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that.",
 		].join("\n"),
