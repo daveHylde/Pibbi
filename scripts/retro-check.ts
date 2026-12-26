@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
- * The automatic retro, one per machine. Every dispatcher runs `check` each round on the same state file (no model, no
+ * The automatic retro, one per machine. Nothing runs it by itself. `check` looks at the state file (no model, no
  * report): `run` for the day's first review when agents have worked in a covered repo since the last one, and again at
  * once when the day's card is answered (retro-candidates.ts: what a day is and its limits). The first run makes the
  * setup report, reads one area of the setup (retro-areas.ts) and weighs both with the measured friction and the open
@@ -18,11 +18,11 @@
  * that was removed (retro-removals.ts): enough of them bring the card to undo that at once.
  *
  * Every source is limited to `pibbi.retroRepos` (retro-scope.ts), and nothing naming a private repo is filed in a public
- * one. `<owner_repo>.retro.json` files of the retro per dispatcher, beside the state file `retro.json`, are merged into
+ * one. `<owner_repo>.retro.json` files of the retro an old dispatcher left beside the state file `retro.json`, are merged into
  * it and renamed to `*.merged`.
  *
  * `/retro` by hand (prompts/retro.md) shares the areas' turn: `review` claims the next area in the same state file (the
- * one beside the dispatchers', unless `--state` names another) and prints the setup report, its texts and what is on the
+ * one in the agent directory, unless `--state` names another) and prints the setup report, its texts and what is on the
  * card or was refused. `may-file` refuses, exit 1, text that names a private repo in a public one.
  * `accept` records a removal or a numbered change the user accepted there, so it is watched and measured as a card's is.
  *
@@ -90,7 +90,7 @@ const RUN_STALE = REPORT_TIMEOUT + ROUNDS * ASKS_PER_ROUND * RUN_TIMEOUT + RUN_T
 /** A measure marks each change it starts, which takes a report and a few calls of the forge; dead when silent longer. */
 const MEASURE_STALE = REPORT_TIMEOUT + RUN_TIMEOUT;
 const REPORT = fileURLToPath(new URL("setup-report.ts", import.meta.url));
-/** All one forge may cost a look for retro notes: `check` runs in the dispatcher's round. */
+/** All one forge may cost a look for retro notes: `check` runs so it stays short. */
 const NOTES_TIMEOUT = 15_000;
 const PROPOSER = "sonnet-5-6";
 const CHALLENGER = "opus-5-6";
@@ -339,7 +339,7 @@ function save(file: string, state: State): void {
 	renameSync(`${file}.tmp.${process.pid}`, file);
 }
 
-/** Changes the state as it is now: another dispatcher or verb may have saved while this one waited. */
+/** Changes the state as it is now: another run or verb may have saved while this one waited. */
 function update<T>(file: string, change: (state: State) => T): T {
 	return locked(`${file}.lock`, () => {
 		const state = load(file)!;
@@ -355,7 +355,7 @@ const latest = (a: Record<string, number> = {}, b: Record<string, number> = {}) 
 	return out;
 };
 
-/** Takes the states each dispatcher kept for itself into the machine's one. A second waiting suggestion is dropped. */
+/** Takes the states each old dispatcher kept for itself into the machine's one. A second waiting suggestion is dropped. */
 function mergeBoards(file: string): void {
 	if (basename(file) !== "retro.json" || !existsSync(dirname(file))) return;
 	for (const name of readdirSync(dirname(file)).filter((n) => n.endsWith(".retro.json")).sort()) {
@@ -527,7 +527,7 @@ function ask(model: string, prompt: string, checkout: string): Record<string, un
 	}
 	const provider = activeProfile(settings).profile?.provider;
 	const env = { ...process.env };
-	delete env.HERDR_PANE_ID; // a model run is no session of the dispatcher's tab
+	delete env.HERDR_PANE_ID; // a model run is no session of this tab
 	// its session log is what the setup report counts the retro's own tokens and hours from
 	const sessions = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions", RETRO_SESSIONS);
 	const args = [...(provider ? ["--provider", provider] : []), "--model", model, "--session-dir", sessions, "--tools", "read,grep,find,ls", "-p"];
@@ -947,7 +947,7 @@ async function run(file: string, checkout: string, now: number): Promise<void> {
 		return { before, problems };
 	});
 	if (looping) return urgentRun(file, looping.before, looping.problems, checkout, now);
-	// claimed under the lock: of two dispatchers one runs
+	// claimed under the lock: of two runs one goes on
 	const state = update(file, (s) => {
 		if (!due(s, now)) return undefined;
 		const before = structuredClone(s);
@@ -1407,7 +1407,7 @@ function watch(file: string, removal: Removal, now: number): void {
 	const card = harmed ? priorities() : [];
 	update(file, (s) => {
 		const r = s.removals?.find(same);
-		// another dispatcher read these lines meanwhile
+		// another run read these lines meanwhile
 		if (!r || (r.scanned ?? shipped.at) !== from) return;
 		Object.assign(r, { shipped, scanned: now, attempts: [...r.attempts, ...found.attempts], failedReads: r.failedReads + found.failedReads });
 		const day = today(s, now);
@@ -1426,7 +1426,7 @@ async function measureOne(file: string, change: Change, now: number, reportAt: R
 	const settle = (s: State) => {
 		s.changes = s.changes!.filter((c) => !same(c));
 	};
-	// claimed for a day, so that two dispatchers never post twice; whatever fails below is tried again then
+	// claimed for a day, so that two runs never post twice; whatever fails below is tried again then
 	const claimed = update(file, (s) => {
 		const found = s.changes?.find(same);
 		if (!found || found.next > now) return false;
@@ -1558,7 +1558,7 @@ async function main(argv: string[]): Promise<number> {
 	if (!file || !["check", "run", "review", "accept", "measure", "opened", "release", "answer"].includes(verb)) return usage();
 	if ((verb === "check" || verb === "run" || verb === "review") && !flags.checkout) return usage();
 	if (verb === "answer" && (!flags.home || (words[0] !== "yes" && words[0] !== "no"))) return usage();
-	// a card opened before the states were merged still names its dispatcher's own
+	// a card opened before the states were merged still names its old dispatcher's own
 	const shared = join(dirname(file), "retro.json");
 	if (verb === "answer" && !existsSync(file) && file.endsWith(".retro.json") && existsSync(shared)) file = shared;
 	const now = process.env.DISPATCH_NOW ? Number(process.env.DISPATCH_NOW) * 1000 : Date.now();
