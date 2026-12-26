@@ -51,7 +51,7 @@ async function bash(command: string, { extensions = [EXTENSION], settings = {}, 
 	const faux = fauxProvider({ provider: `faux${Math.random().toString(36).slice(2, 8)}` });
 	session.modelRuntime.registerNativeProvider(faux.provider);
 	await session.setModel(faux.getModel());
-	faux.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command, timeout, reasoning: "test" }), { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+	faux.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command, ...(timeout && { timeout }), reasoning: "test" }), { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
 	const shown: string[] = [];
 	session.subscribe((event: any) => {
 		if (event.type === "tool_execution_start") shown.push(event.args.command);
