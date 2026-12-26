@@ -427,18 +427,6 @@ test("a stopped call leaves no browser", async () => {
 	none(s);
 });
 
-test("a withdrawal while the window is open closes it", async () => {
-	const s = await running({ user: "waits" });
-	await s.call("wizard_plan", { op: "question", question: "q17" });
-	setTimeout(() => {
-		mkdirSync(join(s.xdg, "herr-nilsson", "mail-ids"), { recursive: true });
-		writeFileSync(join(s.xdg, "herr-nilsson", "mail-ids", "withdrawn"), "q17\tboss\tnot needed\n");
-	}, 200);
-	assert.match(await s.run(), /withdrawn by boss/);
-	assert.equal(s.cards.length, 1);
-	none(s);
-});
-
 test("a second sign-in keeps the first", async () => {
 	const s = await running();
 	await s.run();

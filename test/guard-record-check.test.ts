@@ -36,7 +36,7 @@ test("no extension blocks a tool call without recording it", () => {
 	const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "extensions", "vendor"], { cwd: REPO, encoding: "utf8" })
 		.split("\0")
 		.filter((f) => /\.(ts|js|mjs)$/.test(f) && existsSync(join(REPO, f)));
-	assert.ok(files.includes("extensions/drain.ts"), "the extensions are read");
+	assert.ok(files.includes("extensions/usage-stats.ts"), "the extensions are read");
 	assert.deepEqual(files.flatMap((f) => unrecordedBlocks(f, readFileSync(join(REPO, f), "utf8"))), []);
 });
 

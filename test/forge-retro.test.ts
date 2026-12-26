@@ -1,5 +1,5 @@
 /**
- * Retro on a throwaway Gitea (ticket #600): the automatic retro's script as the dispatcher and the card session run it,
+ * Retro on a throwaway Gitea (ticket #600): the automatic retro's script as a check run and the card session run it,
  * and the commands `prompts/retro.md` gives a session, run as it gives them. GitHub is a fake `gh` on PATH, the models a
  * fake `pi`; Gitea, `forge` and tea are real.
  */

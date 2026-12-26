@@ -99,7 +99,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Wait only on processes you started: keep the PID (`cmd & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: shared machine.",
 			"Time out waits near expected runtime; past 3×, investigate.",
 			"Tests and builds take `heavy` by themselves (may wait), except in quotes, `$(...)`, `bash -c`: type it. `timeout` goes in the command.",
-			"On a usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once, report the reset time, never retry or send \"continue\". Resume, stopped subagents too, when the user or a `from tingfinn: usage limit reset` message says so, or once you run again on that provider: the limit is lifted, whatever its reset time. A subagent hits it again → wait for either.",
+			"On a usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once, report the reset time, never retry or send \"continue\". Resume, stopped subagents too, when the user says so, or once you run again on that provider: the limit is lifted, whatever its reset time. A subagent hits it again → wait for either.",
 		].join("\n"),
 	},
 	{
@@ -111,7 +111,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Put everything needing the user's input (questions, decisions, approvals, reviews, closing offers) in one batched ask-user call, never in prose; only a final reply's ➜ line is exempt.",
 			"Head cards `Q<n>`, not titles; question holds its full body; recommended first as `(Recommended)`; each self-contained (the approved content, not a reference to it).",
 			"Lists, plans, diffs: in option previews, one item per line (multi-select ones in the message above, named by the question); else the message carries nothing required, may be empty. Past 12 questions, call again, numbering on, dropping none.",
-			"A card closed unanswered is neither yes nor no: record no decision, do nothing needing the answer, do other work, reopen it when you would otherwise stop. What the user then writes comes first; re-ask only what is still open. Closed twice in a row: never reopen it unasked; list it as open (prose allowed) and mail `waiting:` if you report to herr-nilsson.",
+			"A card closed unanswered is neither yes nor no: record no decision, do nothing needing the answer, do other work, reopen it when you would otherwise stop. What the user then writes comes first; re-ask only what is still open. Closed twice in a row: never reopen it unasked; list it as open (prose allowed).",
 			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question, reasoning as option description.",
 			"Unclear task or open design decision: offer `/grill-me` (`grill-with-docs` given a glossary or ADRs) there.",
 			"No user (scheduled runs, subagents, workflows): take and list the recommendation.",
@@ -140,7 +140,7 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Dispatch subagents on the least capable tier that fits",
 		markers: ["dispatch each subagent on the least capable tier that fits", "no other model pin unless the task demands that exact model"],
 		body: [
-			"Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets and fixes (`Implementer`, no `model`), strong for design, hard bugs and review.",
+			"Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets and fixes (`Implementer`, no `model`), strong for design, hard bugs and review.",
 			"A tier the profile sets → pass its tier-line `provider/model` as `model`; unset → inherit the session's model and thinking.",
 			"No other model pin unless the task demands that exact model, saying why; leave `model:`/`thinking:` unset in copied agent definitions.",
 		].join("\n"),
@@ -157,7 +157,6 @@ export const CORE_RULES: CoreRule[] = [
 			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
 			"Filter bulk output before reading; subagent reports ≤12 lines; verify claims by one targeted check.",
 			"Run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that.",
-			"Before a live change, delete or deploy, `take` your mail.",
 		].join("\n"),
 	},
 	{

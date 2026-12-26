@@ -12,14 +12,6 @@ _Avoid_: Host, provider, platform
 The right to one of a limited number of places on a machine. Work without a free slot waits.
 _Avoid_: Slice, capacity, headroom
 
-**Spec slot**:
-A slot held by a spec while something in it works: an agent with an **agent slot**, or a **heavy job** that waits or runs. A waiting spec gives it up after 2 minutes. A spec's main session needs none to answer a mail or queue a merge.
-_Avoid_: Session limit
-
-**Agent slot**:
-A slot held by one working agent, a main session or a subagent. An idle agent holds none.
-_Avoid_: Agent slice, worker
-
 **Heavy job**:
 A test run, a build or another command that uses much of the machine, however short. It waits until its **size** fits.
 _Avoid_: Heavy slot
@@ -50,63 +42,29 @@ _Avoid_: Capacity, headroom, budget
 
 **Room for S**:
 The part of the **room** that only S jobs may use.
-_Avoid_: Reserve (a **reserved slot** is something else)
+_Avoid_: Reserve
 
 **Machine file**:
-The numbers of one machine: its spec and agent slots, its **room** and its limit on **unfinished specs**.
-
-**Unfinished spec**:
-A spec that has started and whose pull request is neither merged nor closed, whether it holds a **spec slot** or waits.
-_Avoid_: Running spec, active spec
+The numbers of one machine: its **heavy job** slots and its **room**.
 
 **Order**:
-The one calculated sequence of all waiting work, followed for every type of **slot**.
+The one calculated sequence of all waiting work, followed for every **slot**.
 _Avoid_: Plan, queue
 
 **Inherited Priority**:
 The highest Priority among an issue's parent and everything the issue blocks. The highest of it and the issue's own counts.
 
 **Next**:
-A mark by David or herr-nilsson that puts one item at the front of the **order** until it starts.
+A mark by David that puts one item at the front of the **order** until it starts.
 _Avoid_: Pin, bump
 
-**Applied**:
-That an issue's change has been carried out on a live system, in staging or prod, and recorded. A merged or closed issue is not applied by that.
-_Avoid_: Deployed, rolled out
-
 **Runaway command**:
-A session's command that fills the temp directory (from 80%) or its session's folder (from 50 GB) and still writes. Its session is warned and it is stopped; the session never is. A session folder of 50 GB or more is warned about also when no command writes in it.
+A session's command that reaches the cap on processes or memory that it runs under. It is stopped with everything it started and its result says so; the session never is. Nothing watches what fills the temp directory or a session's folder.
 _Avoid_: Rogue process, leak
 
 **Lock**:
 A named right to change something alone, such as a live system. One spec holds it until its pull request is merged or closed.
 _Avoid_: Reservation, freeze
-
-**Lend**:
-What a session does with its **agent slot** when it waits for its subagents: the first of them uses it.
-
-**Reserved slot**:
-The **agent slot** that belongs to a herr-nilsson alone, outside the machine's number.
-
-**Instruction**:
-A mail from herr-nilsson that tells a session to do, stop or wait with something, with its reason. It may point to what comes first, but never sets it.
-_Avoid_: Order (that is the calculated sequence of all waiting work), directive
-
-**Withdraw**:
-To take back a question before it is answered, or an instruction, with a reason. A withdrawn question has no answer: neither a yes nor a no. Work closed as not planned withdraws all of its session's questions at once. A withdrawn instruction no longer applies.
-_Avoid_: Decline, cancel
-
-**Waiting item**:
-A thing that waits on David: a question, a wizard or a check that herr-nilsson lists for him, or that tingfinn finds itself. The board marks it `▶` on a line, numbered while something is open for him to act on.
-_Avoid_: Waiting row, todo, blocker
-
-**Quiet hours**:
-The daily window, set by the user, in which the board pings only about a production incident. Cards and the board go on as ever.
-_Avoid_: Do not disturb, night mode, mute
-
-**Production incident**:
-Production is down, losing data or leaking it, or is about to, and the user must act. herr-nilsson marks the waiting item as one, and only such an item pings in quiet hours.
-_Avoid_: Incident (the board's: a problem herr-nilsson has not solved after three mails)
 
 **Wizard**:
 A plan a session runs by itself, asking the user only for what only they can do or should sign off.

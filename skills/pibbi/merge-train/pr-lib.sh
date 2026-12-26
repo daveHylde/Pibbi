@@ -1,6 +1,5 @@
-# What the ready gate and order.sh read about a PR, the same way, and the issues a PR works on, which the merge train and
-# the dispatcher match to a session. They call forge, which reads GitHub over REST where it can: every session of a user
-# shares GraphQL's quota. Sourced, not run; $repo is owner/name (work_issues asks the checkout's repo).
+# What the ready gate reads about a PR. They call forge, which reads GitHub over REST where it can: every session of a
+# user shares GraphQL's quota. Sourced, not run; $repo is owner/name.
 
 # By path: these run outside a session too. forge is gh in a GitHub repo.
 forge="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/bin" && pwd)/forge"
@@ -8,13 +7,6 @@ forge="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/bin" && pwd)/forge"
 # listable PR COUNT: exit 2 for a PR with more files than GitHub lists, 3000; it cuts the list there without an error.
 listable() {
   [ "$2" -le 3000 ] || { echo "#$1 changes more files than GitHub lists (3000)" >&2; exit 2; }
-}
-
-# files_of PR COUNT: the PR's paths, a renamed file's old one too. Not `forge pr diff`, which fails on a very large diff.
-files_of() {
-  listable "$1" "$2"
-  "$forge" api --paginate "repos/$repo/pulls/$1/files?per_page=100" --jq '.[] | .filename, .previous_filename // empty' ||
-    { echo "cannot list #$1's files" >&2; exit 2; }
 }
 
 # open_threads PR: the number of unresolved review threads
@@ -40,34 +32,4 @@ needs_human() {
     grep -qx needs-human <<<"$labels" && flagged="${flagged:+$flagged, }issue $issue"
   done
   echo "$flagged"
-}
-
-# held_by HOLD FILES: exit 0 when the hold's text (after `- hold:`) covers one of FILES, one path a line
-held_by() {
-  local words word f globs=()
-  read -ra words <<<"${1//\`/}"
-  for word in "${words[@]}"; do
-    word=${word%[,:;]}
-    [[ $word == */* || $word == *'*'* || $word =~ [^.]\.[^.] ]] || break
-    word=${word#./} word=${word#/} word=${word%/}
-    # Braces, a list with no space, escapes and quotes would match nothing: hold rather than let a PR through.
-    [[ -n $word && $word != *[{},\;\\\"\']* ]] || return 0
-    word=${word//\[/\\[} word=${word//\(/\\(} # `[slug]` and `(auth)` are directory names here, not patterns
-    globs+=("${word//'**/'/*}")           # `**/` is any number of directories, none included
-  done
-  [ ${#globs[@]} -gt 0 ] || return 0
-  while read -r f; do
-    for word in "${globs[@]}"; do
-      # shellcheck disable=SC2053 # globs, on purpose
-      [[ $f == $word || $f == $word/* ]] && return 0
-    done
-  done <<<"$2"
-  return 1
-}
-
-# work_issues PR BRANCH [PR BRANCH]...: a line `PR ISSUE...` for each PR: the number in its branch (`<n>-`) and that
-# issue's parent, then the issues it closes, each with its parent. Only this repo's issues: another's number is not ours.
-# When nothing can be read: returns 1, the forge's words on stderr.
-work_issues() {
-  "$forge" pr work-issues "$@"
 }

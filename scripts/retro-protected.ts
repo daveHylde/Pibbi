@@ -14,14 +14,14 @@ export const PROTECTED: Array<{ reason: string; parts: string[] }> = [
 	{ reason: "a guard: it blocks or corrects a call that does harm", parts: ["guard:*"] },
 	{
 		reason: "a safety guard",
-		parts: ["extension:verify-gate", "extension:review-push-guard", "extension:herr-nilsson-guard", "extension:drain", "extension:agent-slots", "skill:git-guardrails-claude-code", "skill:omarchy"],
+		parts: ["extension:verify-gate", "extension:review-push-guard", "skill:git-guardrails-claude-code", "skill:omarchy"],
 	},
 	{
 		reason: "incident and recovery: it finds what went wrong or brings work back",
 		parts: [
 			"tool:dbg_*", "tool:vcc_recall", "tool:session_search", "tool:memory_*", "tool:mcp", "tool:mcp__*", "tool:handoff_session",
 			"extension:pi-dap", "extension:pi-mcp-adapter", "extension:pi-vcc", "extension:pi-hermes-memory", "extension:session-state", "extension:auto-continue",
-			"extension:restart-quit", "extension:rewind", "extension:resume-picker", "extension:handoff", "extension:queued-messages", "extension:session-tmp",
+			"extension:rewind", "extension:resume-picker", "extension:handoff", "extension:queued-messages", "extension:session-tmp",
 			"skill:diagnosing-bugs", "skill:handoff", "skill:auto-handoff", "skill:stop-local", "skill:omarchy-diagnose-crash",
 			"agent:Diagnoser",
 			"md:*runbook*", "md:*incident*", "md:*recover*", "md:*restore*", "md:*backup*", "md:*secur*", "md:*deploy*", "md:*FAILURES*", "md:*CLEANUP*",
@@ -46,8 +46,8 @@ export const PROTECTED: Array<{ reason: string; parts: string[] }> = [
 	{
 		reason: "an accepted decision requires it: how the user is asked, work is coordinated and code is delegated",
 		parts: [
-			"tool:ask_user_question", "tool:wizard_*", "extension:rpiv-ask-user-question", "extension:wizard", "extension:nilsson-inbox", "extension:herr-nilsson-board", "extension:context-nudge", "extension:rollout",
-			"skill:herr-nilsson", "skill:wizard", "skill:domain-modeling", "skill:issue-tracker",
+			"tool:ask_user_question", "tool:wizard_*", "extension:rpiv-ask-user-question", "extension:wizard", "extension:context-nudge",
+			"skill:wizard", "skill:domain-modeling", "skill:issue-tracker",
 			"agent:Explore", "agent:Implementer",
 			"md:*docs/adr/*", "md:*specs/*", "md:*GLOSSARY*.md", "md:*docs/agents/*", "md:*skills/pibbi/*", "md:*docs/RELEASE.md", "md:*THIRD-PARTY.md",
 		],

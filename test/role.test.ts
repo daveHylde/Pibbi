@@ -238,11 +238,9 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	assert.equal(skillAllowed(designer, { name: "grilling", suite: "productivity" }), true);
 	assert.equal(skillAllowed(designer, { name: "setup-pre-commit", suite: "misc" }), true);
 	// Pibbi's skills that sat in productivity/ before skills/pibbi/ existed stay with the designer.
-	for (const name of ["catch", "herr-nilsson", "spec-branch", "auto-handoff"]) {
+	for (const name of ["catch", "spec-branch", "auto-handoff"]) {
 		assert.equal(skillAllowed(designer, { name, suite: "pibbi" }), true, name);
 	}
-	// herr-nilsson starts tingfinn on the merge train's script, so the role that ships herr-nilsson ships merge-train.
-	// herr-nilsson's spec sessions always start with grill-with-docs, so every role that ships herr-nilsson loads it.
 	assert.equal(skillAllowed(designer, { name: "grill-with-docs", suite: "engineering" }), true);
 	assert.equal(skillAllowed(designer, { name: "merge-train", suite: "pibbi" }), true);
 	assert.equal(skillAllowed(designer, { name: "wizard", suite: "engineering" }), true);

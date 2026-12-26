@@ -45,10 +45,10 @@ const FILES: Record<string, string> = {
 	"test/manifest.test.ts": 'read(new URL("../manifest.json", import.meta.url));',
 	"test/flange.test.ts": 'read("flange.md");',
 	"test/repo-wide.test.ts": 'execFileSync("git", ["ls-files"]);',
-	"tingfinn/go.mod": "module x",
-	"tingfinn/internal/tested/a.go": "package tested",
-	"tingfinn/internal/tested/a_test.go": "package tested",
-	"tingfinn/internal/bare/b.go": "package bare",
+	"tmp-clean/go.mod": "module x",
+	"tmp-clean/internal/tested/a.go": "package tested",
+	"tmp-clean/internal/tested/a_test.go": "package tested",
+	"tmp-clean/internal/bare/b.go": "package bare",
 };
 const EVERY_TEST = "test/*.test.ts";
 
@@ -110,16 +110,16 @@ for (const [name, args, expected] of [
 }
 
 test("given a changed Go file, the Go tests of its package run", () => {
-	assert.deepEqual(ran(["tingfinn/internal/tested/a.go"]), { ...tied(), go: ["./internal/tested"] });
+	assert.deepEqual(ran(["tmp-clean/internal/tested/a.go"]), { ...tied(), go: ["./internal/tested"] });
 });
 
 test("the Go tests run with all of go vet", () => {
 	run([]);
-	assert.match(readFileSync(join(root, "calls"), "utf8"), /^go tingfinn test -vet=all \.\/\.\.\.$/m);
+	assert.match(readFileSync(join(root, "calls"), "utf8"), /^go tmp-clean test -vet=all \.\/\.\.\.$/m);
 });
 
 test("given a changed go.mod, every Go test runs", () => {
-	assert.deepEqual(ran(["tingfinn/go.mod"]), { ...tied(), go: ["./..."] });
+	assert.deepEqual(ran(["tmp-clean/go.mod"]), { ...tied(), go: ["./..."] });
 });
 
 for (const [name, args] of [
@@ -127,7 +127,7 @@ for (const [name, args] of [
 	["a source file no test names", ["extensions/untested.ts"]],
 	["a code file outside every test's reach", ["lonely/orphan.sh"]],
 	["a skill text no test names", ["skills/suite/cog/SKILL.md"]],
-	["a Go file whose package has no tests", ["tingfinn/internal/bare/b.go"]],
+	["a Go file whose package has no tests", ["tmp-clean/internal/bare/b.go"]],
 	["one untied file among tied ones", ["extensions/alpha.ts", "extensions/untested.ts"]],
 ] as const) {
 	test(`given ${name}, the whole suite runs`, () => assert.deepEqual(ran([...args]), WHOLE));

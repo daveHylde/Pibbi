@@ -26,16 +26,14 @@ test("given a dead link both models call a small fix, when the run ends, then an
 	assert.match(b.body(), /retro's own decision/);
 	assert.match(b.body(), /stop and ask/);
 	assert.match(fs.readFileSync(path.join(b.T, "gh.log"), "utf8"), /issue create .*--label ready-for-agent/);
-	assert.deepEqual(b.approved(), [430]);
 	assert.deepEqual(b.marked(), []);
-	assert.equal(b.mail(), "");
 	const state = b.read();
 	assert.equal(state.suggestion, undefined, "no card");
 	assert.equal(state.own[0].issue, 430, "listed on the next card");
 	assert.equal(state.changes[0].issue, 430, "measured like any other");
 });
 
-test("given a change both models call urgent, then it is filed at once, marked next, approved and mailed with its undo", () => {
+test("given a change both models call urgent, then it is filed at once, and marked next", () => {
 	const b = ownBox();
 	twice(b);
 	b.at(3);
@@ -44,8 +42,6 @@ test("given a change both models call urgent, then it is filed at once, marked n
 	assert.equal(r.code, 0, r.err);
 	assert.equal(b.filed(), 1);
 	assert.deepEqual(b.marked(), [430]);
-	assert.deepEqual(b.approved(), [430]);
-	assert.match(b.mail(), /A poll repeats without end.*Give the poll a limit of tries.*[Uu]ndo.*issues\/430/);
 });
 
 test("given the models disagree on the kind, then it becomes a card", () => {
@@ -286,18 +282,24 @@ test("a loop whose change needs a card takes it when it is free, and waits among
 	assert.deepEqual(b.read().candidates.map((c: { title: string }) => c.title), ["Stop the second loop"]);
 });
 
+/** Runs a second small fix, with the first one's issue and the open pull requests as given. */
+function secondSmallFix(b: ReturnType<typeof ownBox>, labels: { name: string }[] = [], prs: object[] = []) {
+	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", labels, body: "The first fix." }));
+	fs.writeFileSync(path.join(b.T, "prs.json"), JSON.stringify(prs));
+	const other = { detail: "npm run typechek", error: "error: Missing script Command exited with code 1" };
+	b.record({ ...other, session: "s3", at: 4 }, { ...other, session: "s4", at: 4 });
+	b.at(5);
+	b.reply({ candidates: [smallFix({ title: "Name the right script", edits: [{ file: "README.md", kind: "name", old: "bun run typechek", new: "bun run typecheck" }] })] }, verdicts("small"));
+	return b.retro();
+}
+
 test("a second small fix joins the issue no session has started on", () => {
 	const b = ownBox();
 	twice(b);
 	b.at(3);
 	b.reply({ candidates: [smallFix()] }, verdicts("small"));
 	assert.equal(b.retro().code, 0);
-	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", labels: [], body: "The first fix." }));
-	const other = { detail: "npm run typechek", error: "error: Missing script Command exited with code 1" };
-	b.record({ ...other, session: "s3", at: 4 }, { ...other, session: "s4", at: 4 });
-	b.at(5);
-	b.reply({ candidates: [smallFix({ title: "Name the right script", edits: [{ file: "README.md", kind: "name", old: "bun run typechek", new: "bun run typecheck" }] })] }, verdicts("small"));
-	const r = b.retro();
+	const r = secondSmallFix(b);
 	assert.equal(r.code, 0, r.err);
 	assert.equal(b.filed(), 1);
 	assert.match(b.body(), /^The first fix\.\n\n---\n\n# Also: Name the right script\n/);
@@ -312,19 +314,6 @@ test("a second small fix joins the issue no session has started on", () => {
 	assert.deepEqual(b.read().history.slice(-2).map((h: { title: string }) => h.title), titles);
 });
 
-test("given a repo whose approval record cannot be read, then a fix is filed and said to be unapproved", () => {
-	const b = ownBox();
-	twice(b);
-	b.at(3);
-	b.reply({ candidates: [smallFix()] }, verdicts("small"));
-	const record = path.join(b.T, "home", "state", "herr-nilsson", "dispatch", "o_x.approvals.json");
-	fs.writeFileSync(record, "no record");
-	const r = b.retro();
-	assert.equal(r.code, 0, r.err);
-	assert.equal(b.filed(), 1);
-	assert.match(r.err, /#430 of o\/x is not approved: .*is not an approval record/);
-});
-
 test("given a name fix in a checkout whose package.json cannot be read, then it becomes a card", () => {
 	const b = ownBox();
 	fs.writeFileSync(path.join(b.repo, "package.json"), "no json");
@@ -336,6 +325,24 @@ test("given a name fix in a checkout whose package.json cannot be read, then it 
 	assert.equal(b.filed(), 0);
 	assert.ok(b.read().suggestion);
 });
+
+for (const [how, labels, prs] of [
+	["has a session's mark", [{ name: "on:box" }], []],
+	["has an open pull request that closes it", [], [{ headRefName: "links", closingIssuesReferences: [{ number: 430 }] }]],
+	["has an open pull request from its branch", [], [{ headRefName: "430-small-fixes", closingIssuesReferences: [] }]],
+] as const) {
+	test(`a small fix gets an issue of its own when the gathering one ${how}`, () => {
+		const b = ownBox();
+		twice(b);
+		b.at(3);
+		b.reply({ candidates: [smallFix()] }, verdicts("small"));
+		assert.equal(b.retro().code, 0);
+		const r = secondSmallFix(b, [...labels], [...prs]);
+		assert.equal(r.code, 0, r.err);
+		assert.equal(b.filed(), 2);
+		assert.doesNotMatch(b.body(), /# Also:/);
+	});
+}
 
 /** Every path through which a protected entry can be changed. */
 function pathsTo(pattern: string): string[] {
@@ -377,12 +384,12 @@ test("given a disguised path, or a loose file among the parts, then the fix is a
 test("given a file of no part that a protected part, the checks or the retro's limits rest on, then the fix is a card", () => {
 	const paths = [
 		// run or imported by a protected extension, skill or agent, or by what those run
-		"scripts/slots.ts", "scripts/slot-line.ts", "scripts/named-locks.ts", "scripts/approvals.ts", "scripts/work-order.ts", "scripts/agent-mail.ts",
+		"scripts/slots.ts", "scripts/slot-line.ts", "scripts/named-locks.ts", "scripts/work-order.ts",
 		"scripts/bin/forge", "scripts/lib/forge-run.ts", "scripts/pibbi-setup", "scripts/setup-report.ts", "scripts/lock.ts",
 		// checks, CI and lint configuration, and what they run
 		"package.json", "package-lock.json", "tsconfig.json", "eslint.config.js", "biome.json", ".github/workflows/smoke.yml", ".pi/settings.json",
 		"smoke.ts", "scripts/targeted-check.ts", "scripts/diff-coverage.ts", "scripts/changelog-verified.ts", "scripts/own-tmp.ts", "scripts/vendor-drift.ts",
-		"tingfinn/main.go",
+		"tmp-clean/main.go",
 	];
 	assert.deepEqual(paths.filter(urgentFor), []);
 });

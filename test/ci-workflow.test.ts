@@ -97,7 +97,7 @@ test("the Go job uploads its cover profile", () => {
 test("the Go tests fail without Go", () => {
 	const dir = mkdtempSync(join(tmpdir(), "pibbi-ci-workflow-"));
 	try {
-		mkdirSync(join(dir, "tingfinn"));
+		mkdirSync(join(dir, "tmp-clean"));
 		mkdirSync(join(dir, "bin"));
 		symlinkSync(process.execPath, join(dir, "bin/node"));
 		symlinkSync(join(ROOT, "scripts"), join(dir, "scripts"));

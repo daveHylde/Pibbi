@@ -7,10 +7,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, posix, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 
+import { MARK } from "../extensions/issue-mark-lib.ts";
 import { agentDirPath } from "../extensions/settings-file.ts";
-import { active, approvalsFile, main as approvals, readApprovals } from "./approvals.ts";
 import { type Edit, editsOf, verified } from "./retro-edits.ts";
 import { protectedReason } from "./retro-protected.ts";
 import { primaryCheckouts } from "./retro-scope.ts";
@@ -20,7 +19,6 @@ import { addMark, marksFile } from "./work-order.ts";
 const DAY = 24 * 3_600_000;
 const URGENT_A_DAY = 2;
 const SMALL_TITLE = "Retro: small text fixes";
-const MAIL = fileURLToPath(new URL("../skills/pibbi/herr-nilsson/mail.sh", import.meta.url));
 
 export type OwnKind = "small" | "urgent";
 export interface OwnFix {
@@ -51,8 +49,8 @@ const ACCOUNTS = "permission|account";
 const STORED = "database";
 const COST = "billing|payment|invoice|subscription";
 
-/** Paths that are on #610's card list by their name. tingfinn is the dispatcher's daemon, a Go program no file names. */
-const NEEDS_YES_FILE = /(^|\/)(\.github|\.gitea|\.env|tingfinn\/)|secret|credential|auth|settings[^/]*\.json$|migrat|deploy|retro|guard|approvals|dispatch\.sh/i;
+/** Paths that are on #610's card list by their name. */
+const NEEDS_YES_FILE = /(^|\/)(\.github|\.gitea|\.env|tmp-clean\/)|secret|credential|auth|settings[^/]*\.json$|migrat|deploy|retro|guard|approvals/i;
 /** Check, CI and lint configuration. */
 const CHECK_FILE = /(^|\/)(package(-lock)?\.json|bun\.lockb?|tsconfig[^/]*\.json|biome\.jsonc?|\.?(eslint|prettier)[^/]*|\.editorconfig|\.golangci[^/]*|\.?ruff\.toml|lefthook[^/]*|\.pre-commit-config\.yaml)$/i;
 /** Words of a path that are on #610's card list, by its categories. A word also counts in the plural. */
@@ -347,28 +345,24 @@ export function createLabel(forge: Forge, repo: string, label: string): void {
 	}
 }
 
-/** Lets the dispatcher start it: the user's decision approves these fixes. A repo with no approval record gets none. */
-function approve(repo: string, issue: number): void {
-	try {
-		if (readApprovals(approvalsFile(repo)) === undefined) return;
-		approvals(["approve", "--repo", repo, "--how", "the retro's own decision (spec #603)", String(issue)]);
-	} catch (error) {
-		console.error(`retro-check: #${issue} of ${repo} is not approved: ${(error as Error).message}`);
-	}
+/** Whether a session works on the issue, by its mark, or an open pull request is for it. */
+function started(repo: string, issue: number, labels: { name: string }[], forge: Forge): boolean {
+	if (labels.some((label) => label.name.startsWith(MARK))) return true;
+	// the mark goes when the session closes; its pull request stays
+	const prs = JSON.parse(forge(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json", "headRefName,closingIssuesReferences"])) as { headRefName: string; closingIssuesReferences: { number: number }[] }[];
+	const branch = new RegExp(`^(spec/)?${issue}-`);
+	return prs.some((pr) => branch.test(pr.headRefName) || pr.closingIssuesReferences.some((closed) => closed.number === issue));
 }
 
-/** The open issue gathering this repo's small fixes that no session has started on, with its body. */
+/** The open issue gathering this repo's small fixes, with its body, while no session has started on it. */
 function gathering(ledger: Ledger, repo: string, forge: Forge): { issue: number; body: string } | undefined {
 	const known = ledger.small?.find((s) => s.repo === repo);
 	if (!known) return undefined;
-	const file = approvalsFile(repo);
-	const entries = readApprovals(file) ?? [];
-	if (entries.some((e) => e.issue === known.issue && (e.started || !active(entries).has(e.issue)))) return undefined;
-	const { state, body } = JSON.parse(forge(["issue", "view", String(known.issue), "-R", repo, "--json", "state,body"])) as { state: string; body: string };
-	return state === "OPEN" ? { issue: known.issue, body } : undefined;
+	const { state, body, labels } = JSON.parse(forge(["issue", "view", String(known.issue), "-R", repo, "--json", "state,body,labels"])) as { state: string; body: string; labels: { name: string }[] };
+	return state === "OPEN" && !started(repo, known.issue, labels, forge) ? { issue: known.issue, body } : undefined;
 }
 
-/** Files the fix, or adds a small one to its repo's issue, approves it and marks an urgent one next. */
+/** Files the fix, or adds a small one to its repo's issue, marks an urgent one next. */
 export function fileOwn(ledger: Ledger, change: { title: string; repo: string; body: string }, own: OwnFix, forge: Forge, now: number): { issue: number; url: string } {
 	const { repo } = change;
 	const open = own.kind === "small" ? gathering(ledger, repo, forge) : undefined;
@@ -380,15 +374,6 @@ export function fileOwn(ledger: Ledger, change: { title: string; repo: string; b
 	createLabel(forge, repo, "ready-for-agent");
 	const url = forge(["issue", "create", "-R", repo, "--title", title, "--label", "ready-for-agent", "--body-file", "-"], { input: `${change.body}\n\n${BOUNDS}` });
 	const issue = Number(url.split("/").pop());
-	approve(repo, issue);
 	if (own.kind === "urgent") addMark(marksFile(), repo, issue, new Date(now));
 	return { issue, url };
-}
-
-/** Tells herr-nilsson, who tells the user. A mail that fails is only said: the fix is filed and on the next card. */
-export function tellUrgent(to: string, own: OwnFix, url: string): void {
-	const one = (text: string) => text.replace(/\s+/g, " ");
-	const text = `from retro: urgent fix: found: ${one(own.what)} Changing, without asking: ${one(own.fix)} Undo: close ${url} before it is built, or revert the PR that closes it.`;
-	const sent = spawnSync(MAIL, ["send", to, text], { encoding: "utf8", env: { ...process.env, MAIL_FROM_CODE: "1" }, timeout: 60_000 });
-	if (sent.status !== 0) console.error(`retro-check: ${to} was not told of ${url}: ${sent.stderr || sent.error?.message}`);
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
- * The automatic retro, one per machine. Every dispatcher runs `check` each round on the same state file (no model, no
+ * The automatic retro, one per machine. Nothing runs it by itself. `check` looks at the state file (no model, no
  * report): `run` for the day's first review when agents have worked in a covered repo since the last one, and again at
  * once when the day's card is answered (retro-candidates.ts: what a day is and its limits). The first run makes the
  * setup report, reads one area of the setup (retro-areas.ts) and weighs both with the measured friction and the open
@@ -12,17 +12,17 @@
  * new friction or a new note arrives (`check` looks for notes hourly then). The card's session records the answer with `answer`: a yes files the work, or turns the note it comes from into the work.
  * A change both models call a small text fix or an urgent fix is filed without a card (retro-own.ts). `check` also
  * prints `run` for a runaway loop (retro-loops.ts), and that run weighs the loop alone, whatever the day's limits.
- * `measure` (every round, no model) compares each accepted change's friction in the seven days before and after its PR
+ * `measure` (no model) compares each accepted change's friction in the seven days before and after its PR
  * merged, per tool call, and the report's number it was to lower, and comments the result once on its issue; one that
- * did not help comes back as a suggestion to undo or rework it. It also counts, every round, the attempts to use a part
+ * did not help comes back as a suggestion to undo or rework it. It also counts the attempts to use a part
  * that was removed (retro-removals.ts): enough of them bring the card to undo that at once.
  *
  * Every source is limited to `pibbi.retroRepos` (retro-scope.ts), and nothing naming a private repo is filed in a public
- * one. `<owner_repo>.retro.json` files of the retro per dispatcher, beside the state file `retro.json`, are merged into
+ * one. `<owner_repo>.retro.json` files of the retro an old dispatcher left beside the state file `retro.json`, are merged into
  * it and renamed to `*.merged`.
  *
  * `/retro` by hand (prompts/retro.md) shares the areas' turn: `review` claims the next area in the same state file (the
- * one beside the dispatchers', unless `--state` names another) and prints the setup report, its texts and what is on the
+ * one in the agent directory, unless `--state` names another) and prints the setup report, its texts and what is on the
  * card or was refused. `may-file` refuses, exit 1, text that names a private repo in a public one.
  * `accept` records a removal or a numbered change the user accepted there, so it is watched and measured as a card's is.
  *
@@ -58,7 +58,7 @@ import { type Area, areaTexts, nextArea } from "./retro-areas.ts";
 import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type RemovalStep, spent, stillThere, today, unanswered } from "./retro-candidates.ts";
 import { loops } from "./retro-loops.ts";
 import { editSection } from "./retro-edits.ts";
-import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred, createLabel } from "./retro-own.ts";
+import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, urgentBarred, createLabel } from "./retro-own.ts";
 import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, ownPurpose, removalBarred, notRemovable, freeRemoval, signs, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
@@ -90,7 +90,7 @@ const RUN_STALE = REPORT_TIMEOUT + ROUNDS * ASKS_PER_ROUND * RUN_TIMEOUT + RUN_T
 /** A measure marks each change it starts, which takes a report and a few calls of the forge; dead when silent longer. */
 const MEASURE_STALE = REPORT_TIMEOUT + RUN_TIMEOUT;
 const REPORT = fileURLToPath(new URL("setup-report.ts", import.meta.url));
-/** All one forge may cost a look for retro notes: `check` runs in the dispatcher's round. */
+/** All one forge may cost a look for retro notes: `check` runs so it stays short. */
 const NOTES_TIMEOUT = 15_000;
 const PROPOSER = "sonnet-5-6";
 const CHALLENGER = "opus-5-6";
@@ -339,7 +339,7 @@ function save(file: string, state: State): void {
 	renameSync(`${file}.tmp.${process.pid}`, file);
 }
 
-/** Changes the state as it is now: another dispatcher or verb may have saved while this one waited. */
+/** Changes the state as it is now: another run or verb may have saved while this one waited. */
 function update<T>(file: string, change: (state: State) => T): T {
 	return locked(`${file}.lock`, () => {
 		const state = load(file)!;
@@ -355,7 +355,7 @@ const latest = (a: Record<string, number> = {}, b: Record<string, number> = {}) 
 	return out;
 };
 
-/** Takes the states each dispatcher kept for itself into the machine's one. A second waiting suggestion is dropped. */
+/** Takes the states each old dispatcher kept for itself into the machine's one. A second waiting suggestion is dropped. */
 function mergeBoards(file: string): void {
 	if (basename(file) !== "retro.json" || !existsSync(dirname(file))) return;
 	for (const name of readdirSync(dirname(file)).filter((n) => n.endsWith(".retro.json")).sort()) {
@@ -527,7 +527,7 @@ function ask(model: string, prompt: string, checkout: string): Record<string, un
 	}
 	const provider = activeProfile(settings).profile?.provider;
 	const env = { ...process.env };
-	delete env.HERDR_PANE_ID; // a model run is no session of the dispatcher's tab
+	delete env.HERDR_PANE_ID; // a model run is no session of this tab
 	// its session log is what the setup report counts the retro's own tokens and hours from
 	const sessions = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions", RETRO_SESSIONS);
 	const args = [...(provider ? ["--provider", provider] : []), "--model", model, "--session-dir", sessions, "--tools", "read,grep,find,ls", "-p"];
@@ -710,7 +710,7 @@ function noteGone(c: Candidate): boolean {
  * Files the kept changes both models call the retro's own, without a card. Returns those gone from the candidates, filed
  * or not agreed, and the titles of those that need a card after all.
  */
-function takeOwn(file: string, state: State, kept: Candidate[], checkout: string, now: number, notify: string): { gone: Candidate[]; carded: Set<string> } {
+function takeOwn(file: string, state: State, kept: Candidate[], checkout: string, now: number): { gone: Candidate[]; carded: Set<string> } {
 	const gone: Candidate[] = [];
 	const carded = new Set<string>();
 	const keys = (c: Candidate) => c.problems.map((p) => p.key);
@@ -756,7 +756,6 @@ ${frictionBlock(mine.flatMap((c) => c.problems))}`,
 					s.changes = [...(s.changes ?? []), { title: c.title, repo: c.repo, issue, kind, problems: c.problems, metric: c.metric, next: now + WINDOW }];
 				}
 			});
-			if (own.kind === "urgent") tellUrgent(notify, own, url);
 			console.log(`retro-check: without a card, ${own.kind}: ${url}`);
 			gone.push(c);
 		}
@@ -768,7 +767,7 @@ ${frictionBlock(mine.flatMap((c) => c.problems))}`,
  * A runaway loop is weighed at once, alone: no report, no notes, none of the day's runs. A change that needs a card takes
  * it when it is free, and waits among the candidates otherwise.
  */
-function urgentRun(file: string, state: State, problems: Problem[], checkout: string, now: number, notify: string): void {
+function urgentRun(file: string, state: State, problems: Problem[], checkout: string, now: number): void {
 	let kept: Candidate[] = [];
 	let chosen: Candidate | undefined;
 	const keep = (change: (kept: Candidate[]) => Candidate[]) => {
@@ -783,7 +782,7 @@ function urgentRun(file: string, state: State, problems: Problem[], checkout: st
 	});
 	try {
 		const sources = { problems, notes: [], report: "", numbers: undefined, removable: [], reading: undefined };
-		const result = deliberate(file, state, sources, true, keep, checkout, now, notify);
+		const result = deliberate(file, state, sources, true, keep, checkout, now);
 		update(file, (s) => {
 			if (typeof result !== "object") {
 				if (result) s.history.push({ title: "a runaway loop", outcome: "dropped", reason: result, at: now, problems });
@@ -817,7 +816,7 @@ const newLoops = (state: State, now: number) => loops(now).filter((p) => !(now -
  * The best candidate the challenger agrees to, after at most two rounds, or why there is none. `keep` changes the saved
  * candidates; `asking` is false when what is kept is all there is to weigh.
  */
-function deliberate(file: string, state: State, sources: Sources, asking: boolean, keep: (change: (kept: Candidate[]) => Candidate[]) => Candidate[], checkout: string, now: number, notify: string): Suggestion | string {
+function deliberate(file: string, state: State, sources: Sources, asking: boolean, keep: (change: (kept: Candidate[]) => Candidate[]) => Candidate[], checkout: string, now: number): Suggestion | string {
 	let kept = keep((k) => k);
 	let objections = "";
 	let why = "";
@@ -834,7 +833,7 @@ function deliberate(file: string, state: State, sources: Sources, asking: boolea
 			}
 			else kept = keep((k) => merge(k, found));
 		}
-		const own = takeOwn(file, state, kept, checkout, now, notify);
+		const own = takeOwn(file, state, kept, checkout, now);
 		for (const c of own.gone) drop(c);
 		kept = keep((k) => k.map((c) => (own.carded.has(c.title) ? { ...c, own: undefined } : c)));
 		if (own.gone.length && !kept.length) return "";
@@ -938,7 +937,7 @@ async function review(file: string, checkout: string, repo: string | undefined, 
 	console.log(`<earlier>\n${fenced([...card, ...refused].join("\n"))}\n</earlier>`);
 }
 
-async function run(file: string, checkout: string, now: number, notify: string): Promise<void> {
+async function run(file: string, checkout: string, now: number): Promise<void> {
 	const looping = update(file, (s) => {
 		if (busy(s, now)) return undefined;
 		const problems = newLoops(s, now);
@@ -947,8 +946,8 @@ async function run(file: string, checkout: string, now: number, notify: string):
 		s.running = now;
 		return { before, problems };
 	});
-	if (looping) return urgentRun(file, looping.before, looping.problems, checkout, now, notify);
-	// claimed under the lock: of two dispatchers one runs
+	if (looping) return urgentRun(file, looping.before, looping.problems, checkout, now);
+	// claimed under the lock: of two runs one goes on
 	const state = update(file, (s) => {
 		if (!due(s, now)) return undefined;
 		const before = structuredClone(s);
@@ -998,7 +997,7 @@ async function run(file: string, checkout: string, now: number, notify: string):
 		const kept = keep((k) => stillThere(k, now, seen).filter((c) => covers(repos, c.repo) && qualifies(c)));
 		const asking = first || !kept.length || problems.length > 0 || notes.some((n) => !offered?.[noteKey(n)]);
 		// with nothing at all to weigh, no model is asked
-		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(file, state, { problems, notes, report, numbers, measured: state.day!.from, removable, reading }, asking, keep, checkout, now, notify);
+		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(file, state, { problems, notes, report, numbers, measured: state.day!.from, removable, reading }, asking, keep, checkout, now);
 		update(file, (s) => {
 			if (typeof result === "object") {
 				s.suggestion = result;
@@ -1408,7 +1407,7 @@ function watch(file: string, removal: Removal, now: number): void {
 	const card = harmed ? priorities() : [];
 	update(file, (s) => {
 		const r = s.removals?.find(same);
-		// another dispatcher read these lines meanwhile
+		// another run read these lines meanwhile
 		if (!r || (r.scanned ?? shipped.at) !== from) return;
 		Object.assign(r, { shipped, scanned: now, attempts: [...r.attempts, ...found.attempts], failedReads: r.failedReads + found.failedReads });
 		const day = today(s, now);
@@ -1427,7 +1426,7 @@ async function measureOne(file: string, change: Change, now: number, reportAt: R
 	const settle = (s: State) => {
 		s.changes = s.changes!.filter((c) => !same(c));
 	};
-	// claimed for a day, so that two dispatchers never post twice; whatever fails below is tried again then
+	// claimed for a day, so that two runs never post twice; whatever fails below is tried again then
 	const claimed = update(file, (s) => {
 		const found = s.changes?.find(same);
 		if (!found || found.next > now) return false;
@@ -1552,17 +1551,15 @@ async function main(argv: string[]): Promise<number> {
 		return refused ? 1 : 0;
 	}
 	let file = flags.state;
-	if ((verb === "review" || verb === "accept") && !file) {
-		file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "herr-nilsson", "retro.json");
-		mkdirSync(dirname(file), { recursive: true });
-	}
+	if ((verb === "review" || verb === "accept") && !file) file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "herr-nilsson", "retro.json");
 	if (!file || !["check", "run", "review", "accept", "measure", "opened", "release", "answer"].includes(verb)) return usage();
 	if ((verb === "check" || verb === "run" || verb === "review") && !flags.checkout) return usage();
 	if (verb === "answer" && (!flags.home || (words[0] !== "yes" && words[0] !== "no"))) return usage();
-	// a card opened before the states were merged still names its dispatcher's own
+	// a card opened before the states were merged still names its old dispatcher's own
 	const shared = join(dirname(file), "retro.json");
 	if (verb === "answer" && !existsSync(file) && file.endsWith(".retro.json") && existsSync(shared)) file = shared;
 	const now = process.env.DISPATCH_NOW ? Number(process.env.DISPATCH_NOW) * 1000 : Date.now();
+	mkdirSync(dirname(file), { recursive: true });
 	const first = locked(`${file}.lock`, () => {
 		mergeBoards(file);
 		if (load(file)) return false;
@@ -1603,7 +1600,7 @@ async function main(argv: string[]): Promise<number> {
 		return claimed ? 0 : 1;
 	}
 	if (verb === "release") update(file, ({ suggestion }) => delete suggestion?.opened);
-	else if (verb === "run") await run(file, flags.checkout, now, flags.notify || "herr-nilsson");
+	else if (verb === "run") await run(file, flags.checkout, now);
 	else answer(file, state, words[0] as "yes" | "no", flags.home, flags.priority, now);
 	return 0;
 }

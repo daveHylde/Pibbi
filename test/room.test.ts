@@ -19,7 +19,7 @@ function machine(room: object | null = ROOM) {
 	const dir = mkdtempSync(join(tmpdir(), "pibbi-room-"));
 	made.push(dir);
 	const file = join(dir, "machine.json");
-	writeFileSync(file, JSON.stringify({ spec: 5, agent: 5, heavy: 4, unfinishedSpecs: 5, ...(room && { room }) }));
+	writeFileSync(file, JSON.stringify({ heavy: 4, ...(room && { room }) }));
 	const heavy = join(dir, "heavy");
 	mkdirSync(join(heavy, "sizes"), { recursive: true });
 	for (let n = 1; n <= 8; n++) writeFileSync(join(heavy, `slot.${n}`), "");

@@ -46,7 +46,7 @@ function files(area: Area, dirs: string[], pibbi: boolean): string[] {
 	const mine = (path: string) => pibbi || !path.startsWith(`${ROOT}/`);
 	switch (area) {
 		case "workflow":
-			return [...ours("skills/pibbi/herr-nilsson/*.md"), ...ours("prompts/*.md"), ...each(".pibbi.json", ".config/wt.toml")];
+			return [...ours("prompts/*.md"), ...each(".pibbi.json", ".config/wt.toml")];
 		case "rules and system prompts":
 			return [join(agentDir, "AGENTS.md"), ...each("AGENTS.md"), ...[...parts().agents.values()].filter(mine)];
 		case "MD files":

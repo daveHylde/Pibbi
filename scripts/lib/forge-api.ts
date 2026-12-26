@@ -63,7 +63,7 @@ function branchPulls({ api, repo }: Call, _: string, query: URLSearchParams): un
 	return found.filter((pr) => pr.head.ref === branch.join(":") && pr.head.repo?.full_name === pr.base.repo.full_name);
 }
 
-/** An issue, as the dispatcher reads it: its state, labels, parent and how many blockers are open. */
+/** An issue, as work-order.ts reads it: its state, labels, parent and how many blockers are open. */
 function issue({ api, repo }: Call, number: string): unknown {
 	const found = api.request("GET", `/repos/${repo}/issues/${number}`);
 	const links = linkFields(api, repo);
