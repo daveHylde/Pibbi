@@ -98,7 +98,7 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Wait only on processes you started: keep the PID (`cmd & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: shared machine.",
 			"Time out waits near expected runtime; past 3×, investigate.",
-			"Tests and builds take a `heavy` slot by themselves (it may wait); inside quotes, `$(...)` or `bash -c`, type `heavy` yourself. `timeout` goes in the command, not on the call.",
+			"Tests and builds take `heavy` by themselves (may wait), except in quotes, `$(...)`, `bash -c`: type it. `timeout` goes in the command.",
 			"On a usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once, report the reset time, never retry or send \"continue\". Resume, stopped subagents too, when the user or a `from tingfinn: usage limit reset` message says so, or once you run again on that provider: the limit is lifted, whatever its reset time. A subagent hits it again → wait for either.",
 		].join("\n"),
 	},
