@@ -57,15 +57,15 @@ test("ids are derived, one case per rule", () => {
 
 test("the registry name wins, and an id-shaped one is no name at all", () => {
 	assert.equal(
-		modelDisplayName({ provider: "opencode-go", id: "glm-5.3-flash", name: "GLM 5.3 Flash" }),
+		modelDisplayName({ provider: "openrouter", id: "glm-5.3-flash", name: "GLM 5.3 Flash" }),
 		"GLM 5.3 Flash",
 	);
 	assert.equal(
-		modelDisplayName({ provider: "opencode-go", id: "glm-5.3-flash", name: "glm-5.3-flash" }),
+		modelDisplayName({ provider: "openrouter", id: "glm-5.3-flash", name: "glm-5.3-flash" }),
 		"GLM 5.3 Flash",
 		"a registry name that merely repeats the id falls through to the id",
 	);
-	assert.equal(modelDisplayName({ provider: "opencode-go", id: "hy4-flash" }), "Hy4 Flash");
+	assert.equal(modelDisplayName({ provider: "openrouter", id: "hy4-flash" }), "Hy4 Flash");
 });
 
 test("the provider is part of the input: one id, two names", () => {
@@ -103,7 +103,7 @@ test("aliases are one per id, and a collision is ranked, not last-wins", () => {
 	const aliases = resolveAliases([
 		{ provider: "requesty", id: "gemini-pro-5-5", name: "Gemini Pro 5.5" },
 		{ provider: "google", id: "gemini-pro-5-5", name: "gemini-pro-5-5" },
-		{ provider: "opencode-go", id: "glm-5.3-flash", name: "GLM 5.3 Flash" },
+		{ provider: "openrouter", id: "glm-5.3-flash", name: "GLM 5.3 Flash" },
 	]);
 	assert.deepEqual(aliases, [
 		["gemini-pro-5-5", "Gemini Pro 5.5"],

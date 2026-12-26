@@ -33,7 +33,6 @@ import {
 } from "./doctor.ts";
 import { disabledRuleGaps } from "./core-rules.ts";
 import { installStaleness, looseResources, pinDrift } from "./host-setup.ts";
-import { jevDoctorNotes } from "./jev.ts";
 import { baselineDriftNotes } from "./slim-lib/lib.ts";
 import {
 	modelDisplayName,
@@ -353,7 +352,6 @@ export default function pibbiExtension(pi: PiLike): void {
 					...installStaleness(),
 					...pinDrift().map((note) => `Pin drift: ${note}`),
 					...looseResources().map((file) => `Loose local resource: ${file} — no installed package ships it.`),
-					...jevDoctorNotes(),
 					...baselineDriftNotes(path.join(agentDir, "slim-drift.json")),
 					...skillIssues,
 					...rules,
