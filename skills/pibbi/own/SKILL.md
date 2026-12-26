@@ -19,13 +19,13 @@ Find the open issue or spec that covers the goal, or write one. One change is on
 
 ## 3. Build and review
 
-Follow `prompts/implement-spec.md`, for a spec and for a single issue, until the PR is ready and its CI is green. Do not run its ready gate or turn on auto-merge yet: either one merges, and step 4 comes first.
+Follow `prompts/implement-spec.md`, for a spec and for a single issue, until the PR is ready and its CI is green. Do not run its ready gate or turn on auto-merge yet: either one merges, and step 4 comes first. Write in `RESUME.md` that this goal runs under `/own` and that the merge waits for the user's yes, so a session that resumes it knows. That file is deleted in the finishing commit, so put the same line in the PR body.
 
 These skills ask questions of their own. Take your own recommendation, unless the question is in the list under "When to stop".
 
 ## 4. Ask before merging
 
-Ask with a question card: what changes for the user, what stops working, what was tested and what was not, and what you will do after the merge. A yes covers this PR and the steps the card named, nothing more. The user can say for this goal that you may merge without asking.
+Ask with a question card: what changes for the user, what stops working, what was tested and what was not, and what you will do after the merge. A yes covers this PR as it was on the card, and the steps the card named. If you change what it does after the yes, ask again; merging the default branch in or fixing a flaky check is not such a change. The user can say for this goal that you may merge without asking.
 
 After a yes, merge the way `prompts/implement-spec.md` says. Where the repo has no ready gate or merge train: `shippediduda` in mode `auto`.
 
