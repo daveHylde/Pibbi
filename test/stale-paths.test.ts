@@ -16,9 +16,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** Prose scanned. Excluded by omission, each for one reason:
  * - Matt Pocock's suite folders (`skills/engineering|productivity|misc|in-progress`): upstream's text (THIRD-PARTY.md lists the patched files), not Pibbi's to edit.
  * - CHANGELOG.md: history; it names paths as they were when each entry shipped.
- * - `docs/specs/`, `docs/wip/`: history and scratch, not current claims.
+ * - `docs/wip/`: scratch, not current claims.
  */
-const SCANNED = /^(README\.md|THIRD-PARTY\.md|AGENTS\.md|docs\/(?!specs\/|wip\/).+\.md|skills\/pibbi\/.+|prompts\/[^/]+\.md)$/;
+const SCANNED = /^(README\.md|THIRD-PARTY\.md|AGENTS\.md|docs\/(?!wip\/).+\.md|skills\/pibbi\/.+|prompts\/[^/]+\.md)$/;
 /** Placeholder or glob characters: such a span is a pattern, not a path. */
 const PLACEHOLDER = /[<>*{$…]/;
 /** Top-level folders whose paths in prose name another repo's files: `.pi/` is any project's pi config (the user's
@@ -81,7 +81,6 @@ test("a planted backticked path to a missing file is flagged; excluded and place
 			"See `scripts/real.ts:12`, `scripts/` and `scripts/gone.ts`; patterns `scripts/*.ts`, `scripts/<name>.ts` and `nowhere/x.ts` are skipped, as is the user repo's `.pi/verify-gate.json`.",
 		);
 		write("CHANGELOG.md", "Moved `scripts/old.ts`.");
-		write("docs/specs/1.md", "Was `scripts/old.ts`.");
 		write("skills/engineering/tdd/SKILL.md", "Upstream `scripts/upstream.ts`.");
 		write("docs/guide.md", "Run `scripts/missing.ts:3`; notes go in `docs/wip/<branch>/RESUME.md` under `docs/wip/`.");
 		expect(stalePaths(root).sort()).toEqual(["README.md: scripts/gone.ts", "docs/guide.md: scripts/missing.ts"]);
