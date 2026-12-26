@@ -56,7 +56,6 @@ test("the plan tool rejects invalid writes and leaves the plan as it was", () =>
 	bad({ op: "set", steps: [step("1")] }, /has run something/, applyOp(drafted(), { op: "status", id: "1", status: "running" }));
 	bad({ op: "status", id: "9", status: "done" }, /no step "9"/, drafted());
 	bad({ op: "status", id: "1", status: "bogus" }, /status must be/, drafted());
-	bad({ op: "approve" }, /only a withdrawn wizard/, drafted());
 	bad({ op: "nope" }, /unknown op/);
 });
 
@@ -82,16 +81,6 @@ test("a step that needs a sign-off names production or irreversible, with target
 	assert.throws(() => one({ risky: true, target: "t", undo: "no" }), /risky is gone: .*signoff/);
 });
 
-test("an agent step that applies to prod is refused without a sign-off, when drafted, added or proposed as a fix", () => {
-	const prod = { applies: [{ issue: 7, stage: "prod" }] };
-	const refused = /step 9 applies to prod: .*signoff/;
-	assert.throws(() => applyOp(newPlan("g"), { op: "set", steps: [step("9", prod)] }), refused);
-	assert.throws(() => applyOp(drafted(), { op: "add", after: "1", step: step("9", { ...prod, added: "a" }) }), refused);
-	assert.throws(() => applyOp(failedAt("2"), { op: "fix", after: "2", step: step("9", { ...prod, added: "a" }) }), refused);
-	for (const extra of [{ ...prod, ...gate }, { ...prod, actor: "you" }, { applies: [{ issue: 7, stage: "staging" }] }])
-		applyOp(newPlan("g"), { op: "set", steps: [step("9", extra)] });
-});
-
 test("a skipped step keeps why it was skipped; taken up again, it loses that", () => {
 	for (const reason of [undefined, " "]) assert.throws(() => applyOp(drafted(), { op: "status", id: "2", status: "skipped", reason }), /reason/);
 	assert.throws(() => applyOp(drafted(), { op: "status", id: "2", status: "skipped", reason: "x".repeat(201) }), /reason is 201 characters/);
@@ -101,15 +90,6 @@ test("a skipped step keeps why it was skipped; taken up again, it loses that", (
 	assert.equal(applyOp(plan, { op: "status", id: "2", status: "pending" }).steps[1].skipped, undefined);
 });
 
-test("a step names the issues it applies, each with a stage; a missing or unknown one refuses the plan", () => {
-	const set = (applies: unknown) => applyOp(newPlan("g"), { op: "set", steps: [step("1", { actor: "you", applies: applies as never })] });
-	assert.deepEqual(set([{ issue: 7, stage: "staging" }]).steps[0].applies, [{ issue: 7, stage: "staging" }]);
-	assert.equal(set([]).steps[0].applies, undefined);
-	for (const applies of [[{ issue: 7 }], [{ issue: 7, stage: "production" }], [{ stage: "prod" }], [{ issue: 0, stage: "prod" }], [{ issue: 1.5, stage: "prod" }], [null], { issue: 7, stage: "prod" }])
-		assert.throws(() => set(applies), /step 1: applies names each issue by its number with a stage, staging or prod/);
-	assert.match(renderPlan(set([{ issue: 7, stage: "prod" }])), /· 1  Step 1  \[you\]  \(asks you first\)  \(applies #7 prod\)/);
-});
-
 test("a step added later carries its reason and sits after the step it follows", () => {
 	const plan = applyOp(drafted(), { op: "add", after: "2", step: step("2a", { added: "2 failed: disk full" }) });
 	assert.deepEqual(plan.steps.map((s) => s.id), ["1", "2", "2a", "3"]);
@@ -117,20 +97,6 @@ test("a step added later carries its reason and sits after the step it follows",
 	assert.throws(() => applyOp(drafted(), { op: "add", after: "2", step: step("2a") }), /added reason/);
 	assert.throws(() => applyOp(drafted(), { op: "add", after: "9", step: step("9a", { added: "x" }) }), /no step "9"/);
 	assert.throws(() => applyOp(drafted(), { op: "add", after: "1", step: step("2", { added: "x" }) }), /duplicate step id "2"/);
-});
-
-test("a withdrawn wizard is held until its redraft is approved or carries a new question id", () => {
-	const held = applyOp(applyOp(drafted(), { op: "question", question: "q1" }), { op: "withdraw", by: "hn", reason: "changed" });
-	const redraft = (plan: Plan) => applyOp(plan, { op: "set", steps: [step("1")] });
-	const question = (plan: Plan, id: string) => applyOp(plan, { op: "question", question: id });
-	// a new id alone releases nothing that was withdrawn
-	assert.ok(question(held, "q2").withdrawn);
-	assert.ok(redraft(held).withdrawn);
-	assert.ok(question(redraft(held), "q1").withdrawn, "the withdrawn id is no new one");
-	assert.equal(question(redraft(held), "q2").withdrawn, undefined);
-	assert.equal(redraft(question(held, "q2")).withdrawn, undefined);
-	assert.equal(applyOp(redraft(held), { op: "approve" }).withdrawn, undefined);
-	assert.throws(() => applyOp(held, { op: "approve" }), /withdrawn/);
 });
 
 test("render: progress, markers and the current step's verify", () => {

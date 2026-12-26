@@ -58,7 +58,7 @@ import { type Area, areaTexts, nextArea } from "./retro-areas.ts";
 import { type Candidate, type Day, fullOfCards, gainOf, merge, type Metric, type RemovalStep, spent, stillThere, today, unanswered } from "./retro-candidates.ts";
 import { loops } from "./retro-loops.ts";
 import { editSection } from "./retro-edits.ts";
-import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, tellUrgent, urgentBarred, createLabel } from "./retro-own.ts";
+import { editsStand, fileOwn, type Ledger, OWN_RULES, ownFix, urgentBarred, createLabel } from "./retro-own.ts";
 import { HARM_ATTEMPTS, metricValue, REMOVAL_DAYS, type Removable, removableLines, removableParts, type Removal, removalSections, ownPurpose, removalBarred, notRemovable, freeRemoval, signs, toolsOfPart } from "./retro-removals.ts";
 import { coveredRepos, coveredSessions, covers, originOf, primaryCheckouts, privateMention, RETRO_SESSIONS } from "./retro-scope.ts";
 import { inventory } from "./setup-inventory.ts";
@@ -710,7 +710,7 @@ function noteGone(c: Candidate): boolean {
  * Files the kept changes both models call the retro's own, without a card. Returns those gone from the candidates, filed
  * or not agreed, and the titles of those that need a card after all.
  */
-function takeOwn(file: string, state: State, kept: Candidate[], checkout: string, now: number, notify: string): { gone: Candidate[]; carded: Set<string> } {
+function takeOwn(file: string, state: State, kept: Candidate[], checkout: string, now: number): { gone: Candidate[]; carded: Set<string> } {
 	const gone: Candidate[] = [];
 	const carded = new Set<string>();
 	const keys = (c: Candidate) => c.problems.map((p) => p.key);
@@ -756,7 +756,6 @@ ${frictionBlock(mine.flatMap((c) => c.problems))}`,
 					s.changes = [...(s.changes ?? []), { title: c.title, repo: c.repo, issue, kind, problems: c.problems, metric: c.metric, next: now + WINDOW }];
 				}
 			});
-			if (own.kind === "urgent") tellUrgent(notify, own, url);
 			console.log(`retro-check: without a card, ${own.kind}: ${url}`);
 			gone.push(c);
 		}
@@ -768,7 +767,7 @@ ${frictionBlock(mine.flatMap((c) => c.problems))}`,
  * A runaway loop is weighed at once, alone: no report, no notes, none of the day's runs. A change that needs a card takes
  * it when it is free, and waits among the candidates otherwise.
  */
-function urgentRun(file: string, state: State, problems: Problem[], checkout: string, now: number, notify: string): void {
+function urgentRun(file: string, state: State, problems: Problem[], checkout: string, now: number): void {
 	let kept: Candidate[] = [];
 	let chosen: Candidate | undefined;
 	const keep = (change: (kept: Candidate[]) => Candidate[]) => {
@@ -783,7 +782,7 @@ function urgentRun(file: string, state: State, problems: Problem[], checkout: st
 	});
 	try {
 		const sources = { problems, notes: [], report: "", numbers: undefined, removable: [], reading: undefined };
-		const result = deliberate(file, state, sources, true, keep, checkout, now, notify);
+		const result = deliberate(file, state, sources, true, keep, checkout, now);
 		update(file, (s) => {
 			if (typeof result !== "object") {
 				if (result) s.history.push({ title: "a runaway loop", outcome: "dropped", reason: result, at: now, problems });
@@ -817,7 +816,7 @@ const newLoops = (state: State, now: number) => loops(now).filter((p) => !(now -
  * The best candidate the challenger agrees to, after at most two rounds, or why there is none. `keep` changes the saved
  * candidates; `asking` is false when what is kept is all there is to weigh.
  */
-function deliberate(file: string, state: State, sources: Sources, asking: boolean, keep: (change: (kept: Candidate[]) => Candidate[]) => Candidate[], checkout: string, now: number, notify: string): Suggestion | string {
+function deliberate(file: string, state: State, sources: Sources, asking: boolean, keep: (change: (kept: Candidate[]) => Candidate[]) => Candidate[], checkout: string, now: number): Suggestion | string {
 	let kept = keep((k) => k);
 	let objections = "";
 	let why = "";
@@ -834,7 +833,7 @@ function deliberate(file: string, state: State, sources: Sources, asking: boolea
 			}
 			else kept = keep((k) => merge(k, found));
 		}
-		const own = takeOwn(file, state, kept, checkout, now, notify);
+		const own = takeOwn(file, state, kept, checkout, now);
 		for (const c of own.gone) drop(c);
 		kept = keep((k) => k.map((c) => (own.carded.has(c.title) ? { ...c, own: undefined } : c)));
 		if (own.gone.length && !kept.length) return "";
@@ -938,7 +937,7 @@ async function review(file: string, checkout: string, repo: string | undefined, 
 	console.log(`<earlier>\n${fenced([...card, ...refused].join("\n"))}\n</earlier>`);
 }
 
-async function run(file: string, checkout: string, now: number, notify: string): Promise<void> {
+async function run(file: string, checkout: string, now: number): Promise<void> {
 	const looping = update(file, (s) => {
 		if (busy(s, now)) return undefined;
 		const problems = newLoops(s, now);
@@ -947,7 +946,7 @@ async function run(file: string, checkout: string, now: number, notify: string):
 		s.running = now;
 		return { before, problems };
 	});
-	if (looping) return urgentRun(file, looping.before, looping.problems, checkout, now, notify);
+	if (looping) return urgentRun(file, looping.before, looping.problems, checkout, now);
 	// claimed under the lock: of two dispatchers one runs
 	const state = update(file, (s) => {
 		if (!due(s, now)) return undefined;
@@ -998,7 +997,7 @@ async function run(file: string, checkout: string, now: number, notify: string):
 		const kept = keep((k) => stillThere(k, now, seen).filter((c) => covers(repos, c.repo) && qualifies(c)));
 		const asking = first || !kept.length || problems.length > 0 || notes.some((n) => !offered?.[noteKey(n)]);
 		// with nothing at all to weigh, no model is asked
-		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(file, state, { problems, notes, report, numbers, measured: state.day!.from, removable, reading }, asking, keep, checkout, now, notify);
+		const result = !first && !kept.length && !problems.length && !notes.length && !report ? undefined : deliberate(file, state, { problems, notes, report, numbers, measured: state.day!.from, removable, reading }, asking, keep, checkout, now);
 		update(file, (s) => {
 			if (typeof result === "object") {
 				s.suggestion = result;
@@ -1603,7 +1602,7 @@ async function main(argv: string[]): Promise<number> {
 		return claimed ? 0 : 1;
 	}
 	if (verb === "release") update(file, ({ suggestion }) => delete suggestion?.opened);
-	else if (verb === "run") await run(file, flags.checkout, now, flags.notify || "herr-nilsson");
+	else if (verb === "run") await run(file, flags.checkout, now);
 	else answer(file, state, words[0] as "yes" | "no", flags.home, flags.priority, now);
 	return 0;
 }

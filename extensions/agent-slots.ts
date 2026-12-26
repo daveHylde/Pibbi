@@ -12,8 +12,7 @@
  *   within 2 seconds is released; `verify_gate` keeps its offer, for the reviewers it starts after its check. A child
  *   of a spec also needs its spec's spec slot (spec-slots.ts): with none to get, it releases the lent slot and waits in
  *   line holding nothing, so no child waits for one slot while it keeps another.
- * - **Never wait**: a turn the user typed in the TUI (agent mail typed into the pane is told apart by how it begins,
- *   scripts/agent-mail.ts), and herr-nilsson, whose slot is reserved.
+ * - **Never wait**: a turn the user typed in the TUI, and herr-nilsson, whose slot is reserved.
  *
  * The slot command runs as its own process, so the screen stays live. When it fails, the agent works on without a slot
  * and says so once. `PIBBI_AGENT_SLOTS=off` turns the extension off. A subagent loads it only when its definition's
@@ -24,8 +23,6 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-
-import { isAgentMail } from "../scripts/agent-mail.ts";
 
 const SLOTS = fileURLToPath(new URL("../scripts/slots.ts", import.meta.url));
 const STATUS_KEY = "agent-slots";
@@ -250,7 +247,7 @@ export default function (pi: ExtensionAPI, opts: { env?: NodeJS.ProcessEnv; poll
 
 	pi.on("input", (event: any, ctx: any) => {
 		try {
-			const byUser = event.source === "interactive" && ctx.mode === "tui" && !isAgentMail(event.text ?? "");
+			const byUser = event.source === "interactive" && ctx.mode === "tui";
 			// A message into a running turn never makes it automatic.
 			if (!event.streamingBehavior) typed = byUser;
 			else if (byUser) typed = true;

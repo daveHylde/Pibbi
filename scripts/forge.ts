@@ -8,7 +8,6 @@
 import { spawnSync } from "node:child_process";
 import { type Address, hostnames, isGitHub, parseUrl } from "./lib/forge-address.ts";
 import { commandOf, giteaRepo, read, runGitea } from "./lib/forge-gitea.ts";
-import { githubWorkIssues } from "./lib/forge-train.ts";
 import { runGitHubRest } from "./lib/forge-rest.ts";
 import { spawnGh } from "./lib/forge-spawn.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
@@ -71,7 +70,6 @@ async function github(args: string[]): Promise<void> {
 	try {
 		if (wantsKey(args)) return printKey(args[2]);
 		if (wantsGitea(args)) return console.log("");
-		if (args[0] === "pr" && args[1] === "work-issues") return githubWorkIssues(args.slice(2));
 		if (runGitHubRest(args)) return;
 		if (!isThreadCommand(args)) return gh(args);
 		await runGitHubThreads(args);

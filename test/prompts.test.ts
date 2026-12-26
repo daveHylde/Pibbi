@@ -109,14 +109,6 @@ test("every relative link and every script path under a skill's folder leads to 
 	assert.ok(seen > 20, "the links and paths are found");
 });
 
-test("herr-nilsson's skill files each fit in one read", () => {
-	const dir = path.join(PACKAGE_ROOT, "skills/pibbi/herr-nilsson");
-	for (const file of fs.readdirSync(dir).filter((name) => name.endsWith(".md"))) {
-		const text = fs.readFileSync(path.join(dir, file), "utf8");
-		assert.ok(Buffer.byteLength(text) < (file === "SKILL.md" ? 16_384 : 51_200) && text.split("\n").length < 2000, `${file} is too long`);
-	}
-});
-
 /**
  * The steps a chain template runs, in order: every `prompts/<name>.md` (a template) and
  * `<name>/SKILL.md` (a skill as written) its body names. Empty for a skill wrapper.

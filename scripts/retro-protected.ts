@@ -14,7 +14,7 @@ export const PROTECTED: Array<{ reason: string; parts: string[] }> = [
 	{ reason: "a guard: it blocks or corrects a call that does harm", parts: ["guard:*"] },
 	{
 		reason: "a safety guard",
-		parts: ["extension:verify-gate", "extension:review-push-guard", "extension:herr-nilsson-guard", "extension:drain", "extension:agent-slots", "skill:git-guardrails-claude-code", "skill:omarchy"],
+		parts: ["extension:verify-gate", "extension:review-push-guard", "extension:agent-slots", "skill:git-guardrails-claude-code", "skill:omarchy"],
 	},
 	{
 		reason: "incident and recovery: it finds what went wrong or brings work back",
@@ -46,8 +46,8 @@ export const PROTECTED: Array<{ reason: string; parts: string[] }> = [
 	{
 		reason: "an accepted decision requires it: how the user is asked, work is coordinated and code is delegated",
 		parts: [
-			"tool:ask_user_question", "tool:wizard_*", "extension:rpiv-ask-user-question", "extension:wizard", "extension:nilsson-inbox", "extension:herr-nilsson-board", "extension:context-nudge", "extension:rollout",
-			"skill:herr-nilsson", "skill:wizard", "skill:domain-modeling", "skill:issue-tracker",
+			"tool:ask_user_question", "tool:wizard_*", "extension:rpiv-ask-user-question", "extension:wizard", "extension:context-nudge",
+			"skill:wizard", "skill:domain-modeling", "skill:issue-tracker",
 			"agent:Explore", "agent:Implementer",
 			"md:*docs/adr/*", "md:*specs/*", "md:*GLOSSARY*.md", "md:*docs/agents/*", "md:*skills/pibbi/*", "md:*docs/RELEASE.md", "md:*THIRD-PARTY.md",
 		],

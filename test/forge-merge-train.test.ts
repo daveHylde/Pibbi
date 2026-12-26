@@ -31,19 +31,14 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 	let env: Record<string, string>;
 	let state: string;
 	const at = "/repos/tester/train";
-	const agent = tmpDir("agent-");
 	let key: string; // what the repo's files are named by: its host, owner and name
 
 	before(async () => {
 		gitea = await startGitea();
 		dir = await gitea.repo("train");
 		key = `${new URL(gitea.url).host}_tester_train`;
-		const bin = tmpDir("herdr-");
-		fs.writeFileSync(path.join(bin, "herdr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 		state = tmpDir("state-");
-		env = { ...gitea.env, PATH: `${bin}${path.delimiter}${gitea.env.PATH}`, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent };
-		fs.mkdirSync(path.join(agent, "herr-nilsson"));
-		fs.writeFileSync(path.join(agent, `herr-nilsson/${key}.decisions.json`), '{"merge_mode":{"mode":"all"}}');
+		env = { ...gitea.env, XDG_STATE_HOME: state };
 		await gitea.runner();
 		await file(".gitea/workflows/checks.yml", WORKFLOW, "main");
 		await file("shared.txt", "one\n", "main");
@@ -90,12 +85,11 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		return { code: done.status, out: done.stdout.trim(), err: done.stderr };
 	};
 	const round = () => {
-		const done = run("merge-train.sh", ["--once", "--notify", "overseer"]);
+		const done = run("merge-train.sh", ["--once"]);
 		assert.equal(done.status, 0, done.stderr);
 		return done.stdout + done.stderr;
 	};
 	const status = () => JSON.parse(fs.readFileSync(path.join(state, "merge-train", key, "status.json"), "utf8"));
-	const told = () => fs.readFileSync(path.join(state, "merge-train", key, "outbox"), "utf8");
 
 	async function until<T>(what: string, poll: () => T | undefined | false | Promise<T | false>, pause = 3000): Promise<T> {
 		for (const limit = Date.now() + 4 * 60_000; ; ) {
@@ -136,7 +130,6 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 			return order.length === 2;
 		});
 		assert.deepEqual(order, [first, second]);
-		await rounds("the merges are told", () => told().includes(`merged #${second}.`) || log.join("").includes(`merged #${second}.`));
 		assert.match(log.join(""), new RegExp(`brought #${first} level with main[\\s\\S]*brought #${second} level with main`));
 	});
 
@@ -215,22 +208,6 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		forge("pr", "close", `${n}`);
 	});
 
-	test("the train order waits for an earlier PR sharing a file, and the gate honours holds and safe-only paths", async () => {
-		await file("src.txt", "a\nb\nc\nd\ne\nf\ng\nh\n", "main");
-		const earlier = await open("earlier", "both.txt");
-		await file("both-too.txt", "x\n", "earlier");
-		const later = await open("later", "both.txt");
-		const orders = path.join(agent, `herr-nilsson/${key}.orders.md`);
-		fs.writeFileSync(orders, `- order: #${earlier} #${later} first the first\n`);
-		await settled(earlier);
-		await settled(later);
-		assert.match(gate(later).out, /^waiting #\d+: after #\d+ \(shares both\.txt\)/);
-		fs.writeFileSync(orders, "- hold: both.txt not yet\n");
-		assert.equal(gate(later).code, 5);
-		fs.rmSync(orders);
-		for (const n of [earlier, later]) forge("pr", "close", `${n}`);
-	});
-
 	test("a PR branch protection blocks with no check failing or running is pulled after three rounds", async () => {
 		await gitea.api("PATCH", `${at}/branch_protections/main`, { required_approvals: 1 });
 		const n = await open("unreviewed");
@@ -262,58 +239,5 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		const state = async (i: number) => (await gitea.api("GET", `${at}/issues/${i}`)).state;
 		await until("the issues closing", async () => (await state(spec)) === "closed" && (await state(ticket)) === "closed");
 		assert.equal(forge("api", `repos/tester/train/pulls/${n}/files?per_page=1`, "--jq", "length"), "1");
-	});
-
-	test("the train runs the gate for the owner of a green PR nobody queued, and leaves one labelled merge-later", async () => {
-		const issue = (await gitea.api("POST", `${at}/issues`, { title: "owned" })).number as number;
-		await gitea.api("POST", `${at}/labels`, { name: "merge-later", color: "#00ff00" });
-		const owner = `spec${issue}-owner`;
-		const box = (name: string) => path.join(state, "herr-nilsson/mail", name);
-		for (const name of [owner, "herr-nilsson-train"]) {
-			for (const sub of ["tmp", "new", "cur"]) fs.mkdirSync(path.join(box(name), sub), { recursive: true });
-			fs.writeFileSync(path.join(box(name), "pane"), "w1:p1\n");
-		}
-		const decisions = path.join(agent, `herr-nilsson/${key}.decisions.json`);
-		fs.writeFileSync(decisions, '{"merge_mode":{"mode":"none"}}');
-		// The branch names no issue: the forge says which it closes.
-		const n = await open("handed", "handed.txt", "h\n", `Closes #${issue}`);
-		const held = await open("kept-back");
-		forge("pr", "edit", `${held}`, "--add-label", "merge-later");
-		await settled(n);
-		await settled(held);
-
-		const since = (pr: number) => path.join(state, "merge-train", key, `green-since-${pr}`);
-		round();
-		// Green for two minutes, without the wait.
-		fs.writeFileSync(since(n), fs.readFileSync(since(n), "utf8").replace(/ \d+/, " 0"));
-		assert.match(round(), new RegExp(`ready gate: decide #${n}: asked herr-nilsson-train`));
-		const mails = fs.readdirSync(path.join(box("herr-nilsson-train"), "new")).map((file) => fs.readFileSync(path.join(box("herr-nilsson-train"), "new", file), "utf8"));
-		assert.match(mails.join("\n"), new RegExp(`from ${owner}: decide q\\d+: merge #${n}\\?`));
-		assert.ok(!fs.existsSync(since(held)), "the train looked at a merge-later PR");
-		assert.match(gate(held, "--for", view(held, "headRefOid"), owner).out, /^not-ready #\d+: it is labelled merge-later/);
-		fs.writeFileSync(decisions, '{"merge_mode":{"mode":"all"}}');
-		for (const pr of [n, held]) forge("pr", "close", `${pr}`);
-	});
-
-	test("the train names the issues a PR works on", async () => {
-		const issue = async (title: string) => (await gitea.api("POST", `${at}/issues`, { title })).number as number;
-		const spec = await issue("spec");
-		const ticket = await issue("ticket");
-		const closed = await issue("closed");
-		await gitea.api("POST", `${at}/issues/${spec}/dependencies`, { owner: "tester", repo: "train", index: ticket });
-		await gitea.api("PATCH", `${at}/issues/${ticket}`, { body: `Part of #${spec}\n` });
-		const n = await open(`${ticket}-work`, "work.txt", "w\n", `Closes #${closed}`);
-		const done = spawnSync("bash", ["-c", `. "$1" && work_issues ${n} ${ticket}-work 999 999-none`, "bash", path.join(SKILL, "pr-lib.sh")], { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
-		assert.equal(done.status, 1, "there is no pull request 999");
-		const found = spawnSync("bash", ["-c", `. "$1" && work_issues ${n} ${ticket}-work`, "bash", path.join(SKILL, "pr-lib.sh")], { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
-		assert.equal(found.stdout, `${n} ${ticket} ${spec} ${closed}\n`, found.stderr);
-		for (const [args, said] of [
-			[["api", "repos/tester/other"], /`forge api repos\/tester\/other` is not covered on Gitea/],
-			[["pr", "work-issues", `${n}`], /usage: forge pr work-issues/],
-		] as const) {
-			const refused = spawnSync("forge", args, { cwd: dir, env, input: "", encoding: "utf8", timeout: 60_000 });
-			assert.equal(refused.status, 1, refused.stdout);
-			assert.match(refused.stderr, said);
-		}
 	});
 });

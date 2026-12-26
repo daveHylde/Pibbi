@@ -11,7 +11,7 @@
  * work of David's own, a lone ticket and a waiter nobody can name need none. Among specs that want the same free slot the
  * order decides (work-order.ts).
  *
- * A spec is an issue with an open ticket, as for the dispatcher's claim, or a started one whose tickets are all closed
+ * A spec is an issue with an open ticket, or a started one whose tickets are all closed
  * (`specs` in work-order.ts): the pane name `spec<n>-owner` and the branch `spec/<n>-…` alone do not make one. That
  * hardly ever changes, so it is read from the repo's cached work of any age; only for a repo never read is nothing told
  * to be a spec.

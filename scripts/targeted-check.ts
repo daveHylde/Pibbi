@@ -2,7 +2,7 @@
 // to the changed code files given as arguments. Run at the repo root.
 //   - a changed test, and every test that names a changed file (an import is a name), itself or through a helper under
 //     test/ that it names, and every part of a test file run in parts
-//   - the Go tests of a changed file's package under tingfinn/ (every package for go.mod or go.sum), vetted
+//   - the Go tests of a changed file's package under tmp-clean/ (every package for go.mod or go.sum), vetted
 //   - a test that lists the repo (`ls-files`), and one that reads a directory the file is in (`readdir`); neither ties
 //     the file, as they name no file
 // The whole suite runs when a file is tied to no test, and without arguments: the gate passes none after only deletions
@@ -64,15 +64,15 @@ function mentions(text: string, file: string): boolean {
 const readsDirOf = (text: string, file: string) =>
 	text.includes("readdir") && file.includes("/") && names(text, `["'\`](\\.\\.?/)*${escape(file.split("/")[0])}/?["'\`]`);
 
-/** The package of a file under tingfinn/ as `go test` takes it, when that package has tests. */
+/** The package of a file under tmp-clean/ as `go test` takes it, when that package has tests. */
 function goPackage(file: string): string | undefined {
-	if (!file.startsWith("tingfinn/")) return undefined;
+	if (!file.startsWith("tmp-clean/")) return undefined;
 	if (/\/go\.(mod|sum)$/.test(file)) return "./...";
 	const has = (dir: string, suffix: string) => files.some((f) => dirname(f) === dir && f.endsWith(suffix));
 	let dir = dirname(file);
-	while (dir !== "tingfinn" && !has(dir, ".go")) dir = dirname(dir);
+	while (dir !== "tmp-clean" && !has(dir, ".go")) dir = dirname(dir);
 	if (!has(dir, "_test.go")) return undefined;
-	return dir === "tingfinn" ? "." : `./${dir.slice("tingfinn/".length)}`;
+	return dir === "tmp-clean" ? "." : `./${dir.slice("tmp-clean/".length)}`;
 }
 
 const picked = new Set(tests.filter((test) => texts.get(test)!.includes("ls-files")));
@@ -103,4 +103,4 @@ if (nodeTests.length) run(".", ["node", "--experimental-strip-types", "--test", 
 const goTests = whole || packages.has("./...") ? ["./..."] : [...packages].sort();
 const hasGo = () => spawnSync("sh", ["-c", "command -v go"]).status === 0;
 if (goTests.length && !hasGo()) console.log("targeted-check: Go is not installed, so its tests are skipped");
-else if (goTests.length) run(join(".", "tingfinn"), ["go", "test", "-vet=all", ...(limit ? [`-p=${limit}`, `-parallel=${limit}`] : []), ...goTests]);
+else if (goTests.length) run(join(".", "tmp-clean"), ["go", "test", "-vet=all", ...(limit ? [`-p=${limit}`, `-parallel=${limit}`] : []), ...goTests]);

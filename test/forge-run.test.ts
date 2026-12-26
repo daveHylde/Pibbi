@@ -9,7 +9,7 @@ import { tmpDir } from "./sandbox.ts";
 
 // CI on a real Gitea with a real runner: `forge run …`, and the two scripts that wait for CI and judge it.
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi");
-const CI_WATCH = path.join(SKILLS, "herr-nilsson/ci-watch.sh");
+const CI_WATCH = path.join(SKILLS, "shippediduda/ci-watch.sh");
 const CI_GREEN = path.join(SKILLS, "merge-train/ci-green.sh");
 const UPLOAD = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures/upload-artifact.sh"));
 // A zip of TestResults/a.trx, holding "trx-content".

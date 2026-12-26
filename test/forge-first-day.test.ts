@@ -1,7 +1,7 @@
 /**
  * A repository's first day on Gitea (ticket #596): a spec with two tickets goes from the work order through its branch,
  * draft PR, CI, ready gate and merge train, run as their callers run them, on a throwaway Gitea with a real runner and a
- * protected main. State, standing orders and the machine file are the test's own.
+ * protected main. State, the machine file are the test's own.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -37,9 +37,8 @@ describe("a spec's first day on Gitea", { skip: noDocker, timeout: 15 * 60_000 }
 		gitea = await startGitea();
 		dir = await gitea.repo("day");
 		const own = tmpDir("day-");
-		for (const d of ["bin", "agent/herr-nilsson"]) fs.mkdirSync(path.join(own, d), { recursive: true });
+		for (const d of ["bin", "agent"]) fs.mkdirSync(path.join(own, d), { recursive: true });
 		fs.writeFileSync(path.join(own, "bin/herdr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-		fs.writeFileSync(path.join(own, `agent/herr-nilsson/${new URL(gitea.url).host}_tester_day.decisions.json`), '{"merge_mode":{"mode":"all"}}');
 		fs.writeFileSync(path.join(own, "machine.json"), JSON.stringify({ spec: 3, agent: 8, heavy: 1, unfinishedSpecs: 20 }));
 		env = {
 			...gitea.env,
@@ -101,8 +100,8 @@ describe("a spec's first day on Gitea", { skip: noDocker, timeout: 15 * 60_000 }
 			git("push", "-q", "origin", `HEAD:${BRANCH}`);
 		}
 		forge("pr", "ready", `${pr}`);
-		skill("herr-nilsson/ci-watch.sh", `${pr}`);
-		assert.match(skill("herr-nilsson/ci-watch.sh", "--wait", `${pr}`), /^0$/m);
+		skill("shippediduda/ci-watch.sh", `${pr}`);
+		assert.match(skill("shippediduda/ci-watch.sh", "--wait", `${pr}`), /^0$/m);
 
 		// The verify gate's read of the branch's open PR.
 		const open = JSON.parse(forge("api", `repos/{owner}/{repo}/pulls?state=open&head={owner}:${encodeURIComponent(BRANCH)}`));
@@ -131,7 +130,7 @@ describe("a spec's first day on Gitea", { skip: noDocker, timeout: 15 * 60_000 }
 		assert.equal(skill("merge-train/ready-gate.sh", `${pr}`), `queued #${pr}: auto-merge on; the merge train lands it`);
 		for (const limit = Date.now() + 4 * 60_000; view(pr, "state") !== "MERGED"; ) {
 			assert.ok(Date.now() < limit, "the PR was not merged");
-			skill("merge-train/merge-train.sh", "--once", "--notify", "overseer");
+			skill("merge-train/merge-train.sh", "--once");
 			await new Promise((r) => setTimeout(r, 3000));
 		}
 		for (const n of [spec, one, two]) assert.equal(JSON.parse(forge("issue", "view", `${n}`, "--json", "state")).state, "CLOSED", `#${n}`);

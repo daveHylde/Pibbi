@@ -67,7 +67,7 @@ _Avoid_: Plan, queue
 The highest Priority among an issue's parent and everything the issue blocks. The highest of it and the issue's own counts.
 
 **Next**:
-A mark by David or herr-nilsson that puts one item at the front of the **order** until it starts.
+A mark by David that puts one item at the front of the **order** until it starts.
 _Avoid_: Pin, bump
 
 **Applied**:
@@ -87,26 +87,6 @@ What a session does with its **agent slot** when it waits for its subagents: the
 
 **Reserved slot**:
 The **agent slot** that belongs to a herr-nilsson alone, outside the machine's number.
-
-**Instruction**:
-A mail from herr-nilsson that tells a session to do, stop or wait with something, with its reason. It may point to what comes first, but never sets it.
-_Avoid_: Order (that is the calculated sequence of all waiting work), directive
-
-**Withdraw**:
-To take back a question before it is answered, or an instruction, with a reason. A withdrawn question has no answer: neither a yes nor a no. Work closed as not planned withdraws all of its session's questions at once. A withdrawn instruction no longer applies.
-_Avoid_: Decline, cancel
-
-**Waiting item**:
-A thing that waits on David: a question, a wizard or a check that herr-nilsson lists for him, or that tingfinn finds itself. The board marks it `▶` on a line, numbered while something is open for him to act on.
-_Avoid_: Waiting row, todo, blocker
-
-**Quiet hours**:
-The daily window, set by the user, in which the board pings only about a production incident. Cards and the board go on as ever.
-_Avoid_: Do not disturb, night mode, mute
-
-**Production incident**:
-Production is down, losing data or leaking it, or is about to, and the user must act. herr-nilsson marks the waiting item as one, and only such an item pings in quiet hours.
-_Avoid_: Incident (the board's: a problem herr-nilsson has not solved after three mails)
 
 **Wizard**:
 A plan a session runs by itself, asking the user only for what only they can do or should sign off.

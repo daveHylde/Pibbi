@@ -19,7 +19,7 @@
  * named lock another spec holds waits (named-locks.ts). `slots.ts` hands its order, next and unnext here. At the limit on
  * unfinished specs (spec-slots.ts) new work waits, unless it is Urgent or unblocks a started spec. Each printed item
  * says whether David approved it (approvals.ts), read fresh also with --cached; under a record it cannot read nobody is
- * approved and `approvals` says why. The dispatcher starts only approved items.
+ * approved and `approvals` says why.
  * With --json each waiting item also has `blocked`: an open issue blocks it.
  *
  * An issue's Priority is its issue field named Priority, else the Priority field of its item on the board: the repo's
@@ -118,7 +118,7 @@ const add = (map: Map<number, number[]>, key: number, value: number) => map.set(
 
 /**
  * Which issues are tickets of a spec: `specParent` is a ticket's spec, `owner` the issue of the repo listed for `n`.
- * `hasTickets`: `n` has an open ticket here, the `tickets` the dispatcher claims a spec slot by. `isSpec`: that, or it
+ * `hasTickets`: `n` has an open ticket here, the `tickets` a spec slot is claimed by. `isSpec`: that, or it
  * is started and its tickets are closed, its PR still to merge; anything else is a lone ticket.
  */
 export function specs(repo: string, issues: Map<number, Issue>) {
@@ -298,7 +298,7 @@ export function dropMark(file: string, repo: string, ...issues: number[]): boole
 	});
 }
 
-/** herr-nilsson's standing orders for the repo, as dispatch.sh reads them. */
+/** herr-nilsson's standing orders for the repo. */
 export function readOrders(repo: string): { holds: Hold[]; pause: string | null } {
 	const agent = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
 	const text = readIfThere(join(agent, "herr-nilsson", `${repo.replaceAll("/", "_")}.orders.md`)) ?? "";

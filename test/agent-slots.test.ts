@@ -302,11 +302,11 @@ test("a turn the user types never waits, also after lending", async (t) => {
 	assert.equal(w.used(), 2);
 });
 
-test("a turn started by mail, CI or a finished subagent waits, until the user types", async (t) => {
+test("a turn started by a finished subagent waits, until the user types", async (t) => {
 	const w = world(t, 1);
 	const busy = w.session();
 	await busy.request().promise;
-	for (const [text, source] of [["from kid: done: it", "interactive"], ["ci #1: green", "interactive"], ["agent finished", "extension"]] as const) {
+	for (const [text, source] of [["agent finished", "extension"]] as const) {
 		const s = w.session();
 		await s.type(text, source);
 		const wait = s.request();

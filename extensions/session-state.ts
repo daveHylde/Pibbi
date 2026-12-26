@@ -1,12 +1,10 @@
 /**
  * Each interactive session publishes `$XDG_STATE_HOME/pibbi/sessions/<pid>.json`, for processes outside it: the Pibbi
- * commit it loaded, the one installed, whether it is an agent session, since when it is idle, and whether a restart
+ * commit it loaded, the one installed, since when it is idle, and whether a restart
  * would lose nothing (`safe`, with `reasons` when not). Written at session start, around every turn, on every event
  * that changes a reason, and every 10 s, so an idle session also notices an update; removed at shutdown. A reader
  * takes a file only when its `pid` still runs the process that started at `started`. `/pibbi doctor` lists the
  * sessions on old code.
- *
- * A session that opens also removes what restart.sh kept in `pibbi/failed/` to start its conversation again: it is back.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -14,7 +12,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { staleSessionNote, staleSessionWatch } from "./host-setup.ts";
-import { mailboxesFor, mailRoot } from "./nilsson-inbox.ts";
 import { agentDirPath } from "./settings-file.ts";
 import { VERIFY_GATE_RUNNING } from "./verify-gate/index.ts";
 import { wizardOpenHere } from "./wizard/index.ts";
@@ -32,7 +29,6 @@ export interface SessionState {
 	sessionFile: string | null;
 	loaded: string | null;
 	installed: string | null;
-	agentSession: boolean;
 	/** Epoch ms; null in a turn. */
 	idleSince: number | null;
 	safe: boolean;
@@ -105,7 +101,6 @@ export function restartReasons(ctx: ExtensionContext, tracked: Tracked, env: Env
 	check("queued messages", () => ctx.hasPendingMessages() && "queued messages");
 	check("questions", () => tracked.asking && "a question is open");
 	check("the editor", () => ctx.ui.getEditorText().trim() !== "" && "unsent text in the editor");
-	// herr-nilsson's peers.sh wizards looks for this reason, word for word.
 	check("wizards", () => wizardOpenHere(env) && "a wizard is open");
 	check("subagents", () => {
 		// pi-subagents' registry answers for queued and running agents alike; absent, the session has none.
@@ -153,15 +148,6 @@ export function sessionNotes(env: Env = process.env): string[] {
 	);
 }
 
-function forgetFailed(dir: string, session: string | undefined) {
-	if (!session || !existsSync(dir)) return;
-	for (const name of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
-		try {
-			if (JSON.parse(readFileSync(path.join(dir, name), "utf8")).session === session) rmSync(path.join(dir, name), { force: true });
-		} catch {} // another process's file: gone or half written
-	}
-}
-
 export default function sessionState(pi: ExtensionAPI, { env = process.env, root = PACKAGE_ROOT, pollMs = POLL_MS }: { env?: Env; root?: string; pollMs?: number } = {}) {
 	const file = path.join(sessionsDir(env), `${process.pid}.json`);
 	let ctx: ExtensionContext | undefined; // set only in a session with a user: subagents and `pi -p` publish nothing
@@ -181,17 +167,14 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 			idleSince = ctx.isIdle() ? (idleSince ?? Date.now()) : null;
 			const reasons = reasonsNow(ctx);
 			const pane = env.HERDR_PANE_ID || null;
-			// ci-watch.sh's box (ci-<pane>) is no name: any session that waits for CI gets one, David's own too.
-			const mailbox = pane ? mailboxesFor(mailRoot(env), pane).find((dir) => !path.basename(dir).startsWith("ci-")) : undefined;
 			const state: SessionState = {
 				pid: process.pid,
 				started: startedAt(process.pid)!,
 				pane,
-				name: mailbox ? path.basename(mailbox) : null,
+				name: ctx.sessionManager.getSessionName() ?? null,
 				sessionFile: ctx.sessionManager.getSessionFile() ?? null,
 				loaded: loaded ?? null,
 				installed: installed ?? null,
-				agentSession: mailbox !== undefined,
 				idleSince,
 				safe: reasons.length === 0,
 				reasons,
@@ -220,10 +203,6 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 	const offs = [
 		pi.events.on("subagents:completed", ended),
 		pi.events.on("subagents:failed", ended),
-		// restart-quit asks right before it quits pi; answered at once, in the same step.
-		pi.events.on("pibbi:restart-reasons", (request) => {
-			if (ctx) (request as { reasons?: string[] }).reasons = reasonsNow(ctx);
-		}),
 		...["herdr:blocked", "rpiv:ask-user:blocked"].map((name) => pi.events.on(name, (e) => hold(name, !!(e as { active?: boolean }).active))),
 		pi.events.on(VERIFY_GATE_RUNNING, (e) => {
 			verifying = (e as { running: boolean }).running;
@@ -246,7 +225,6 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 		if (!context.hasUI) return;
 		ctx = context;
 		publish();
-		forgetFailed(path.join(sessionsDir(env), "../failed"), context.sessionManager.getSessionFile());
 		clearInterval(timer);
 		timer = setInterval(publish, pollMs);
 		timer.unref();

@@ -114,11 +114,8 @@ and Pibbi leaves it alone.
   `lua-language-server`, `pyright-langserver`). `/pibbi doctor` reports which are
   present and installs the missing ones with your consent; nothing else depends
   on them.
-- **Optional, for `/herr-nilsson`'s work board:** Go 1.24 or newer. The first
-  `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson runs without
-  tingfinn, the board, and with it the merge train and the dispatcher, which
-  also adds open issues to the repo's GitHub project and asks for missing
-  Priorities in one card a day.
+- **Optional, for `pibbi.tmpClean`:** Go 1.24 or newer, to build
+  [`tmp-clean`](tmp-clean/README.md).
 - **For a repo on Gitea:** `tea` 0.16 with a login for its host, and `jq` for
   [`forge`](#forge)'s `--jq`.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
@@ -139,7 +136,7 @@ Every piece is separately switchable, and no switch rewrites another:
 - `pibbi.coreRules.disabled` — drop individual rule sections while the rest
   keep working, per [Configuring rules](#configuring-rules).
 - `pibbi.tmpClean` — off by default; `true` lets
-  [`tingfinn tmp-clean`](tingfinn/README.md#cleaning-tmp) delete ended sessions'
+  [`tmp-clean`](tmp-clean/README.md) delete ended sessions'
   temp folders and old leftovers in `/tmp`.
 - `pi remove git:github.com/daveHylde/Pibbi` — all of it, gone.
 
@@ -240,7 +237,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | Id | Section tag | Rule |
 | --- | --- | --- |
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
-| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Where there is a `heavy`, every test run and build goes through it, however small; lint, format and type checks run directly. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume, stopped subagents too, on your word, on tingfinn's reset message, or once the session runs again on that provider (after an account swap, say), since the limit is then lifted; if a subagent hits it again, wait for your word or tingfinn's message. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Where there is a `heavy`, every test run and build goes through it, however small; lint, format and type checks run directly. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume, stopped subagents too, on your word or once the session runs again on that provider (after an account swap, say), since the limit is then lifted; if a subagent hits it again, wait for either. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
@@ -297,30 +294,9 @@ Two presets ship, and `developer` is the default.
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all eleven | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style`, `live-changes` | icons |
+| `designer` | `productivity`, `misc`, plus `catch`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style`, `live-changes` | icons |
 
-With `designer` as your role, tingfinn's Priority board shows only the issues
-labelled `design` (see `tingfinn/README.md`).
-
-- `/role` rotates to the next role, `/role <name>` picks one, `/role list`
-  shows every role, marks the active and the default one, and lists any
-  problem in the role files.
-- A switch applies to the running session at once and is saved for you in
-  `~/.pi/agent/role-state.json`, so the next start comes up in that role.
-- `/role-session [--role r] [--model m] [--thinking t] <file> [focus]` (tool
-  `role_session`) starts a clean session that reads `<file>` and continues,
-  with the role pinned to that session only: your saved role is untouched, and
-  resuming the session keeps the pin. The model (`provider/id`, or a bare id
-  that prefers the current provider) and the thinking floor (a higher level
-  stays) apply before the role. When either fails, no role is pinned and the
-  new session starts no work. Context handoffs are not this: they use
-  `handoff_session`.
-
-The active role is, in order: the role a `/role-session` carried in, the role
-pinned to the session, your saved role, the role a repo marks `default: true`,
-`developer`. It shows in the footer, dim, on every run and switch.
-
-### Defining and editing roles
+## Defining and editing roles
 
 A role is a Markdown file `<name>.md`: a frontmatter block, then an optional
 body appended to the system prompt on every run. Roles are read from three
@@ -546,10 +522,7 @@ status`); `extensions/agent-slots.ts` takes and gives them back.
   `verify_gate`) lends its slot to the first of them, and waits in line when it
   goes on.
 - A turn you type never waits, also when the machine is full; one started by
-  mail, CI or a finished subagent does. Mail typed into the pane is told apart by
-  how it begins (`scripts/agent-mail.ts`). Typing a message ends a wait.
-- herr-nilsson has one reserved slot outside the number; its subagents are
-  ordinary agents.
+  CI or a finished subagent does. Typing a message ends a wait.
 - One that has waited 10 minutes goes first.
 
 A waiting session says `waiting for an agent slot (3 ahead)` in its status line,
@@ -1105,9 +1078,9 @@ its commands, its subagents and the verify gate's check make their temporary
 files there instead of in `/tmp`, which is often memory. A resumed session gets
 its earlier folder back.
 With `pibbi.tmpClean` set to `true` (off by default),
-[`tingfinn tmp-clean`](tingfinn/README.md#cleaning-tmp) removes the folder a day
-after its session ended, and old leftovers in `/tmp`; an open board then starts
-it when `/tmp` is 80% full, and Pibbi installs no timer for it. Tool caches (Node's
+[`tmp-clean`](tmp-clean/README.md) removes the folder a day
+after its session ended, and old leftovers in `/tmp`, when you run it; Pibbi
+installs no timer for it. Tool caches (Node's
 compile cache, jiti, Nx's native files) are shared by all sessions under
 `~/.cache/pibbi/shared/`. A `TMPDIR` you set yourself is kept. Handoff documents
 are found in every session's folder and in `/tmp`. The paths, the record of who
@@ -1177,257 +1150,6 @@ pane) label is `#<issue>`, alone or followed by a space and at most two words:
 `${XDG_STATE_HOME:-~/.local/state}/pibbi/issue-mark/<pid>-<repo, _ for />-<issue>.json`
 with `pid`, `started` (the process's start time), `host`, `repo`, `issue`,
 `label`, and `released` once only the removal of the label is left.
-
-### herr-nilsson's board comes back by itself
-
-When a session starts in a pane that claimed a `herr-nilsson-<repo>` inbox, as
-after a reboot, `extensions/herr-nilsson-board.ts` runs `board-up.sh`, which
-starts [tingfinn](tingfinn/README.md) beside him if it is not running, and with
-it the merge train and the dispatcher. A failure comes to his inbox in one line.
-Headless sessions are left alone.
-
-### Quiet hours
-
-tingfinn pings you, through herdr, about what waits on you. To have no ping at
-night, set the hours in `~/.pi/agent/settings.json`:
-
-```json
-{ "pibbi": { "quietHours": "23:00-08:00" } }
-```
-
-The board holds its pings, popup and sound, between those two local times, and
-sends one for all that still waits when they end; cards open as ever. Only an item
-herr-nilsson marked as a production incident pings meanwhile. Without the
-setting nothing is held. See [Pings](tingfinn/README.md#pings).
-
-### One herr-nilsson per repo
-
-`skills/pibbi/herr-nilsson/peers.sh take <owner/name>` records that the
-herr-nilsson asking has a repo, and `drop` gives it up; `list [--json]` shows
-every other live herr-nilsson with its machine, pane, inbox and repos. Each keeps
-its list in `~/.pi/agent/herr-nilsson/<its agent name>.repos` on its own machine.
-`take` checks this machine and every enabled `herdr machine list` one (another
-machine's file is read over `ssh`) and exits 3, naming the holder, when a live
-one has the repo or runs under the same name. A live herr-nilsson always holds
-the repo its name carries; one that is not live holds nothing. An unreachable
-machine is warned about and skipped, and two `take`s at the same moment are not
-guarded against.
-
-At start a herr-nilsson records its peers in its ledger and runs `peers.sh hello`,
-which mails each one once that it exists. It mails a peer only what changes that
-peer's work. `peers.sh wizards` lists the sessions on this machine with a wizard
-open (exit 3 if any): the rollout holds while there is one, and a herr-nilsson
-runs it before updating Pibbi by hand.
-
-### herr-nilsson never blocks
-
-In a pane that claimed a `herr-nilsson-<repo>` inbox,
-`extensions/herr-nilsson-guard.ts` refuses question cards, waiting on a subagent
-and `edit`/`write` outside `~/.pi/agent/herr-nilsson/`, and stops a bash command
-after 30 seconds, whatever timeout it asked for. He only orchestrates: long
-steps run in the background and mail him, other work goes to a subagent or a new
-session. After an `edit` or `write` of his ledger or standing orders, the result
-says what `pages.sh check` finds wrong with them, a merge order or hold without a
-reason among it. Other panes and his subagents
-are untouched; files a bash command writes are not checked.
-
-In any session inside a herdr pane, mailbox or not, its subagents too, the same
-extension refuses a bash command that moves the user's focus (`herdr … focus`,
-`--focus`); text that only mentions it passes, as far as the command tells.
-
-### Session inboxes
-
-`herdr agent prompt` types a message into the target pane's input field, so a
-message reaching `/herr-nilsson` while you write in its pane would be sent with
-your half-written text. Instead any herdr agent session can claim an inbox
-under its agent name (`skills/pibbi/herr-nilsson/mail.sh claim <name>`):
-herr-nilsson, an implementation session, an adopted session. Code (the merge
-train, tingfinn) and other sessions send to it with `mail.sh send`, which gives
-each question (`decide:`, `stuck:`, `waiting:`, `ask the user:`) and instruction
-an id the answer names (`q17`, `i12`), sends from herr-nilsson to a session only
-fixed kinds, takes a question back on `withdraw q<n>: <reason>` (from whoever asked it or passed it on only; removed from unread mail,
-later answers refused) and an instruction back on `withdraw i<n>: <reason>`
-(from its sender only; removed from unread mail, resending it refused), and refuses an instruction without its reason; a
-`decide:`, `stuck:` or `waiting:` from a session with unread mail is not sent,
-and it is told how to read that mail first
-(`skills/pibbi/herr-nilsson/mail.md`, Ids and kinds). Inside herdr,
-the `nilsson-inbox` extension checks every second for mail addressed to this
-pane and hands it to the session as one message once the session is idle. Until
-then it waits in the mailbox (but for urgent mail, added to a tool result, and a
-`withdraw` for the open question card carrying its id, which closes at once with who
-and why; a wizard carrying the withdrawn id runs nothing more until its redrafted plan
-is approved or carries a new question id; a `withdraw all`, which only code sends,
-closes every card and holds the open wizard), so it never lands in your editor: pi puts what it
-has queued there when you interrupt a run or press the dequeue key. Mail leaves
-the mailbox only once the session has received it, so one pi refuses, or one in
-flight when the session closes, is delivered later or by the next session. The
-messages of `/wizard` and of a bare `/name` skill command typed while pi is busy
-are held the same way. A sender whose
-target has no inbox falls back to `herdr agent prompt`.
-
-`mail.sh send` reaches other machines too: a name that is no live agent here and
-is one on an enabled `herdr machine list` machine gets the mail there, from that
-machine's installed `mail.sh` over `ssh`. A name with a mailbox here keeps its
-mail here, since session names repeat across machines; only a `herr-nilsson-*`
-name, unique among them, is delivered past a mailbox left here. A mailbox whose
-pane is gone is dead and counts as none: the mail goes to the live session of
-that name, here or there, and `send` exits 6 when there is none. A session's mail
-that passed a dead mailbox ends with a line saying where it went. A restarting
-session's mailbox, `ci-*` boxes, and any mailbox while herdr cannot be asked keep
-their mail. An unreachable machine is skipped; a remote send that fails exits
-non-zero and says so.
-
-No model turn polls: an idle pane is woken only by mail and by the reminder
-after a compaction.
-After a compaction, a herr-nilsson pane gets a reminder with its mail to
-re-read its skill, the standing orders and the ledger, and an implementation
-session reporting to it gets a shorter one (below); other sessions get none.
-The skill, the orders and the ledger each fit in one read. The skill is a short
-core that says when to read each of the parts beside it. The ledger and the
-orders are at most 8 KB each, a rule at most 500 bytes, and a temporary rule
-ends in `(until YYYY-MM-DD)` or `(until YYYY-MM-DD, or <event>)`.
-`skills/pibbi/herr-nilsson/pages.sh check
-<board base>` reports what breaks a limit and each rule past its end date
-(`<board base>` is `~/.pi/agent/herr-nilsson/<owner_repo>`); it runs after each
-edit of either file and with the reminder. `pages.sh put <board base>
-ledger|orders <draft>` replaces one with a shorter text, moving every line it
-drops to an archive beside it first (`<owner_repo>.archive.md`,
-`<owner_repo>.orders.archive.md`), which is searched, never read whole.
-herr-nilsson's rules and pauses live in a standing orders file
-(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that the dispatcher holds
-on (`- pause:`), so a pause needs no mail. The dispatcher starts work straight from GitHub, in the calculated order,
-while this machine has free slots, but no spec and no standalone ticket before
-you have approved that one (`dispatch.sh --list` shows what waits for a yes,
-`--approve <n>…` records it, `--withdraw <n>…` takes it back, `--finish <n>` ends
-one done without a PR; the retro approves its own small and urgent fixes, see
-Retro notes). When there is room for a new spec and nothing approved is
-ready, the session of the best unapproved one opens and asks you in one card,
-with what it does, estimates, what it may collide with and alternatives; it
-builds only after your yes, and you pick the alternatives there too
-(`dispatch.sh --propose` asks for a proposal). A dead session with approved, unfinished work is restarted
-without a new yes. `- hold-spec: #<n> <why>` there holds that one. An
-issue's Priority, for the dispatcher and the daily Priority card, is its issue
-field `Priority`, else the `Priority` field of its item on the repo's project
-board, so a user-owned repo, which has no issue fields, works too. The
-dispatcher tells each session it starts or restarts to read it first.
-`skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for the checks of the PR's
-current head in the background (green only once every check and run on it has
-finished, red as soon as a check fails, and when one was cancelled and no later
-run of its workflow passed; a failed forge call, or checks still unsettled after
-30 minutes, reads as unknown, not red) and mails the pane that started it
-`ci #<pr>: green`, `ci #<pr>: red …` or `ci #<pr>: unknown …`; a session this extension does not wake
-(a subagent, another harness) starts it with `HERDR_PANE_ID` unset and checks in
-with `ci-watch.sh --wait <pr>` in calls of at most 5 minutes (exit 3: no result
-for the current head yet; a line on stderr says why a result it found does not
-count).
-
-A compacting session is not idle, so mail waits for the compaction too. A
-compaction may also drop the long skill or prompt text a session started from:
-after each one, a herr-nilsson pane is told to re-read its skill, the standing
-orders and the repo's ledger before it continues. An implementation session
-reporting to herr-nilsson (its branch holds a kickoff saying `started by the
-dispatcher for herr-nilsson-<repo>` or `started by herr-nilsson-<repo>`) is told
-once to re-read the skill or prompt its kickoff names, its standing orders and
-its worktree's `RESUME.md`. A reminder not yet received survives a restart: a
-session starting with no reminder received since its last compaction sets it
-again.
-No session is told to hand off at a context size.
-
-### Starting a session
-
-`skills/pibbi/herr-nilsson/start.sh <name> <workspace> <tab label> <prompt> [dir]`
-is the one way the dispatcher and herr-nilsson start a session: a tab that never
-takes the focus, the pi agent in it, its first prompt. It exits 0 only once a turn
-has begun and the agent has the name. It retries the failed step once, never sends
-a prompt that may have run a second time, and closes its tab after a failure only
-when no turn can have begun. It refuses a name herdr already has or one being
-restarted.
-
-The dispatcher counts a session with an unexpired
-`~/.local/state/pibbi/restarting/<name>.json` mark as alive, so it starts no
-double while a session restarts.
-
-### Restarting a session
-
-`skills/pibbi/herr-nilsson/restart.sh <name|pane>` quits pi in a herdr pane and
-starts it again on the installed Pibbi: same conversation, name, inbox, pane,
-directory and start flags (a start prompt is not run again), without moving the
-focus. It refuses a session that is working or blocked, has no session file, is
-outside herdr, is the caller's own, or is already being restarted, and succeeds
-only when the agent is back and on the installed version; otherwise it names what
-is missing and prints how to resume by hand. An installed Pibbi too old to
-publish [session state](#session-state) is only mentioned. Mail sent meanwhile
-waits in the inbox. Right before pi quits, the `restart-quit` extension asks for
-every reason the session state knows against a restart, and refuses with all of
-them. A session on older code does not answer: `--old-code` presses Ctrl+D
-instead, which checks nothing but the herdr status and can miss a turn starting
-at that moment. While the command works,
-`~/.local/state/pibbi/restarting/<name>.json` marks the session.
-
-`restart.sh --drain <name|pane>` restarts a busy session. It writes
-`~/.local/state/pibbi/drain/<name>.json`, and the session then refuses new
-subagents and workflows, telling the model to end its turn; running subagents
-finish, with any of their own. The command waits until the session publishes that
-it is safe (an open question or wizard waits for you) and restarts it. A session
-that was in a turn, had subagents running or was refused one then carries on by
-itself; an idle one stays idle. `--wait <seconds>` limits the wait (default
-3600). The wait limit, an interrupt and `restart.sh --drain-off <name|pane>`
-call the drain off, and the mark of a crashed command expires.
-
-Exit code 4 means pi was asked to quit and is not back. `restart.sh --retry
-<name>` then starts it again on the same conversation and flags, from
-`~/.local/state/pibbi/failed/<name>.json`; that file is not written for a session
-started with `--api-key`.
-
-### Rolling updates
-
-```json
-{ "pibbi": { "rollout": true } }
-```
-
-Off by default, read at each look.
-
-With it on, every interactive session looks for a new green `main` of the
-installed Pibbi every 5 minutes; a lock and a stamp file let one look per
-machine through, and `skills/pibbi/herr-nilsson/rollout.sh` runs the rollout as
-a process of its own. Green means the `smoke` run on `main` for that exact commit
-succeeded (read with `gh`). It updates Pibbi alone (`pi update --extension`),
-waits for CI again if `main` moved meanwhile, and restarts sessions that publish
-old code. While any session on the machine, yours too, has a wizard open
-(`peers.sh wizards`), it neither updates nor restarts: it looks again next time. Sessions an earlier rollout quit and did not get back are
-started again before anything else, at most twice. Agent sessions (with a claimed inbox) come
-first. First one alone: a session that failed last time, else one that is safe with no mail waiting (none
-may be so for 10 minutes before a busy one is drained); when it is back, the
-others drain at once but quit one at a time, each when the one before is back.
-Once those restarts have ended with no failure,
-herr-nilsson is restarted the same way (name, inbox and conversation kept), then
-tingfinn (`restart-board.sh`: built first, run again with the same arguments in
-the same pane once the merge train and the dispatcher end their round). A
-tingfinn too old to be asked is only reported in the log: restart it by hand
-once.
-
-Your own sessions (no inbox) follow once a first session is confirmed back, one
-at a time: only when safe, idle for 10 minutes and not in the focused pane. They
-are never drained and get no prompt after the restart. One that is not ready
-holds nothing back and is tried again while the others drain, and at the next
-look, without a new update.
-With no agent session on old code, one of them is the first, before herr-nilsson
-and tingfinn. A session outside herdr only shows its notice to restart. pi
-sessions that publish no state are only listed. One started with `--api-key` is
-left alone. A key given only in the environment (`SOME_API_KEY=… pi`) is not seen
-and is lost in the restart: restart such a session yourself.
-
-A session that refuses, is quit by you or does not become safe within an hour waits for the next
-look. One that is quit and does not come back stops the rollout: the drains are
-called off, herr-nilsson's inbox gets one message, tingfinn pings you once (after [quiet hours](#quiet-hours)), and
-that commit is not tried again. A tingfinn that does not build counts as that;
-one that holds the restart back (unsent text) is tried at the next look. With no
-running herr-nilsson on the machine, the message goes over `ssh` to one on a
-`herdr machine list` machine; when none is reached, or no tingfinn runs here to ping you, each live session shows it
-once, and with no tingfinn running you also get a desktop notification
-(`notify-send`). No herr-nilsson, tingfinn or dispatcher is needed.
-`~/.local/state/pibbi/rollout.json` holds the state, `rollout.log` beside it
-what happened.
 
 ### Pruning sessions and memory debris
 
@@ -2047,15 +1769,13 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
 
 A pull request is named by number, URL or branch, a fork's as `owner:branch`.
 
-`ci-watch.sh`, the merge train (its ready gate, train order and train), the
+`ci-watch.sh`, the merge train (its ready gate and train), the
 verify gate, the wizard, the prompt's pull request segment and `/implement-spec`
 call `forge`, so they work there.
 
-Five commands are `forge`'s own, on both forges. GitHub offers four only
+Four commands are `forge`'s own, on both forges. GitHub offers three only
 through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
-for every one), `pr reply <id> --body`, `pr resolve <id>` and `pr work-issues <number>
-<branch>...` (for each pull request the issues it works on, as the merge train
-and the dispatcher match them to a session). The fifth, `pr
+for every one), `pr reply <id> --body` and `pr resolve <id>`. The fourth, `pr
 squash-message <number>`, prints the message a squash merge gets: the title,
 and the commits' messages without what skips CI. It differs from `gh` where Gitea does:
 
@@ -2096,13 +1816,9 @@ The work order, slots, slot line and named locks (`scripts/slots.ts`) work on
 both forges, and share the machine's slots and locks between them. There a
 GitHub repo is `owner/name`, and a Gitea repo `host[:port]/owner/name` with the
 login's web host, so two of one owner and name stay apart: give `--repo` that
-form for a Gitea repo, since a bare `owner/name` is GitHub's. Its standing
-orders are `herr-nilsson/<the same, with _ for />.orders.md`, its merge mode
-is in `.decisions.json` beside them and its merge train's state in a directory of
-that name.
+form for a Gitea repo, since a bare `owner/name` is GitHub's.
 
-What does not work on Gitea yet, as it still calls `gh`: herr-nilsson (its
-dispatcher and board), tingfinn and the retro. On Windows the prompt's pull
+What does not work on Gitea yet, as it still calls `gh`: the retro. On Windows the prompt's pull
 request segment shows only GitHub's.
 
 ## Skills
@@ -2110,7 +1826,7 @@ request segment shows only GitHub's.
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them in
-`skills/pibbi/` (48 in total). Nothing is required from you: they are
+`skills/pibbi/` (47 in total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
@@ -2120,7 +1836,7 @@ the skill is model-invocable) as soon as the package loads.
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
-| `pibbi/` | 8 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `spin-up-local`, `stop-local`, `merge-train` |
+| `pibbi/` | 7 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `spin-up-local`, `stop-local`, `merge-train` |
 
 The everyday loop, out of the box:
 
@@ -2190,10 +1906,8 @@ gets a yes: it is then `ready-for-agent` work.
   one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
   merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
 
-With herr-nilsson's dispatcher running, a retro also runs by itself
-(`scripts/retro-check.ts`), one per machine: every dispatcher asks the same state
-file, `<agent dir>/herr-nilsson/retro.json` (the states of the retro per
-dispatcher are merged into it and renamed `*.merged`), so there is one run or card
+The automatic retro (`scripts/retro-check.ts`) has nothing that runs it by
+itself; run `retro-check.ts check` and `run` by hand. There is one run or card
 at a time. A day is the 24 hours from its first run, with at most five suggestions
 and five proposing runs. Each round it checks, with no model and no report,
 whether a run may start: the day's first when agents have worked in a covered repo
@@ -2240,7 +1954,7 @@ public repo: the script refuses it.
 A yes makes a `ready-for-agent` issue in one of your repos under `~/repos`, on
 that repo's own forge (on Gitea the Priority you pick is one `priority:<value>`
 label),
-which the dispatcher starts in its turn once you approve it; for a note, the note itself becomes that
+and for a note, the note itself becomes that
 issue, so there is no second copy. A refused friction suggestion returns only when
 two more sessions hit the problem; a note is suggested once, and stays open after
 a no.
@@ -2257,10 +1971,9 @@ documentation, given as exact edits that code checks against the repo's checkout
 stand twice; the issue says to make only those), gathered in one issue per repo until a session starts on it, and an urgent fix of
 a clear configuration mistake, or a loop or loophole using excessive resources.
 Each is a `ready-for-agent` issue with no Priority that says it is the retro's own
-decision, is approved for the dispatcher where the repo has an approval record,
-and is built and shipped like any other; its builder stops and asks when the work
-turns out to need a yes. An urgent one is marked next and herr-nilsson is mailed
-what was found, what is changed and how to undo it. The next card lists them all.
+decision, and is built and shipped like any other; its builder stops and asks when the work
+turns out to need a yes. An urgent one is marked next. The next card lists them
+all.
 Code keeps a card for what the proposal shows to need one: removing or switching
 off a part, loosening a safety check or a protected part, the retro itself,
 production, access, secrets, accounts, stored data or a running cost. Each file
@@ -2293,7 +2006,7 @@ A file that belongs to no part takes a card unless all of these hold:
   schema, seed, snapshot, backup, storage); running cost (billing, payment,
   invoice, subscription, price, quota); git hooks; CI and checks (workflow,
   pipeline, check, lint, gate, verify, coverage). Check and lint configuration
-  (`package.json`, lock files, `tsconfig`, eslint and the like), tingfinn, and
+  (`package.json`, lock files, `tsconfig`, eslint and the like), `tmp-clean`, and
   `auth`, `secret`, `credential`, `migrat`, `deploy`, `retro` and `guard`
   anywhere in a name are on them too.
 - It does not lie loose in a folder of parts (`skills/`, `extensions/` and so
@@ -2363,9 +2076,9 @@ once; that one is measured too, but suggests nothing further. Every result
 names the other pull requests merged in that repo in the two weeks. When another
 accepted change aimed at the same number shipped within the same week, the result
 says the effect cannot be told apart, and nothing is undone for it.
-The dispatcher measures in the background. One measure runs at a time, no run
+One measure runs at a time, no run
 starts beside it, and changes whose week after ends on the same day share one
-setup report. A measure that fails is said by the next round.
+setup report. A measure that fails is said by the next check.
 
 Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
 when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by
@@ -2481,7 +2194,7 @@ start any test outside a heavy slot, so that a whole run takes one slot:
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
-npm run test:go # tingfinn's Go tests and vet, with coverage
+npm run test:go # tmp-clean's Go tests and vet, with coverage
 npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and changelog entry crumbs
                     # (unsplit; CI runs the same parts as test:shard, test:go and a final job)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent

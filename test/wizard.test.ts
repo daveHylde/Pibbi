@@ -216,107 +216,12 @@ async function running(opts: Opts = {}, steps: object[] = [step("1"), step("2")]
 	await s.call("wizard_plan", { op: "set", steps });
 	const wdir = join(s.root, "goal");
 	const file = join(wdir, "plan.json");
-	// this machine holds the repo's board
-	mkdirSync(join(s.agentDir, "herr-nilsson"), { recursive: true });
-	writeFileSync(decisionsFile(s), "{}\n");
 	const statuses = () => readPlan(file)!.steps.map((x) => `${x.id} ${x.status}`);
 	const set = (id: string, status: string, c?: object) => s.call("wizard_plan", { op: "status", id, status }, c);
 	return { ...s, wdir, file, statuses, set };
 }
 
-const appliedFile = (s: { agentDir: string }) => join(s.agentDir, "herr-nilsson", "o_r.applied.jsonl");
-const decisionsFile = (s: { agentDir: string }) => join(s.agentDir, "herr-nilsson", "o_r.decisions.json");
-const records = (s: { agentDir: string }) => (existsSync(appliedFile(s)) ? readFileSync(appliedFile(s), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)) : []);
 const gate = { signoff: "production", target: "t", undo: "no" };
-const applying = [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }, { issue: 8, stage: "staging" }] }), step("2")];
-
-test("a step that applies an issue records it when its verify has passed, with the wizard's slug as source", async () => {
-	const s = await running({}, applying);
-	const cwd = tmpDir("wizard-worktree-");
-	writeFileSync(join(s.wdir, "cwd"), `${cwd}\n`);
-	await s.set("1", "running");
-	await assert.rejects(() => s.set("1", "done"), /step 1 applies #7 prod, #8 staging: run its verify with wizard_run \(verify: true\)/);
-	await s.call("wizard_run", { id: "1", command: "true", verify: true });
-	const said = (await s.set("1", "done")).content[0].text;
-	assert.match(said, new RegExp(`Recorded as applied: #7 prod, #8 staging \\(${appliedFile(s)}\\)`));
-	assert.deepEqual(
-		records(s).map(({ time, ...r }) => (assert.match(time, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/), r)),
-		[{ issue: 7, stage: "prod", source: "goal" }, { issue: 8, stage: "staging", source: "goal" }],
-	);
-	assert.deepEqual(s.repoAsked, [cwd], "the repository is the one the wizard works in");
-});
-
-test("in a Gitea repo the record is under the repository's name with its host, as the other stores name it", async () => {
-	const s = await running({ repo: "http://git.example.test:3000/o/r" }, applying);
-	writeFileSync(join(s.agentDir, "herr-nilsson", "git.example.test:3000_o_r.decisions.json"), "{}\n");
-	await s.set("1", "running");
-	await s.call("wizard_run", { id: "1", command: "true", verify: true });
-	await s.set("1", "done");
-	assert.equal(readFileSync(join(s.agentDir, "herr-nilsson", "git.example.test:3000_o_r.applied.jsonl"), "utf8").trimEnd().split("\n").length, 2);
-});
-
-test("a failed, skipped or unverified step records nothing", async () => {
-	const s = await running({}, [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
-	await s.set("1", "running");
-	await s.call("wizard_run", { id: "1", command: "true", verify: true });
-	// something ran after the verify: it says nothing about what is there now
-	await s.call("wizard_run", { id: "1", command: "true" });
-	await assert.rejects(() => s.set("1", "done"), /run its verify/);
-	await s.call("wizard_run", { id: "1", command: "true", verify: true });
-	await s.set("1", "failed");
-	assert.deepEqual(records(s), []);
-
-	const skip = await running({}, [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
-	await skip.call("wizard_plan", { op: "status", id: "1", status: "skipped", reason: "done by hand" });
-	assert.deepEqual(records(skip), []);
-
-	const bad = await running({}, [step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] })]);
-	await bad.set("1", "running");
-	assert.match((await bad.call("wizard_run", { id: "1", command: "false", verify: true })).content[0].text, /step 1 is still running/);
-	assert.deepEqual(records(bad), []);
-});
-
-test("a verify that passes again, as after a resume, gives no second record, and a resumed step of the user's needs one by command", async () => {
-	const s = await running({}, [step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
-	const verified = async () => {
-		await s.call("wizard_run", { id: "1", command: "true", verify: true });
-		return (await s.set("1", "done")).content[0].text;
-	};
-	await s.set("1", "running");
-	await verified();
-	await s.call("wizard_plan", { op: "stop" });
-	await s.call("wizard_start", { resume: "goal" });
-	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
-	await assert.rejects(() => s.set("1", "done"), /pass its verify|run its verify/);
-	assert.match(await verified(), /Recorded as applied: #7 prod/);
-	assert.equal(records(s).length, 1);
-});
-
-test("a record that cannot be written is told to the session, with how to record it, and the step is done", async () => {
-	for (const [opts, why] of [[{}, /EISDIR/], [{ repo: "" }, /not a git repository/]] as const) {
-		const s = await running(opts, [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
-		mkdirSync(appliedFile(s), { recursive: true });
-		await s.set("1", "running");
-		await s.call("wizard_run", { id: "1", command: "true", verify: true });
-		const said = (await s.set("1", "done")).content[0].text;
-		assert.match(said, /NOT RECORDED as applied: #7 prod/);
-		assert.match(said, why);
-		assert.match(said, /applied add --issue <n> --stage <stage>/);
-		assert.deepEqual(s.statuses(), ["1 done", "2 pending"]);
-	}
-});
-
-test("on a machine without the repo's board nothing is recorded, and the session is told", async () => {
-	const s = await running({}, [step("1", { ...gate, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
-	rmSync(decisionsFile(s));
-	await s.set("1", "running");
-	await s.call("wizard_run", { id: "1", command: "true", verify: true });
-	const said = (await s.set("1", "done")).content[0].text;
-	assert.match(said, /NOT RECORDED as applied: #7 prod: .*o_r\.decisions\.json/);
-	assert.match(said, /applied add --issue <n> --stage <stage>/);
-	assert.equal(existsSync(appliedFile(s)), false);
-	assert.deepEqual(s.statuses(), ["1 done", "2 pending"]);
-});
 
 test("set starts the wizard: its steps are the session's todos, and an ordinary step runs without any card", async () => {
 	const s = load({ noCard: true });
@@ -327,25 +232,24 @@ test("set starts the wizard: its steps are the session's todos, and an ordinary 
 	assert.deepEqual(s.todos(), ["1 Step 1: pending", "2 Step 2: pending"]);
 	const before = readFileSync(file, "utf8");
 	await assert.rejects(() => s.call("wizard_plan", { op: "set", steps: [step("1"), step("1")] }), /duplicate step id "1"/);
-	await assert.rejects(() => s.call("wizard_plan", { op: "approve" }), /only a withdrawn wizard/);
 	assert.equal(readFileSync(file, "utf8"), before);
 	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
 	assert.match((await s.call("wizard_run", { id: "1", command: "true" })).content[0].text, /^exit 0/);
 	await assert.rejects(() => s.call("wizard_plan", { op: "set", steps: [step("9")] }), /has run something/);
 });
 
-test("adding, fixing and skipping steps asks nobody and keeps the reason, also for a step that applies", async () => {
+test("adding, fixing and skipping steps asks nobody and keeps the reason", async () => {
 	const s = load({ noCard: true });
 	await s.call("wizard_start", { goal: "Goal" });
 	await s.call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
 	const file = join(s.root, "goal", "plan.json");
 	const plan = () => readPlan(file)!.steps;
-	const prod = { ...gate, applies: [{ issue: 9, stage: "prod" }] };
+	const prod = { signoff: "production", target: "t", undo: "no" };
 	await s.call("wizard_plan", { op: "add", after: "1", step: step("1a", { ...prod, added: "forgotten" }) });
 	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
 	await s.call("wizard_run", { id: "1", command: "exit 4" });
 	const said = (await s.call("wizard_plan", { op: "fix", after: "1", step: step("1f", { ...prod, added: "disk full" }) })).content[0].text;
-	assert.match(said, /^Fix step 1f is added[\s\S]*\(applies #9 prod\) {2}\(added: disk full\)/);
+	assert.match(said, /^Fix step 1f is added[\s\S]*\(added: disk full\)/);
 	await assert.rejects(() => s.call("wizard_plan", { op: "status", id: "2", status: "skipped" }), /step 1 failed/);
 	assert.deepEqual(plan().map((x) => x.id), ["1", "1f", "1a", "2"]);
 	await s.call("wizard_plan", { op: "status", id: "1f", status: "running" });
@@ -454,10 +358,10 @@ test("a risky step that needs a pane asks one short question; what to do there i
 	assert.match(user.shell.screen(), /Signs the zone\. Touch the key when it blinks\./);
 });
 
-/** A step that applies to prod behind a touch: its pane script applies `now` only when it is what was shown. */
+/** A risky step behind a touch: its pane script applies `now` only when it is what was shown. */
 async function touching() {
 	const user = userAt(/Touch the key: /, "");
-	const s = await running({ pane: user.pane }, [step("1", { ...risky, applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	const s = await running({ pane: user.pane }, [step("1", risky), step("2")]);
 	const dir = tmpDir("wizard-change-");
 	const [shown, now, difference, live] = ["shown", "now", "difference", "live"].map((f) => join(dir, f));
 	writeFileSync(shown, "add record one\n");
@@ -469,28 +373,24 @@ async function touching() {
 	return { ...s, shown, now, difference, live, cards, apply, verify };
 }
 
-test("a shown change behind a touch: one card, the apply, no second card, recorded only after its passed verify", async () => {
+test("a shown change behind a touch: one card, the apply, no second card", async () => {
 	const t = await touching();
 	writeFileSync(t.now, "add record one\n");
 	await t.set("1", "running");
 	assert.match(await t.apply(), /^exit 0/);
 	assert.equal(readFileSync(t.live, "utf8"), "add record one\n");
-	await assert.rejects(() => t.set("1", "done"), /run its verify/);
-	assert.deepEqual(records(t), []);
 	await t.verify();
 	await t.set("1", "done");
 	assert.equal(t.cards.length, 1);
-	assert.deepEqual(records(t).map((r) => r.issue), [7]);
 });
 
-test("a change that differs from the one shown is not applied or recorded, and the next run asks again", async () => {
+test("a change that differs from the one shown is not applied, and the next run asks again", async () => {
 	const t = await touching();
 	writeFileSync(t.now, "delete record two\n");
 	await t.set("1", "running");
 	assert.match(await t.apply(), /^exit 3[\s\S]*step 1 failed/);
 	assert.ok(!existsSync(t.live));
 	assert.match(readFileSync(t.difference, "utf8"), /> delete record two/);
-	assert.deepEqual(records(t), []);
 	await t.call("wizard_plan", { op: "fix", after: "1", step: { ...step("1a"), added: "the change differs" } });
 	await t.set("1a", "running");
 	await t.set("1a", "done");
@@ -501,7 +401,6 @@ test("a change that differs from the one shown is not applied or recorded, and t
 	assert.equal(t.cards.length, 2);
 	await t.verify();
 	await t.set("1", "done");
-	assert.deepEqual(records(t).map((r) => r.issue), [7]);
 });
 
 test("a long, risky script stays off the card, which says so, and is shown whole, with the files it runs, before the yes", async () => {
@@ -711,46 +610,11 @@ test("Later, on the card before a page or after it, stops the wizard to be resum
 	}
 });
 
-const APPLIES = { url: PAGE, applies: [{ issue: 7, stage: "prod" }] };
 /** Another go at the same step, after the wizard was stopped. */
 async function resumed(s: Awaited<ReturnType<typeof theirs>>) {
 	await s.call("wizard_start", { resume: "goal" });
 	await s.set("1", "running");
 }
-
-test("anything but a Go on the first card of a step that applies opens nothing: no trace, and a resume shows the card again", async () => {
-	for (const no of ["Later", undefined, { said: "not now" }] as Reply[]) {
-		const s = await theirs({}, APPLIES);
-		await s.run(no);
-		assert.ok(!existsSync(join(s.wdir, "steps", "1.ran")), JSON.stringify(no));
-		if (no !== "Later") await s.call("wizard_plan", { op: "stop" });
-		await resumed(s);
-		s.shown.length = 0;
-		await s.run("Later");
-		assert.deepEqual(s.shown.map((c) => c.options.map((o) => o.label)), [["Go", "Later"]], JSON.stringify(no));
-	}
-	const verified = await theirs({}, APPLIES);
-	await verified.call("wizard_run", { id: "1", command: "true", verify: true });
-	await verified.run("Later");
-	assert.equal(readPlan(join(verified.wdir, "plan.json"))!.steps[0].passed, true, "an earlier pass stands");
-});
-
-test("once the step could have been acted on, a resume wants the verify first, and one that fails brings the card back", async () => {
-	for (const [more, replies] of [[APPLIES, ["Go", "Later"]], [{ applies: APPLIES.applies }, ["Later"]]] as const) {
-		const s = await theirs({}, more);
-		await s.run(...replies);
-		await resumed(s);
-		await assert.rejects(() => s.run("Later"), /must pass its verify first/);
-		await s.call("wizard_run", { id: "1", command: "false", verify: true });
-		await assert.rejects(() => s.set("1", "done"), /verify/);
-		s.shown.length = 0;
-		assert.match(await s.run(...(replies.length > 1 ? ["Go", "Done"] : ["Done"])), /no proof/);
-		assert.equal(s.shown.length, replies.length);
-		await assert.rejects(() => s.set("1", "done"), /verify/);
-		await s.call("wizard_run", { id: "1", command: "true", verify: true });
-		await s.set("1", "done");
-	}
-});
 
 test("one Go covers one pane that takes several secrets, each to its own sink, and none is anywhere else", async () => {
 	const dir = tmpDir("wizard-sinks-");
@@ -1414,37 +1278,6 @@ test("a draft saved by an earlier version goes on when resumed, and its risky st
 	assert.match(shown, /This changes production: the prod zone\./);
 });
 
-test("a step that applies to prod asks before each run but a verify, a step of the user's too, on one card with the command", async () => {
-	const s = await running({}, [step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
-	const shown: string[] = [];
-	const ran = join(s.wdir, "ran");
-	// as above: a short command, however long the temp directory is
-	writeFileSync(join(s.wdir, "cwd"), `${s.wdir}\n`);
-	const run = async (params: object, reply: Reply) => (await s.call("wizard_run", { id: "1", ...params }, s.ctx((card) => (shown.push(card.question), reply)))).content[0].text as string;
-	await s.set("1", "running");
-	assert.match(await run({ command: `touch ran` }, { said: "no" }), /^Nothing ran/);
-	assert.ok(!existsSync(ran));
-	assert.deepEqual(shown, [`We need step 1.\n\n1. Do it\n\nThis changes production: Step 1.\n\ntouch ran`]);
-	assert.match(await run({ command: "true", verify: true }, { said: "no" }), /^exit 0/);
-	assert.equal(shown.length, 1, "its verify asks nothing");
-	assert.match(await run({ command: `touch ran` }, "Go"), /^exit 0/);
-	assert.equal(shown.length, 2);
-});
-
-test("a saved agent step for prod with neither risky nor signoff asks too once resumed", async () => {
-	const w = await crashed([...ran("1")]);
-	const saved = readPlan(w.file)!;
-	Object.assign(saved.steps[0], { applies: [{ issue: 7, stage: "prod" }] });
-	writePlan(w.file, saved);
-	const a = await w.resume();
-	let shown = "";
-	const run = async (verify: boolean) => (await a.call("wizard_run", { id: "1", command: "true", verify }, a.ctx((card) => ((shown = card.question), { said: "no" })))).content[0].text as string;
-	assert.match(await run(true), /^exit 0/);
-	assert.equal(shown, "");
-	assert.match(await run(false), /^Nothing ran/);
-	assert.match(shown, /This changes production: Step 1\.\n\ntrue$/);
-});
-
 test("a wizard a live session runs, or whose last command still runs, is not resumed", async () => {
 	const w = await crashed(ran("1"));
 	const before = readFileSync(w.file, "utf8");
@@ -1533,14 +1366,6 @@ for (const signoff of ["production", "irreversible"])
 		assert.ok(cards[0].endsWith(signoff === "production" ? "This changes production: the prod zone.\n\necho gone-live" : "This cannot be undone.\n\necho gone-live"), cards[0]);
 	});
 
-test("an irreversible step that applies to prod says both: what it changes, and that it cannot be undone", async () => {
-	const s = await running({}, [step("1", { signoff: "irreversible", target: "the prod zone", undo: "no", applies: [{ issue: 7, stage: "prod" }] })]);
-	await s.set("1", "running");
-	const cards: string[] = [];
-	await s.call("wizard_run", { id: "1", command: "true" }, s.ctx((card) => (cards.push(card.question), "Later")));
-	assert.deepEqual(cards, ["We need step 1.\n\nThis changes production: the prod zone.\n\nThis cannot be undone.\n\ntrue"]);
-});
-
 test("the sign-off holds on a fix step, on the failed step run again and on a saved risky step re-verified, never on a verify", async () => {
 	const gate = { signoff: "irreversible", target: "the old key", undo: "no" };
 	const s = await running({}, [step("1", gate)]);
@@ -1623,18 +1448,13 @@ test("the todo extension loads after the wizard, so the goal line's place is tak
 	assert.ok(at("extensions/wizard/") >= 0 && at("extensions/wizard/") < at("rpiv-todo"));
 });
 
-test("a withdrawn wizard keeps its goal line, and a long goal is cut before its progress is", async () => {
-	const state = tmpDir("wizard-mail-");
-	const s = await session({ env: { XDG_STATE_HOME: state } }, false);
-	await s.call("wizard_start", { goal: "Move the DNS zone to the new registrar", question: "q7" });
+test("a long goal is cut before its progress is, and a plan that cannot be read draws nothing", async () => {
+	const s = await session({}, false);
+	await s.call("wizard_start", { goal: "Move the DNS zone to the new registrar" });
 	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
-	mkdirSync(join(state, "herr-nilsson", "mail-ids"), { recursive: true });
-	writeFileSync(join(state, "herr-nilsson", "mail-ids", "withdrawn"), "q7\therr-nilsson\tsuperseded\n");
-	await assert.rejects(() => s.call("wizard_done", { outcome: "x" }), /withdrawn/);
 	assert.deepEqual(s.screen(), [" Move the DNS zone to the new registrar  0/1"]);
 	const [cut] = s.screen(20);
 	assert.equal(stripVTControlCharacters(cut), " Move the DN...  0/1");
-	// a plan that cannot be read must not break the drawing of the screen
 	writeFileSync(join(s.root, "move-the-dns-zone-to-t", "plan.json"), "{");
 	assert.deepEqual(s.screen(), []);
 });

@@ -1,8 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
  * David's approvals of the specs and standalone tickets a repo may start (spec #686). An issue is approved while it has
- * an entry that has not ended (the retro adds one for a fix of its own, retro-own.ts); ended entries stay as the history of what ran. Read by dispatch.sh, start.sh and
- * work-order.ts.
+ * an entry that has not ended (the retro adds one for a fix of its own, retro-own.ts); ended entries stay as the history of what ran. Read by work-order.ts.
  *
  *   approvals.ts read                       {repo, file, present, entries}
  *   approvals.ts approve [--how <text>] <issue>…
