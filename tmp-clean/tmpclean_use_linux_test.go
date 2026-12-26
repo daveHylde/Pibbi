@@ -1,4 +1,4 @@
-package dash
+package main
 
 // What tmp-clean keeps: what real processes of the test's own use in the
 // made-up temp directory.

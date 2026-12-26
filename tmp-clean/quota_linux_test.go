@@ -1,4 +1,4 @@
-package dash
+package main
 
 import (
 	"os"
@@ -17,17 +17,16 @@ func TestStatfsReadsTheUsersQuota(t *testing.T) {
 		*q = ifDqblk{bhardlimit: 100, curspace: 51200, ihardlimit: 40, curinodes: 4}
 		return nil
 	}
-	m := New(nil, "o/r", "", "")
 	dir := t.TempDir()
 	// the space limit is in blocks of 1 KiB
 	want := quotaUse{inodes: 4, inodeLimit: 40, space: 51200, spaceLimit: 102400}
-	if u, err := m.statTmp(dir); err != nil || u.quota != want {
+	if u, err := statFS(dir); err != nil || u.quota != want {
 		t.Errorf("quota = %+v, %v, want %+v", u.quota, err, want)
 	}
 	// no quota, no such call or no permission: as without one
 	for _, errno := range []syscall.Errno{syscall.ESRCH, syscall.ENOSYS, syscall.EPERM} {
 		quotactlFd = func(uintptr, uint32, int, *ifDqblk) error { return errno }
-		if u, err := m.statTmp(dir); err != nil || u.quota != (quotaUse{}) {
+		if u, err := statFS(dir); err != nil || u.quota != (quotaUse{}) {
 			t.Errorf("%v: quota = %+v, %v", errno, u.quota, err)
 		}
 	}
@@ -39,7 +38,7 @@ func TestStatfsReadsTheUsersQuota(t *testing.T) {
 	}
 	// the real call answers or refuses without harm
 	quotactlFd = real
-	if _, err := m.statTmp(dir); err != nil {
+	if _, err := statFS(dir); err != nil {
 		t.Errorf("real: %v", err)
 	}
 }

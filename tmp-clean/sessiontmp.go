@@ -1,4 +1,4 @@
-package dash
+package main
 
 // The sessions' temp folders on disk, as docs/session-temp-folders.md describes
 // them.

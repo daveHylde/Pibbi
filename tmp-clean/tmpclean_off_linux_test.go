@@ -1,10 +1,9 @@
-package dash
+package main
 
 // Deleting is off unless Pi's settings say pibbi.tmpClean: true. The settings
 // are a made-up agent directory's.
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +33,7 @@ func offOrg(t *testing.T, settings string) (*cleanOrg, []string) {
 func (o *cleanOrg) left(there []string) {
 	o.t.Helper()
 	before := tree2(o.t, o.tmp, o.cache)
-	out, err := o.c.Run(context.Background(), []string{"tmp-clean"})
+	out, err := o.c.tmpClean(nil)
 	if err != nil {
 		o.t.Errorf("off: %v", err)
 	}

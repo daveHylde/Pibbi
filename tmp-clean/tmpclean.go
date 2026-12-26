@@ -1,6 +1,6 @@
-package dash
+package main
 
-// `tingfinn tmp-clean` removes old leftovers in the temp directory; README.md
+// tmp-clean removes old leftovers in the temp directory; README.md
 // ("Cleaning /tmp") has the rules. The command knows no directory of its own:
 // main.go gives it both roots. It removes only when Pi's settings say so
 // (cleanOn); every caller passes through the command, so the check is here.

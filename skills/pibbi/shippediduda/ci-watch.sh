@@ -1,17 +1,15 @@
 #!/bin/bash
-# ci-watch.sh: wait for a PR's checks in one background job and mail the session the result, so no model turn
-# polls CI. Start it detached and end the turn; in a pane running Pibbi's nilsson-inbox extension the mail wakes
-# the session:
+# ci-watch.sh: wait for a PR's checks in one background job, so no model turn polls CI. Start it detached, then
+# check in:
 #
-#   setsid nohup <herr-nilsson skill dir>/ci-watch.sh <pr> >/dev/null 2>&1 &
+#   setsid nohup <shippediduda skill dir>/ci-watch.sh <pr> >/dev/null 2>&1 &
+#   <shippediduda skill dir>/ci-watch.sh --wait <pr> [secs]
 #
-# Without that wake (outside herdr, a subagent or headless run, another harness), start it the same way with
-# HERDR_PANE_ID unset and check in with `ci-watch.sh --wait <pr> [secs]`: it blocks until there is a result or secs
-# pass (default 255: with its forge calls it stays under 270 s, inside the harness's 5-minute call limit), then prints
-# the exit code and the errors and exits 0, or exits 3 when there is no result for the head the PR's branch now has.
-# Exit 3 is silent while the watch runs. With a result it cannot use, stderr says why: the result is for another head
-# (both are named; start a watch if none is running) or the head could not be looked up (forge's error). A green result
-# that names no head is never used.
+# `--wait` blocks until there is a result or secs pass (default 255: with its forge calls it stays under 270 s, inside
+# the harness's 5-minute call limit), then prints the exit code and the errors and exits 0, or exits 3 when there is no
+# result for the head the PR's branch now has. Exit 3 is silent while the watch runs. With a result it cannot use,
+# stderr says why: the result is for another head (both are named; start a watch if none is running) or the head could
+# not be looked up (forge's error). A green result that names no head is never used.
 #
 # The result is for the PR's current head (its branch's, which forge's PR view can lag): it waits up to 3 minutes for
 # the PR to show that head with a workflow run on it, then `forge pr checks <pr> --watch --fail-fast`, retrying its
@@ -26,11 +24,8 @@
 # head's checks had not settled after 30 minutes.
 #
 # When it ends, forge's errors land in $CI_WATCH_DIR/ci-<pr>.err, the head the result is for in ci-<pr>.head and then
-# the exit code in ci-<pr>.exit. The newest watch of a PR (ci-<pr>.pid, its PID and mailbox) owns these
-# files: an older one writes none of them, and still mails its own result unless both mail the same box.
-# Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane with the sibling mail.sh and
-# sends it one line: `ci #<pr>: green`, `ci #<pr>: red (exit 1)` or `ci #<pr>: unknown (exit <rc>)`, the last two plus
-# `: <last error>` when there is one, which Pibbi's nilsson-inbox extension delivers as a user message.
+# the exit code in ci-<pr>.exit. The newest watch of a PR (ci-<pr>.pid, its PID) owns these files: an older one
+# writes none of them.
 # CI_WATCH_DIR defaults to /tmp.
 set -u
 
@@ -124,21 +119,14 @@ fi
 
 [ $# -eq 1 ] && [[ $1 =~ $num ]] || usage
 pr=$1
-mail="$(dirname "$0")/mail.sh"
 exit_file=$dir/ci-$pr.exit
 # Before anything of an older result is touched: a full disk must not cost it.
 err=$(mktemp "$dir/ci-$pr.XXXXXX") && try=$(mktemp "$dir/ci-$pr.XXXXXX") || exit 2
 trap 'rm -f "$err" "$try"' EXIT
 
-box=""
-if [ -n "${HERDR_PANE_ID:-}" ]; then
-  box="ci-${HERDR_PANE_ID//[^A-Za-z0-9_-]/_}"
-  bash "$mail" claim "$box" 2>>"$err" || box=""
-fi
-
 # The newest watch of a PR owns its result files; an older one leaves them alone.
 owner=$dir/ci-$pr.pid
-echo "$$ $box" >"$owner" || exit 2
+echo "$$" >"$owner" || exit 2
 rm -f "$exit_file" "$dir/ci-$pr.err" "$dir/ci-$pr.head"
 
 # blame: the failed and cancelled checks in forge's table on stdin; forge names them nowhere else.
@@ -226,7 +214,7 @@ watch() {
     sleep 10
   done
   [ -z "$why" ] || printf '%s\n' "$why" >>"$err"
-  # After $why, so the mail has forge's error.
+  # After $why, so the last line is forge's error.
   if [ "$rc" = 124 ] && [ -n "${failed+x}" ]; then
     rc=75
     printf '%s\n' "$failed" >>"$err"
@@ -237,24 +225,10 @@ watch() {
 head=""
 watch
 rc=$?
-if [ "$rc" = 0 ]; then
-  msg="ci #$pr: green"
-else
-  last=$(grep -v '^[[:space:]]*$' "$err" | tail -n 1)
-  verdict=unknown
-  [ "$rc" != 1 ] || verdict=red
-  msg="ci #$pr: $verdict (exit $rc)${last:+: $last}"
-fi
-
 # Each file lands whole, the exit file last.
 publish() { echo "$1" >"$try" && mv "$try" "$2"; }
-read -r pid other <"$owner"
-if [ "$pid" = $$ ]; then
-  mv "$err" "$dir/ci-$pr.err"
-  [ -z "$head" ] || publish "$head" "$dir/ci-$pr.head"
-  publish "$rc" "$exit_file"
-elif [ "$other" = "$box" ]; then
-  # The newer watch mails this box itself.
-  exit 0
-fi
-[ -z "$box" ] || bash "$mail" send "$box" "$msg"
+# A newer watch of this PR publishes its own.
+[ "$(cat "$owner")" = $$ ] || exit 0
+mv "$err" "$dir/ci-$pr.err"
+[ -z "$head" ] || publish "$head" "$dir/ci-$pr.head"
+publish "$rc" "$exit_file"

@@ -1,10 +1,9 @@
-package dash
+package main
 
 // tmp-clean on session folders and shared caches under a made-up cache
 // directory, its 80% limits, its one run at a time and its failures.
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -245,7 +244,7 @@ func TestTmpCleanRunsOneAtATime(t *testing.T) {
 		if second == "" {
 			c := o.c
 			c.unlink = nil
-			second, err = c.Run(context.Background(), []string{"tmp-clean"})
+			second, err = c.tmpClean(nil)
 			o.there(o.entry("b"), true)
 		}
 		return unix.Unlinkat(fd, name, flags)
@@ -269,7 +268,7 @@ func TestTmpCleanReportsAPartlyFailedRemoval(t *testing.T) {
 		}
 		return unix.Unlinkat(fd, name, flags)
 	}
-	out, err := o.c.Run(context.Background(), []string{"tmp-clean"})
+	out, err := o.c.tmpClean(nil)
 	if !errors.Is(err, unix.EBUSY) || !strings.Contains(line(out, o.entry("a")), "could not remove") {
 		t.Errorf("%q, %v", out, err)
 	}
@@ -300,7 +299,7 @@ func TestTmpCleanFollowsNoLinkSwappedIn(t *testing.T) {
 		}
 		return unix.Unlinkat(fd, name, flags)
 	}
-	o.c.Run(context.Background(), []string{"tmp-clean"})
+	o.c.tmpClean(nil)
 	if !swapped {
 		t.Fatal("nothing was swapped")
 	}
@@ -354,7 +353,7 @@ func TestTmpCleanFollowsNoLinkToTheCaches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := o.c.Run(context.Background(), []string{"tmp-clean"})
+	out, err := o.c.tmpClean(nil)
 	if err == nil || !strings.Contains(err.Error(), "could not be removed") {
 		t.Errorf("%q, %v", out, err)
 	}

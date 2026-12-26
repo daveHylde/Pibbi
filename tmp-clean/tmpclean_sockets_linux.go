@@ -1,4 +1,4 @@
-package dash
+package main
 
 // The bound unix sockets by the file they are, from NETLINK_SOCK_DIAG.
 // /proc/net/unix has only the name a socket was bound under, which a rename

@@ -1,4 +1,4 @@
-package dash
+package main
 
 // What the running processes use, as /proc says it. Of a process's environment
 // only TMPDIR is taken, and nothing of it is ever printed.

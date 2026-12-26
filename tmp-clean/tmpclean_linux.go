@@ -1,4 +1,4 @@
-package dash
+package main
 
 // Every file system access of tmp-clean is relative to an open directory and
 // follows no link (openDir, AT_SYMLINK_NOFOLLOW, unlinkat), so an entry swapped
@@ -598,7 +598,7 @@ func (r *cleaning) removeIn(dirfd int, name string, mode uint32) error {
 }
 
 // log writes a real run's line to the output and to the log in the cache
-// directory, where the board's runs are read; a log over 1 MiB starts again,
+// directory; a log over 1 MiB starts again,
 // the old one kept beside it.
 func (r *cleaning) log(line string) {
 	r.out = append(r.out, line)

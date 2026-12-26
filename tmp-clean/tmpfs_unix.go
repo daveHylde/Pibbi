@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package dash
+package main
 
 import "syscall"
 

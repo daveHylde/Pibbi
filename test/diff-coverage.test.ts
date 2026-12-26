@@ -145,24 +145,24 @@ function goCover(...blocks: [string, number, number, number][]) {
 
 function checkGo(report: string | null, flag = "--go") {
 	write("cov/lcov.info", lcov("extensions/old.ts", [1]));
-	write("tingfinn/go.mod", "module example.com/m\n");
+	write("tmp-clean/go.mod", "module example.com/m\n");
 	if (report !== null) write("cov/go.cover", report);
 	return diffCoverage([join(root, "cov/lcov.info"), flag, join(root, "cov/go.cover")], root);
 }
 
-test("diffCoverage judges an added tingfinn Go line from the go cover profile", () => {
-	write("tingfinn/a.go", "package a\nfunc f() {\n\treturn\n}\n");
+test("diffCoverage judges an added tmp-clean Go line from the go cover profile", () => {
+	write("tmp-clean/a.go", "package a\nfunc f() {\n\treturn\n}\n");
 	const { messages } = checkGo(goCover(["a.go", 2, 2, 1], ["a.go", 3, 3, 0]));
-	expect(messages[0]).toBe("tingfinn/a.go:3: no test reaches this line: return");
+	expect(messages[0]).toBe("tmp-clean/a.go:3: no test reaches this line: return");
 });
 
-test("diffCoverage passes a tingfinn Go line a covered block reaches", () => {
-	write("tingfinn/a.go", "package a\nfunc f() {\n\treturn\n}\n");
+test("diffCoverage passes a tmp-clean Go line a covered block reaches", () => {
+	write("tmp-clean/a.go", "package a\nfunc f() {\n\treturn\n}\n");
 	expect(checkGo(goCover(["a.go", 2, 4, 3])).code).toBe(0);
 });
 
-test("diffCoverage skips tingfinn Go when no go cover profile exists", () => {
-	write("tingfinn/a.go", "package a\nfunc f() {\n\treturn\n}\n");
+test("diffCoverage skips tmp-clean Go when no go cover profile exists", () => {
+	write("tmp-clean/a.go", "package a\nfunc f() {\n\treturn\n}\n");
 	expect(checkGo(null).code).toBe(0);
 });
 
@@ -175,39 +175,39 @@ test("diffCoverage judges an added vendor line the tests load, not a vendor file
 	expect(messages.length).toBe(2);
 });
 
-/** A profile of tingfinn/a.go written as `go test` does: each block is `<l>.<c>,<l>.<c> <stmts> <count>`. */
+/** A profile of tmp-clean/a.go written as `go test` does: each block is `<l>.<c>,<l>.<c> <stmts> <count>`. */
 const goBlocks = (...blocks: string[]) => ["mode: set", ...blocks.map((block) => `example.com/m/a.go:${block}`), ""].join("\n");
 
 test("diffCoverage gives a Go block the same verdict whether its profile starts at the brace (go1.24) or at the first statement (go1.27)", () => {
-	write("tingfinn/a.go", "package a\n\nvar f = func(string) int {\n\treturn 1 // coverage-ignore: x\n} // coverage-ignore: x\n");
+	write("tmp-clean/a.go", "package a\n\nvar f = func(string) int {\n\treturn 1 // coverage-ignore: x\n} // coverage-ignore: x\n");
 	expect(checkGo(goBlocks("3.26,5.2 1 0"))).toEqual({ code: 0, messages: [] });
 	expect(checkGo(goBlocks("4.2,5.1 1 0"))).toEqual({ code: 0, messages: [] });
 
-	write("tingfinn/a.go", "package a\n\nvar f = func(string) int { // why\n\treturn 1\n} // coverage-ignore: x\n");
+	write("tmp-clean/a.go", "package a\n\nvar f = func(string) int { // why\n\treturn 1\n} // coverage-ignore: x\n");
 	for (const block of ["3.26,5.2 1 0", "4.2,5.1 1 0"]) {
 		const { messages } = checkGo(goBlocks(block));
 		expect(messages).toHaveLength(2);
-		expect(messages[0]).toBe("tingfinn/a.go:4: no test reaches this line: return 1");
+		expect(messages[0]).toBe("tmp-clean/a.go:4: no test reaches this line: return 1");
 	}
 
-	write("tingfinn/a.go", "package a\n\nvar f = func() int { return 1 }\n");
-	expect(checkGo(goBlocks("3.20,3.32 1 0")).messages[0]).toBe("tingfinn/a.go:3: no test reaches this line: var f = func() int { return 1 }");
+	write("tmp-clean/a.go", "package a\n\nvar f = func() int { return 1 }\n");
+	expect(checkGo(goBlocks("3.20,3.32 1 0")).messages[0]).toBe("tmp-clean/a.go:3: no test reaches this line: var f = func() int { return 1 }");
 });
 
 test("diffCoverage does not judge an added Go comment line, so an unrun body fails alike in both profile shapes", () => {
-	write("tingfinn/a.go", "package a\n\nfunc f(x bool) int {\n\tif x { // why\n\t\t// note\n\t\treturn 1\n\t}\n\treturn 2\n}\n");
+	write("tmp-clean/a.go", "package a\n\nfunc f(x bool) int {\n\tif x { // why\n\t\t// note\n\t\treturn 1\n\t}\n\treturn 2\n}\n");
 	const go124 = checkGo(goBlocks("3.20,4.7 1 1", "4.7,7.3 1 0", "8.2,8.10 1 1"));
 	const go127 = checkGo(goBlocks("4.2,4.7 1 1", "6.3,7.1 1 0", "8.2,8.10 1 1"));
 	expect(go124).toEqual(go127);
-	expect(go124.messages[0]).toBe("tingfinn/a.go:6: no test reaches this line: return 1");
+	expect(go124.messages[0]).toBe("tmp-clean/a.go:6: no test reaches this line: return 1");
 });
 
 test("diffCoverage gives an unrun Go case the same verdict whether its profile starts after the colon (go1.24) or at the first statement (go1.27)", () => {
-	write("tingfinn/a.go", "package a\n\nfunc f(x int) int {\n\tswitch x {\n\tcase 1: // why\n\t\treturn 1\n\t}\n\treturn 2\n}\n");
+	write("tmp-clean/a.go", "package a\n\nfunc f(x int) int {\n\tswitch x {\n\tcase 1: // why\n\t\treturn 1\n\t}\n\treturn 2\n}\n");
 	for (const block of ["5.9,6.11 1 0", "6.3,6.11 1 0"]) {
 		const { messages } = checkGo(goBlocks(block));
 		expect(messages).toHaveLength(2);
-		expect(messages[0]).toBe("tingfinn/a.go:6: no test reaches this line: return 1");
+		expect(messages[0]).toBe("tmp-clean/a.go:6: no test reaches this line: return 1");
 	}
 });
 
@@ -243,7 +243,7 @@ test("diffCoverage does not judge an added Go line that holds no statement, so g
 		"}",
 		"",
 	];
-	write("tingfinn/a.go", source.join("\n"));
+	write("tmp-clean/a.go", source.join("\n"));
 	// Both toolchains' own profiles of this file under a test that only calls elseRun(0).
 	const go124 = checkGo(
 		goBlocks("3.25,4.11 1 1", "4.11,6.3 1 0", "6.8,8.3 1 1", "9.2,9.10 1 1", "12.15,13.2 0 0", "15.22,17.2 0 0", "19.23,22.2 1 0", "24.19,25.2 1 0", "25.2,27.3 1 0"),
@@ -253,9 +253,9 @@ test("diffCoverage does not judge an added Go line that holds no statement, so g
 	);
 	expect(go124).toEqual(go127);
 	expect(go124.messages.slice(0, -1)).toEqual([
-		"tingfinn/a.go:5: no test reaches this line: x++",
-		"tingfinn/a.go:20: no test reaches this line: *x++",
-		"tingfinn/a.go:26: no test reaches this line: *x++",
+		"tmp-clean/a.go:5: no test reaches this line: x++",
+		"tmp-clean/a.go:20: no test reaches this line: *x++",
+		"tmp-clean/a.go:26: no test reaches this line: *x++",
 	]);
 });
 
@@ -288,13 +288,13 @@ test("diffCoverage fails a line no shard reaches", () => {
 });
 
 test("diffCoverage judges Go beside several lcov files", () => {
-	write("tingfinn/go.mod", "module example.com/m\n");
-	write("tingfinn/a.go", "package a\nfunc f() {\n\treturn\n}\n");
+	write("tmp-clean/go.mod", "module example.com/m\n");
+	write("tmp-clean/a.go", "package a\nfunc f() {\n\treturn\n}\n");
 	write("cov/1.lcov", lcov("extensions/old.ts", [1]));
 	write("cov/2.lcov", lcov("extensions/old.ts", [1]));
 	const run = () => diffCoverage([join(root, "cov/1.lcov"), join(root, "cov/2.lcov"), "--require-go", join(root, "cov/go.cover")], root);
 	write("cov/go.cover", goCover(["a.go", 2, 2, 1], ["a.go", 3, 3, 0]));
-	expect(run().messages[0]).toBe("tingfinn/a.go:3: no test reaches this line: return");
+	expect(run().messages[0]).toBe("tmp-clean/a.go:3: no test reaches this line: return");
 	write("cov/go.cover", goCover(["a.go", 2, 4, 1]));
 	expect(run().code).toBe(0);
 });

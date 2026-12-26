@@ -1,7 +1,6 @@
-package dash
+package main
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +33,7 @@ func TestTmpCleanRefusesWhatItCannotWorkWith(t *testing.T) {
 		t.Helper()
 		c := o.c
 		set(&c)
-		if out, err := c.Run(context.Background(), append([]string{"tmp-clean"}, args...)); err == nil || !strings.Contains(err.Error(), want) {
+		if out, err := c.tmpClean(args); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %q, %v", why, out, err)
 		}
 		o.there(old, true)
@@ -84,7 +83,7 @@ func TestTmpCleanReportsACacheFileItCannotRemove(t *testing.T) {
 	o.ahead = 8 * 24 * time.Hour
 	stuck := o.file(filepath.Join(sharedCaches(o.cache), "jiti", "stuck"), "x")
 	o.c.unlink = func(int, string, int) error { return unix.EBUSY }
-	out, err := o.c.Run(context.Background(), []string{"tmp-clean"})
+	out, err := o.c.tmpClean(nil)
 	if err == nil || !strings.Contains(line(out, filepath.Dir(stuck)), "could not remove") {
 		t.Errorf("%q, %v", out, err)
 	}
@@ -95,7 +94,7 @@ func TestTmpCleanReportsACacheFileItCannotRemove(t *testing.T) {
 	if err := os.Symlink(o.tmp, sharedCaches(o.cache)); err != nil {
 		t.Fatal(err)
 	}
-	out, err = o.c.Run(context.Background(), []string{"tmp-clean", "-n"})
+	out, err = o.c.tmpClean([]string{"-n"})
 	if err == nil || !strings.Contains(line(out, sharedCaches(o.cache)), "could not remove") {
 		t.Errorf("dry: %q, %v", out, err)
 	}

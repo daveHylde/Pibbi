@@ -1,10 +1,9 @@
-package dash
+package main
 
 // tmp-clean on made-up roots under t.TempDir(), with a fake clock. Nothing here
 // names, reads or cleans the real /tmp or cache directory.
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +56,7 @@ func (o *cleanOrg) entry(path ...string) string {
 
 func (o *cleanOrg) run(args ...string) string {
 	o.t.Helper()
-	out, err := o.c.Run(context.Background(), append([]string{"tmp-clean"}, args...))
+	out, err := o.c.tmpClean(args)
 	if err != nil {
 		o.t.Fatalf("tmp-clean %v: %v\n%s", args, err, out)
 	}
@@ -102,8 +101,8 @@ func TestTmpCleanNeedsItsRoots(t *testing.T) {
 			// a fallback to a real root would still find no processes to read, and remove nothing
 			c.proc = filepath.Join(o.cache, "no-proc")
 			set(&c)
-			for _, args := range [][]string{{"tmp-clean", "-n"}, {"tmp-clean"}} {
-				if out, err := c.Run(context.Background(), args); err == nil || !strings.Contains(err.Error(), "needs an absolute directory") {
+			for _, args := range [][]string{{"-n"}, nil} {
+				if out, err := c.tmpClean(args); err == nil || !strings.Contains(err.Error(), "needs an absolute directory") {
 					t.Errorf("root %q: %q, %v", bad, out, err)
 				}
 			}
@@ -116,14 +115,11 @@ func TestTmpCleanNeedsItsRoots(t *testing.T) {
 	}
 	c := o.c
 	c.TmpRoot, c.proc = link, filepath.Join(o.cache, "no-proc")
-	if _, err := c.Run(context.Background(), []string{"tmp-clean"}); err == nil || !strings.Contains(err.Error(), "needs an absolute directory") {
+	if _, err := c.tmpClean(nil); err == nil || !strings.Contains(err.Error(), "needs an absolute directory") {
 		t.Errorf("link to /: %v", err)
 	}
 	o.there(old, true)
-	if !IsCommand("tmp-clean") {
-		t.Error("tmp-clean is no command")
-	}
-	if _, err := o.c.Run(context.Background(), []string{"tmp-clean", "--force"}); err == nil {
+	if _, err := o.c.tmpClean([]string{"--force"}); err == nil {
 		t.Error("an unknown flag is accepted")
 	}
 }
@@ -132,7 +128,7 @@ func TestTmpCleanRemovesNothingWithoutProc(t *testing.T) {
 	o := newCleanOrg(t)
 	old := o.file(o.entry("old"), "")
 	o.c.proc = filepath.Join(o.cache, "no-proc")
-	out, err := o.c.Run(context.Background(), []string{"tmp-clean"})
+	out, err := o.c.tmpClean(nil)
 	if err == nil || !strings.Contains(err.Error(), "removed nothing") {
 		t.Errorf("without /proc: %q, %v", out, err)
 	}

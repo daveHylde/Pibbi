@@ -1,4 +1,4 @@
-package dash
+package main
 
 // The user's own quota on a file system: a tmpfs can hold each user to a share
 // of it, and a write then fails long before the file system is full.
