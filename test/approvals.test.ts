@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "./sandbox.ts";
 
-// The approval record (scripts/approvals.ts), through its command as dispatch.sh and start.sh run it.
+// The approval record (scripts/approvals.ts), through its command as a script runs it.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.resolve(HERE, "../scripts/approvals.ts");
 

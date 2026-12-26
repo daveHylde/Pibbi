@@ -276,7 +276,7 @@ export function log(b: Box, id: string, at: string, calls: { name: string; argum
 
 export const removal = (part: string) => suggestion({ title: `Load ${part.split(":")[1]} on demand`, kind: "skill", problems: [], remove: part });
 
-/** An approval record to add to, as a repo the dispatcher serves has, and what the urgent fix wrote. */
+/** An approval record to add to, as a served repo has, and what the urgent fix wrote. */
 export function ownBox() {
 	const b = box();
 	const state = path.join(b.T, "home", "state");

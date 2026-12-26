@@ -83,7 +83,7 @@ test("given six areas, when seven days pass, then each has been read and the old
 	assert.equal(read[7], "rules and system prompts");
 });
 
-test("given two dispatchers, when both check, then one run starts and one card opens", () => {
+test("given two checks at once, when both look, then one run starts and one card opens", () => {
 	const b = box();
 	twice(b);
 	b.at(3);
@@ -124,7 +124,7 @@ test("given a suggestion for a public repo that names a private file, when it is
 	assert.match(b.read().history[0].reason, /ops\/payroll\.md of o\/tools, which is private/);
 });
 
-test("the states each dispatcher kept are merged into one, keeping changes, refusals and history", () => {
+test("the states each old dispatcher kept are merged into one, keeping changes, refusals and history", () => {
 	const b = box();
 	const old = path.join(path.dirname(b.state), "o_x.retro.json");
 	const change = { title: "A change", repo: "o/x", issue: 5, kind: "doc", problems: [], next: 9e15 };

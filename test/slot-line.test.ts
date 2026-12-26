@@ -150,7 +150,7 @@ test("an Urgent spec's job goes before a Low one that came first, also across re
 	assert.equal(low.turn(), "wait 1 1");
 });
 
-test("herr-nilsson's and David's own jobs go before every spec's", (t) => {
+test("David's own jobs go before every spec's", (t) => {
 	const w = world(t);
 	specs(w);
 	const urgent = w.job(A, "spec2-owner");
