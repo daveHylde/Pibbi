@@ -1210,7 +1210,7 @@ async function runStartupCheck(
 	pi: string,
 	agentDir: string,
 	cwd: string,
-	options: { entry?: string; label?: string; env?: Record<string, string | undefined> } = {},
+	options: { entry?: string; label?: string } = {},
 ): Promise<void> {
 	const entry = options.entry ?? PKG_ROOT;
 	const label = options.label ?? "the package";
@@ -1219,7 +1219,7 @@ async function runStartupCheck(
 		const child = spawn(pi, ["-e", entry, "--mode", "rpc", "--no-session"], {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...process.env, ...options.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
+			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
 		});
 		child.stdout.resume(); // drain: an undrained pipe can deadlock pi
 		const timer = setTimeout(() => {

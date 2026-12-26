@@ -116,7 +116,7 @@ test("pibbi-setup: a host's explicit false is reported, not asked about", async 
 	const run = await runWizard(dir, "n\ny");
 	assert.equal(run.status, 0, run.stderr + run.stdout);
 	assert.deepEqual(await readSettings(dir), { enableSkillCommands: false });
-	assert.equal(existsSync(join(dir, ".pibbi-setup.json")), true, "the third answer reached the marker ask");
+	assert.equal(existsSync(join(dir, ".pibbi-setup.json")), true, "the second answer reached the marker ask");
 });
 
 test("missingKeys: one level deep, non-objects treated as empty", () => {

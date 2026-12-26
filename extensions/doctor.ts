@@ -354,9 +354,8 @@ export function findTwins(
  * pi-starship is the case this exists for: it and Pibbi's vendored copy both set
  * the footer at session start and both register `/starship`. Read from the
  * settings the command already has in hand, never at load. A local path package
- * counts by its directory name (the patched rotation fork lived in one before
- * Pibbi vendored it). Any other source, or an entry that switches its own
- * extensions off, is not reported.
+ * counts by its directory name. Any other source, or an entry that switches its
+ * own extensions off, is not reported.
  */
 export function findPackageTwins(settings: Record<string, unknown> | undefined): Twin[] {
 	const settingsPackages = settings?.packages;
