@@ -3,10 +3,10 @@
  * tool is rewritten by scripts/heavy-rewrite.ts before it runs. Without `heavy` on PATH, or with `pibbi.heavyInFront`
  * false in settings.json, nothing happens.
  *
- * It wraps `AgentSession`'s own tool-call step rather than registering a `tool_call` handler: that runs after every
- * handler, so whichever extension rewrites first (pi-rtk-optimizer), the command ends up under `heavy`, and it
- * reaches `isolated` subagents, which load no extensions (as command-cap.ts). Guards see the command as typed, and so
- * does the tool row.
+ * The rewrite is the bash tool's `spawnHook` (command-cap.ts), which runs after every `tool_call` handler: whichever
+ * extension rewrites first (pi-rtk-optimizer), the command ends up under `heavy`, and it reaches `isolated` subagents,
+ * which load no extensions. Guards and the tool row see the command as typed, and `!` commands are not rewritten. A
+ * rewritten command that hits its timeout says that the time included the wait for a slot.
  *
  * What the rewrite missed is logged, for its list to grow: a command of over 30 seconds that kept more than 2 cores
  * busy outside a `heavy` job, as one line in `$XDG_STATE_HOME/heavy/unwrapped.jsonl` with its programs and no
@@ -15,7 +15,6 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { AgentSession } from "@earendil-works/pi-coding-agent";
 import { findHeavy } from "../scripts/lib/find-heavy.ts";
 import { programs, rewrite } from "../scripts/heavy-rewrite.ts";
 import { capSettings } from "./command-cap.ts";
@@ -32,9 +31,10 @@ const on = (session: any) => session.settingsManager.getGlobalSettings()?.pibbi?
 
 function log(command: string, cwd: string, ms: number, cpuUs: number, session: object): void {
 	const cores = cpuUs / 1000 / ms;
-	if (ms <= unwrapped.seconds * 1000 || cores <= unwrapped.cores || !on(session)) return;
-	const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "heavy");
+	if (ms <= unwrapped.seconds * 1000 || cores <= unwrapped.cores) return;
 	try {
+		if (!on(session)) return;
+		const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "heavy");
 		mkdirSync(dir, { recursive: true });
 		const line = { at: new Date().toISOString(), cwd, seconds: Math.round(ms / 1000), cores: Math.round(cores * 10) / 10, programs: programs(command) };
 		appendFileSync(join(dir, "unwrapped.jsonl"), `${JSON.stringify(line)}\n`);
@@ -48,13 +48,12 @@ capSettings.ran = {
 	tell: log,
 };
 
-const proto = AgentSession.prototype as any;
-proto.__pibbiBeforeToolCall ??= proto._beforeToolCall;
-proto._beforeToolCall = async function (context: any, parentToolCallId?: string) {
-	const result = await proto.__pibbiBeforeToolCall.call(this, context, parentToolCallId);
-	const { toolCall, args } = context;
-	if (!result?.block && toolCall.name === "bash" && typeof args?.command === "string" && on(this)) args.command = rewrite(args.command);
-	return result;
+capSettings.rewrite = (command, session) => {
+	try {
+		return on(session) ? rewrite(command) : command;
+	} catch {
+		return command; // whatever goes wrong here, the command runs
+	}
 };
 
 /** Nothing to register: loading it is what rewrites the sessions' commands. */

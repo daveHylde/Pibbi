@@ -13,6 +13,8 @@ import { capSettings } from "../extensions/command-cap.ts";
 import { unwrapped } from "../extensions/heavy-in-front.ts";
 
 const EXTENSION = fileURLToPath(new URL("../extensions/heavy-in-front.ts", import.meta.url));
+// Registers a bash tool of its own, as in a main session and a normal subagent.
+const ROWS = fileURLToPath(new URL("../extensions/tool-rows.ts", import.meta.url));
 const dir = tmpDir("heavy-in-front");
 process.env.TMPDIR = dir;
 const bin = join(dir, "bin");
@@ -40,7 +42,7 @@ writeFileSync(
 );
 
 /** What the bash tool said when the model called it in a session with these extensions; none is an `isolated` subagent. */
-async function bash(command: string, { extensions = [EXTENSION], settings = {} }: { extensions?: string[]; settings?: Record<string, unknown> } = {}) {
+async function bash(command: string, { extensions = [EXTENSION], settings = {}, timeout, brokenSettings = false }: { extensions?: string[]; settings?: Record<string, unknown>; timeout?: number; brokenSettings?: boolean } = {}) {
 	const settingsManager = SettingsManager.inMemory(settings);
 	const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager, noExtensions: true, additionalExtensionPaths: extensions, noSkills: true, noContextFiles: true, noPromptTemplates: true, noThemes: true });
 	await resourceLoader.reload();
@@ -49,15 +51,22 @@ async function bash(command: string, { extensions = [EXTENSION], settings = {} }
 	const faux = fauxProvider({ provider: `faux${Math.random().toString(36).slice(2, 8)}` });
 	session.modelRuntime.registerNativeProvider(faux.provider);
 	await session.setModel(faux.getModel());
-	faux.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+	faux.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command, timeout, reasoning: "test" }), { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
 	const shown: string[] = [];
 	session.subscribe((event: any) => {
 		if (event.type === "tool_execution_start") shown.push(event.args.command);
 	});
+	if (brokenSettings) {
+		const read = settingsManager.getGlobalSettings.bind(settingsManager);
+		settingsManager.getGlobalSettings = () => Object.defineProperty(read(), "pibbi", { get: () => assert.fail("broken settings") });
+	}
 	await session.prompt("go");
 	const result: any = session.messages.find((m: any) => m.role === "toolResult");
+	const call: any = session.messages.flatMap((m: any) => (m.role === "assistant" ? m.content : [])).find((c: any) => c.type === "toolCall");
+	const bang = async (typed: string) => (await session.executeBash(typed)).output.trim();
+	const typedByUser = await bang("npm test");
 	session.dispose();
-	return { output: result.content.map((c: any) => c.text).join("").trim(), shown };
+	return { output: result.content.map((c: any) => c.text).join("").trim(), shown, asked: call.arguments.command, typedByUser };
 }
 
 test("a test or build runs through heavy, and the tool row keeps the command as typed", { timeout: 60_000 }, async () => {
@@ -74,6 +83,30 @@ test("an isolated subagent's command does too, and another command is left alone
 test("RTK's rewrite ends up under heavy exactly once, loaded before or after", { timeout: 60_000 }, async () => {
 	for (const extensions of [[rtk, EXTENSION], [EXTENSION, rtk]])
 		assert.equal((await bash("npm test", { extensions })).output, "heavy: rtk npm test\nrtk: npm test", extensions.join(" "));
+});
+
+test("tool-rows' bash tool does too, with RTK before or after", { timeout: 60_000 }, async () => {
+	assert.equal((await bash("npm test", { extensions: [ROWS, EXTENSION] })).output, "heavy: npm test\nnpm ran");
+	for (const extensions of [[rtk, ROWS, EXTENSION], [EXTENSION, ROWS, rtk]])
+		assert.equal((await bash("npm test", { extensions })).output, "heavy: rtk npm test\nrtk: npm test", extensions.join(" "));
+});
+
+test("the call keeps the command as typed, and a ! command runs as typed", { timeout: 60_000 }, async () => {
+	const { asked, typedByUser } = await bash("npm test");
+	assert.deepEqual([asked, typedByUser], ["npm test", "npm ran"]);
+});
+
+test("settings that cannot be read do not stop the command", { timeout: 60_000 }, async () => {
+	assert.equal((await bash("npm test", { brokenSettings: true })).output, "npm ran");
+});
+
+test("a timeout on a command that got heavy says that it counted the wait", { timeout: 60_000 }, async () => {
+	const note = /the timeout counted the wait for a slot too.*`timeout 600 npm test`/;
+	for (const extensions of [[], [ROWS, EXTENSION]]) {
+		assert.match((await bash("sleep 3 && npm test", { extensions, timeout: 1 })).output, note);
+		assert.doesNotMatch((await bash("sleep 3 && echo done", { extensions, timeout: 1 })).output, note);
+		assert.doesNotMatch((await bash("sleep 3 && heavy npm test", { extensions, timeout: 1 })).output, note);
+	}
 });
 
 test("turned off, or without heavy on PATH, the command runs as typed", { timeout: 60_000 }, async () => {
