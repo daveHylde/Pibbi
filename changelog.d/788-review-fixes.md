@@ -1,0 +1,3 @@
+### Fixed
+
+- **Shipping guards fail closed (#788 review).** /retro names green when it ships a note's PR, so it never merges without David asking. merge-check.sh checks CI via ci-green.sh and merges only the SHA it judged; unreadable labels or issues stop with exit 2 instead of passing as empty; a configured but unreachable remote train blocks the direct merge; an approval is tied to the change David saw (--approved change), so a later push puts needs-human back instead of merging unseen work or relabelling in a loop; cleanup fetches first and deletes a remote branch only when its tip still equals the merged head; a mistyped mode asks instead of merging. Verified by test/ready-gate.test.ts.

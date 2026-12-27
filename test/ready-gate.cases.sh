@@ -47,7 +47,13 @@ esac
 [ -f "$T/gh/$f" ] && jq -rc "$q" "$T/gh/$f"
 EOF
   printf '#!/bin/bash\necho "$*" >>"$T/sleep.log"\n' >"$T/bin/sleep"
-  chmod +x "$T/bin/gh" "$T/bin/sleep"
+  # A fake curl: fails when $T/gh/fail-curl exists, else prints $T/gh/curl-answer (default "not-running").
+  cat >"$T/bin/curl" <<'EOF'
+#!/bin/bash
+[ -f "$T/gh/fail-curl" ] && { echo "curl: (7) Failed to connect" >&2; exit 7; }
+cat "$T/gh/curl-answer" 2>/dev/null || echo "not-running"
+EOF
+  chmod +x "$T/bin/gh" "$T/bin/sleep" "$T/bin/curl"
   auto_merge true
   ready_pr 12
 }
@@ -655,17 +661,17 @@ run_check() {
   CODE=$?
 }
 
-merged() { grep -q '^pr merge ' "$T/gh.log"; }
+merged() { [ -f "$T/gh.log" ] && grep -q '^pr merge ' "$T/gh.log"; }
 
 test_merge_check_says_merge_where_no_train_runs() {
   setup_gate
   ready_pr 12 fix-typo ui
   run_check 12
-  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12" ] || fail "exit $CODE: $OUT"
+  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12 sha12" ] || fail "exit $CODE: $OUT"
   # A train that stopped leaves its lock file behind.
   mkdir -p "$T/state/merge-train/o_r" && : >"$T/state/merge-train/o_r/lock"
   run_check 12
-  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12" ] || fail "stopped train: exit $CODE: $OUT"
+  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12 sha12" ] || fail "stopped train: exit $CODE: $OUT"
   merged && fail "the check merged"
   true
 }
@@ -707,14 +713,14 @@ test_merge_check_holds_a_labelled_pr_and_says_why() {
   done
   ready_pr 12 fix-typo needs-human
   run_check 12
-  [ "$CODE" = 1 ] && [[ $OUT == "held #12: needs-human on the PR"* ]] || fail "PR hold: exit $CODE: $OUT"
+  [ "$CODE" = 1 ] && [[ $OUT == "held #12: needs-human on the PR; run your verify round on change "* ]] || fail "PR hold: exit $CODE: $OUT"
   ready_pr 12
   echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-7.json"
   run_check 12
-  [ "$CODE" = 1 ] && [ "$OUT" = "held #12: needs-human on issue #7; nothing was merged" ] || fail "spec issue: exit $CODE: $OUT"
+  [ "$CODE" = 1 ] && [[ $OUT == "held #12: needs-human on issue #7; run your verify round on change "*"nothing was merged" ]] || fail "spec issue: exit $CODE: $OUT"
   echo '{"labels":[]}' >"$T/gh/issue-7.json"
   run_check 12
-  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12" ] || fail "label removed: exit $CODE: $OUT"
+  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12 sha12" ] || fail "label removed: exit $CODE: $OUT"
 }
 
 test_merge_check_reports_a_forge_failure_as_no_answer() {
@@ -724,4 +730,222 @@ test_merge_check_reports_a_forge_failure_as_no_answer() {
   [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
   run_check
   [ "$CODE" = 2 ] || fail "no argument: exit $CODE: $OUT"
+}
+
+# --- Tests for the #788 review fixes on merge-check.sh ---
+
+# A copy of the skill beside a forge that fails a given command, as test_the_gate_queues_nothing_when_the_repos_files_cannot_be_named does.
+copy_skill_with_failing_forge() {
+  local fail_cmd="$1"
+  local real=$(cd "$(dirname "$GATE")/../../../scripts/bin" && pwd)/forge
+  mkdir -p "$T/copy/skills/pibbi/merge-train" "$T/copy/skills/pibbi/shippediduda" "$T/copy/scripts/bin"
+  cp "$(dirname "$GATE")"/*.sh "$T/copy/skills/pibbi/merge-train/"
+  cp "$(dirname "$GATE")/../shippediduda/"*.sh "$T/copy/skills/pibbi/shippediduda/"
+  printf '#!/bin/bash\n[ "$1 $2" != "%s" ] || exit 1\nexec "%s" "$@"\n' "$fail_cmd" "$real" >"$T/copy/scripts/bin/forge"
+  chmod +x "$T/copy/scripts/bin/forge"
+  GATE="$T/copy/skills/pibbi/merge-train/ready-gate.sh"
+}
+
+test_merge_check_unreadable_repo_exits_2() {
+  setup_gate
+  copy_skill_with_failing_forge "repo view"
+  run_check 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"not a GitHub or Gitea repo checkout"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+test_merge_check_missing_repo_key_exits_2() {
+  setup_gate
+  copy_skill_with_failing_forge "repo key"
+  run_check 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot work out what o/r's files are named by"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+test_merge_check_unreadable_labels_exit_2() {
+  setup_gate
+  # The forge normalizes null labels to [], so test hold_labels directly with malformed input:
+  # unreadable labels must stop (return 2), not pass as empty.
+  local lib="$PWD/skills/pibbi/merge-train/pr-lib.sh"
+  cat >"$T/label-test.sh" <<'EOF'
+set -u
+repo=o/r
+errors=$(mktemp)
+. "$1"
+hold_labels '{"labels": null}'; [ $? -eq 2 ] || exit 1
+hold_labels 'not json'; [ $? -eq 2 ] || exit 1
+out=$(hold_labels '{"labels": []}'); [ $? -eq 0 ] && [ -z "$out" ] || exit 1
+out=$(hold_labels '{"labels": [{"name": "on-hold"}]}'); [ $? -eq 0 ] && [ "$out" = "on-hold" ] || exit 1
+EOF
+  bash "$T/label-test.sh" "$lib" || fail "hold_labels did not fail closed on unreadable labels"
+  true
+}
+
+test_merge_check_unreadable_issue_exits_2() {
+  setup_gate
+  closes 7
+  touch "$T/gh/fail-issue"
+  run_check 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read issue #7"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged past an unreadable issue"
+  true
+}
+
+test_merge_check_state_dir_failure_exits_2() {
+  setup_gate
+  mkdir -p "$T/state/merge-train" && : >"$T/state/merge-train/o_r"
+  run_check 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read the merge-train state"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+test_merge_check_lock_failure_exits_2() {
+  setup_gate
+  mkdir -p "$T/state/merge-train/o_r/lock"
+  run_check 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read the merge-train lock"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+test_merge_check_red_ci_holds() {
+  setup_gate
+  echo '[{"databaseId":1,"workflowName":"CI","status":"completed","conclusion":"failure","createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
+  run_check 12
+  [ "$CODE" = 1 ] || fail "exit $CODE, not held (1): $OUT"
+  [[ $OUT == *"CI is not green"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged a red PR"
+  true
+}
+
+test_merge_check_pending_ci_holds() {
+  setup_gate
+  echo '[{"databaseId":1,"workflowName":"CI","status":"in_progress","conclusion":null,"createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
+  run_check 12
+  [ "$CODE" = 1 ] || fail "exit $CODE, not held (1): $OUT"
+  [[ $OUT == *"CI is not green"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged a pending PR"
+  true
+}
+
+test_merge_check_missing_ci_holds() {
+  setup_gate
+  echo '[]' >"$T/gh/runs.json"
+  run_check 12
+  [ "$CODE" = 1 ] || fail "exit $CODE, not held (1): $OUT"
+  [[ $OUT == *"CI is not green"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged a PR with no CI"
+  true
+}
+
+test_merge_check_remote_train_unreachable_exits_2() {
+  setup_gate
+  mkdir -p "$T/state/merge-train/o_r"
+  echo "https://train.example.com/status" >"$T/state/merge-train/o_r/remote-train"
+  touch "$T/gh/fail-curl"
+  run_check 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot reach the configured merge train"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged past an unreachable train"
+  true
+}
+
+test_merge_check_remote_train_configured_defers() {
+  setup_gate
+  mkdir -p "$T/state/merge-train/o_r"
+  echo "https://train.example.com/status" >"$T/state/merge-train/o_r/remote-train"
+  echo "running" >"$T/gh/curl-answer"
+  run_check 12
+  [ "$CODE" = 3 ] && [[ $OUT == *"train #12"* ]] || fail "exit $CODE: $OUT"
+  merged && fail "the check merged past a configured remote train"
+  true
+}
+
+test_merge_check_bad_approved_arg_exits_2() {
+  setup_gate
+  for id in "" 12 xyz abc123; do
+    run_check --approved $id 12
+    [ "$CODE" = 2 ] || fail "took '$id' for a change: $CODE: $OUT"
+  done
+  run_check --approved
+  [ "$CODE" = 2 ] || fail "no value: $CODE: $OUT"
+  merged && fail "merged with a bad --approved"
+  true
+}
+
+
+# --- Approval tests for merge-check.sh (should-fix: approval tied to commit) ---
+
+# Extract the change id from a merge-check needs-human hold message.
+change_from_hold() {
+  [[ $OUT =~ on\ change\ ([0-9a-f]{12}), ]] || fail "no change id in hold: $OUT"
+  echo "${BASH_REMATCH[1]}"
+}
+
+test_merge_check_approval_records_and_prevents_relabel_loop() {
+  setup_gate
+  patch '@@ -1 +1 @@' '+a'
+  # Step 1: needs-human on the PR, merge-check holds and names the change.
+  ready_pr 12 spec/7-thing needs-human
+  run_check 12
+  [ "$CODE" = 1 ] || fail "not held: $CODE: $OUT"
+  local change=$(change_from_hold)
+  # Step 2: the verify round approves; the label comes off, --approved records the change.
+  ready_pr 12 spec/7-thing
+  run_check --approved "$change" 12
+  [ "$CODE" = 0 ] && [[ $OUT == "merge #12 "* ]] || fail "not merged after approval: $CODE: $OUT"
+  [ -f "$T/state/merge-train/o_r/approved-12" ] || fail "approval not recorded"
+  # Step 3: a later run with no --approved still matches: no relabel loop.
+  : >"$T/gh.log"
+  run_check 12
+  [ "$CODE" = 0 ] && [[ $OUT == "merge #12 "* ]] || fail "approval lost on rerun: $CODE: $OUT"
+  grep -q 'pr edit 12 --add-label needs-human' "$T/gh.log" && fail "relabelled a matching approval"
+  true
+}
+
+test_merge_check_changed_diff_after_approval_relabels() {
+  setup_gate
+  patch '@@ -1 +1 @@' '+a'
+  ready_pr 12 spec/7-thing needs-human
+  run_check 12
+  [ "$CODE" = 1 ] || fail "not held: $CODE: $OUT"
+  local change=$(change_from_hold)
+  ready_pr 12 spec/7-thing
+  run_check --approved "$change" 12
+  [ "$CODE" = 0 ] || fail "not merged after approval: $CODE: $OUT"
+  # New work changes the diff: the approval no longer matches, needs-human goes back on.
+  patch '@@ -1 +1 @@' '+b'
+  : >"$T/gh.log"
+  run_check 12
+  [ "$CODE" = 1 ] && [[ $OUT == *"needs-human"* ]] || fail "changed diff not held: $CODE: $OUT"
+  grep -q 'pr edit 12 --add-label needs-human' "$T/gh.log" || fail "needs-human not put back: $(cat "$T/gh.log")"
+  merged && fail "merged unseen work"
+  true
+}
+
+test_merge_check_approval_survives_merging_the_base() {
+  setup_gate
+  patch '@@ -1,2 +1,2 @@' ' same' '-old' '+new'
+  ready_pr 12 spec/7-thing needs-human
+  run_check 12
+  [ "$CODE" = 1 ] || fail "not held: $CODE: $OUT"
+  local change=$(change_from_hold)
+  ready_pr 12 spec/7-thing
+  run_check --approved "$change" 12
+  [ "$CODE" = 0 ] || fail "not merged after approval: $CODE: $OUT"
+  # Merging the base moves the line numbers but not the PR's own diff: the approval still matches.
+  patch '@@ -9,2 +9,2 @@ moved' ' same' '-old' '+new'
+  : >"$T/gh.log"
+  run_check 12
+  [ "$CODE" = 0 ] && [[ $OUT == "merge #12 "* ]] || fail "approval lost on base merge: $CODE: $OUT"
+  grep -q 'pr edit 12 --add-label needs-human' "$T/gh.log" && fail "relabelled after base merge"
+  true
 }
