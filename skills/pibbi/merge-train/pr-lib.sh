@@ -10,8 +10,9 @@ listable() {
 }
 
 # hold_labels VIEW: the PR's labels that stop it merging until removed, needs-human apart: on-hold, merge-later.
+# Exit 2 when the labels cannot be read (null or malformed): unreadable labels must stop, not pass.
 hold_labels() {
-  jq -r '[.labels[].name | ascii_downcase | select(. == "on-hold" or . == "merge-later")] | join(", ")' <<<"$1"
+  jq -r '[.labels[].name | ascii_downcase | select(. == "on-hold" or . == "merge-later")] | join(", ")' <<<"$1" || return 2
 }
 
 # open_threads PR: the number of unresolved review threads
@@ -30,7 +31,7 @@ needs_human() {
   issues=$(jq -r --arg repo "$repo" --argjson closed "$closed" '. + $closed | [.closingIssuesReferences[] | {n: .number, repo: "\(.repository.owner.login)/\(.repository.name)"}] as $closed
     | ($closed[] | "\(if .repo == $repo then "" else .repo end)#\(.n)"),
       (.headRefName | capture("^spec/(?<n>[0-9]+)-").n | select(tonumber | IN($closed[].n) | not) | "#\(.)")' <<<"$2" | sort -u) || { echo "cannot read the issues #$1 closes" >&2; exit 2; }
-  flagged=$(jq -r 'if any(.labels[]; (.name | ascii_downcase) == "needs-human") then "the PR" else empty end' <<<"$2")
+  flagged=$(jq -r 'if any(.labels[]; (.name | ascii_downcase) == "needs-human") then "the PR" else empty end' <<<"$2") || { echo "cannot read #$1's labels" >&2; exit 2; }
   for issue in $issues; do
     other=${issue%#*}
     labels=$("$forge" issue view "${issue#*#}" ${other:+-R "$other"} --json labels -q '.labels[].name') || { echo "cannot read issue $issue" >&2; exit 2; }
