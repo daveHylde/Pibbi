@@ -104,10 +104,6 @@ test("pi's stored credentials make that provider's profile the recommended, read
 test("a provider key makes its profile the recommendation", () => {
 	const plan = buildPlan(detection({ envKeys: ["OPENAI_API_KEY"] }), {});
 	assert.equal(plan.model.recommended, "openai");
-	const opencode = plan.model.options.find((option) => option.name === "opencode-go");
-	assert.equal(opencode?.ready, false);
-	assert.match(opencode?.todo ?? "", /\/login opencode-go|OPENCODE_API_KEY/);
-	assert.equal(buildPlan(detection({ authProviders: ["opencode-go"] }), {}).model.recommended, "opencode-go");
 });
 
 test("nothing detected recommends nothing", () => {
@@ -142,7 +138,7 @@ test("a pinned global reserve or per-model override silences the compaction step
 	assert.match(buildPlan(detection(), { settings: { compaction: { reserveTokens: 850000 } } }).compaction, /nothing to do/);
 	assert.match(
 		buildPlan(detection(), {
-			settings: { compaction: { modelOverrides: { "opencode-go/glm-5.3-flash": { reserveTokens: 850000 } } } },
+			settings: { compaction: { modelOverrides: { "openrouter/glm-5.3-flash": { reserveTokens: 850000 } } } },
 		}).compaction,
 		/nothing to do/,
 	);
@@ -152,14 +148,14 @@ test("a pinned global reserve or per-model override silences the compaction step
 
 test("detect reads auth.json key names and known env keys only", async () => {
 	const agentDir = await tempDir();
-	await fs.writeFile(path.join(agentDir, "auth.json"), JSON.stringify({ "opencode-go": { type: "api_key", key: "x" } }));
+	await fs.writeFile(path.join(agentDir, "auth.json"), JSON.stringify({ "openrouter": { type: "api_key", key: "x" } }));
 	const found = detect({
 		env: { PATH: "", OPENAI_API_KEY: "sk", UNRELATED_KEY: "y" },
 		agentDir,
 		settings: { pibbi: { role: "designer", profile: "openai", onboard: { declined: ["model"] } } },
 	});
 	assert.deepEqual(found.role, "designer");
-	assert.deepEqual(found.authProviders, ["opencode-go"]);
+	assert.deepEqual(found.authProviders, ["openrouter"]);
 	assert.deepEqual(found.envKeys, ["OPENAI_API_KEY"]);
 	assert.equal(found.profile, "openai");
 	assert.deepEqual(found.declined, ["model"]);
@@ -184,7 +180,6 @@ async function setup(): Promise<{ agentDir: string; file: string; run: (args: st
 	const file = path.join(agentDir, "settings.json");
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	delete process.env.OPENAI_API_KEY;
-	delete process.env.OPENCODE_API_KEY;
 	const readSettings = (): Record<string, unknown> => {
 		try {
 			return JSON.parse(readFileSync(file, "utf8"));

@@ -99,7 +99,7 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Wait only on processes you started: keep the PID (`cmd & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: shared machine.",
 			"Time out waits near expected runtime; past 3×, investigate.",
-			"Tests and builds take `heavy` by themselves (may wait), except in quotes, `$(...)`, `bash -c`, `make`, `gradlew`: type it. `timeout` goes in the command.",
+			"Tests and builds take `heavy` by themselves (may wait), except in quotes, `$(...)`, `bash -c`, `make`, `gradlew`: type it. `timeout` goes in the command. Never hold a slot with `sleep` or a placeholder.",
 			"Usage-limit or rate-limit error: stop at once, report the reset time, never retry. Resume, stopped subagents too, when the user says so or once you run again on that provider; a subagent hits it again → wait for either.",
 		].join("\n"),
 	},
@@ -173,10 +173,13 @@ export const CORE_RULES: CoreRule[] = [
 	{
 		id: "live-changes",
 		tag: "pibbi_live",
-		title: "Check before a live change",
+		title: "Safe live changes, secrets and deletes",
 		markers: ["unnamed by ticket or instruction"],
 		body: [
 			"Right before a live change, recheck blockers and locks, preview deletes and replacements (plan, diff, dry run); unnamed by ticket or instruction → stop, report. No preview → say so first.",
+			"Never print an env file or a process environment, even masked: variable names only.",
+			"Never `rm -rf` a path from a variable that may be empty; no test script touches real paths.",
+			"Never start a privileged container on the host.",
 		].join("\n"),
 	},
 	{

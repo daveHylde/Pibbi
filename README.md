@@ -22,8 +22,7 @@ Install is the code; the wizard is the machine. Pi runs no post-install script,
 so `scripts/pibbi-setup --check` reports what a host is still missing and the
 wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
 the local resources it vouches for), an optional `pi-lsp.json` for servers
-outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
-`https://router.requesty.ai`), a [`forge`](#forge) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
+outside `PATH`, a [`forge`](#forge) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
@@ -32,7 +31,7 @@ the role: who this machine is for. It offers every known role — the shipped
 and a pick makes the same write as `/role <name>` (switches the session, saves
 the role in `role-state.json`, named in the question). Then it covers the model layer:
 it detects the provider names in pi's `auth.json` and the set
-key variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY`) — names only, never a value —
+key variable (`OPENAI_API_KEY`) — names only, never a value —
 offers only the profiles that are ready, and asks once; a pick goes through
 `/pibbi profile` (switches the session, saves `pibbi.profile` in `settings.json`,
 both named in the question). It never logs in for you: a profile without credentials
@@ -55,7 +54,7 @@ and Pibbi leaves it alone.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
-  all eleven rules, LSP/DAP, jev), `designer` as the second preset.
+  all eleven rules, LSP/DAP), `designer` as the second preset.
 - **Provider-agnostic**: Pibbi ships no provider of its own; profiles name
   the relays you already use, and account-bound providers stay in your own config.
 - **Subagents run on the least capable tier that fits**: cheap for routine
@@ -71,9 +70,8 @@ and Pibbi leaves it alone.
   ([footer](#footer)).
 - **The session tooling, absorbed**: payload slimming with lazy tool groups,
   the verify gate (checks on `task_done`, one review at ship), context-budget compaction, handoff/rewind, queued
-  messages, a 75-column wrap, the `jev` classifier tool (TypeSafe Jev via
-  Requesty; registers only when `REQUESTY_API_KEY` is set) — the extensions
-  Pibbi's own sessions run, gated by role and toggleable in `pi config`.
+  messages, a 75-column wrap — the extensions Pibbi's own sessions run, gated by
+  role and toggleable in `pi config`.
 - **No review reply ahead of the push**: a bash call that replies to a PR
   review comment or resolves a review thread is blocked while its branch has
   unpushed commits or was never pushed (`extensions/review-push-guard.ts`).
@@ -147,7 +145,7 @@ costs: short descriptions and rule bullets for the tools Pibbi ships, a lean
 default loadout (read, bash, edit, write, grep, find, ls, Agent,
 ask_user_question, task_done, verify_gate, enable_tools, memory_search,
 memory_add and the lsp tools) with every other tool in a lazy group (`chrome`, `dbg`,
-`workflow`, `jev`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
+`workflow`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
 `web`) that the model declares with `enable_tools` when it needs it (its
 description lists the lazy groups). claude-bridge fixes its tool list for a
 whole run, so an enabled tool can be missing until the next prompt: a second
@@ -237,13 +235,13 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | Id | Section tag | Rule |
 | --- | --- | --- |
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. No `git stash` in a worktree, since all worktrees share one stash. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
-| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Tests and builds take `heavy` by themselves ([Heavy jobs](#heavy-jobs)); a runner it does not know gets it typed in front. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume, stopped subagents too, on your word or once the session runs again on that provider (after an account swap, say), since the limit is then lifted; if a subagent hits it again, wait for either. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Tests and builds take `heavy` by themselves ([Heavy jobs](#heavy-jobs)); a runner it does not know gets it typed in front, and no slot is held with `sleep` or a placeholder. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume, stopped subagents too, on your word or once the session runs again on that provider (after an account swap, say), since the limit is then lifted; if a subagent hits it again, wait for either. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
 | `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
-| `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. |
+| `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. Env files and process environments are never printed, even masked; no `rm -rf` on a path from a variable that may be empty, no test script on real paths, no privileged container on the host. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
 | `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `needs-triage` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
@@ -293,7 +291,7 @@ Two presets ship, and `developer` is the default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all eleven | icons, LSP, DAP, jev |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all eleven | icons, LSP, DAP |
 | `designer` | `productivity`, `misc`, plus `catch`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style`, `live-changes` | icons |
 
 ## Defining and editing roles
@@ -319,8 +317,8 @@ Review the diff you are given. Do not edit files.
 ```
 
 - `skills` take skill names or `suite:<suite>` (`suite:engineering`); `rules`
-  take a rule id or its section tag; `extensions` are `icons`, `lsp`, `dap`,
-  `jev`; `prompts` match a Pibbi prompt template by name (see [Skills](#skills)).
+  take a rule id or its section tag; `extensions` are `icons`, `lsp`, `dap`;
+  `prompts` match a Pibbi prompt template by name (see [Skills](#skills)).
   `!x` excludes, an omitted key selects everything, an empty one selects nothing.
 - `tools` lists tool names or `*` patterns to remove; `sections` lists
   system-prompt section ids to drop.
@@ -358,12 +356,11 @@ starts on its dispatch's tier, keeps that too; `/pibbi profile <name>`
 applies either way, and `/model` inside a session still wins for that session:
 a profile is a starting point, not a lock.
 
-Two thin relay defaults ship — a model id and a thinking level only, no keys
-and no rotation machinery:
+One thin default ships — a model id and a thinking level only, no keys and no
+rotation machinery:
 
 | Profile | Provider | Model | Thinking |
 | --- | --- | --- | --- |
-| `opencode-go` | `opencode-go` | `glm-4.6` | `medium` |
 | `openai` | `openai` | `gpt-5.4` | `medium` |
 
 With no `pibbi.profile` set, Pibbi leaves Pi's own model and thinking level
@@ -385,15 +382,15 @@ Profiles are settings, beside `pibbi.coreRules`:
 ```json
 {
   "pibbi": {
-    "profile": "opencode-go",
+    "profile": "openai",
     "profiles": {
-      "opencode-go": { "thinkingLevel": "high" },
+      "openai": { "thinkingLevel": "high" },
       "work": {
         "provider": "openrouter",
-        "model": "typesafe/jev-1.13",
+        "model": "z-ai/glm-4.6",
         "thinkingLevel": "medium",
         "tiers": {
-          "cheap": { "model": "typesafe/jev-1.13" },
+          "cheap": { "model": "z-ai/glm-4.6" },
           "strong": { "provider": "openai", "model": "gpt-5.4", "thinkingLevel": "high" }
         }
       }
@@ -405,29 +402,12 @@ Profiles are settings, beside `pibbi.coreRules`:
 - A new name is a new profile; `provider` and `model` are required, while
   `thinkingLevel` may be left out to keep the level in effect.
 - An entry with a shipped profile's name edits that profile field by field: the
-  example above keeps `opencode-go`'s provider and model and raises only its
+  example above keeps `openai`'s provider and model and raises only its
   thinking level. Because the edit lives in your settings, it survives a switch
   to another profile and back.
 - `tiers` declares only what diverges. `cheap` above changes the model and keeps
   the profile's provider and thinking level; `standard` ships no override at all,
   so it runs the profile's model.
-
-## OpenCode Go key rotation
-
-`vendor/pi-opencode-go-rotation/` is
-[`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation)
-1.6.0: add several OpenCode Go keys with `/opencode add <name> <key>` and it
-rotates to the next one on a 429 or a stalled stream; `/opencode home <n>` keeps
-it on key n while that key is free. Pibbi's copy carries recorded patches to the
-stall watchdog (a stall rotates once and continues the turn instead of ending
-it; on a free home key it continues on that key); see
-[`PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md). Without keys it does
-nothing. On by default; turn it off in `pi config`.
-
-**If the npm package or an older local copy is installed, remove it first**
-(`pi remove npm:@lnilluv/pi-opencode-go-rotation`, or the path entry). Two copies
-rotate on the same 429 and Pi renames the second `/opencode` to `/opencode:1`;
-`/pibbi doctor` reports either one as a twin.
 
 ## Subagents
 
@@ -438,7 +418,7 @@ design, hard bugs and review. A tier the active profile declares is passed as
 the dispatch's `model` — the [`subagent-dispatch`](#core-rules) rule lists each
 declared tier with its `provider/model` — and a tier it leaves unset passes no
 model override, so the subagent runs on the session's provider/profile and its
-custom thinking level. An `opencode/GLM` session with no tiers spawns GLM
+custom thinking level. A GLM session with no tiers spawns GLM
 subagents; no unrelated provider quota is touched. Pibbi's
 [agent types](#the-agent-types-pibbi-ships) leave the model to the dispatch, and
 the policy is that rule plus this guidance (only `Implementer` is also enforced
@@ -840,8 +820,8 @@ asserted by `npm test` and the smoke):
 - **the model card reads the registry's name**, so a name renders with no alias
   table — an explicit `[model.model_aliases]` entry still wins, and a model with
   no registry name falls back to its id exactly as upstream has it;
-- **the built-in config is the bar above** — provider glyphs for `anthropic`,
-  `opencode` and `opencode-go`, the model without an icon, and
+- **the built-in config is the bar above** — a provider glyph for `anthropic`,
+  the model without an icon, and
   the directory/branch pair on the right;
 - **a status keeps its extension's colour** — upstream strips the escape codes
   from every status, so the context budget gauge drew yellow and red as plain

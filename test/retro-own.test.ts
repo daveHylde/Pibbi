@@ -211,9 +211,9 @@ test("given an urgent fix whose words may need a yes, then it becomes a card", (
 test("given a removal proposed in free text, without `remove`, then it is refused like a protected part's", () => {
 	const list = [
 		{ title: "Remove the wait-what skill" },
-		{ fix: "Disable the jev extension." },
-		{ fix: "Switch the jev extension off." },
-		{ fix: "Unload jev." },
+		{ fix: "Disable the bang-panel extension." },
+		{ fix: "Switch the bang-panel extension off." },
+		{ fix: "Unload bang-panel." },
 		{ fix: "The wait-what skill should be removed." },
 	].map((over, i) => suggestion({ title: `Say it again ${i}`, ...over }));
 	const b = box();
@@ -231,11 +231,11 @@ test("given a removal proposed in free text, without `remove`, then it is refuse
 test("an undone removal, or a line removed inside a file, is no removal of a part", () => {
 	const list = [
 		{ title: "Undo the removal of wait-what" },
-		{ fix: "Bring back the jev extension: disabling it broke the card." },
-		{ fix: "Remove the line about jev from the README." },
+		{ fix: "Bring back the bang-panel extension: disabling it broke the card." },
+		{ fix: "Remove the line about bang-panel from the README." },
 		{ fix: "Remove the todo comment in the worktree docs." },
 		{ fix: "Delete the second sentence of the wait-what skill." },
-		{ fix: "Remove the jev skill's stale paragraph." },
+		{ fix: "Remove the bang-panel skill's stale paragraph." },
 	].map((over, i) => suggestion({ title: `Say it again ${i}`, ...over }));
 	const b = box();
 	twice(b);
@@ -374,7 +374,7 @@ test("given a protected part, when a fix names any path that can change it, then
 
 test("given a disguised path, or a loose file among the parts, then the fix is a card", () => {
 	const paths = [
-		"./extensions/jev.ts", "/extensions/jev.ts", "extensions/jev/../verify-gate/index.ts", "../README.md", "docs//guide.md", "~/notes.md", "docs\\guide.md",
+		"./extensions/bang-panel.ts", "/extensions/bang-panel.ts", "extensions/bang-panel/../verify-gate/index.ts", "../README.md", "docs//guide.md", "~/notes.md", "docs\\guide.md",
 		"Extensions/Verify-Gate/index.ts", "SKILLS/Engineering/TDD/notes.md", "Agents/SpecReviewer.MD",
 		"./scripts/poll.sh", "scripts/../package.json", "Scripts/Slots.ts", "Package.JSON", "skills/LICENSE", "extensions/tool-rows.ts", "extensions/settings-file.ts", ".pi/skills/misc/SKILL.md",
 	];
@@ -406,7 +406,7 @@ test("given a word the path list shares, in the proposal's text, then the fix is
 });
 
 test("a removable part and a plain document may be changed", () => {
-	const paths = ["extensions/jev.ts", "skills/productivity/teach/SKILL.md", "agents/Researcher.md", "prompts/to-spec.md", "vendor/pi-starship/index.ts", "docs/guide.md", "skills/productivity/README.md"];
+	const paths = ["extensions/bang-panel.ts", "skills/productivity/teach/SKILL.md", "agents/Researcher.md", "prompts/to-spec.md", "vendor/pi-starship/index.ts", "docs/guide.md", "skills/productivity/README.md"];
 	assert.deepEqual(paths.filter((file) => !urgentFor(file)), []);
 });
 
@@ -528,7 +528,7 @@ test("given a product repo, then only what an unprotected part of it names or im
 		...Object.fromEntries(layouts.map((file, i) => [file, `${helpers[i]}\n`])),
 		"src/app.ts": "// scripts/never.sh\n",
 		".pi/skills/teach/SKILL.md": `Run scripts/wait-ready.sh, then scripts/both.sh. Never ${LIVE.join(" or ")}. See https://example.com/src/app.ts. Then ${helpers.join(" ")}.\n`,
-		".pi/extensions/jev.ts": 'import "../../scripts/lib/poll";\nimport "../../scripts/lib/pick";\n',
+		".pi/extensions/bang-panel.ts": 'import "../../scripts/lib/poll";\nimport "../../scripts/lib/pick";\n',
 		".pi/skills/tdd/SKILL.md": "Run scripts/tdd-run.sh and scripts/both.sh.\n",
 		// no part, so what it names stays a card
 		"docs/run.md": "Run scripts/never.sh.\n",

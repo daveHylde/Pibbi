@@ -55,7 +55,7 @@ export const PROTECTED: Array<{ reason: string; parts: string[] }> = [
 	{
 		reason: "accounts, providers, access or what runs on the user's behalf",
 		parts: [
-			"extension:claude-account", "extension:pi-opencode-go-rotation", "extension:last-model",
+			"extension:claude-account", "extension:last-model",
 			"setting:*pibbi.*", "setting:default*", "setting:enabledModels", "setting:extensions", "setting:packages", "setting:selfUpdateCommand", "setting:compaction.*",
 		],
 	},
@@ -67,8 +67,8 @@ export const PROTECTED: Array<{ reason: string; parts: string[] }> = [
 
 /** Reviewed and not protected: these may be suggested for removal, under retro-removals.ts's rules. */
 export const REMOVABLE: string[] = [
-	...["jev", "todo", "skill_manage", "SubagentWorkflow", "web_search", "web_fetch", "web_enable", "get_search_content", "fetch_content", "generate_image", "lsp_rename", "lsp_references", "lsp_definition", "lsp_hover", "lsp_symbols", "chrome_*"].map((name) => `tool:${name}`),
-	...["jev", "pi-chrome", "chrome-defaults", "pi-btw", "rpiv-todo", "web-access", "status-icons", "copy-last", "tool-rows", "bang-panel", "warning-box", "wrap-75", "slash-arg-hint", "hide-thinking", "task-name", "pi-starship"].map((name) => `extension:${name}`),
+	...["todo", "skill_manage", "SubagentWorkflow", "web_search", "web_fetch", "web_enable", "get_search_content", "fetch_content", "generate_image", "lsp_rename", "lsp_references", "lsp_definition", "lsp_hover", "lsp_symbols", "chrome_*"].map((name) => `tool:${name}`),
+	...["pi-chrome", "chrome-defaults", "pi-btw", "rpiv-todo", "web-access", "status-icons", "copy-last", "tool-rows", "bang-panel", "warning-box", "wrap-75", "slash-arg-hint", "hide-thinking", "task-name", "pi-starship"].map((name) => `extension:${name}`),
 	...[
 		"ask-matt", "codebase-design", "grill-with-docs", "implement", "implement-spec", "improve-codebase-architecture", "prototype", "research", "to-spec", "to-tickets",
 		"triage", "wayfinder", "setup-matt-pocock-skills", "chief-of-staff", "claude-handoff", "loop-me", "setup-ts-deep-modules", "software-factory", "writing-beats",

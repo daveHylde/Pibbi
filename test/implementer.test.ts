@@ -69,7 +69,7 @@ test("a profile switch during a session moves the next dispatch, fix rounds incl
 });
 
 test("without a standard tier the dispatch is left alone, so the implementer follows the session", () => {
-	for (const profile of ["plain", "openai", "opencode-go", "unknown", undefined])
+	for (const profile of ["plain", "openai", "unknown", undefined])
 		expect(dispatch(profile, ticket)).toEqual(ticket);
 });
 

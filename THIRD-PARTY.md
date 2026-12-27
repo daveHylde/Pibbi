@@ -264,31 +264,6 @@ P5–P6: descriptions and previews on every option, wrapped tabs and labels, no 
 cap, and the 12-question schema;
 the smoke asserts a real Pi offers `ask_user_question` from the vendored entry.
 
-## lnilluv's pi-opencode-go-rotation
-
-- Source: <https://github.com/lnilluv/pi-opencode-go-rotation> (npm
-  [`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation) 1.6.0)
-- License: MIT, Copyright (c) 2026 lnilluv — full text in
-  [`vendor/pi-opencode-go-rotation/LICENSE`](vendor/pi-opencode-go-rotation/LICENSE)
-- Vendored from: the published npm tarball, 1.6.0 (its built `dist/`, the only
-  tree upstream publishes)
-- Vendored into: `vendor/pi-opencode-go-rotation/`
-
-Rotates OpenCode Go API keys on a 429 or a silent stream stall, and owns the
-`/opencode` command that manages the keys. It has no runtime dependencies; Pibbi
-registers `./vendor/pi-opencode-go-rotation/dist/index.js` in its manifest, so a
-second copy in `settings.json` `packages` (the npm package or the old local path
-fork) double-rotates and `/pibbi doctor` reports it as a twin.
-
-The copy carries ten local patches to the stall watchdog — a stall is not a
-key-health signal, it rotates once (or stays on a free home key) and re-arms the
-turn with `Continue.` — all in
-`dist/index.js` (plus one line in `dist/index.d.ts`). Each is listed, with the
-failure it fixes, in
-[`vendor/pi-opencode-go-rotation/PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md),
-which also holds the refresh recipe. `npm run typecheck` does not cover it; the
-smoke loads it in a real Pi and asserts `/opencode` registers once, from `vendor/`.
-
 ## Mikey O'Brien's pi-tidy-tools
 
 - Source: <https://github.com/mikeyobrien/pi-tidy-tools> (npm
@@ -337,29 +312,6 @@ rest of `extensions/` stays host-free. Pi loading the file is the gate — the
 smoke starts a real Pi against the package and asserts the tools it
 re-registers, their `reasoning` schema and the absence of a duplicate
 registration. Its pure half, `extensions/tool-rows-lib.ts`, *is* typechecked.
-
-## Ryan Gapac's pi-typesafe
-
-- Source: <https://github.com/DevMortimer/pi-typesafe> (npm
-  [`pi-typesafe`](https://www.npmjs.com/package/pi-typesafe) 0.19.1)
-- License: MIT — full text in [`vendor/pi-typesafe/LICENSE`](vendor/pi-typesafe/LICENSE)
-- Vendored commit: `de89496b0806a4c2aeff4247a2749b3a89a7b2e7` (2026-12-20, upstream
-  v0.19.1, npm published 2026-12-20)
-- Vendored into: `vendor/pi-typesafe/dist/` (the library modules `extensions/jev.ts` imports —
-  `client`, `schema`, `errors` — and everything they import: `attribution`, `atomic`, `auth`,
-  `backends`, `batch`, `credentials`, `local-model`, `trace`, `usage`, `warden-s1-daemon`,
-  `warden-s1-mlx-worker`, plus `warden-s1-onnx-worker`, which the daemon loads by path; each
-  with its `.d.ts`)
-- Used by: `extensions/jev.ts`
-
-Vendored because the package's peer ranges (`@earendil-works/pi-*` `>=0.85.1 <1`) failed npm
-resolution on Pi 1.x. Since 0.19.0 they read `<2`, so a dependency would now resolve, but its
-root export lacks `safeError`, which jev uses; the copy stays until that move is worth it. The
-copied files are unmodified. Pi's own extension, `/typesafe` command, UI and login flow are not
-carried. The client's one runtime dependency, `@typesafe-ai/sdk`, is an exact-pinned
-dependency (below); `typebox` comes from Pi. To refresh: copy the listed `dist/` files (and any
-new module they import) and `LICENSE` from the new release, and rerun
-`node --experimental-strip-types --test test/jev.test.ts`.
 
 ## Matt Pocock's skills
 
@@ -507,7 +459,6 @@ entries. Each keeps its upstream licence; the copies in `node_modules` carry the
 | `pi-hermes-memory` | 0.11.0 | MIT |
 | `pi-mcp-adapter` | 7.0.1 | MIT |
 | `pi-web-access` | 0.48.0 | MIT |
-| `@typesafe-ai/sdk` | 0.7.0 | MIT |
 | `re2js` | 2.10.0 | MIT |
 | `semver` | 7.8.6 | ISC |
 | `smol-toml` | 1.9.1 | BSD-3-Clause |
@@ -520,5 +471,4 @@ Vendored from Pibbi's own tree, no upstream licence file: `vendor/pi-lsp/`, `ven
 ### Opt-in, not dependencies
 
 - `pi-rtk-optimizer` is **not** a dependency: its peer range (`^0.80.0`) fails npm resolution on
-  Pi 1.x. Install it by hand where wanted: `pi install npm:pi-rtk-optimizer`. `pi-typesafe` has
-  the same problem; jev uses its vendored library instead (see above).
+  Pi 1.x. Install it by hand where wanted: `pi install npm:pi-rtk-optimizer`.
