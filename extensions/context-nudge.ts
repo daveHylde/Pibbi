@@ -8,7 +8,7 @@
  * at any context size: it is for the move from planning to implementation (auto-handoff skill).
  *
  * Footer shows `Nk/<compaction point>k` (yellow ≥100k, red ≥125k), N being the context size the
- * provider (e.g. Anthropic, OpenCode) last reported; `~Nk` is pi's estimate, shown only until the
+ * provider (e.g. Anthropic) last reported; `~Nk` is pi's estimate, shown only until the
  * first report after a compaction. Headless sessions (subagents, workflows) get neither footer nor this threshold
  * compaction, only pi's own.
  *
@@ -39,7 +39,7 @@ export default function (pi: ExtensionAPI) {
 
 	const measure = (ctx: ExtensionContext) => {
 		const usage = ctx.getContextUsage();
-		// Tokens as Anthropic / OpenCode last reported them. Without a report since the last
+		// Tokens as the provider last reported them. Without a report since the last
 		// compaction, fall back to pi's estimate, marked `~`; nothing at all counts as empty.
 		const reported = reportedTokens(ctx.sessionManager.getBranch() as any);
 		const tokens = reported ?? usage?.tokens ?? 0;

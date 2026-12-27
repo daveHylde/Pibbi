@@ -914,7 +914,6 @@ test("the reviewers' prompts: Standards skips what tooling enforces, Spec quotes
 	expect(small.prompts.CombinedReviewer).toContain("change a.ts");
 	for (const p of [big.prompts.StandardsReviewer, big.prompts.SpecReviewer, small.prompts.CombinedReviewer]) {
 		expect(p).toContain("`- <file>:<line> — <short text>`");
-		expect(p).not.toContain("jev");
 	}
 });
 

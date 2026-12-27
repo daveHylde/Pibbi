@@ -123,8 +123,6 @@ const PIBBI_MODULE_DEFAULTS = {
     options: {
       provider_aliases: {
         anthropic: "\\uF069",
-        opencode: "\\uF121",
-        "opencode-go": "O",
       },
     },
   },

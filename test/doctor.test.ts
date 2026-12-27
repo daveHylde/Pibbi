@@ -347,8 +347,6 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 			},
 		},
 	};
-	const key = process.env.REQUESTY_API_KEY;
-	delete process.env.REQUESTY_API_KEY;
 	// An empty agent dir, so the doctor never loads this machine's own extensions.
 	const agentDir = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-agent-"));
@@ -356,13 +354,11 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 	try {
 		await registered?.options.handler("doctor", ctx);
 	} finally {
-		if (key !== undefined) process.env.REQUESTY_API_KEY = key;
 		if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = agentDir;
 	}
 	assert.equal(installations, 0, "a UI-less mode never installs");
 	assert.match(sent, /^Pibbi doctor — \d of 6 machine dependencies found/);
-	assert.match(sent, /^jev: disabled — REQUESTY_API_KEY is not set/m, "no key is reported as disabled, not missing");
 
 	await registered?.options.handler("", ctx);
 	assert.match(notifications[0] ?? "", /Usage: \/pibbi doctor/);
@@ -392,8 +388,8 @@ test("a twin is found by install name, whoever wrote it", () => {
 	);
 	assert.deepEqual(findTwins("/agent/extensions", { list: () => ["pi-lsp", "model-names.ts"] }), []);
 	assert.ok(Object.hasOwn(TWINS, "tool-rows"));
-	const jev = findTwins("/agent/extensions", { list: () => ["jev.ts"], isExtension: () => true });
-	assert.deepEqual(jev.map((twin) => twin.owns), ["the jev tool"], "a local jev.ts collides with the shipped one");
+	const slim = findTwins("/agent/extensions", { list: () => ["slim.ts"], isExtension: () => true });
+	assert.deepEqual(slim.map((twin) => twin.owns), [TWINS.slim.owns], "a local slim.ts collides with the shipped one");
 });
 
 test("only an entry Pi would load counts as a twin", async () => {
@@ -470,25 +466,25 @@ test("the npm package that also sets the footer is a twin too", () => {
 	assert.deepEqual(findPackageTwins({ packages: [{ source: "npm:@narumitw/pi-starship", extensions: [] }] }), []);
 });
 
-test("the key-rotation fork Pibbi vendors is a twin, from npm or a local path", () => {
+test("a package Pibbi vendors is a twin, from npm or a local path", () => {
 	const twins = findPackageTwins({
 		packages: [
-			"npm:@lnilluv/pi-opencode-go-rotation",
-			"~/.pi/agent/vendor/pi-opencode-go-rotation",
-			"/home/me/.pi/agent/vendor/pi-opencode-go-rotation/",
+			"npm:@narumitw/pi-starship",
+			"~/.pi/agent/vendor/pi-starship",
+			"/home/me/.pi/agent/vendor/pi-starship/",
 			"../repos/Pibbi",
 		],
 	});
 	assert.deepEqual(
 		twins.map((twin) => twin.path),
 		[
-			"npm:@lnilluv/pi-opencode-go-rotation",
-			"~/.pi/agent/vendor/pi-opencode-go-rotation",
-			"/home/me/.pi/agent/vendor/pi-opencode-go-rotation/",
+			"npm:@narumitw/pi-starship",
+			"~/.pi/agent/vendor/pi-starship",
+			"/home/me/.pi/agent/vendor/pi-starship/",
 		],
 	);
-	assert.match(twins[0].owns, /\/opencode/);
-	assert.match(twins[1].note, /pi remove ~\/\.pi\/agent\/vendor\/pi-opencode-go-rotation/);
+	assert.match(twins[0].owns, /\/starship/);
+	assert.match(twins[1].note, /pi remove ~\/\.pi\/agent\/vendor\/pi-starship/);
 });
 
 test("the npm ask-user package is a twin of Pibbi's card", () => {
@@ -516,10 +512,10 @@ test("a package Pibbi bundles, installed beside it, is a twin", () => {
 });
 
 test("a bare relative local path package counts by its directory name", () => {
-	const twins = findPackageTwins({ packages: ["vendor/pi-opencode-go-rotation", "https://example.com/pi-opencode-go-rotation"] });
+	const twins = findPackageTwins({ packages: ["vendor/pi-starship", "https://example.com/pi-starship"] });
 	assert.deepEqual(
 		twins.map((twin) => twin.path),
-		["vendor/pi-opencode-go-rotation"],
+		["vendor/pi-starship"],
 	);
 });
 
