@@ -174,6 +174,7 @@ Everything personal lives in `pibbi-host.json` in the agent dir (see
 | `lazyGroups` | The groups that start undeclared (replaces the default set). |
 | `toolGroups` | Extra groups for tools Pibbi does not ship: `{ "name": { "tools": ["x_*"], "about": "…" } }`. |
 | `descriptions` / `guidelines` | Short descriptions and rule bullets for any tool; they win over Pibbi's. |
+| `slimAutoSync` | Set to `false` to disable automatic slim-sync; `/slim-sync` still runs it on demand. |
 
 **Drift.** Pibbi ships `config/slim-baseline.json`, hashes of the upstream text
 slim shortens. When a Pi or package update changes that text, slim writes
@@ -191,7 +192,7 @@ and exits 2 without running, and does not count towards its set's cooldown.
 The fix is automatic, so it stays quiet; slim notifies only when it cannot act:
 from a plain package install (it only reports the drift), when a retry stayed
 dirty after the cooldown (it asks for `/slim-sync`), or when the fix cannot
-start. `/slim-sync` runs it on demand; its log is
+start. A failed run removes its worktree and local branch. `/slim-sync` runs it on demand; its log is
 `~/.local/state/slim-sync.log`. A leftover `slim.ts` in the agent dir's
 `extensions/` is a twin `/pibbi doctor` names: delete it.
 

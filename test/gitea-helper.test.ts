@@ -77,10 +77,20 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
 	});
 }
 
+test("Gitea refuses to start outside a heavy slot when heavy is on PATH", async () => {
+	const dir = tmpDir("fake-heavy-");
+	fs.writeFileSync(path.join(dir, "heavy"), `#!/bin/sh\necho called >> "${dir}/called"\n`, { mode: 0o755 });
+	const run = fixture("stop", { PATH: `${dir}:${process.env.PATH}`, HEAVY_SLOT: "", CI: "" });
+	assert.equal(await run.exit, 1, run.output());
+	assert.match(run.output(), /gitea: not run: tests take one heavy slot/);
+	assert.match(run.output(), /heavy npm run check:diff/);
+	assert.equal(fs.existsSync(path.join(dir, "called")), false);
+});
+
 test("Gitea starts under heavy where there is one, at most as an S", { skip: noDocker }, async () => {
 	const dir = tmpDir("fake-heavy-");
 	fs.writeFileSync(path.join(dir, "heavy"), `#!/bin/sh\necho "$@" >>"${dir}/calls"\nshift 2\nexec "$@"\n`, { mode: 0o755 });
-	const run = fixture("stop", { PATH: `${dir}:${process.env.PATH}` });
+	const run = fixture("stop", { PATH: `${dir}:${process.env.PATH}`, HEAVY_SLOT: "1", CI: "" });
 	const started = await run.line();
 	assert.equal(await run.exit, 0, run.output());
 	assert.match(fs.readFileSync(path.join(dir, "calls"), "utf8"), new RegExp(`^--max S docker run .*${started.container}.* gitea/gitea:28\\.5\\.0`));
@@ -88,7 +98,7 @@ test("Gitea starts under heavy where there is one, at most as an S", { skip: noD
 });
 
 test("without Docker the Gitea tests say that they were skipped", async () => {
-	const run = fixture("fail", { DOCKER_HOST: "tcp://127.0.0.1:1", CI: "" });
+	const run = fixture("fail", { DOCKER_HOST: "tcp://127.0.0.1:1", CI: "", HEAVY_SLOT: "1" });
 	assert.equal(await run.exit, 0, run.output());
 	assert.match(run.output(), /skipped: no Docker/);
 });

@@ -9,6 +9,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
+import { removeCoverage } from "./coverage.ts";
+export { alive } from "./coverage.ts";
 
 export const PIBBI = join(import.meta.dirname, "..");
 const SEND = join(PIBBI, "scripts", "heavy-away.ts");
@@ -74,7 +76,13 @@ export function machines(t: TestContext, { away = "there" as string | null, unit
 	const checkout = join(here, "checkout");
 	const children: ChildProcess[] = [];
 	t.after(async () => {
-		for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+		const killed = children.filter((child) => child.exitCode === null && child.signalCode === null);
+		await Promise.all(killed.map(async (child) => {
+			const closed = new Promise((resolve) => child.once("close", resolve));
+			child.kill("SIGKILL");
+			await closed;
+			if (child.pid !== undefined) removeCoverage(child.pid);
+		}));
 		// Their other ends see the pipes close and stop the jobs.
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -229,16 +237,6 @@ wait $!
 
 	const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 	return { base, here, there, checkout, env, send, run, job, read, cache: join(there, "cache", "heavy-away", repo.replace("/", "_")), log: (name: string) => read(join(there, name)) };
-}
-
-/** Whether the process runs: a zombie does not. */
-export function alive(pid: number): boolean {
-	try {
-		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-		return !/^[ZX]/.test(stat.slice(stat.lastIndexOf(")") + 2));
-	} catch {
-		return false;
-	}
 }
 
 export function succeeded(sent: { code: number | string; stderr: string; messages: string[] }) {

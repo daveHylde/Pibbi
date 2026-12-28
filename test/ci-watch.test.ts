@@ -51,6 +51,9 @@ checks() {
     pending) echo '[{"bucket":"pending"}]' ;;
     cancel) echo '[{"bucket":"pass"},{"bucket":"cancel"}]' ;;
     named) echo '[{"bucket":"pass"},{"bucket":"fail"},{"bucket":"cancel"}]' ;;
+    wip) echo '[{"bucket":"fail","name":"no docs/wip on main"}]' ;;
+    wipPending) echo '[{"bucket":"fail","name":"no docs/wip on main"},{"bucket":"pending","name":"tests"}]' ;;
+    wipreal) echo '[{"bucket":"fail","name":"no docs/wip on main"},{"bucket":"fail","name":"tests"}]' ;;
     hang) pass "$LIMIT"; exit 124 ;;
     slow) [ "$LIMIT" -ge 1700 ] || { pass "$LIMIT"; exit 124; }; pass 1700; exit 0 ;;
     newer) LIMIT= bash "$SCRIPT" 7 >/dev/null; echo '[{"bucket":"fail"}]' ;;
@@ -67,8 +70,8 @@ case "$1 $2" in
     [ "$sha" != err ] || { echo "error connecting to api.github.com" >&2; exit 1; }
     case "$*" in
       *headRefName*)
-        jq -nr --arg sha "$sha" --arg state "$(read_or "$FAKE/state-pr" OPEN)" --argjson fork "$(read_or "$FAKE/fork" false)" \\
-          '{headRefOid: $sha, headRefName: "feat", state: $state, isCrossRepository: $fork}' | jq -r "\${@: -1}" ;;
+        jq -nr --arg sha "$sha" --arg state "$(read_or "$FAKE/state-pr" OPEN)" --argjson fork "$(read_or "$FAKE/fork" false)" --argjson draft "$(read_or "$FAKE/draft" false)" \\
+          '{headRefOid: $sha, headRefName: "feat", state: $state, isCrossRepository: $fork, isDraft: $draft}' | jq -r "\${@: -1}" ;;
       *) echo "$sha" ;;
     esac ;;
   "api repos/{owner}/{repo}/git/ref/heads/feat")
@@ -108,6 +111,7 @@ interface Opts {
 	running?: string;
 	state?: string;
 	fork?: boolean;
+	draft?: boolean;
 	takes?: number;
 	noneTakes?: number;
 	noTemp?: boolean;
@@ -164,6 +168,7 @@ function run(answers: string, opts: Opts = {}) {
 	fs.writeFileSync(path.join(T, "takes"), `${opts.takes ?? 0}\n`);
 	if (opts.state) fs.writeFileSync(path.join(T, "state-pr"), opts.state);
 	if (opts.fork) fs.writeFileSync(path.join(T, "fork"), "true");
+	if (opts.draft) fs.writeFileSync(path.join(T, "draft"), "true");
 	if (opts.noHead) fs.writeFileSync(path.join(T, "noHead"), "");
 	if (opts.noTemp) fs.writeFileSync(path.join(bin, "mktemp"), "#!/usr/bin/env bash\necho 'No space left on device' >&2; exit 1\n", { mode: 0o755 });
 	if (opts.noOwner) fs.mkdirSync(path.join(T, "ci-7.pid"));
@@ -223,6 +228,15 @@ test("ci-watch.sh red writes the exit code and the failed check", () => {
 	assert.equal(r.exit, "1");
 	assert.equal(r.err, "failed: check 0\n");
 	assert.deepEqual([r.exit, r.why], ["1", "failed: check 0"]);
+});
+
+test("ci-watch.sh ignores only the expected WIP failure on a draft and waits for the other checks", () => {
+	const pending = run("wipPending ok", { draft: true, snapshot: "pending ok", running: "1 0" });
+	assert.deepEqual([pending.exit, pending.calls, pending.err], ["0", 2, ""]);
+	const real = run("wipreal", { draft: true });
+	assert.deepEqual([real.exit, real.why], ["1", "failed: tests"]);
+	const nonDraft = run("wip");
+	assert.deepEqual([nonDraft.exit, nonDraft.why], ["1", "failed: no docs/wip on main"]);
 });
 
 test("ci-watch.sh a failed call with no error line writes just the exit code", () => {

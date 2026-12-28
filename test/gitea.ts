@@ -17,6 +17,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "./sandbox.ts";
+import { HEAVY_REFUSAL, outsideHeavy } from "../scripts/lib/find-heavy.ts";
+
+if (outsideHeavy()) {
+	console.error(`gitea: ${HEAVY_REFUSAL}`);
+	process.exit(1);
+}
 
 export const IMAGE = "gitea/gitea:28.5.0";
 const RUNNER_IMAGE = "gitea/runner:6.2.1";

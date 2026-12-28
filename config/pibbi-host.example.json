@@ -24,5 +24,6 @@
   },
   "descriptions": { "notes_add": "Add one note." },
   "guidelines": { "notes_add": ["Save notes unprompted."] },
-  "allowLooseResources": ["example-extension.ts"]
+  "allowLooseResources": ["example-extension.ts"],
+  "slimAutoSync": false
 }
