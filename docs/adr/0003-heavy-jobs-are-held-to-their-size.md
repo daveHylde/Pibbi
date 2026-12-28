@@ -2,7 +2,7 @@
 
 A fixed number of equal slots let one job use the whole machine, while others held a slot and used almost nothing. Tests then timed out and ran again. Each heavy job now has a size, a fixed cost in cores and memory taken from its earlier runs, and starts only when that fits the machine's room. While it runs it cannot use more cores than its size, so it takes about as long on a full machine as on a quiet one, and its timeout means something. The price is that it cannot borrow idle cores.
 
-[ADR 0001](0001-slots-decide-not-machine-load.md) still holds: sizes and room are fixed numbers, and the load of the moment decides nothing.
+[ADR 0001](0001-slots-decide-not-machine-load.md) still holds: sizes and room are fixed numbers, and CPU load decides nothing. Memory can hold a start back since #780.
 
 ## Considered Options
 
