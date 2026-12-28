@@ -4,7 +4,7 @@
  * which is `slots.ts rewrite -- <command>`. The rewrite reads only the text: no files, no processes.
  *
  * It errs towards leaving a command alone. A command it cannot read for certain comes back as it was, and inside
- * quotes, backticks, heredoc bodies, comments and `[[ ]]` nothing is ever changed.
+ * quotes, backticks, `$( )`, heredoc bodies, comments and `[[ ]]` nothing is ever changed.
  */
 import { statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
@@ -18,6 +18,9 @@ interface Word {
 	/** Holds an expansion, so its value is not known. */
 	dynamic: boolean;
 }
+
+/** The commands of a `$( )`: heavy's lines on stderr would be in what it captures under `2>&1`, so none gets `heavy`. */
+const captured = new WeakSet<Word[]>();
 
 /** A command this cannot read for certain. */
 class Unsure extends Error {}
@@ -81,7 +84,7 @@ function parse(text: string): Word[][] {
 		}
 	}
 
-	/** At a `$` or a backtick. A `$( )` outside quotes holds commands that count; inside, none does. */
+	/** At a `$` or a backtick. A `$( )` outside quotes holds commands, which are logged but get no `heavy`. */
 	function expansion(word: Word, inQuotes: boolean): void {
 		const start = pos;
 		if (text[pos] === "`") {
@@ -95,6 +98,7 @@ function parse(text: string): Word[][] {
 			const kept = commands.length;
 			list(")");
 			if (inQuotes) commands.length = kept;
+			else for (const words of commands.slice(kept)) captured.add(words);
 		} else if (text.startsWith("${", pos)) {
 			pos++;
 			group("{", "}");
@@ -538,7 +542,7 @@ export function rewrite(command: string): string {
 	if (commands.some(dropsPath) || commands.some(entersIntegration)) return command;
 	const parts: string[] = [];
 	let from = 0;
-	for (const at of commands.flatMap((words) => place(words) ?? []).sort((a, b) => a - b)) {
+	for (const at of commands.flatMap((words) => (captured.has(words) ? [] : (place(words) ?? []))).sort((a, b) => a - b)) {
 		parts.push(command.slice(from, at));
 		from = at;
 	}
