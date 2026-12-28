@@ -118,6 +118,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["change repos only in a worktree on its own branch", "never edit, commit or push the primary checkout"],
 		body: [
 			"Change repos only in a worktree on its own branch, even a one-line fix, never the primary checkout. Read-only work: anywhere.",
+			"PRs open as drafts; ready or merge only when asked to ship.",
 			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`, at the path it reports. No repo or tool: stop and ask.",
 			"A repo a context file exempts (live config like dotfiles) changes as it says.",
 			"No `git stash` in a worktree: all worktrees share one stash.",
