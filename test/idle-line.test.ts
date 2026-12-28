@@ -133,6 +133,9 @@ test("a pipe as the line, and entries that are none, count for nothing", (t) => 
 	rmSync(file);
 	writeFileSync(file, JSON.stringify([null, ...bad.map((field, i) => ({ ...good, id: String(i), ...field }))]));
 	assert.equal(turn(sleeper(t)), "next 1\n");
+
+	writeFileSync(file, JSON.stringify([null, good]));
+	assert.equal(turn(sleeper(t)), "wait 1 1\n", "the sound entry beside a null one still counts");
 });
 
 test("of a waiter's two entries the one in the private file counts when it is newer", (t) => {
