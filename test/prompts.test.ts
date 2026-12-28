@@ -344,8 +344,9 @@ test("shippediduda's reachability loop exits zero once the forge answers and non
 	}
 });
 
-test("shippediduda's overlap check dates the fork before a later merge of <default>", () => {
-	const counts = shipSnippet("<mergeCommit.oid>").replaceAll("<default>", "main");
+test("shippediduda's overlap check finds its fork point and distinguishes a merged PR already in the branch", () => {
+	const counts = shipSnippet("<mergeCommit.oid> \"$(git rev-list").replaceAll("<default>", "main");
+	const inBranch = shipSnippet("git merge-base --is-ancestor <mergeCommit.oid> HEAD");
 	const fork = counts.match(/"(\$\(git rev-list[^"]+)"/)?.[1];
 	assert.ok(fork, "the check computes the fork point itself");
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-fork-"));
@@ -371,6 +372,12 @@ test("shippediduda's overlap check dates the fork before a later merge of <defau
 		const isDuplicate = (oid: string) => sh(work, counts.replace("<mergeCommit.oid>", oid)).status !== 0;
 		assert.equal(isDuplicate(after), true, "a PR merged after the fork counts");
 		assert.equal(isDuplicate(before), false, "a PR merged before the fork is work the branch builds on");
+		const alreadyInBranch = (oid: string) => sh(work, inBranch.replace("<mergeCommit.oid>", oid)).status === 0;
+		assert.equal(alreadyInBranch(after), true, "the merged PR is in the branch after <default> was merged");
+		const unmerged = commit(other, "merged-elsewhere");
+		gitIn(other, "push -q origin HEAD:main");
+		gitIn(work, "fetch -q origin");
+		assert.equal(alreadyInBranch(unmerged), false, "a PR not merged into this branch is not in it");
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -387,5 +394,108 @@ test("every Pibbi skill's frontmatter is valid YAML, so pi loads the skill", asy
 		const fm = parse(head) as { name?: string; description?: string };
 		assert.equal(fm.name, name, `${name}: name`);
 		assert.ok(fm.description, `${name}: description`);
+	}
+});
+
+test("shippediduda reads a repo's risky kinds of change from <default>, and fails when they cannot be read (Pibbi #788)", () => {
+	const block = [...shipFile("SKILL.md").matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((code) => code.includes("riskyChanges"));
+	assert.equal(block.length, 1);
+	const read = block[0].replaceAll("<default>", "main");
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-risk-"));
+	try {
+		gitIn(root, "init -q --bare -b main origin.git");
+		gitIn(root, "clone -q origin.git work");
+		const work = path.join(root, "work");
+		const push = (settings?: string) => {
+			if (settings !== undefined) {
+				fs.mkdirSync(path.join(work, ".pi"), { recursive: true });
+				fs.writeFileSync(path.join(work, ".pi", "settings.json"), settings);
+				gitIn(work, "add .pi");
+			}
+			gitIn(work, "commit -q --allow-empty -m s");
+			gitIn(work, "push -q origin HEAD:main");
+		};
+		const run = () => sh(work, read);
+		push();
+		assert.deepEqual([run().status, run().stdout], [0, ""], "no settings file: no list");
+		push('{"pibbi":{}}');
+		assert.deepEqual([run().status, run().stdout], [0, ""], "no list");
+		push('{"pibbi":{"riskyChanges":["production","data deletion"]}}');
+		// The branch's own copy does not count.
+		fs.writeFileSync(path.join(work, ".pi", "settings.json"), "{}");
+		assert.deepEqual([run().status, run().stdout], [0, "production\ndata deletion\n"]);
+		push("not json");
+		assert.notEqual(run().status, 0, "unreadable settings are not an empty list");
+		gitIn(work, "remote set-url origin ../gone.git");
+		assert.notEqual(run().status, 0, "a failed fetch is not an empty list");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("shippediduda's overlap check sees ticket branches and conflict resolutions, not what <default> brought (Pibbi #788)", () => {
+	const files = shipSnippet("--remerge-diff --name-only").replaceAll("<default>", "main");
+	const hunks = shipSnippet("--remerge-diff -U0").replaceAll("<default>", "main");
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-own-"));
+	try {
+		gitIn(root, "init -q --bare -b main origin.git");
+		gitIn(root, "clone -q origin.git work");
+		gitIn(root, "clone -q origin.git other");
+		const work = path.join(root, "work");
+		const other = path.join(root, "other");
+		const commit = (cwd: string, file: string, text: string) => {
+			fs.writeFileSync(path.join(cwd, file), text);
+			gitIn(cwd, `add ${file}`);
+			gitIn(cwd, `commit -q -m ${file}`);
+		};
+		const lines = (first: string) => `${first}\ntwo\nthree\n`;
+		commit(work, "clash.txt", lines("one"));
+		commit(work, "same.txt", lines("one"));
+		gitIn(work, "push -q origin HEAD:main");
+		gitIn(work, "checkout -q -b spec");
+		commit(work, "clash.txt", lines("spec"));
+		commit(work, "same.txt", lines("identical"));
+		gitIn(work, "checkout -q -b ticket");
+		commit(work, "ticket.txt", "ticket\n");
+		gitIn(work, "checkout -q spec");
+		gitIn(work, "merge -q --no-ff --no-edit ticket");
+		gitIn(other, "pull -q origin main");
+		commit(other, "clash.txt", lines("main"));
+		commit(other, "same.txt", lines("identical"));
+		commit(other, "theirs.txt", "theirs\n");
+		gitIn(other, "push -q origin HEAD:main");
+		gitIn(work, "fetch -q origin");
+		assert.notEqual(sh(work, "git merge --no-edit origin/main").status, 0, "clash.txt conflicts");
+		commit(work, "clash.txt", lines("resolved"));
+		assert.deepEqual(sh(work, files).stdout.trim().split("\n"), ["clash.txt", "same.txt", "ticket.txt"]);
+		const of = (file: string) => sh(work, hunks.replace("<file>", file)).stdout;
+		assert.match(of("clash.txt"), /^\+resolved$/m, "the conflict resolution is own work");
+		assert.match(of("same.txt"), /^\+identical$/m, "a change <default> also has stays visible");
+		assert.match(of("ticket.txt"), /^\+ticket$/m, "a merged ticket branch is own work");
+		assert.doesNotMatch(of("theirs.txt"), /^diff /m, "what <default> brought is not");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("shippediduda's cleanup fetch tells a branch the forge deleted from a fetch that failed (Pibbi #788)", () => {
+	const block = [...shipFile("CLEANUP.md").matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]);
+	assert.equal(block.length, 1);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-clean-"));
+	try {
+		gitIn(root, "init -q --bare -b main origin.git");
+		gitIn(root, "clone -q origin.git work");
+		const work = path.join(root, "work");
+		gitIn(work, "commit -q --allow-empty -m base");
+		gitIn(work, "push -q origin HEAD:main HEAD:feature");
+		const run = (branch = "feature") => sh(work, block[0].replace("<headRefName>", branch));
+		assert.deepEqual([run().status, run().stdout], [0, "present\n"]);
+		gitIn(work, "push -q origin --delete feature");
+		assert.deepEqual([run().status, run().stdout], [0, "deleted\n"]);
+		gitIn(work, "remote set-url origin ../gone.git");
+		assert.notEqual(run().status, 0);
+		assert.equal(run().stdout, "", "any other fetch error is neither");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
