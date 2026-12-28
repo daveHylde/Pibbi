@@ -573,8 +573,9 @@ rewritten.
 
 - The list of tests and builds is [`scripts/heavy-rewrite.ts`](scripts/heavy-rewrite.ts). Lint, formatting and type
   checks are not on it.
-- Unchanged: a command that has `heavy`, anything in quotes, `$(...)` inside quotes or a heredoc (`bash -c 'npm test'`:
-  type `heavy` there yourself), and a command that cannot be read for certain.
+- Unchanged: a command that has `heavy`, anything in quotes, backticks, `$(...)` or a heredoc, `make` and `gradlew`,
+  and a command that cannot be read for certain. For a test or build there (`bash -c 'npm test'`, say), type `heavy`
+  yourself.
 - Jobbi's integration tests and `check:fast` take their slot themselves. `nx` `test` targets and `check:fix` get `heavy`
   only where every project or file is named in full and none can be the integration tests, and a command that `cd`s
   into them is unchanged.
