@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "./expect.ts";
@@ -42,6 +42,11 @@ const TEST_SCRIPT = (calls: string) => `echo "tests heavy=$FAKE_HEAVY" >> "${cal
 // PATH without the machine's own heavy, so no test depends on it.
 const PATH_WITHOUT_HEAVY = (process.env.PATH ?? "").split(delimiter).filter((dir) => !existsSync(join(dir, "heavy"))).join(delimiter);
 
+// Everything scripts/slim-sync and its stubs run. A fixture without wt gets a PATH of symlinks to these,
+// wt left out: on this machine wt lives beside them in /usr/bin, so no directory filter can hide it.
+const RUN_TOOLS = ["bash", "sh", "readlink", "dirname", "mkdir", "flock", "date", "jq", "git", "awk", "tr", "head", "cat", "cp", "rm", "touch", "tail", "timeout", "grep", "node", "npm"];
+const RUN_TOOL_PATHS = execFileSync("sh", ["-c", `command -v ${RUN_TOOLS.join(" ")}`], { encoding: "utf8" }).trim().split("\n");
+
 const GH_STUB = `#!/usr/bin/env bash
 echo "gh $*" >> "$T/calls.log"
 if [[ $1 == pr && $2 == list ]]; then cat "$T/open-prs.json" 2>/dev/null || echo '[]'; exit 0; fi
@@ -71,11 +76,11 @@ function sh(cwd: string, ...args: string[]) {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
-function fixture(options: { git: boolean; heavy?: boolean }) {
+function fixture(options: { git: boolean; heavy?: boolean; wt?: boolean }) {
 	const t = tmpDir("slim-sync-");
 	const bin = join(t, "bin");
 	mkdirSync(bin);
-	for (const [name, body] of [["pi", PI_STUB], ["gh", GH_STUB], ["wt", WT_STUB], ["go", "#!/bin/sh\n"], ...(options.heavy ? [["heavy", HEAVY_STUB]] : [])]) {
+	for (const [name, body] of [["pi", PI_STUB], ["gh", GH_STUB], ...(options.wt === false ? [] : [["wt", WT_STUB]]), ["go", "#!/bin/sh\n"], ...(options.heavy ? [["heavy", HEAVY_STUB]] : [])]) {
 		writeFileSync(join(bin, name), body);
 		chmodSync(join(bin, name), 0o755);
 	}
@@ -99,10 +104,17 @@ function fixture(options: { git: boolean; heavy?: boolean }) {
 		sh(root, "remote", "add", "origin", join(t, "remote.git"));
 		sh(root, "push", "-q", "-u", "origin", "main");
 	}
+	let path = `${bin}:${PATH_WITHOUT_HEAVY}`;
+	if (options.wt === false) {
+		const tools = join(t, "tools");
+		mkdirSync(tools);
+		RUN_TOOLS.forEach((name, i) => symlinkSync(RUN_TOOL_PATHS[i], join(tools, name)));
+		path = `${bin}:${tools}`;
+	}
 	const env = {
 		...process.env,
 		T: t,
-		PATH: `${bin}:${PATH_WITHOUT_HEAVY}`,
+		PATH: path,
 		PI_CODING_AGENT_DIR: join(t, "agent"),
 		XDG_STATE_HOME: join(t, "state"),
 		XDG_RUNTIME_DIR: t,
@@ -117,7 +129,7 @@ function fixture(options: { git: boolean; heavy?: boolean }) {
 	const run = (...args: string[]) => spawnSync(join(root, "scripts", "slim-sync"), args, { env, encoding: "utf8", timeout: 120_000 });
 	const calls = () => (existsSync(join(t, "calls.log")) ? readFileSync(join(t, "calls.log"), "utf8") : "");
 	const log = () => readFileSync(join(t, "state", "slim-sync.log"), "utf8");
-	return { t, bin, root, run, calls, log };
+	return { t, bin, root, env, run, calls, log };
 }
 
 test("drift in a dev checkout becomes a PR on a slim-sync/* branch; main is never committed to", () => {
@@ -263,4 +275,56 @@ test("the checkout slim-sync runs from does not move, and the worktree gets its 
 	expect(`${result.status} ${result.stderr}`).toBe("0 ");
 	expect(sh(fx.root, "rev-parse", "HEAD")).toBe(head);
 	expect(fx.calls()).toMatch(/^npm ci .*pibbi\.slim-sync-9\.9\.9$/m);
+});
+
+// Real git except one worktree subcommand: `list` prints nothing, so slim-sync finds no worktree
+// path; `remove` fails, so the cleanup cannot remove the worktree. Everything else delegates.
+const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+const GIT_STUB = (subcommand: string, status: number) =>
+	`#!/usr/bin/env bash\nif [[ " $* " == *" worktree ${subcommand} "* ]]; then exit ${status}; fi\nexec "${REAL_GIT}" "$@"\n`;
+
+// npm ci only makes the worktree's node_modules, so a run does not wait on the network.
+const NPM_CI_STUB = `#!/bin/sh\nif [ "$1" = ci ]; then mkdir node_modules; exit; fi\nPATH="\${PATH#*:}" exec npm "$@"\n`;
+
+test("without wt, a failed run removes its worktree and branch with git", () => {
+	const fx = fixture({ git: true, wt: false });
+	expect(spawnSync("sh", ["-c", "command -v wt"], { env: fx.env }).status).not.toBe(0);
+	writeFileSync(join(fx.bin, "npm"), NPM_CI_STUB, { mode: 0o755 });
+	writeFileSync(join(fx.bin, "timeout"), TIMED_OUT_STUB, { mode: 0o755 });
+	const result = fx.run();
+	expect(result.status).toBe(1);
+	expect(result.stderr).toMatch(/typecheck or tests timed out/);
+	expect(fx.log()).toMatch(/cleaning up failed run: .*slim-sync-9\.9\.9 \(slim-sync\/9\.9\.9\)/);
+	expect(fx.calls()).not.toMatch(/^wt /m);
+	expect(spawnSync("git", ["-C", fx.root, "show-ref", "--verify", "--quiet", "refs/heads/slim-sync/9.9.9"]).status).not.toBe(0);
+	expect(sh(fx.root, "worktree", "list", "--porcelain")).not.toMatch(/refs\/heads\/slim-sync\//);
+	expect(existsSync(`${fx.root}.slim-sync-9.9.9`)).toBe(false);
+});
+
+test("without wt, a failed run with no worktree path found cleans the derived path", () => {
+	const fx = fixture({ git: true, wt: false });
+	writeFileSync(join(fx.bin, "git"), GIT_STUB("list", 0), { mode: 0o755 });
+	const result = fx.run();
+	expect(result.status).toBe(1);
+	expect(result.stderr).toMatch(/no worktree found for slim-sync\/9\.9\.9/);
+	expect(result.stderr).not.toMatch(/could not remove/);
+	// WT was empty at cleanup, so the echo names the branch and the derived path guess removed the worktree.
+	expect(fx.log()).toMatch(/cleaning up failed run: slim-sync\/9\.9\.9 \(slim-sync\/9\.9\.9\)/);
+	expect(spawnSync("git", ["-C", fx.root, "show-ref", "--verify", "--quiet", "refs/heads/slim-sync/9.9.9"]).status).not.toBe(0);
+	expect(sh(fx.root, "worktree", "list", "--porcelain")).not.toMatch(/refs\/heads\/slim-sync\//);
+	expect(existsSync(`${fx.root}.slim-sync-9.9.9`)).toBe(false);
+});
+
+test("without wt, a cleanup that cannot remove the worktree says so and leaves it and the branch", () => {
+	const fx = fixture({ git: true, wt: false });
+	writeFileSync(join(fx.bin, "npm"), NPM_CI_STUB, { mode: 0o755 });
+	writeFileSync(join(fx.bin, "timeout"), TIMED_OUT_STUB, { mode: 0o755 });
+	writeFileSync(join(fx.bin, "git"), GIT_STUB("remove", 1), { mode: 0o755 });
+	const result = fx.run();
+	expect(result.status).toBe(1);
+	expect(result.stderr).toMatch(/could not remove slim-sync\/9\.9\.9; remove its worktree and branch manually/);
+	expect(fx.log()).toMatch(/cleaning up failed run/);
+	expect(existsSync(`${fx.root}.slim-sync-9.9.9`)).toBe(true);
+	expect(spawnSync("git", ["-C", fx.root, "show-ref", "--verify", "--quiet", "refs/heads/slim-sync/9.9.9"]).status).toBe(0);
+	expect(sh(fx.root, "worktree", "list", "--porcelain")).toMatch(/refs\/heads\/slim-sync\/9\.9\.9/);
 });
