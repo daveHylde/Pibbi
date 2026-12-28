@@ -1,4 +1,4 @@
-/** Puts `forge` (scripts/bin) on the PATH of the session, and so of every command and subagent it starts. */
+/** Puts scripts/bin (`forge`, `pibbi-update`) on the PATH of the session, and so of every command and subagent it starts. */
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
