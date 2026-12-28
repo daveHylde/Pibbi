@@ -116,6 +116,8 @@ async function runSelfPromptSession(): Promise<RunResult> {
 			stdio: ["pipe", "pipe", "pipe"],
 			env: {
 				...process.env,
+				// jiti compiles the extensions itself: its offsets would spoil the suite's coverage.
+				NODE_V8_COVERAGE: undefined,
 				PI_CODING_AGENT_DIR: agentDir,
 				PI_SKIP_VERSION_CHECK: "1",
 				PIBBI_SELF_PROMPT_CAPTURE: captureFile,
