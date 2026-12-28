@@ -153,7 +153,7 @@ test("drift in a dev checkout becomes a PR on a slim-sync/* branch; main is neve
 
 	const calls = fx.calls();
 	expect(calls).toMatch(/^test:go$/m); // `npm test` leaves the Go tests out
-	expect(calls).toMatch(/gh pr create .*--base main .*--head slim-sync\/9\.9\.9/);
+	expect(calls).toMatch(/gh pr create --draft .*--base main .*--head slim-sync\/9\.9\.9/);
 	// Both the check and the fix run on the session's own model.
 	const runs = calls.split("\n").filter((l) => l.startsWith("pi -p"));
 	expect(runs.length).toBeGreaterThanOrEqual(3);

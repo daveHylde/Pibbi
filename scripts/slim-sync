@@ -209,7 +209,7 @@ The headless fix agent ($(IFS=' '; echo "${MODEL_ARGS[*]:-pi default model}")) r
 
 Versions:
 $(versions)"
-url=$(cd "$WT" && gh pr create --base "$base" --head "$branch" --title "fix(slim): sync overrides with upstream" --body "$body") ||
+url=$(cd "$WT" && gh pr create --draft --base "$base" --head "$branch" --title "fix(slim): sync overrides with upstream" --body "$body") ||
 	fail "gh pr create failed (branch $branch pushed)"
 echo "OK: opened $url for $keys"
 exit 0

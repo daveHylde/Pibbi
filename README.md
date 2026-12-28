@@ -1467,7 +1467,9 @@ It is strict once any of these holds:
 - a changed path (a renamed file's old name too) is a built-in strict path:
   migrations, CI config, infrastructure and deploy, auth and secrets. Docs do
   not count, agent prompts do. This verify-gate group is separate from
-  `/shippediduda`'s repo-declared `needs-human` shipping review;
+  `/shippediduda`'s repo-declared `needs-human` shipping review, whose kinds
+  of change a repo lists in words in `.pi/settings.json`, read on its default
+  branch: `{ "pibbi": { "riskyChanges": ["database schema and data"] } }`;
 - a changed path matches the repo's `strictPaths`;
 - a reviewer says so. Each ends its report with `STRICT: yes` or `STRICT: no`;
   any `yes`, or a missing or unclear line, counts (a reviewer that never started

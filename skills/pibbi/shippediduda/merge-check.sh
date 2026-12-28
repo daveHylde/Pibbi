@@ -3,15 +3,11 @@
 #   merge-check.sh [--approved <change>] <pr>
 # Run from the repo's checkout. One stdout line, and an exit code:
 #   0 merge #N <sha> / merged #N       no train holds the merge (CI green on <sha>) / the PR already merged
-#   3 train #N                         a running train, local or remote, owns the merge
+#   3 train #N                         a running train owns the merge
 #   1 held #N: ...                     a draft, closed PR, red CI, or a needs-human, on-hold or merge-later label stops it
-#   2                                  bad arguments, or the forge, train service or state directory failed
+#   2                                  bad arguments, or the forge or the state directory failed
 # --approved <change> records the verify round's approval (the <change> id its verify line gave) in the train's
 # state dir; a PR whose diff has changed since puts needs-human back instead of merging unseen work.
-# A remote train configured in $state/remote-train (a URL, one line) is asked before any local lock check;
-# unreachable → exit 2, never a silent merge. The status format it returns is pending #782 (train on the Gitea
-# node); until then any configured URL that answers blocks the direct merge rather than silently bypassing a
-# train on another machine.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/../merge-train/pr-lib.sh"
@@ -69,25 +65,6 @@ if [ -n "$flagged" ]; then
 fi
 
 mkdir -p "$state" || { echo "cannot read the merge-train state for $repo" >&2; exit 2; }
-
-# A remote train, configured by URL in $state/remote-train, is asked before the local lock.
-# Fail closed: unreachable or an answer that is not a clear "not running" stops the merge.
-# The status format is pending #782; until a train service exists, any configured URL that does not
-# answer cleanly blocks the direct merge rather than silently bypassing a train on another machine.
-if [ -f "$state/remote-train" ]; then
-  remote_url=$(head -1 "$state/remote-train")
-  if [ -n "$remote_url" ]; then
-    remote_answer=$(curl -sf --max-time 5 "$remote_url" 2>"$errors") || {
-      cat "$errors" >&2
-      echo "cannot reach the configured merge train at $remote_url for $repo; not merging" >&2
-      exit 2
-    }
-    # Pending #782: the service's status format. Until then, any answer blocks the direct path.
-    echo "a merge train is configured at $remote_url for $repo; its status format is pending #782, so the direct merge is refused" >&2
-    echo "train #$pr"
-    exit 3
-  fi
-fi
 
 exec 8>"$state/lock" || { echo "cannot read the merge-train lock for $repo" >&2; exit 2; }
 if ! flock -n 8; then

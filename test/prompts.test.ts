@@ -398,3 +398,39 @@ test("every Pibbi skill's frontmatter is valid YAML, so pi loads the skill", asy
 		assert.ok(fm.description, `${name}: description`);
 	}
 });
+
+test("shippediduda reads a repo's risky kinds of change from <default>, and fails when they cannot be read (Pibbi #788)", () => {
+	const block = [...shipFile("SKILL.md").matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((code) => code.includes("riskyChanges"));
+	assert.equal(block.length, 1);
+	const read = block[0].replaceAll("<default>", "main");
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-risk-"));
+	try {
+		gitIn(root, "init -q --bare -b main origin.git");
+		gitIn(root, "clone -q origin.git work");
+		const work = path.join(root, "work");
+		const push = (settings?: string) => {
+			if (settings !== undefined) {
+				fs.mkdirSync(path.join(work, ".pi"), { recursive: true });
+				fs.writeFileSync(path.join(work, ".pi", "settings.json"), settings);
+				gitIn(work, "add .pi");
+			}
+			gitIn(work, "commit -q --allow-empty -m s");
+			gitIn(work, "push -q origin HEAD:main");
+		};
+		const run = () => sh(work, read);
+		push();
+		assert.deepEqual([run().status, run().stdout], [0, ""], "no settings file: no list");
+		push('{"pibbi":{}}');
+		assert.deepEqual([run().status, run().stdout], [0, ""], "no list");
+		push('{"pibbi":{"riskyChanges":["production","data deletion"]}}');
+		// The branch's own copy does not count.
+		fs.writeFileSync(path.join(work, ".pi", "settings.json"), "{}");
+		assert.deepEqual([run().status, run().stdout], [0, "production\ndata deletion\n"]);
+		push("not json");
+		assert.notEqual(run().status, 0, "unreadable settings are not an empty list");
+		gitIn(work, "remote set-url origin ../gone.git");
+		assert.notEqual(run().status, 0, "a failed fetch is not an empty list");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});

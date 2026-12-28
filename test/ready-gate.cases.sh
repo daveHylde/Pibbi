@@ -47,13 +47,7 @@ esac
 [ -f "$T/gh/$f" ] && jq -rc "$q" "$T/gh/$f"
 EOF
   printf '#!/bin/bash\necho "$*" >>"$T/sleep.log"\n' >"$T/bin/sleep"
-  # A fake curl: fails when $T/gh/fail-curl exists, else prints $T/gh/curl-answer (default "not-running").
-  cat >"$T/bin/curl" <<'EOF'
-#!/bin/bash
-[ -f "$T/gh/fail-curl" ] && { echo "curl: (7) Failed to connect" >&2; exit 7; }
-cat "$T/gh/curl-answer" 2>/dev/null || echo "not-running"
-EOF
-  chmod +x "$T/bin/gh" "$T/bin/sleep" "$T/bin/curl"
+  chmod +x "$T/bin/gh" "$T/bin/sleep"
   auto_merge true
   ready_pr 12
 }
@@ -843,29 +837,6 @@ test_merge_check_missing_ci_holds() {
   [ "$CODE" = 1 ] || fail "exit $CODE, not held (1): $OUT"
   [[ $OUT == *"CI is not green"* ]] || fail "stdout: $OUT"
   merged && fail "the check merged a PR with no CI"
-  true
-}
-
-test_merge_check_remote_train_unreachable_exits_2() {
-  setup_gate
-  mkdir -p "$T/state/merge-train/o_r"
-  echo "https://train.example.com/status" >"$T/state/merge-train/o_r/remote-train"
-  touch "$T/gh/fail-curl"
-  run_check 12
-  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
-  [[ $OUT == *"cannot reach the configured merge train"* ]] || fail "stdout: $OUT"
-  merged && fail "the check merged past an unreachable train"
-  true
-}
-
-test_merge_check_remote_train_configured_defers() {
-  setup_gate
-  mkdir -p "$T/state/merge-train/o_r"
-  echo "https://train.example.com/status" >"$T/state/merge-train/o_r/remote-train"
-  echo "running" >"$T/gh/curl-answer"
-  run_check 12
-  [ "$CODE" = 3 ] && [[ $OUT == *"train #12"* ]] || fail "exit $CODE: $OUT"
-  merged && fail "the check merged past a configured remote train"
   true
 }
 
