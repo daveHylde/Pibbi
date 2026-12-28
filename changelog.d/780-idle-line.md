@@ -6,6 +6,6 @@
   so 12 waiting jobs use under 0.2 cores together. The line is shared in `sizes/line.json` beside the slots, and
   `slots.ts status --json` lists every user's waiting jobs, each with `saving` when room is held for it. Verified by
   `test/slot-line.test.ts` and `test/idle-line.test.ts`.
-- **Breaking: Upgrade dotfiles after Pibbi (#780).** The rest is in dotfiles' `heavy`: `heavy --status`, no new job under kernel memory pressure or with too little memory
+- **Update dotfiles after Pibbi (#780).** The rest is in dotfiles' `heavy`: `heavy --status`, no new job under kernel memory pressure or with too little memory
 available, and a changed `XDG_CONFIG_HOME` no longer changes the machine's numbers. Run `pi update` first, then update
 dotfiles, then run dotfiles' `system/ci-runner/setup` again where there is a CI runner.
