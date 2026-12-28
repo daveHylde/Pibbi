@@ -6,7 +6,9 @@
  * `before_provider_request` extension hook. The payload before and after
  * onPayload is appended as JSONL to `PIBBI_SELF_PROMPT_CAPTURE` so the
  * integration test can assert what the hook restored. No model, no network, no
- * credentials: the stream answers a canned "ok".
+ * credentials: the stream answers a canned "ok". A session_before_compact
+ * handler supplies a deterministic summary so the integration test can drive
+ * a real compaction without a summarization model.
  *
  *   PIBBI_SELF_PROMPT_CAPTURE=<path>   JSONL capture file
  */
@@ -22,6 +24,12 @@ import {
 
 interface SelfPromptApi {
 	registerProvider(name: string, config: unknown): void;
+	on(
+		name: "session_before_compact",
+		handler: (event: {
+			preparation: { firstKeptEntryId: string; tokensBefore: number };
+		}) => unknown,
+	): void;
 }
 
 const CAPTURE_FILE = process.env.PIBBI_SELF_PROMPT_CAPTURE;
@@ -109,6 +117,14 @@ function streamSelfPrompt(model: Model<any>, context: TranscriptContext, options
 }
 
 export default function selfPromptProvider(pi: SelfPromptApi): void {
+	pi.on("session_before_compact", (event) => ({
+		compaction: {
+			summary: "Summary from a real self-prompt integration-test compaction.",
+			firstKeptEntryId: event.preparation.firstKeptEntryId,
+			tokensBefore: event.preparation.tokensBefore,
+		},
+	}));
+
 	pi.registerProvider("self-prompt", {
 		name: "Self Prompt Provider",
 		baseUrl: "http://127.0.0.1:1/v1",

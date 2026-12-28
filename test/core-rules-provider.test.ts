@@ -6,10 +6,10 @@
  * options.onPayload, which fires the before_provider_request hook. The provider
  * captures the payload before and after onPayload to a JSONL file; the test
  * asserts the hook restored the enabled core rules and the skill list, and
- * warned, on the first request and after a provider switch. Compaction is the
- * same per-request hook — before_provider_request fires on every request
- * regardless of what preceded it — and is covered by the unit tests in
- * test/core-rules.test.ts.
+ * warned, on the first request, after a provider switch, and after a real
+ * compaction. Project settings retain only one recent token so the RPC compact
+ * command has enough history; the extension supplies the summary to keep the
+ * test deterministic and offline.
  *
  *   node --experimental-strip-types --test test/core-rules-provider.test.ts
  */
@@ -56,6 +56,7 @@ interface RunResult {
 	captures: CaptureEntry[];
 	notifications: string[];
 	stderr: string;
+	compactions: number;
 }
 
 /** Extract the system text from a captured payload, across serialized shapes. */
@@ -83,8 +84,9 @@ function systemTextOf(payload: Record<string, unknown>): string {
 
 /**
  * Run a real pi against the Pibbi package and the self-prompt provider, drive
- * a first request and a request after a model switch, and return the provider
- * before/after-onPayload captures plus the UI notifications.
+ * a first request, a request after a model switch, and a request after real
+ * compaction, and return the provider before/after-onPayload captures plus the
+ * UI notifications.
  */
 async function runSelfPromptSession(): Promise<RunResult> {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-self-prompt-"));
@@ -93,10 +95,16 @@ async function runSelfPromptSession(): Promise<RunResult> {
 	const captureFile = path.join(root, "captures.jsonl");
 	await fs.mkdir(agentDir, { recursive: true });
 	await fs.mkdir(cwd, { recursive: true });
+	await fs.mkdir(path.join(cwd, ".pi"), { recursive: true });
+	await fs.writeFile(
+		path.join(cwd, ".pi", "settings.json"),
+		JSON.stringify({ compaction: { keepRecentTokens: 1 } }),
+	);
 
 	const pi = resolvePi();
 	let stderr = "";
 	const notifications: string[] = [];
+	let compactions = 0;
 
 	const child = spawn(
 		pi,
@@ -116,7 +124,8 @@ async function runSelfPromptSession(): Promise<RunResult> {
 	try {
 		await new Promise<void>((resolve, reject) => {
 			let buffer = "";
-			// Steps: 0=set self-1, 1=prompt(first), 2=set self-2, 3=prompt(switch), 4=done.
+			// Steps: 0=set self-1, 1=prompt(first), 2=set self-2, 3=prompt(switch),
+			// 4=compact, 5=prompt(after compaction), 6=done.
 			let step = 0;
 			let settleWait = false;
 			const timer = setTimeout(() => {
@@ -147,6 +156,12 @@ async function runSelfPromptSession(): Promise<RunResult> {
 					send({ type: "prompt", message: "after switch" });
 				} else if (step === 4) {
 					step = 5;
+					send({ type: "compact" });
+				} else if (step === 5) {
+					step = 6;
+					settleWait = true;
+					send({ type: "prompt", message: "after compaction" });
+				} else if (step === 6) {
 					finish();
 				}
 			};
@@ -156,7 +171,7 @@ async function runSelfPromptSession(): Promise<RunResult> {
 			});
 			child.on("error", (error) => finish(error));
 			child.on("close", (code) => {
-				if (step < 5) finish(new Error("pi exited (code " + code + ") at step " + step + ". stderr:\n" + stderr));
+				if (step < 6) finish(new Error("pi exited (code " + code + ") at step " + step + ". stderr:\n" + stderr));
 			});
 
 			const send = (cmd: Record<string, unknown>): void => {
@@ -197,7 +212,8 @@ async function runSelfPromptSession(): Promise<RunResult> {
 						return;
 					}
 
-					if (command === "set_model") {
+					if (command === "set_model" || command === "compact") {
+						if (command === "compact") compactions += 1;
 						advance();
 					}
 				}
@@ -221,7 +237,7 @@ async function runSelfPromptSession(): Promise<RunResult> {
 	}
 
 	await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-	return { captures, notifications, stderr };
+	return { captures, notifications, stderr, compactions };
 }
 
 /** The enabled (non-opt-in) core rules that must be present in the outbound text. */
@@ -235,16 +251,18 @@ function carries(sent: string, rule: (typeof CORE_RULES)[number]): boolean {
 	return text.includes(norm(rule.body));
 }
 
-test("self-prompt provider: core rules and skill list are restored on first request and after a provider switch", async () => {
-	const { captures, notifications } = await runSelfPromptSession();
+test("self-prompt provider: core rules and skill list are restored on first request, after a provider switch, and after compaction", async () => {
+	const { captures, notifications, compactions } = await runSelfPromptSession();
 
 	const afters = captures.filter((c) => c.phase === "after_onPayload");
 	const befores = captures.filter((c) => c.phase === "before_onPayload");
 	const errors = captures.filter((c) => c.phase === "error");
 
 	expect(errors.length).toBe(0);
-	expect(befores.length).toBe(2);
-	expect(afters.length).toBe(2);
+	expect(compactions).toBe(1);
+	expect(befores.length).toBe(3);
+	expect(afters.length).toBe(3);
+	expect(JSON.stringify(befores[2].payload)).toContain("after compaction");
 
 	// The provider built its own system prompt: no Pibbi sections, no skill list.
 	for (const before of befores) {
@@ -264,7 +282,7 @@ test("self-prompt provider: core rules and skill list are restored on first requ
 	// The warning fired on each request, naming rules and the skill list,
 	// never prompt contents.
 	const warnings = notifications.filter((n) => n.includes("core-rules:"));
-	expect(warnings.length).toBe(2);
+	expect(warnings.length).toBe(3);
 	for (const warning of warnings) {
 		expect(warning).toContain("core rule(s) re-added:");
 		expect(warning).toContain("skill list");
