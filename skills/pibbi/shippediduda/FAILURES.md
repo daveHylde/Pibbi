@@ -21,7 +21,7 @@ Keep both sides' intent. No refactors, formatting sweeps or renames. Regenerate 
 | CI pending                                           | one bounded wait (8.1)                                                                     |
 | CI failing, or `UNSTABLE`                            | 8.1                                                                                        |
 | New comments, unresolved threads                     | 8.2–8.5                                                                                    |
-| The review bot (8.1) is not done                     | 8.1                                                                                        |
+| The review bot (8.1) is not done                     | 8.1; it skips drafts → its wait comes after step 9 marks the PR ready                      |
 | `BEHIND` or `DIRTY` (direct path)                    | step 7's merge, step 4's gate if it touched PR files, gated push, one CI wait               |
 | `UNKNOWN` (the forge still computing)                | re-query after a minute; still unknown after 5 is a blocker                                |
 | `BLOCKED` (required approval or rule you can't meet) | blocker                                                                                    |
