@@ -14,3 +14,8 @@ export function findHeavy(path: string | undefined): string | undefined {
 	}
 	return undefined;
 }
+
+export const HEAVY_REFUSAL = "not run: tests take one heavy slot, else each Gitea test queues a job of its own. Put `heavy` in front of the whole command, e.g. `heavy npm run check:diff`.";
+
+/** Whether this test run must be put under `heavy` before it starts any job. */
+export const outsideHeavy = (env: NodeJS.ProcessEnv = process.env): boolean => !env.HEAVY_SLOT && !env.CI && findHeavy(env.PATH) !== undefined;

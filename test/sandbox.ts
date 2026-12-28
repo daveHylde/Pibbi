@@ -7,6 +7,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cleanCoverage } from "./coverage.ts";
 
 // RUNNER_TRACKING_ID: the CI runner finds (and names, then ends) the processes a job left over by it.
 const KEEP = new Set(["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "SHELL", "NODE_V8_COVERAGE", "NODE_TEST_CONTEXT", "CI", "DOCKER_HOST", "DOCKER_CONTEXT", "HEAVY_SLOT", "RUNNER_TRACKING_ID"]);
@@ -23,11 +24,16 @@ function stop(): void {
 	try {
 		pids = readdirSync("/proc").filter((p) => /^\d+$/.test(p) && Number(p) !== process.pid);
 	} catch {} // coverage-ignore: no /proc (macOS)
+	const killed: number[] = [];
 	for (const pid of pids) {
 		try {
-			if (readFileSync(`/proc/${pid}/environ`, "utf8").includes(`=${ROOT}`)) process.kill(Number(pid), "SIGKILL");
+			if (readFileSync(`/proc/${pid}/environ`, "utf8").includes(`=${ROOT}`)) {
+				process.kill(Number(pid), "SIGKILL");
+				killed.push(Number(pid));
+			}
 		} catch {} // gone meanwhile, or another user's
 	}
+	for (const pid of killed) cleanCoverage(pid);
 }
 
 process.on("exit", () => {
