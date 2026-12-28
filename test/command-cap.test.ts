@@ -607,13 +607,14 @@ function fakeTmp(t: test.TestContext, options: { bytes?: number; files?: number;
 	};
 	t.after(() => {
 		capSettings.tmp = undefined;
+		Object.assign((globalThis as any)[Symbol.for("pibbi.command-cap.tmp")], { quiet: 0, warned: new WeakSet() });
 		rmSync(folder, { recursive: true, force: true });
 	});
 	return tmp;
 }
 const write = (file: string, kb: number) => `head -c ${kb}k /dev/zero >${file}`;
 const fillStop = (resource: string) => `Stopped: the command was filling /tmp, which reached 90% of its ${resource}. All its processes were killed. Its files are still there: delete them.`;
-const WARNING = "Which command fills it is unclear, so none was stopped.";
+const WARNING = "No running command is clearly what fills it, so none was stopped.";
 
 test("a command that fills /tmp's space is stopped and its result says so; its files stay", scoped, async (t) => {
 	const tmp = fakeTmp(t);
@@ -682,6 +683,60 @@ test("a command that writes to another tmpfs while /tmp is nearly full is not st
 	assert.equal(result.text, "over\n");
 	assert.equal(wakes().length, 1, `${wakes()}`);
 	assert.ok(wakes()[0].includes(WARNING), wakes()[0]);
+});
+
+test("a command that starts when /tmp is over 90% full, and fills the rest, is stopped", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	tmp.old = 9300 * 1024;
+	const result = await run(`${write(`${tmp.folder}/rest`, 500)}; sleep 30`);
+	assert.ok(result.text.includes(fillStop("space")), result.text);
+});
+
+test("only what a command wrote lately counts against it", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	capSettings.tmp!.period = 200;
+	const late = join(dir, unique());
+	// Most of /tmp is this command's, but what fills it at the end is not.
+	Object.defineProperty(tmp, "old", { get: () => (existsSync(late) ? 3900 * 1024 : 0) });
+	const { session, bash, wakes } = await talkingSession();
+	const result = await run(`${write(`${tmp.folder}/early`, 5500)}; sleep 6; touch ${late}; sleep 2; echo over`, { tool: bash });
+	await session.waitForIdle();
+	assert.equal(result.text, "over\n");
+	assert.equal(wakes().length, 1, `${wakes()}`);
+});
+
+test("after a stop no session is told that nothing was stopped", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	const one = await talkingSession();
+	const other = await talkingSession();
+	const [stopped] = await Promise.all([
+		run(`sleep 1; ${write(`${tmp.folder}/big`, 9500)}; sleep 30`, { tool: one.bash }).then(async (result) => {
+			await run("sleep 2", { tool: one.bash });
+			return result;
+		}),
+		run("sleep 5", { tool: other.bash }),
+	]);
+	assert.ok(stopped.text.includes(fillStop("space")), stopped.text);
+	assert.deepEqual([...one.wakes(), ...other.wakes()], []);
+});
+
+test("a command with no session to warn runs on when /tmp is full", scoped, async (t) => {
+	fakeTmp(t).old = 9500 * 1024;
+	const chunks: Buffer[] = [];
+	const result = await cappedBashOperations().exec("sleep 2; echo over", dir, { onData: (data) => void chunks.push(data) });
+	assert.equal(result.exitCode, 0);
+	assert.equal(Buffer.concat(chunks).toString(), "over\n");
+});
+
+test("what a command's heavy job writes counts as the command's", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	const pids = join(dir, unique());
+	// As `heavy` makes a job's scope. The echo keeps the shell in the command's scope, where `heavy` stays too.
+	const job = `echo $$ >${pids}; sleep 2; ${write(`${tmp.folder}/big`, 9500)}; sleep 30`;
+	const result = await run(`own=$(cat /proc/self/cgroup); own=\${own##*/}
+systemd-run --user --scope --quiet --collect --expand-environment=no --slice=agents-heavy.slice -p "BindsTo=$own" -p "After=$own" -p TimeoutStopSec=5s bash -c '${job}'; echo ended`);
+	assert.ok(result.text.includes(fillStop("space")), result.text);
+	assert.ok(await allDead(pidsIn(pids)));
 });
 
 test("where /tmp is no tmpfs, or is not there, nothing is stopped or told", scoped, async (t) => {

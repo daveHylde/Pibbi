@@ -13,13 +13,13 @@
  * extensions, but share `AgentSession` with the session that started them.
  *
  * While a command runs it also watches /tmp, a tmpfs (#797): at 90% of its space or files, a command that made most of
- * its recent growth and holds a tenth of it, as the scope's memory.stat tells, is stopped; with no such command the
- * sessions of those running are warned.
+ * its recent growth and a quarter of the room there was, as the memory.stat of its scope and heavy jobs tells, is
+ * stopped; with no such command the sessions of those running are warned.
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, statfsSync, watch, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statfsSync, watch, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { AgentSession, type BashOperations, createBashToolDefinition, createLocalBashOperations, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { isDisposed } from "./send-when-idle.ts";
 
@@ -103,16 +103,20 @@ interface Filler {
 	/** Whose command it is, where a session is to be warned. */
 	owner?: { session: object; command: string };
 	sample(tmp: Use): void;
-	/** Whether this command is clearly what fills `resource`, of which /tmp holds `total`. */
+	/** Whether this command is clearly what fills `resource`, of which /tmp has room for `total`. */
 	fills(resource: keyof Use, total: number): boolean;
 	stopFilling(message: string): void;
 }
 
 // One look for all of this process's scopes, whichever module instance made them.
-const tmpWatch = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.command-cap.tmp")] ??= { scopes: new Set(), warned: new WeakSet() }) as {
+const tmpWatch = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.command-cap.tmp")] ??= { scopes: new Set(), warned: new WeakSet(), quiet: 0, heavy: new Map() }) as {
 	scopes: Set<Filler>;
 	/** The sessions warned since /tmp was last well below full. */
 	warned: WeakSet<object>;
+	/** Looks left without a warning, after a stop: the stopped command's files are still there. */
+	quiet: number;
+	/** The unit each heavy job's scope is bound to, by its directory; empty until known, or with none. */
+	heavy: Map<string, string>;
 	poll?: ReturnType<typeof setInterval>;
 };
 
@@ -130,6 +134,26 @@ function readTmp(): { used: Use; total: Use } | undefined {
 	}
 }
 
+/** The directories of the heavy jobs that the command in scope `unit` started: each has a scope bound to it. */
+function heavyJobs(unit: string, dir: string): string[] {
+	const slice = join(dirname(dir), "agents-heavy.slice");
+	let names: string[] = [];
+	try {
+		names = readdirSync(slice).filter((name) => name.endsWith(".scope"));
+	} catch {
+		// No heavy job runs.
+	}
+	const { heavy } = tmpWatch;
+	const dirs = names.map((name) => join(slice, name));
+	for (const known of heavy.keys()) if (!dirs.includes(known)) heavy.delete(known);
+	for (const [i, job] of dirs.entries()) {
+		if (heavy.has(job)) continue;
+		heavy.set(job, "");
+		void systemctl("show", names[i]!, "-pBindsTo", "--value").then((bound) => heavy.has(job) && heavy.set(job, bound.trim()));
+	}
+	return dirs.filter((job) => heavy.get(job) === unit);
+}
+
 /** Stops the command that fills /tmp, or warns the sessions of those running that it is nearly full. */
 function lookAtTmp(): void {
 	const tmp = readTmp();
@@ -139,26 +163,29 @@ function lookAtTmp(): void {
 	for (const scope of scopes) scope.sample(tmp.used);
 	const over = (share: number) => (["bytes", "files"] as const).filter((resource) => tmp.used[resource] / tmp.total[resource] >= share);
 	const [resource] = over(full);
+	const quiet = tmpWatch.quiet > 0;
+	if (quiet) tmpWatch.quiet--;
 	if (!resource) {
 		if (!over(full - 0.05).length) tmpWatch.warned = new WeakSet();
 		return;
 	}
 	const percent = `${Math.round(full * 100)}%`;
-	let stoppedOne = false;
 	for (const filled of over(full)) {
 		const culprit = scopes.find((scope) => !scope.message && scope.fills(filled, tmp.total[filled]));
 		if (!culprit) continue;
 		culprit.stopFilling(`Stopped: the command was filling ${path}, which reached ${percent} of its ${RESOURCES[filled]}. All its processes were killed. Its files are still there: delete them.`);
-		stoppedOne = true;
+		const session = culprit.owner && sessions.get(culprit.owner.session);
+		if (session) tmpWatch.warned.add(session);
+		tmpWatch.quiet = WINDOW;
 	}
-	if (stoppedOne) return;
+	if (quiet || tmpWatch.quiet) return;
 	for (const { message, owner } of scopes) {
 		const session = owner && sessions.get(owner.session);
 		if (message || !session || tmpWatch.warned.has(session)) continue;
 		tmpWatch.warned.add(session);
 		void wake(
 			session,
-			`${path} is nearly full: over ${percent} of its ${RESOURCES[resource]} is in use. Which command fills it is unclear, so none was stopped. Delete what is no longer needed there.\nRunning command: ${shorten(owner.command)}`,
+			`${path} is nearly full: over ${percent} of its ${RESOURCES[resource]} is in use. No running command is clearly what fills it, so none was stopped. Delete what is no longer needed there.\nRunning command: ${shorten(owner.command)}`,
 		);
 	}
 }
@@ -335,9 +362,9 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 		scope.message = message;
 		tell(message);
 	};
-	const read = (file: string) => {
+	const read = (file: string, from = dir) => {
 		try {
-			return readFileSync(join(dir, file), "utf8");
+			return readFileSync(join(from, file), "utf8");
 		} catch {
 			return "";
 		}
@@ -349,29 +376,28 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 			// Already gone.
 		}
 	};
-	/** What the scope's processes hold in a tmpfs, and their files' share of the kernel's memory. */
-	const holds = () => {
-		const stat = read("memory.stat");
-		const value = (name: string) => Number(new RegExp(`^${name} (\\d+)`, "m").exec(stat)?.[1] ?? 0);
-		return { bytes: value("shmem"), slab: value("slab_unreclaimable") };
+	/** What the command and its heavy jobs hold in every tmpfs. The files are an estimate, right only as a difference. */
+	const holds = (): Use => {
+		const stats = [read("memory.stat"), ...heavyJobs(unit, dir).map((job) => read("memory.stat", job))];
+		const sum = (name: string) => stats.reduce((all, stat) => all + Number(new RegExp(`^${name} (\\d+)`, "m").exec(stat)?.[1] ?? 0), 0);
+		return { bytes: sum("shmem"), files: sum("slab_unreclaimable") / SLAB_PER_FILE };
 	};
-	const startSlab = holds().slab;
 	const looks: { tmp: Use; own: Use }[] = [];
 	const scope = {
 		owner: undefined as Filler["owner"],
 		sample(tmp: Use) {
-			const { bytes, slab } = holds();
-			looks.push({ tmp, own: { bytes, files: (slab - startSlab) / SLAB_PER_FILE } });
+			looks.push({ tmp, own: holds() });
 			if (looks.length > WINDOW + 1) looks.shift();
 		},
-		// More than half of what /tmp grew, and a tenth of all it has room for. `shmem` counts every tmpfs, so a command
-		// that grew far more than /tmp did wrote elsewhere, as in /dev/shm: not clearly this one.
+		// Lately it made more than half of what /tmp grew, and that took a quarter of the room there was: a slow one gets
+		// there as the room shrinks. `shmem` counts every tmpfs, so a command that grew far more than /tmp did wrote
+		// elsewhere, as in /dev/shm: not clearly this one.
 		fills(resource: keyof Use, total: number) {
 			const first = looks[0]!;
 			const last = looks.at(-1)!;
 			const grown = last.tmp[resource] - first.tmp[resource];
 			const made = last.own[resource] - first.own[resource];
-			return made > grown / 2 && made < grown * 2 && last.own[resource] >= total / 10;
+			return made > grown / 2 && made < grown * 2 && made >= (total - first.tmp[resource]) / 4;
 		},
 		stopFilling(message: string) {
 			stop(message);
