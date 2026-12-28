@@ -31,6 +31,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Agent } from "@earendil-works/pi-agent-core";
+import { contentText } from "@earendil-works/pi-ai";
 import { truncateHead } from "@earendil-works/pi-coding-agent";
 function starshipPackageRoot(moduleUrl = import.meta.url) {
   let directory = dirname(fileURLToPath(moduleUrl));
@@ -78,10 +79,7 @@ ${draft.snapshotPaths.join("\n")}`,
     sessionId: randomUUID(),
     toolExecution: "sequential",
     afterToolCall: async ({ result }) => {
-      const output = truncateHead(
-        result.content.filter((part) => part.type === "text").map((part) => part.text).join("\n"),
-        { maxBytes: 48 * 1024, maxLines: 1900 }
-      );
+      const output = truncateHead(contentText(result.content), { maxBytes: 48 * 1024, maxLines: 1900 });
       return {
         content: [
           {
@@ -306,6 +304,7 @@ var SettingsChatScrollView = class extends ScrollView {
 
 // src/settings-chat-transcript.ts
 import { stripVTControlCharacters } from "node:util";
+import { contentText as contentText2 } from "@earendil-works/pi-ai";
 import { AssistantMessageComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { sanitizeTerminalDocument as sanitizeTerminalDocument3 } from "@narumitw/pi-tui-kit/terminal-document";
 
@@ -570,8 +569,7 @@ function createSettingsChatTranscript(agent, tui, cwd, initialExpanded = false, 
           if (lines.length) lines.push("");
           start = lines.length;
           if (!component) {
-            const text = typeof message.content === "string" ? message.content : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
-            component = new UserMessageComponent(sanitizeTerminalDocument3(text));
+            component = new UserMessageComponent(sanitizeTerminalDocument3(contentText2(message.content)));
             messages.set(message, component);
           }
           lines.push(...component.render(width));
@@ -706,7 +704,6 @@ var SettingsChatEditor = class extends CustomEditor {
   }
   chromeTheme;
   labels;
-  /** Bypass app shortcuts while the native Editor owns a bracketed paste. */
   handlePasteInput(data) {
     Editor.prototype.handleInput.call(this, data);
   }
@@ -1477,4 +1474,4 @@ async function reviewText(ctx, owner, title, content, toml) {
 export {
   showSettingsAgentChat
 };
-//# sourceMappingURL=command-settings-chat-YR7RIDIK.ts.map
+//# sourceMappingURL=command-settings-chat-RFXHRKDX.ts.map
