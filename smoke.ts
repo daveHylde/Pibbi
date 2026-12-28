@@ -2099,6 +2099,7 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 			executions += 1;
 			return { code: 0 };
 		},
+		getSettings: () => ({}),
 		sendMessage: () => undefined,
 	});
 	check("the command extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
