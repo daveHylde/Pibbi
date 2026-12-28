@@ -496,7 +496,7 @@ async function showMainMenu(ctx, options) {
     },
     actions: {
       "settings-chat": async () => {
-        const { showSettingsAgentChat } = await import("./command-settings-chat-YR7RIDIK.ts");
+        const { showSettingsAgentChat } = await import("./command-settings-chat-RFXHRKDX.ts");
         if (!isCurrentOwner(owner)) return { kind: "close" };
         await showSettingsAgentChat(ctx, options, owner);
         return { kind: "close" };
@@ -1013,4 +1013,4 @@ export {
   registerStarshipCommand,
   reviewAndApply
 };
-//# sourceMappingURL=commands-E3SOHGFN.ts.map
+//# sourceMappingURL=commands-6FEB272A.ts.map
