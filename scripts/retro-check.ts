@@ -18,8 +18,7 @@
  * that was removed (retro-removals.ts): enough of them bring the card to undo that at once.
  *
  * Every source is limited to `pibbi.retroRepos` (retro-scope.ts), and nothing naming a private repo is filed in a public
- * one. `<owner_repo>.retro.json` files of the retro an old dispatcher left beside the state file `retro.json`, are merged into
- * it and renamed to `*.merged`.
+ * one.
  *
  * `/retro` by hand (prompts/retro.md) shares the areas' turn: `review` claims the next area in the same state file (the
  * one in the agent directory, unless `--state` names another) and prints the setup report, its texts and what is on the
@@ -42,7 +41,7 @@
  */
 import { createHash } from "node:crypto";
 import { execFile, spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -347,43 +346,6 @@ function update<T>(file: string, change: (state: State) => T): T {
 		save(file, state);
 		return result;
 	});
-}
-
-const latest = (a: Record<string, number> = {}, b: Record<string, number> = {}) => {
-	const out = { ...a };
-	for (const [key, at] of Object.entries(b)) out[key] = Math.max(out[key] ?? 0, at);
-	return out;
-};
-
-/** Takes the states each old dispatcher kept for itself into the machine's one. A second waiting suggestion is dropped. */
-function mergeBoards(file: string): void {
-	if (basename(file) !== "retro.json" || !existsSync(dirname(file))) return;
-	for (const name of readdirSync(dirname(file)).filter((n) => n.endsWith(".retro.json")).sort()) {
-		const path = join(dirname(file), name);
-		const old = load(path)!;
-		const state = load(file) ?? { since: old.since, handled: {}, history: [] };
-		const [kept, extra] = [state.suggestion, old.suggestion].filter((s) => s !== undefined).sort((a, b) => a.at - b.at);
-		const changes = [...(state.changes ?? []), ...(old.changes ?? [])];
-		const history = [...state.history, ...old.history];
-		if (extra) history.push({ title: extra.title, outcome: "dropped", reason: "another suggestion waited when the states were merged", at: extra.at, problems: extra.problems });
-		const ran = Math.max(state.ran ?? 0, old.ran ?? 0);
-		save(file, {
-			...state,
-			since: Math.min(state.since, old.since),
-			handled: latest(state.handled, old.handled),
-			ran: ran || undefined,
-			running: state.running,
-			day: state.day,
-			candidates: state.candidates,
-			read: latest(state.read, old.read),
-			suggestion: kept,
-			notes: latest(state.notes, old.notes),
-			offered: latest(state.offered, old.offered),
-			changes: changes.filter((c, i) => changes.findIndex(sameChange(c)) === i),
-			history: history.sort((a, b) => a.at - b.at),
-		});
-		renameSync(path, `${path}.merged`);
-	}
 }
 
 function output(cmd: string, r: SpawnSyncReturns<string>): string {
@@ -882,7 +844,7 @@ async function setupReport(only = coveredRepos().repos, at?: number, days?: numb
 	try {
 		// over other than the week only the parts are read, which the forge has no say in
 		const args = ["--experimental-strip-types", "--no-warnings", REPORT, "--json", ...only.flatMap((repo) => ["--repo", repo]), ...(days ? ["--days", String(days), "--no-forge"] : [])];
-		const env = at ? { ...process.env, DISPATCH_NOW: String(Math.floor(at / 1000)) } : process.env;
+		const env = at ? { ...process.env, PIBBI_NOW: String(Math.floor(at / 1000)) } : process.env;
 		const made = promisify(execFile)(process.execPath, args, { env, maxBuffer: 16 * 1024 * 1024, timeout: REPORT_TIMEOUT });
 		made.child.stdin?.end();
 		return JSON.parse((await made).stdout) as Report;
@@ -1551,17 +1513,13 @@ async function main(argv: string[]): Promise<number> {
 		return refused ? 1 : 0;
 	}
 	let file = flags.state;
-	if ((verb === "review" || verb === "accept") && !file) file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "herr-nilsson", "retro.json");
+	if ((verb === "review" || verb === "accept") && !file) file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "retro", "retro.json");
 	if (!file || !["check", "run", "review", "accept", "measure", "opened", "release", "answer"].includes(verb)) return usage();
 	if ((verb === "check" || verb === "run" || verb === "review") && !flags.checkout) return usage();
 	if (verb === "answer" && (!flags.home || (words[0] !== "yes" && words[0] !== "no"))) return usage();
-	// a card opened before the states were merged still names its old dispatcher's own
-	const shared = join(dirname(file), "retro.json");
-	if (verb === "answer" && !existsSync(file) && file.endsWith(".retro.json") && existsSync(shared)) file = shared;
-	const now = process.env.DISPATCH_NOW ? Number(process.env.DISPATCH_NOW) * 1000 : Date.now();
+	const now = process.env.PIBBI_NOW ? Number(process.env.PIBBI_NOW) * 1000 : Date.now();
 	mkdirSync(dirname(file), { recursive: true });
 	const first = locked(`${file}.lock`, () => {
-		mergeBoards(file);
 		if (load(file)) return false;
 		if (verb === "measure") return true;
 		// Work from before the first check is history, not new.

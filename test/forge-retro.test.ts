@@ -112,7 +112,7 @@ esac
 		const r = spawnSync(command, args, { cwd, env: { ...env, ...extra }, encoding: "utf8", input: "", timeout: 120_000 });
 		return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 	};
-	const at = (minutes: number) => ({ DISPATCH_NOW: String(Date.parse(later(minutes)) / 1000) });
+	const at = (minutes: number) => ({ PIBBI_NOW: String(Date.parse(later(minutes)) / 1000) });
 	const retro = (minutes: number, verb: string, checkoutDir: string, ...more: string[]) =>
 		run(process.execPath, ["--experimental-strip-types", SCRIPT, verb, "--state", path.join(dir, "retro.json"), "--checkout", checkoutDir, ...more], checkoutDir, at(minutes));
 	const answer = (minutes: number, ...words: string[]) =>
@@ -251,7 +251,7 @@ esac
 		await gitea.api("POST", "/repos/tester/app/contents/fix.txt", { content: Buffer.from("fix").toString("base64"), new_branch: "fix" });
 		const change = { title: "Fix the lock", repo: name, issue: made.number, kind: "tool", problems: [{ key: "bash|wt|x", name: "bash", what: "wt", error: "x", detail: "", count: 2, sessions: 1 }], next: 0 };
 		fresh({ changes: [change] });
-		const measure = () => run(process.execPath, ["--experimental-strip-types", SCRIPT, "measure", "--state", path.join(dir, "retro.json")], "/", { DISPATCH_NOW: String(Math.floor(Date.now() / 1000) + 9 * 86_400) });
+		const measure = () => run(process.execPath, ["--experimental-strip-types", SCRIPT, "measure", "--state", path.join(dir, "retro.json")], "/", { PIBBI_NOW: String(Math.floor(Date.now() / 1000) + 9 * 86_400) });
 		let r = measure();
 		assert.equal(r.code, 0, r.err);
 		assert.equal(state().changes.length, 1, "not shipped while the issue is open");
