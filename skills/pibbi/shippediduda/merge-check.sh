@@ -96,10 +96,13 @@ if ! flock -n 8; then
 fi
 
 # CI must be green on the head this run would merge; ci-green.sh prints the SHA it judged.
-sha=$("$here/../merge-train/ci-green.sh" "$pr" 2>"$errors") || {
-  cat "$errors" >&2
-  echo "held #$pr: CI is not green on its head; nothing was merged"
-  exit 1
-}
+ci=$("$here/../merge-train/ci-green.sh" "$pr" 2>&1)
+case $? in
+  0) sha=${ci##*$'\n'} ;;
+  2) echo "${ci//$'\n'/, }" >&2; exit 2 ;; # forge failed: no verdict on CI
+  *) echo "${ci//$'\n'/, }" >&2
+     echo "held #$pr: CI is not green on its head; nothing was merged"
+     exit 1 ;;
+esac
 
 echo "merge #$pr $sha"

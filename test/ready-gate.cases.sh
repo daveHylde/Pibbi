@@ -949,3 +949,128 @@ test_merge_check_approval_survives_merging_the_base() {
   grep -q 'pr edit 12 --add-label needs-human' "$T/gh.log" && fail "relabelled after base merge"
   true
 }
+
+# --- Tests for the #788 review round 2 StandardsReviewer findings ---
+
+# Finding 1: ci-green.sh exit 2 (forge error) must stay exit 2, not be conflated with exit 1 (CI not green).
+test_merge_check_ci_green_forge_failure_exits_2() {
+  setup_gate
+  touch "$T/gh/fail-runs"
+  run_check 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot list runs"* ]] || fail "stdout/stderr does not say why: $OUT"
+  [[ $OUT == *"CI is not green"* ]] && fail "reported held for a forge error: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+# Finding 2: change_of failure inside the --approved block (merge-check.sh line 54).
+test_merge_check_approval_change_unreadable_exits_2() {
+  setup_gate
+  patch '@@ -1 +1 @@' '+a'
+  ready_pr 12 spec/7-thing needs-human
+  run_check 12
+  [ "$CODE" = 1 ] || fail "not held: $CODE: $OUT"
+  local change=$(change_from_hold)
+  ready_pr 12 spec/7-thing
+  : >"$T/gh/fail-files"
+  run_check --approved "$change" 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read #12's change"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+# Finding 3: approval-record write/mkdir failure (merge-check.sh line 57).
+test_merge_check_approval_record_failure_exits_2() {
+  setup_gate
+  patch '@@ -1 +1 @@' '+a'
+  ready_pr 12 spec/7-thing needs-human
+  run_check 12
+  [ "$CODE" = 1 ] || fail "not held: $CODE: $OUT"
+  local change=$(change_from_hold)
+  ready_pr 12 spec/7-thing
+  # A directory where the approval file goes makes the write fail.
+  mkdir -p "$T/state/merge-train/o_r/approved-12"
+  run_check --approved "$change" 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot record #12's approval"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+# Finding 4: pr edit --add-label needs-human relabel failure (merge-check.sh line 59).
+test_merge_check_relabel_failure_exits_2() {
+  setup_gate
+  patch '@@ -1 +1 @@' '+a'
+  ready_pr 12 spec/7-thing needs-human
+  run_check 12
+  [ "$CODE" = 1 ] || fail "not held: $CODE: $OUT"
+  local change=$(change_from_hold)
+  ready_pr 12 spec/7-thing
+  # New work changes the diff, so the approval no longer matches and needs-human goes back on.
+  patch '@@ -1 +1 @@' '+b'
+  : >"$T/gh/fail-edit"
+  run_check --approved "$change" 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot label #12 needs-human"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+# Finding 5: change_of failure in the flagged needs-human block (merge-check.sh line 66).
+test_merge_check_needs_human_change_unreadable_exits_2() {
+  setup_gate
+  ready_pr 12 spec/7-thing needs-human
+  : >"$T/gh/fail-files"
+  run_check 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read #12's change"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged"
+  true
+}
+
+# Finding 6: needs_human's own label parser (pr-lib.sh line 34) must fail closed, not just hold_labels.
+test_merge_check_needs_human_label_parser_exits_2() {
+  setup_gate
+  local lib="$PWD/skills/pibbi/merge-train/pr-lib.sh"
+  # A stub forge that answers pr view with no closing issues.
+  cat >"$T/bin/forge" <<'EOF'
+#!/bin/bash
+case "$1 $2" in
+  "pr view") echo '{}' ;;
+  *) echo "unexpected forge call: $*" >&2; exit 1 ;;
+esac
+EOF
+  chmod +x "$T/bin/forge"
+  cat >"$T/nh-test.sh" <<'EOF'
+set -u
+repo=o/r
+errors="$T/nh-errors"
+. "$1"
+forge="$T/bin/forge"
+# The PR-label jq parser must fail closed on unreadable labels, not pass as empty.
+out=$(needs_human 12 '{"labels": null, "headRefName": "fix-typo", "closingIssuesReferences": []}' 2>"$T/nh-null.stderr")
+[ $? -eq 2 ] || exit 1
+out=$(needs_human 12 '{"labels": "malformed", "headRefName": "fix-typo", "closingIssuesReferences": []}' 2>"$T/nh-str.stderr")
+[ $? -eq 2 ] || exit 1
+# A valid view with no needs-human label still passes as empty.
+out=$(needs_human 12 '{"labels": [], "headRefName": "fix-typo", "closingIssuesReferences": []}')
+[ $? -eq 0 ] && [ -z "$out" ] || exit 1
+EOF
+  bash "$T/nh-test.sh" "$lib" || fail "needs_human did not fail closed on unreadable labels"
+  true
+}
+
+# Finding 7: mixed-case issue label (Needs-Human) matches the grep -iqx path (pr-lib.sh line 38).
+test_merge_check_mixed_case_issue_label_needs_human() {
+  setup_gate
+  ready_pr 12
+  closes 7
+  echo '{"labels":[{"name":"Needs-Human"}]}' >"$T/gh/issue-7.json"
+  run_check 12
+  [ "$CODE" = 1 ] || fail "exit $CODE, not held (1): $OUT"
+  [[ $OUT == *"needs-human on issue #7"* ]] || fail "stdout: $OUT"
+  merged && fail "the check merged past a mixed-case needs-human issue label"
+  true
+}
