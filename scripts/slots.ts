@@ -98,7 +98,7 @@ export function startTime(pid: number): string | undefined {
 
 export const storeDir = (env: Env) => join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "slots");
 
-/** The running heavy jobs, then this user's waiting ones. */
+/** The running heavy jobs, then every user's waiting ones. */
 function heavyJobs(running: Job[], env: Env, at: Date, room?: Room): Status["jobs"] {
 	const pids = new Set(running.map((job) => job.pid));
 	const saving = new Set(saves(env).map((save) => save.pid));

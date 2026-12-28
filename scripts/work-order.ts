@@ -21,7 +21,7 @@
  * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none. On Gitea
  * it is a label `priority:…`.
  * Exit 1: the forge or
- * a file could not be read whole, and no order is printed (a caller falls back to first come, first served); 2: usage.
+ * a file could not be read whole, and no order is printed; 2: usage.
  *
  * A parent is a spec when it is open and either labelled ready-for-agent (/to-spec labels every spec so) or started
  * (it has a spec/<n>-… branch, as /spec-branch names them). A ticket under a spec is never listed: the spec is, and its

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { waitForTurn } from "../scripts/slot-line.ts";
+import { startTime } from "../scripts/slots.ts";
 import { tmpDir } from "./sandbox.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/slots.ts", import.meta.url));
@@ -90,15 +92,57 @@ test("status reads waiting jobs of every user from the shared heavy directory", 
 	assert.deepEqual(actual.sort((a, b) => a[0] - b[0]), expected.sort((a, b) => a[0] - b[0]));
 });
 
-test("an idle line wait keeps its answer without writing five times a second", async (t) => {
+test("an idle line wait says its answer once, and again only after 30 seconds", async (t) => {
 	const m = machine(t, "idle-output-");
 	const job = sleeper(t);
-	const child = spawn(process.execPath, ["--experimental-strip-types", SCRIPT, "line", "wait", "heavy", "--pid", String(job.pid), "--id", "heavy", "--size", "M"], { env: m.env, cwd: m.dir, stdio: ["ignore", "pipe", "inherit"] });
-	t.after(() => stop(child));
-	let output = "";
-	child.stdout!.on("data", (data) => (output += data));
-	await sleep(1600);
-	const lines = output.trim().split("\n").filter(Boolean);
-	assert.ok(lines.length >= 1, "no initial answer");
-	assert.ok(lines.length <= 3, `idle waiter wrote ${lines.length} answers in 1.6 seconds`);
+	const said: string[] = [];
+	const write = process.stdout.write.bind(process.stdout);
+	t.mock.method(process.stdout, "write", (...args: Parameters<typeof write>) => {
+		if (!/^(go|wait|save) /.test(String(args[0]))) return write(...args); // the test runner's own output
+		said.push(String(args[0]));
+		return true;
+	});
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+	const waiting = waitForTurn({ pid: job.pid!, id: "heavy", size: "M" }, m.env);
+	const pass = async (seconds: number) => {
+		for (let i = 0; i < seconds; i++) {
+			t.mock.timers.tick(1000);
+			await setImmediate();
+		}
+	};
+	await pass(29);
+	assert.deepEqual(said, ["go 1\n"]);
+	await pass(1);
+	assert.deepEqual(said, ["go 1\n", "go 1\n"], "heavy gives up on a listener silent for 60 seconds");
+	await stop(job);
+	await pass(1);
+	await waiting;
+});
+
+test("a pipe as the line, and entries that are none, count for nothing", (t) => {
+	const m = machine(t, "idle-bad-line-");
+	const file = join(m.heavyDir, "sizes", "line.json");
+	const turn = (child: ChildProcess) => run(m.env, ["line", "turn", "heavy", "--pid", String(child.pid), "--id", "heavy", "--held", "0"], m.dir).stdout;
+	assert.equal(spawnSync("mkfifo", [file]).status, 0);
+	assert.equal(turn(sleeper(t)), "next 1\n");
+
+	const other = sleeper(t);
+	const now = Date.now();
+	const good = { kind: "heavy", pid: other.pid!, id: "heavy", start: startTime(other.pid!), since: now - 1000, seen: now };
+	const bad = [{ pid: String(good.pid) }, { since: String(good.since) }, { seen: String(good.seen) }, { size: "HUGE" }];
+	rmSync(file);
+	writeFileSync(file, JSON.stringify([null, ...bad.map((field, i) => ({ ...good, id: String(i), ...field }))]));
+	assert.equal(turn(sleeper(t)), "next 1\n");
+});
+
+test("of a waiter's two entries the one in the private file counts when it is newer", (t) => {
+	const m = machine(t, "idle-newer-");
+	const other = sleeper(t);
+	const now = Date.now();
+	const entry = { kind: "heavy", pid: other.pid!, id: "heavy", start: startTime(other.pid!), since: now - 120_000 };
+	mkdirSync(join(m.env.XDG_STATE_HOME!, "slots"), { recursive: true });
+	writeFileSync(join(m.heavyDir, "sizes", "line.json"), JSON.stringify([{ ...entry, seen: now - 60_000 }]));
+	writeFileSync(join(m.env.XDG_STATE_HOME!, "slots", "line.json"), JSON.stringify([{ ...entry, seen: now }]));
+	const me = sleeper(t);
+	assert.equal(run(m.env, ["line", "turn", "heavy", "--pid", String(me.pid), "--id", "heavy", "--held", "0"], m.dir).stdout, "wait 1 1\n");
 });
