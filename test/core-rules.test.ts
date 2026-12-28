@@ -4,7 +4,12 @@
  * the text actually sent to the model, on the first request, after a provider switch
  * and after compaction, and warns the user.
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { expect } from "./expect.ts";
 import coreRules, { alreadyShipped, CORE_RULES, disabledRuleGaps, dispatchTierLine, SUBAGENT_RULES } from "../extensions/core-rules.ts";
 
@@ -109,6 +114,28 @@ test("the retro-notes rule ships only with pibbi.retroNotes set to true or an ol
 	expect("pibbi_retro_notes" in runWith(undefined, undefined, { pibbi: { retroNotes: true, coreRules: { disabled: ["retro-notes"] } } })).toBe(false);
 	// The rule names a command, never the flush: nothing flushes on its own.
 	expect(text.includes("flush")).toBe(false);
+});
+
+test("with pibbi.retroNotes false nothing asks a session to file notes, and /retro still loads", async () => {
+	const settings = { pibbi: { retroNotes: false } };
+	expect("pibbi_retro_notes" in runWith(undefined, undefined, settings)).toBe(false);
+	const dir = mkdtempSync(join(tmpdir(), "pibbi-retro-off-"));
+	try {
+		const loader = new DefaultResourceLoader({
+			cwd: dir,
+			agentDir: dir,
+			settingsManager: SettingsManager.inMemory(settings as object),
+			noExtensions: true,
+			noSkills: true,
+			noThemes: true,
+			noContextFiles: true,
+			additionalPromptTemplatePaths: [fileURLToPath(new URL("../prompts", import.meta.url))],
+		});
+		await loader.reload();
+		expect(loader.getPrompts().prompts.some((prompt) => prompt.name === "retro")).toBe(true);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("a subagent carries only the rules about doing the work", () => {

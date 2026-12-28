@@ -12,7 +12,7 @@ context-budget compaction, handoff, rewind). Stable at v3.x.
 pi install npm:pibbi                       # add it: code, skills, agents, roles, themes
 scripts/pibbi-setup                        # once per machine: host config, LSP paths, provider notes
 pi config                                  # see and toggle each piece
-pi update --extensions                     # update to the latest 3.x
+pi update --extensions                     # update to the latest 3.x (or: pibbi-update)
 pi remove npm:pibbi                        # take it out again
 ```
 
@@ -22,7 +22,7 @@ Install is the code; the wizard is the machine. Pi runs no post-install script,
 so `scripts/pibbi-setup --check` reports what a host is still missing and the
 wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
 the local resources it vouches for), an optional `pi-lsp.json` for servers
-outside `PATH`, a [`forge`](#forge) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
+outside `PATH`, a [`forge`](#forge) and a [`pibbi-update`](#updates-and-the-changelog) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
@@ -198,7 +198,31 @@ start. A failed run removes its worktree and local branch. `/slim-sync` runs it 
 
 ## Updates and the changelog
 
-After `pi update --extensions`, the next fresh launch shows Pi's "Extension
+Nothing in Pibbi updates it: no timer, no session. `pibbi-update` brings a machine to
+the newest:
+
+```
+$ pibbi-update
+Pibbi 3.9.0 (5a7aad7) -> 3.9.0 (948f049)
+Sessions that may still run old code (nothing was restarted):
+  ~/repos/app  pane w1:p2  "fix login"  pid 4941: loaded 5a7aad7
+  ~/repos/other  pid 6565: unknown
+```
+
+It runs `pi update --extensions --no-approve`, so your other Pi packages update too,
+says the version the install had and has, and lists the running sessions that did not
+load the new commit, by folder and herdr pane. A session that left no record of its
+commit is `unknown`. It restarts none. A failed update, or an install still behind its
+upstream afterwards, prints `UPDATE FAILED` and exits 1. `scripts/pibbi-setup` offers
+to link it into `~/.local/bin`; by hand:
+`ln -s <Pibbi>/scripts/bin/pibbi-update ~/.local/bin/`, `<Pibbi>` the directory pi
+installed the package in (git: `~/.pi/agent/git/github.com/daveHylde/Pibbi`). An npm
+install has no commit: only its version is said, and every session is `unknown`.
+Without `/proc` (macOS) it lists the sessions that left a record and says they could
+not be checked.
+Update hooks of your own (a system updater's, say) are yours to keep or remove.
+
+After an update, the next fresh launch shows Pi's "Extension
 Updates" block with the [changelog](CHANGELOG.md) entries newer than the version
 you ran before. Only the package's own files change: the update reconciles the
 checkout and leaves your settings, roles, profiles and rule toggles as they are.
@@ -219,7 +243,8 @@ or `!` command runs, which would die with pi; what a command left in the
 background survives. A check that fails counts as not safe. An idle session also
 notices an update within ten seconds and says to restart. A reader must match
 the file's `started` against the process's start time, so a crashed session's
-file is not taken for a live one. `/pibbi doctor` lists the sessions on old code.
+file is not taken for a live one. `/pibbi doctor` and [`pibbi-update`](#updates-and-the-changelog)
+list the sessions on old code.
 
 ## Core rules
 
@@ -355,7 +380,9 @@ reload, a resume and a fork alike — unless Pi was started with an explicit
 `--model`, so a session launched on a tier keeps it, and a subagent, which
 starts on its dispatch's tier, keeps that too; `/pibbi profile <name>`
 applies either way, and `/model` inside a session still wins for that session:
-a profile is a starting point, not a lock.
+a profile is a starting point, not a lock. Typing `/pibbi pro` lists the profiles
+with their models, and the footer shows the active one (status key
+`pibbi-profile`).
 
 One thin default ships — a model id and a thinking level only, no keys and no
 rotation machinery:
@@ -374,7 +401,8 @@ are capability names, and a tier settings do not override inherits the profile's
 own model. Each tier the profile declares is listed with its `provider/model`
 in the [`subagent-dispatch`](#core-rules) rule, so a dispatch on that tier
 passes it as `model`; a subagent on an undeclared tier follows the session. A
-ticket's [`Implementer`](#implementer) gets the standard tier from code.
+ticket's [`Implementer`](#implementer) gets the standard tier from code, and the
+verify gate's reviewers the strong one.
 
 ### Defining and editing profiles
 
@@ -422,8 +450,8 @@ model override, so the subagent runs on the session's provider/profile and its
 custom thinking level. A GLM session with no tiers spawns GLM
 subagents; no unrelated provider quota is touched. Pibbi's
 [agent types](#the-agent-types-pibbi-ships) leave the model to the dispatch, and
-the policy is that rule plus this guidance (only `Implementer` is also enforced
-by code):
+the policy is that rule plus this guidance (code also enforces it for
+`Implementer` and for the reviewers the [verify gate](#verify-gate) starts):
 
 - Never pin provider-tier fuzzy names (`haiku`, `sonnet`, `opus`) or a literal
   model in a dispatch beyond the tier line: capability, resolved through the
@@ -455,8 +483,9 @@ This holds for the `Agent` tool (a hook in `extensions/profiles.ts` sets the
 model) and for `agent()` in a `SubagentWorkflow` script. A script's spawn
 passes no hook, so Pibbi loads pi-subagents through `extensions/subagents.ts`,
 which sets the tier where every spawn starts; a script's own `effort` wins over
-the tier's thinking level. Reviewers, Diagnoser and hard bugs stay where they
-were.
+the tier's thinking level. Reviewers, Diagnoser and hard bugs dispatched this
+way follow the rule; only the reviewers the verify gate starts get their tier,
+the strong one, from code.
 
 ### What a subagent sees
 
@@ -482,13 +511,14 @@ the package (`pi.subagents.agents` in `package.json`): Explore, Diagnoser,
 Implementer, Researcher, Browser and the three reviewers. A file of the same
 name in your own agent directory or `.pi/agents/` overrides Pibbi's.
 
-The tier policy for every type but `Implementer` is the shipped rule plus this
-section. If you eject or copy an agent to customize it, leave `model:` and
+The tier policy for every type but `Implementer` and the verify gate's reviewers
+is the shipped rule plus this section. If you eject or copy an agent to customize it, leave `model:` and
 `thinking:` out of its frontmatter: agent frontmatter wins over what an `Agent`
 dispatch passes, and an `Implementer` copy that pins a model leaves the standard
 tier. The session's model and its tiers come from the
 [active profile](#profiles), so switching profiles moves every subagent that
-pins none.
+pins none. The verify gate is the exception: when the profile declares a strong
+tier, its reviewers run on that, also where your copy pins a model or thinking.
 
 ## Heavy jobs
 
@@ -572,6 +602,14 @@ main session and every subagent, `isolated` ones too ([`extensions/command-cap.t
 - Aborting or timing out a command, or interrupting a wizard step, ends everything in its scope, also a process that
   left its process group.
 - A command inside a capped command shares that cap. A heavy job has a scope of its own.
+- While such a command runs, Pi looks every second at how full `/tmp` is, in bytes and in files, where it is a tmpfs.
+  At 90% of either, a command that in the last 10 seconds made more than half of the growth, and took at least a quarter
+  of the room there was, is stopped, as at a cap. What its heavy jobs write counts as its own. Its result (or its
+  session, see below) and a gate check or wizard step say that it was filling `/tmp`. Its files stay, for you or the
+  agent to delete.
+- With no such command, nothing is stopped, and each session with a bash tool command running gets one warning, until
+  `/tmp` has been below 85% again. It is delivered like the background stop's message below. A gate check, a wizard step
+  or a `!` command can be stopped but gives no warning. A command of another Pi process is judged by that process.
 - A command left in the background is stopped at the cap too, and its session gets one message with the command and
   the limit: an idle session starts a turn on it, a working one reads it at its next step, without losing what it is
   doing. None for a command that ends by itself or that the session stops, or whose result already said so, and none
@@ -1432,7 +1470,8 @@ It is strict once any of these holds:
   `/shippediduda`'s repo-declared `needs-human` shipping review;
 - a changed path matches the repo's `strictPaths`;
 - a reviewer says so. Each ends its report with `STRICT: yes` or `STRICT: no`;
-  any `yes`, or a missing or unclear line, counts;
+  any `yes`, or a missing or unclear line, counts (a reviewer that never started
+  was asked nothing, and does not);
 - the changed paths cannot be read.
 
 The report says `Strict branch: …` and why. The mark is kept per branch in a
@@ -1507,6 +1546,12 @@ Once the check that runs first passes, on
   Their reports are posted side by side, unmerged and unranked. `/verify full`
   and mode `full` force these two.
 
+Reviewers run on the active profile's strong tier (model and thinking level), or
+on the session's model when the profile declares none. When that tier's exact
+model is not available, or its start on the tier is refused, the reviewer does
+not start, the round is not verified and the report says why. The
+tier wins over a `model:` or `thinking:` in your own copy of a reviewer.
+
 The **spec** the SpecReviewer and CombinedReviewer judge against is your
 request and your messages since the change began (answers to clarifying
 questions included). On a branch named `<n>-<slug>` or `spec/<n>-<slug>` (the
@@ -1543,7 +1588,8 @@ label, when that line holds nothing but the label and `NONE` or a whole number
 (markdown and punctuation aside). Anything else is none: a report cut off
 mid-review, an echo of the instruction (`FINDINGS: <count>`), prose such as
 `Findings: none so far`, a list on the lines below `Findings:`. Such a reviewer
-is launched once more (not one whose agent type is unknown), and if it still
+is launched once more (not one whose agent type is unknown, or whose start on
+the strong tier failed), and if it still
 gives no verdict it is not verified: a round with no other problem ends like
 after a timeout, with no new turn, and `verify_gate` tells the agent to stop
 and report it to you. A round with a missing verdict records no review at all:
@@ -1602,7 +1648,7 @@ branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
 A reviewer without a verdict, a timed-out (its budget) or throttled one
-included, gets one retry with a fresh budget; if its retry gives none either,
+included, gets one retry with a fresh budget (the two exceptions above aside); if its retry gives none either,
 or a check or prove-it-works agent times out or is throttled, or no check
 command is configured, the round ends not verified (unless there is something
 to fix, above). Even then the round logs its findings line, each reviewer that never
@@ -1896,7 +1942,7 @@ The automatic retro (`scripts/retro-check.ts`) has nothing that runs it by
 itself. Run it by hand, from a Pibbi checkout:
 
 ```sh
-f=~/.pi/agent/herr-nilsson/retro.json    # its state file
+f=~/.pi/agent/retro/retro.json    # its state file
 node --experimental-strip-types scripts/retro-check.ts check --state "$f" --checkout .    # none, run or card
 node --experimental-strip-types scripts/retro-check.ts run --state "$f" --checkout .
 node --experimental-strip-types scripts/retro-check.ts answer --state "$f" --home <owner/name> yes [--priority <name>]    # or: no
@@ -2170,7 +2216,7 @@ skipped), skill collisions and broken skill links, core rules listed in
 `pibbi.coreRules.disabled` that the global `AGENTS.md` does not state (so no
 session gets them), a pi version outside Pibbi's tested range (`^1.7.0`), and a
 git-installed Pibbi (under `<agent dir>/git/`) that is behind its upstream
-(run `pi update --extensions`) or carries local edits; the `package-lock.json`
+(run `pibbi-update`) or carries local edits; the `package-lock.json`
 Pi's install rewrites does not count.
 
 **Startup check.** An interactive pi start runs the same checks in the

@@ -52,6 +52,7 @@ import {
 } from "./lib.ts";
 import { findHeavy } from "../../scripts/lib/find-heavy.ts";
 import { execGroup } from "../group-exec.ts";
+import { dispatchTier } from "../profiles.ts";
 import { cdDirs } from "../shell-cd.ts";
 import { recordGuard, USAGE_EVENT } from "../usage-stats.ts";
 
@@ -72,7 +73,7 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // check every time. A branch in the strict group (production, databases, login and access, secrets, deletion of data)
 // gets the full check instead of the targeted one in every round, before the reviewers: it is strict once a changed path
 // (`strictPath`, plus `pibbi.verifyGate.strictPaths` read at the fork point) is, the paths cannot be read, or a reviewer
-// does not answer `STRICT: no`; the reason is kept per branch in `pibbi-strict` in the worktree's git dir and named in the
+// that started does not answer `STRICT: no`; the reason is kept per branch in `pibbi-strict` in the worktree's git dir and named in the
 // report. An invalid `strictPaths` gives the full check in every round too. The targeted check's
 // `"$@"` are the code files changed since the branch's last recorded full pass (else its fork point), the default
 // branch's commits left out; it is not repeated on a state it passed on in this session. A full pass is recorded per branch in
@@ -439,7 +440,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	}
 
 	// Spawn one subagent through pi-subagents' cross-extension RPC and await its final text.
-	function runAgent(type: string, task: string, cwd: string, timeoutMs: number): Promise<string> {
+	function runAgent(type: string, task: string, cwd: string, timeoutMs: number, on?: ReturnType<typeof dispatchTier>): Promise<string> {
 		return new Promise((resolveText) => {
 			let id: string | undefined;
 			const early = new Map<string, any>();
@@ -479,7 +480,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 				requestId,
 				type,
 				prompt: task,
-				options: { description: `verify-gate ${type}`, cwd, maxTurns: 40 },
+				options: { description: `verify-gate ${type}`, cwd, maxTurns: 40, ...on },
 			});
 		});
 	}
@@ -576,7 +577,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			: await exec("bash", ["-c", ...args], { cwd: c.root, timeout: cap, signal, capped: true });
 		if (r.aborted) return { command, ok: false, code: r.code, output: "", cancelled: true };
 		const out = `${r.stdout}\n${r.stderr}`.trim();
-		// Stopped at its cap: the command's, or the `heavy` job's, which heavy says on stderr.
+		// Stopped: at the command's cap or for filling /tmp, or at the `heavy` job's cap, which heavy says on stderr.
 		const byHeavy = r.code === 137 ? /^heavy: stopped: (.*)$/m.exec(r.stderr)?.[1] : undefined;
 		const stopped = r.stopped ?? (byHeavy && `Stopped: ${byHeavy}`);
 		// `heavy` gave up before running it: not the check's failure.
@@ -793,7 +794,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 				todo.map(async (c) => {
 					if (c.unread) {
 						const gap = c.gap ?? "git could not read the diff";
-						return { root: c.root, verdict: "not verified" as const, checkFailed: false, reviewedNow: false, silent: false, partial: false, gap, unconfigured: false, stale: false, stalled: false, noVerdict: false, proveMissing: false, line: `${c.root}: ${gap}`, text: `### ${c.root}\n${gap}` };
+						return { root: c.root, verdict: "not verified" as const, checkFailed: false, reviewedNow: false, silent: false, partial: false, gap, unconfigured: false, stale: false, stalled: false, noVerdict: false, noStart: [], proveMissing: false, line: `${c.root}: ${gap}`, text: `### ${c.root}\n${gap}` };
 					}
 					checked.set(c.root, c.state);
 					if (only) shipping.set(c.root, c.state);
@@ -832,11 +833,27 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					const prove = () => runAgent(PROVER, provePrompt(skill!, c), c.root, c.check.timeoutMs ?? CHECK_TIMEOUT_MS);
 					const issues = reviewers.length > 0 ? await issueSpec(c.root) : "";
 					const prompts = reviewPrompts(scope, prompt, conversation(branch, 6000, c.since), describeCheck(check).note, issues);
+					// Why a reviewer never started on its tier: it was asked nothing.
+					const noStart = new Map<Reviewer, string>();
 					// One retry with a fresh budget: a reviewer without a verdict (timed out and throttled ones too) gets a second
-					// chance (an unknown agent type is gone for good); the retry's report is the one judged.
+					// chance (an unknown agent type is gone for good, and a start refused on the strong tier is not asked again);
+					// the retry's report is the one judged.
+					const refused = (r: Reviewer, text: string) => text.startsWith(`(${r} could not start: `);
 					const runReviewer = async (r: Reviewer) => {
-						const text = await runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines));
-						return !hasVerdict(text) && !staleAgent(text) ? runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines)) : text;
+						let strong: ReturnType<typeof dispatchTier>;
+						try {
+							strong = dispatchTier(pi.getSettings() as unknown as Record<string, unknown>, ctx.modelRegistry, "strong", r);
+						} catch (error) {
+							noStart.set(r, (error as Error).message);
+							return `(${(error as Error).message})`;
+						}
+						const run = () => runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines), strong);
+						const text = await run();
+						if (strong && !staleAgent(text) && refused(r, text)) {
+							noStart.set(r, text.slice(1, -1));
+							return text;
+						}
+						return !hasVerdict(text) && !staleAgent(text) ? run() : text;
 					};
 					const reviewing = Promise.all(reviewers.map(runReviewer));
 					const proving = skill && ran?.ok && ran.kind !== "targeted" ? prove() : undefined;
@@ -846,7 +863,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// A reviewer that does not say the change is not strict makes the branch strict. Without a targeted check the
 					// mark is only kept, for when one is named: every round runs the full check anyway, so the report omits it.
 					let strict = plan.strict;
-					const says = strict ? undefined : (reviewers.find((r) => strictAnswer(reports[r]!) === "YES") ?? reviewers.find((r) => strictAnswer(reports[r]!) !== "NO"));
+					const asked = reviewers.filter((r) => !noStart.has(r) && !refused(r, reports[r]!));
+					const says = strict ? undefined : (asked.find((r) => strictAnswer(reports[r]!) === "YES") ?? asked.find((r) => strictAnswer(reports[r]!) !== "NO"));
 					if (says) {
 						const why = strictAnswer(reports[says]!) === "YES" ? `${says} says the change is strict` : `${says} gave no clear \`STRICT:\` line`;
 						if (plan.kind) strict = why;
@@ -953,7 +971,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 						timedOut: !!ran?.killed,
 						stopped: ran?.stopped,
 						stalled: (!!ran?.killed && !ran.tmpFull) || reviewers.some((r) => retryable(reports[r] ?? "", "FINDINGS")),
-						noVerdict: reviewers.some((r) => !hasVerdict(reports[r] ?? "") && !staleAgent(reports[r] ?? "") && !retryable(reports[r] ?? "", "FINDINGS")),
+						// for the one-line reason: a refusal can list the allowed models on further lines
+						noStart: [...noStart].map(([r, why]) => why.split("\n")[0].replace(r, "a reviewer").replace(/\.$/, "")),
+						noVerdict: reviewers.some((r) => !noStart.has(r) && !hasVerdict(reports[r] ?? "") && !staleAgent(reports[r] ?? "") && !retryable(reports[r] ?? "", "FINDINGS")),
 						proveMissing: j.prove === "not verified" && !staleAgent(proveReport ?? ""),
 						line,
 						text,
@@ -1004,6 +1024,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					...(reports.some((r) => r.stale) ? ["Pibbi was updated under this session; restart pi (an agent type the gate launches is unknown now)"] : []),
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),
+					...new Set(reports.flatMap((r) => r.noStart)),
 					...(reports.some((r) => r.noVerdict) ? ["a reviewer gave no `FINDINGS:` verdict"] : []),
 					...(reports.some((r) => r.proveMissing) ? [`the prove-it-works stage (${PROVE_KEY}) timed out or was throttled`] : []),
 					...reports.flatMap((r) => r.gap ?? []),

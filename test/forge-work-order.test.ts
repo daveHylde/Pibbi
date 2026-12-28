@@ -57,7 +57,7 @@ describe("work order, slots and named locks on Gitea", { skip: noDocker }, () =>
 		key = `${new URL(gitea.url).host}/tester/app`;
 		dir = tmpDir("forge-work-order-");
 		const bin = path.join(dir, "bin");
-		for (const d of [bin, path.join(dir, "agent", "herr-nilsson")]) fs.mkdirSync(d, { recursive: true });
+		fs.mkdirSync(bin, { recursive: true });
 		fs.writeFileSync(path.join(dir, "issues.json"), JSON.stringify([GITHUB_ISSUES]));
 		fs.writeFileSync(path.join(dir, "branches.json"), JSON.stringify([GITHUB_BRANCHES]));
 		fs.writeFileSync(

@@ -2,12 +2,13 @@
 // the test's own; small caps; a fixed number of short sleeps, never a fork loop.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import fs, { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, delimiter, join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { stopCoverage, takeCoverage } from "node:v8";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { DefaultResourceLoader, SessionManager, SettingsManager, createAgentSession, createBashTool } from "@earendil-works/pi-coding-agent";
 import { tmpDir } from "./sandbox.ts";
@@ -313,45 +314,6 @@ for (const order of [
 	});
 }
 
-test("a finished subagent reads the message when it is resumed, without a turn of its own; a working one at its next step", scoped, async () => {
-	const { session, faux, requests, answer } = await talkingSession([SUBAGENTS]);
-	const call = (name: string, args: Record<string, string | boolean>) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
-	const bash = (command: string) => answer(call("bash", { command, reasoning: "test" }));
-	const agent = { subagent_type: "general-purpose", description: "t", prompt: "go", run_in_background: false };
-	const pids = [join(dir, unique()), join(dir, unique())];
-	const background = (file: string) => `{ sleep 1; ${forty(file)}; } >/dev/null 2>&1 &`;
-	const seen = (index: number) => JSON.stringify(requests[index]);
-
-	faux.setResponses([
-		answer(call("Agent", agent)),
-		bash(background(pids[0])),
-		bash("sleep 4; echo worked on"),
-		answer(fauxAssistantMessage("child done")),
-		answer(fauxAssistantMessage("main done")),
-	]);
-	await session.prompt("go");
-	await session.waitForIdle();
-	assert.equal(requests.length, 5);
-	assert.ok(seen(2).indexOf(PROCESS_STOP) < 0 && seen(3).includes(PROCESS_STOP), "the working subagent did not read it at its next step");
-
-	faux.setResponses([answer(call("Agent", agent)), bash(background(pids[1])), answer(fauxAssistantMessage("child done")), answer(fauxAssistantMessage("main done"))]);
-	await session.prompt("again");
-	await session.waitForIdle();
-	assert.equal(requests.length, 9);
-	assert.ok(await until(() => pidsIn(pids[1]).length > 0));
-	assert.ok(await allDead(pidsIn(pids[1])));
-	await sleep(1000);
-	// Calls made, answered or not: an unwanted turn finds no answer queued.
-	assert.equal(faux.state.callCount, 9, "the finished subagent ran a turn");
-
-	const { agentId } = (session.messages.findLast((m: any) => m.toolName === "Agent") as any).details;
-	faux.setResponses([answer(call("Agent", { ...agent, resume: agentId })), answer(fauxAssistantMessage("child resumed")), answer(fauxAssistantMessage("main done"))]);
-	await session.prompt("resume");
-	await session.waitForIdle();
-	assert.equal(requests.length, 12);
-	assert.ok(seen(10).includes(PROCESS_STOP), "the resumed subagent did not read it");
-});
-
 test("where the scope cannot be watched, a command is stopped at its cap all the same and says which", scoped, async (t) => {
 	const { session, bash, wakes } = await talkingSession();
 	// As when the user's inotify limit is reached: the scope is there, its watch is refused.
@@ -588,4 +550,220 @@ test("a command makes no scope below the heavy slice, and one too long for one s
 	chunks.length = 0;
 	await exec(`echo long # ${"x".repeat(131_040)}`);
 	assert.equal(chunks.join(""), "long\n");
+});
+
+// /tmp is never filled: a few MB go to a folder of the test's own in /dev/shm, a tmpfs, and `statfs` is made to tell of a
+// small /tmp that holds them.
+const TMPFS = 0x01021994;
+function fakeTmp(t: test.TestContext, options: { bytes?: number; files?: number; type?: number; ready?: () => boolean } = {}) {
+	const folder = mkdtempSync("/dev/shm/pibbi-test-");
+	const tmp = { folder, old: 0 };
+	const { bytes = 10 * MB, files = 1_000_000, type = TMPFS, ready = () => true } = options;
+	capSettings.tmp = {
+		period: 500,
+		statfs: () => {
+			const sizes = ready() ? readdirSync(folder).map((name) => statSync(join(folder, name)).size) : [];
+			const used = tmp.old + sizes.reduce((sum, size) => sum + size, 0);
+			return { type, bsize: 1024, blocks: bytes / 1024, bfree: (bytes - used) / 1024, files, ffree: files - sizes.length };
+		},
+	};
+	t.after(() => {
+		capSettings.tmp = undefined;
+		Object.assign((globalThis as any)[Symbol.for("pibbi.command-cap.tmp")], { quiet: 0, warned: new WeakSet() });
+		rmSync(folder, { recursive: true, force: true });
+	});
+	return tmp;
+}
+const write = (file: string, kb: number) => `head -c ${kb}k /dev/zero >${file}`;
+const fillStop = (resource: string) => `Stopped: the command was filling /tmp, which reached 90% of its ${resource}. All its processes were killed. Its files are still there: delete them.`;
+const WARNING = "No running command is clearly what fills it, so none was stopped.";
+
+test("a command that fills /tmp's space is stopped and its result says so; its files stay", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	const result = await run(`${write(`${tmp.folder}/big`, 9500)}; sleep 30; echo after`);
+	assert.ok(result.error);
+	assert.ok(result.text.includes(fillStop("space")), result.text);
+	assert.doesNotMatch(result.text, /^after$/m);
+	assert.equal(statSync(`${tmp.folder}/big`).size, 9500 * 1024);
+});
+
+test("a background command that fills /tmp with files is stopped and its session told", scoped, async (t) => {
+	const tmp = fakeTmp(t, { files: 5000 });
+	const { session, bash, wakes } = await talkingSession();
+	const pids = join(dir, unique());
+	await run(`{ sleep 1; seq 4600 | sed "s|^|${tmp.folder}/f|" | xargs touch; echo $BASHPID >${pids}; exec sleep 30; } >/dev/null 2>&1 &`, { tool: bash });
+	assert.ok(await until(() => wakes().some((wake) => wake.includes(fillStop("files")))), `${wakes()}`);
+	await session.waitForIdle();
+	assert.ok(await allDead(pidsIn(pids)));
+});
+
+test("two commands that grow /tmp alike are not stopped, and their session is warned once", scoped, async (t) => {
+	const done = [join(dir, unique()), join(dir, unique())];
+	// /tmp is seen to grow only once both have written.
+	const tmp = fakeTmp(t, { ready: () => done.every((file) => existsSync(file)) });
+	const { session, bash, wakes } = await talkingSession();
+	const results = await Promise.all(done.map((file, i) => run(`sleep 1; ${write(`${tmp.folder}/${i}`, 4752)}; touch ${file}; sleep 4; echo over`, { tool: bash })));
+	await session.waitForIdle();
+	assert.deepEqual(results.map((result) => result.text), ["over\n", "over\n"]);
+	assert.equal(wakes().length, 1, `${wakes()}`);
+	assert.ok(wakes()[0].includes(WARNING), wakes()[0]);
+});
+
+test("a /tmp full of old files warns once until it has been well below full, and stops nothing", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	tmp.old = 9500 * 1024;
+	const { session, bash, wakes } = await talkingSession();
+	const quiet = async (command: string) => {
+		const result = await run(command, { tool: bash });
+		await session.waitForIdle();
+		assert.doesNotMatch(result.text, /Stopped:/);
+	};
+	await quiet(`${write(`${tmp.folder}/small`, 100)}; sleep 2`);
+	assert.equal(wakes().length, 1, `${wakes()}`);
+	assert.ok(wakes()[0].includes(WARNING), wakes()[0]);
+	// Just below full is the same episode.
+	tmp.old = 8700 * 1024;
+	await quiet("sleep 1");
+	tmp.old = 9500 * 1024;
+	await quiet("sleep 1");
+	assert.equal(wakes().length, 1);
+	tmp.old = 0;
+	await quiet("sleep 1");
+	tmp.old = 9500 * 1024;
+	await quiet("sleep 1");
+	assert.equal(wakes().length, 2);
+});
+
+test("a command that writes to another tmpfs while /tmp is nearly full is not stopped", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	tmp.old = 9300 * 1024;
+	const other = mkdtempSync("/dev/shm/pibbi-test-");
+	t.after(() => rmSync(other, { recursive: true, force: true }));
+	const { session, bash, wakes } = await talkingSession();
+	const result = await run(`${write(`${other}/big`, 5000)}; ${write(`${tmp.folder}/small`, 100)}; sleep 4; echo over`, { tool: bash });
+	await session.waitForIdle();
+	assert.equal(result.text, "over\n");
+	assert.equal(wakes().length, 1, `${wakes()}`);
+	assert.ok(wakes()[0].includes(WARNING), wakes()[0]);
+});
+
+test("a command that starts when /tmp is over 90% full, and fills the rest, is stopped", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	tmp.old = 9300 * 1024;
+	const result = await run(`${write(`${tmp.folder}/rest`, 500)}; sleep 30`);
+	assert.ok(result.text.includes(fillStop("space")), result.text);
+});
+
+test("what a command writes before the first look counts against it", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	tmp.old = 9300 * 1024;
+	const statfs = capSettings.tmp!.statfs!;
+	let slow = true;
+	// The first read comes a second late: after the write, if the command runs by then.
+	capSettings.tmp!.statfs = (path) => {
+		if (slow) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+		slow = false;
+		return statfs(path);
+	};
+	const result = await run(`${write(`${tmp.folder}/rest`, 500)}; sleep 10`);
+	assert.ok(result.text.includes(fillStop("space")), result.text);
+});
+
+test("only what a command wrote lately counts against it", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	capSettings.tmp!.period = 200;
+	const late = join(dir, unique());
+	// Most of /tmp is this command's, but what fills it at the end is not.
+	Object.defineProperty(tmp, "old", { get: () => (existsSync(late) ? 3900 * 1024 : 0) });
+	const { session, bash, wakes } = await talkingSession();
+	const result = await run(`${write(`${tmp.folder}/early`, 5500)}; sleep 6; touch ${late}; sleep 2; echo over`, { tool: bash });
+	await session.waitForIdle();
+	assert.equal(result.text, "over\n");
+	assert.equal(wakes().length, 1, `${wakes()}`);
+});
+
+test("after a stop no session is told that nothing was stopped", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	const one = await talkingSession();
+	const other = await talkingSession();
+	const [stopped] = await Promise.all([
+		run(`sleep 1; ${write(`${tmp.folder}/big`, 9500)}; sleep 30`, { tool: one.bash }).then(async (result) => {
+			await run("sleep 2", { tool: one.bash });
+			return result;
+		}),
+		run("sleep 5", { tool: other.bash }),
+	]);
+	assert.ok(stopped.text.includes(fillStop("space")), stopped.text);
+	assert.deepEqual([...one.wakes(), ...other.wakes()], []);
+});
+
+test("a command with no session to warn runs on when /tmp is full", scoped, async (t) => {
+	fakeTmp(t).old = 9500 * 1024;
+	const chunks: Buffer[] = [];
+	const result = await cappedBashOperations().exec("sleep 2; echo over", dir, { onData: (data) => void chunks.push(data) });
+	assert.equal(result.exitCode, 0);
+	assert.equal(Buffer.concat(chunks).toString(), "over\n");
+});
+
+test("what a command's heavy job writes counts as the command's", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	const pids = join(dir, unique());
+	// As `heavy` makes a job's scope. The echo keeps the shell in the command's scope, where `heavy` stays too.
+	const job = `echo $$ >${pids}; sleep 2; ${write(`${tmp.folder}/big`, 9500)}; sleep 30`;
+	const result = await run(`own=$(cat /proc/self/cgroup); own=\${own##*/}
+systemd-run --user --scope --quiet --collect --expand-environment=no --slice=agents-heavy.slice -p "BindsTo=$own" -p "After=$own" -p TimeoutStopSec=5s bash -c '${job}'; echo ended`);
+	assert.ok(result.text.includes(fillStop("space")), result.text);
+	assert.ok(await allDead(pidsIn(pids)));
+});
+
+test("where /tmp is no tmpfs, or is not there, nothing is stopped or told", scoped, async (t) => {
+	const tmp = fakeTmp(t, { type: 0xef53 });
+	const { bash, wakes } = await talkingSession();
+	assert.equal((await run(`${write(`${tmp.folder}/big`, 9500)}; sleep 2; echo over`, { tool: bash })).text, "over\n");
+	capSettings.tmp = { path: join(dir, "missing"), period: 100 };
+	assert.equal((await run("sleep 1; echo over", { tool: bash })).text, "over\n");
+	assert.deepEqual(wakes(), []);
+});
+
+// Last in the file: jiti compiles the extension, and Pibbi's modules with it, in this process, and its offsets would spoil
+// the suite's coverage. So what ran so far is written, and nothing after.
+test("a finished subagent reads the message when it is resumed, without a turn of its own; a working one at its next step", scoped, async () => {
+	takeCoverage();
+	stopCoverage();
+	const { session, faux, requests, answer } = await talkingSession([SUBAGENTS]);
+	const call = (name: string, args: Record<string, string | boolean>) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+	const bash = (command: string) => answer(call("bash", { command, reasoning: "test" }));
+	const agent = { subagent_type: "general-purpose", description: "t", prompt: "go", run_in_background: false };
+	const pids = [join(dir, unique()), join(dir, unique())];
+	const background = (file: string) => `{ sleep 1; ${forty(file)}; } >/dev/null 2>&1 &`;
+	const seen = (index: number) => JSON.stringify(requests[index]);
+
+	faux.setResponses([
+		answer(call("Agent", agent)),
+		bash(background(pids[0])),
+		bash("sleep 4; echo worked on"),
+		answer(fauxAssistantMessage("child done")),
+		answer(fauxAssistantMessage("main done")),
+	]);
+	await session.prompt("go");
+	await session.waitForIdle();
+	assert.equal(requests.length, 5);
+	assert.ok(seen(2).indexOf(PROCESS_STOP) < 0 && seen(3).includes(PROCESS_STOP), "the working subagent did not read it at its next step");
+
+	faux.setResponses([answer(call("Agent", agent)), bash(background(pids[1])), answer(fauxAssistantMessage("child done")), answer(fauxAssistantMessage("main done"))]);
+	await session.prompt("again");
+	await session.waitForIdle();
+	assert.equal(requests.length, 9);
+	assert.ok(await until(() => pidsIn(pids[1]).length > 0));
+	assert.ok(await allDead(pidsIn(pids[1])));
+	await sleep(1000);
+	// Calls made, answered or not: an unwanted turn finds no answer queued.
+	assert.equal(faux.state.callCount, 9, "the finished subagent ran a turn");
+
+	const { agentId } = (session.messages.findLast((m: any) => m.toolName === "Agent") as any).details;
+	faux.setResponses([answer(call("Agent", { ...agent, resume: agentId })), answer(fauxAssistantMessage("child resumed")), answer(fauxAssistantMessage("main done"))]);
+	await session.prompt("resume");
+	await session.waitForIdle();
+	assert.equal(requests.length, 12);
+	assert.ok(seen(10).includes(PROCESS_STOP), "the resumed subagent did not read it");
 });

@@ -154,20 +154,20 @@ test("David's own jobs go before every spec's", (t) => {
 	specs(w);
 	const urgent = w.job(A, "spec2-owner");
 	urgent.turn();
-	const nilsson = w.job(A, "herr-nilsson-one");
+	const helper = w.job(A, "helper-one");
 	const unnamed = w.job(A, null);
 	const other = w.job(A, "pibbi-wizard");
-	for (const own of [nilsson, unnamed, other]) own.turn();
+	for (const own of [helper, unnamed, other]) own.turn();
 	assert.equal(urgent.turn(), "wait 1 3");
-	assert.equal(nilsson.turn(), "next 1", "first come among David's own");
+	assert.equal(helper.turn(), "next 1", "first come among David's own");
 	assert.equal(unnamed.turn(), "wait 1 1");
 });
 
 test("a job that has waited 10 minutes goes first, the longest first", (t) => {
 	const w = world(t);
 	specs(w);
-	const nilsson = w.job(A, "herr-nilsson-one");
-	nilsson.turn();
+	const helper = w.job(A, "helper-one");
+	helper.turn();
 	const low = w.job(A, "spec1-owner");
 	const longer = w.job(B, "spec3-two-owner");
 	assert.equal(low.turn(0, "--waited", "590"), "wait 1 1", "not yet");
@@ -176,7 +176,7 @@ test("a job that has waited 10 minutes goes first, the longest first", (t) => {
 	assert.equal(older.turn(0, "--waited", "600"), "next 1");
 	assert.equal(longer.turn(0, "--waited", "700"), "next 1");
 	assert.equal(older.turn(), "wait 1 1");
-	assert.equal(nilsson.turn(), "wait 1 2");
+	assert.equal(helper.turn(), "wait 1 2");
 });
 
 test("as many are next as slots are free, and one that cannot use them holds nobody up", (t) => {
@@ -225,9 +225,9 @@ test("first come, first served when the order or herdr cannot be read", (t) => {
 	const urgent = w.job(A, "spec2-owner");
 	writeFileSync(join(w.dir, "gh.sleep"), "5");
 	assert.equal(low.turn(), "next 1");
-	const nilsson = w.job(A, "herr-nilsson-one");
+	const helper = w.job(A, "helper-one");
 	assert.equal(urgent.turn(), "wait 1 1", "the order is not read yet");
-	assert.equal(nilsson.turn(), "wait 1 2", "so David's own wait their turn too");
+	assert.equal(helper.turn(), "wait 1 2", "so David's own wait their turn too");
 
 	const w2 = world(t);
 	specs(w2);
