@@ -654,6 +654,21 @@ test("a command that starts when /tmp is over 90% full, and fills the rest, is s
 	assert.ok(result.text.includes(fillStop("space")), result.text);
 });
 
+test("what a command writes before the first look counts against it", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	tmp.old = 9300 * 1024;
+	const statfs = capSettings.tmp!.statfs!;
+	let slow = true;
+	// The first read comes a second late: after the write, if the command runs by then.
+	capSettings.tmp!.statfs = (path) => {
+		if (slow) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+		slow = false;
+		return statfs(path);
+	};
+	const result = await run(`${write(`${tmp.folder}/rest`, 500)}; sleep 10`);
+	assert.ok(result.text.includes(fillStop("space")), result.text);
+});
+
 test("only what a command wrote lately counts against it", scoped, async (t) => {
 	const tmp = fakeTmp(t);
 	capSettings.tmp!.period = 200;

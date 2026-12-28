@@ -242,7 +242,8 @@ function scopeCommand(unit: string, cap: Cap, bind: string | undefined, stderr: 
 function newScope() {
 	const cap: Cap = { tasks: capSettings.tasks, memory: capSettings.memory, swap: capSettings.swap };
 	const id = randomBytes(8).toString("hex");
-	return { cap, id, unit: `pibbi-cmd-${id}.scope` };
+	// Made right before the launch, so this is what /tmp held without the command.
+	return { cap, id, unit: `pibbi-cmd-${id}.scope`, tmp: readTmp()?.used };
 }
 
 /** `source` for the shell that makes the scope, what must reach the command but not the shells before it set aside. */
@@ -255,7 +256,7 @@ function heldEnv(source: NodeJS.ProcessEnv, id: string): NodeJS.ProcessEnv {
 }
 
 /** Takes what arrives until the mark: then the watch on the scope it names, and what else had arrived. */
-function markReader({ cap, id, unit }: ReturnType<typeof newScope>) {
+function markReader({ cap, id, unit, tmp }: ReturnType<typeof newScope>) {
 	const mark = `\x01${id} `;
 	let held = Buffer.alloc(0);
 	return (data: Buffer) => {
@@ -263,7 +264,7 @@ function markReader({ cap, id, unit }: ReturnType<typeof newScope>) {
 		const start = held.indexOf(mark);
 		const newline = start < 0 ? -1 : held.indexOf("\n", start);
 		if (newline < 0) return;
-		const scope = watchScope(unit, join("/sys/fs/cgroup", held.toString("utf8", start + mark.length, newline)), cap);
+		const scope = watchScope(unit, join("/sys/fs/cgroup", held.toString("utf8", start + mark.length, newline)), cap, tmp);
 		return { scope, rest: Buffer.concat([held.subarray(0, start), held.subarray(newline + 1)]) };
 	};
 }
@@ -345,7 +346,7 @@ async function memoryStop(unit: string, cap: Cap, hitOwnMax: boolean): Promise<s
  * Watches a command's scope until it is gone, which can be long after the call that made it: kills it when the kernel
  * refuses it a process, and reads why a scope that ran out of memory ended.
  */
-function watchScope(unit: string, dir: string, cap: Cap) {
+function watchScope(unit: string, dir: string, cap: Cap, before: Use | undefined) {
 	const watchers: ReturnType<typeof watch>[] = [];
 	let done = false;
 	let poll: ReturnType<typeof setInterval> | undefined;
@@ -382,7 +383,8 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 		const sum = (name: string) => stats.reduce((all, stat) => all + Number(new RegExp(`^${name} (\\d+)`, "m").exec(stat)?.[1] ?? 0), 0);
 		return { bytes: sum("shmem"), files: sum("slab_unreclaimable") / SLAB_PER_FILE };
 	};
-	const looks: { tmp: Use; own: Use }[] = [];
+	// The first look is from before the launch: what the command writes until the watch is armed is its own too.
+	const looks: { tmp: Use; own: Use }[] = before ? [{ tmp: before, own: { bytes: 0, files: 0 } }] : [];
 	const scope = {
 		owner: undefined as Filler["owner"],
 		sample(tmp: Use) {
@@ -464,8 +466,6 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 		hitOwnMax ||= /^max [1-9]/m.test(read("memory.events"));
 		check();
 	}, 500).unref();
-	const tmp = readTmp();
-	if (tmp) scope.sample(tmp.used);
 	tmpWatch.scopes.add(scope);
 	tmpWatch.poll ??= setInterval(lookAtTmp, tmpSettings().period).unref();
 	// A refusal before the watch was armed is in the file.
