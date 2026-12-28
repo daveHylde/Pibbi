@@ -34,7 +34,7 @@ const EXCEPTIONS: Exception[] = [
 	{ file: "skills/engineering/setup-matt-pocock-skills/issue-tracker-github.md", why: "the tracker doc of a GitHub repo" },
 	{ file: "skills/engineering/setup-matt-pocock-skills/SKILL.md", only: "GitHub", why: "what setup does for a GitHub tracker" },
 	{ file: "vendor/pi-starship/src/gist.ts", why: "shares a config as a gist, always on github.com" },
-	{ file: "vendor/pi-starship/dist/chunks/commands-E3SOHGFN.ts", why: "shares a config as a gist, always on github.com" },
+	{ file: "vendor/pi-starship/dist/chunks/commands-6FEB272A.ts", why: "shares a config as a gist, always on github.com" },
 	{ file: "vendor/pi-starship/src/runtime/github-pr.ts", only: '"gh.exe"', why: "Windows cannot run forge, a shell script" },
 	{ file: "vendor/pi-starship/dist/chunks/github-pr-7ACDA6O4.ts", only: '"gh.exe"', why: "Windows cannot run forge, a shell script" },
 	{ file: "scripts/setup-report.ts", only: "const ASKS_FORGE", why: "recognises the calls in session logs; runs none" },
