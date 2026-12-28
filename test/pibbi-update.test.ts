@@ -146,6 +146,15 @@ test("a pi that succeeds but leaves the install behind, or an upstream that cann
 	assert.match(offline.out[0], /^UPDATE FAILED: could not fetch/);
 });
 
+test("an npm install inside another repository is not judged by that repository's upstream", () => {
+	const m = machine("true");
+	const root = join(m.install, "node_modules", "pibbi");
+	mkdirSync(root, { recursive: true });
+	writeFileSync(join(root, "package.json"), JSON.stringify({ version: "2.0.0" }));
+	assert.equal(update({ root, env: m.env, proc: m.proc, log: (line) => m.out.push(line) }), 0);
+	assert.equal(m.out[0], "Pibbi 2.0.0: nothing newer");
+});
+
 test("a record whose process has no folder to read says so", () => {
 	const m = machine();
 	m.record(git(m.install, "rev-parse", "HEAD"), null);

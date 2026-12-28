@@ -24,6 +24,8 @@ function version(root: string): { head: string | undefined; text: string } {
 
 /** Why the install is not at its upstream after `pi update` said it was done; a pinned or npm install has no upstream. */
 function notNewest(root: string): string | undefined {
+	// An npm install can lie inside another repository, whose upstream says nothing of Pibbi.
+	if (!installHead(root)) return undefined;
 	const git = (...args: string[]) =>
 		execFileSync("git", ["-C", root, ...args], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
 	try {
