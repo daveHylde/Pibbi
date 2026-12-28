@@ -199,7 +199,7 @@ export function installStaleness(root = dirname(PACKAGE_JSON), agentDir = agentD
 	git("fetch", "--quiet"); // offline: compare against the last fetch
 	const notes: string[] = [];
 	const behind = Number(git("rev-list", "--count", "HEAD..@{upstream}")?.trim() ?? 0);
-	if (behind > 0) notes.push(`Pibbi install at ${root} is ${behind} commit(s) behind its upstream — run: pi update --extensions`);
+	if (behind > 0) notes.push(`Pibbi install at ${root} is ${behind} commit(s) behind its upstream — run: pibbi-update (in this session: !pibbi-update)`);
 	// Pi's `npm install` reformats the committed package-lock.json on every install, so it is never a finding.
 	const changed = (git("status", "--porcelain") ?? "")
 		.split("\n")

@@ -25,8 +25,8 @@ export interface SessionState {
 export const sessionsDir = (env: NodeJS.ProcessEnv) =>
 	path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local/state"), "pibbi", "sessions");
 
-/** The state files of the sessions that still run; a crashed session's file is not one. */
-export function liveSessions(env: NodeJS.ProcessEnv = process.env): SessionState[] {
+/** Every state file that can be read, its session running or not. */
+export function records(env: NodeJS.ProcessEnv): SessionState[] {
 	let files: string[];
 	try {
 		files = readdirSync(sessionsDir(env)).filter((file) => file.endsWith(".json"));
@@ -35,10 +35,14 @@ export function liveSessions(env: NodeJS.ProcessEnv = process.env): SessionState
 	}
 	return files.sort().flatMap((file) => {
 		try {
-			const state = JSON.parse(readFileSync(path.join(sessionsDir(env), file), "utf8")) as SessionState;
-			return state.started && startedAt(state.pid) === state.started ? [state] : [];
+			return [JSON.parse(readFileSync(path.join(sessionsDir(env), file), "utf8")) as SessionState];
 		} catch {
 			return [];
 		}
 	});
+}
+
+/** The state files of the sessions that still run; a crashed session's file is not one. */
+export function liveSessions(env: NodeJS.ProcessEnv = process.env): SessionState[] {
+	return records(env).filter((state) => state.started && startedAt(state.pid) === state.started);
 }

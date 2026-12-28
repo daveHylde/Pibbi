@@ -1,4 +1,3 @@
-#!/usr/bin/env -S node --experimental-strip-types
 /**
  * `pibbi-update`: bring this machine's Pibbi to the newest with `pi update --extensions`, say what it had and has,
  * and name the running sessions that still use old code. It restarts none. Exit 1 when the update failed.
@@ -9,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installHead } from "../extensions/host-setup.ts";
-import { liveSessions } from "./lib/live-sessions.ts";
+import { liveSessions, records, type SessionState } from "./lib/live-sessions.ts";
 
 type Env = NodeJS.ProcessEnv;
 
@@ -23,7 +22,7 @@ function version(root: string): { head: string | undefined; text: string } {
 	return { head, text: head ? `${version} (${head.slice(0, 7)})` : version };
 }
 
-/** Why the install is not at its upstream after `pi update` said it was done; a pinned or npm install has none. */
+/** Why the install is not at its upstream after `pi update` said it was done; a pinned or npm install has no upstream. */
 function notNewest(root: string): string | undefined {
 	const git = (...args: string[]) =>
 		execFileSync("git", ["-C", root, ...args], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -67,14 +66,17 @@ function piSessions(proc: string): number[] {
 		.map(Number);
 }
 
-/** A line per running session that did not load `head`, or left no record to tell by. */
-function oldSessions(head: string | undefined, env: Env, proc: string): string[] {
-	const records = new Map(liveSessions(env).map((s) => [s.pid, s]));
+/** Whether some process has this pid: all that can be told of a record without `/proc`. */
+const alive = (pid: number) => read(() => process.kill(pid, 0)) === true;
+
+/** A line per session of `pids` that did not load `head`, or left no record to tell by. */
+function oldSessions(head: string | undefined, env: Env, proc: string, found: SessionState[], pids: number[]): string[] {
+	const recorded = new Map(found.map((s) => [s.pid, s]));
 	const home = env.HOME || os.homedir();
-	return [...new Set([...records.keys(), ...piSessions(proc)])]
+	return [...new Set([...recorded.keys(), ...pids])]
 		.sort((a, b) => a - b)
 		.flatMap((pid) => {
-			const record = records.get(pid);
+			const record = recorded.get(pid);
 			if (record?.loaded && record.loaded === head) return [];
 			const at = path.join(proc, String(pid));
 			const cwd = read(() => readlinkSync(path.join(at, "cwd")));
@@ -84,6 +86,16 @@ function oldSessions(head: string | undefined, env: Env, proc: string): string[]
 			const name = [folder, pane && `pane ${pane}`, record?.name && `"${record.name}"`, `pid ${pid}`].filter(Boolean).join("  ");
 			return [`  ${name}: ${record?.loaded ? `loaded ${record.loaded.slice(0, 7)}` : "unknown"}`];
 		});
+}
+
+/** What to say of the sessions. Without `/proc` (macOS) only records show them, and none can be verified. */
+function sessionReport(head: string | undefined, env: Env, proc: string): string[] {
+	const pids = read(() => piSessions(proc));
+	const found = pids ? liveSessions(env) : records(env).filter((s) => alive(s.pid));
+	const old = oldSessions(head, env, proc, found, pids ?? []);
+	if (pids) return old.length === 0 ? ["No running session is on old code."] : ["Sessions that may still run old code (nothing was restarted):", ...old];
+	const unchecked = `Running sessions could not be checked: ${proc} cannot be read.`;
+	return old.length === 0 ? [unchecked] : [`${unchecked} These left a record and may still run old code, or have ended:`, ...old];
 }
 
 export function update({
@@ -103,10 +115,6 @@ export function update({
 	const has = version(root);
 	if (failure) log(`UPDATE FAILED: ${failure}. Pibbi was ${had.text}, now ${has.text}.`);
 	else log(had.text === has.text ? `Pibbi ${has.text}: nothing newer` : `Pibbi ${had.text} -> ${has.text}`);
-	const old = oldSessions(has.head, env, proc);
-	if (old.length === 0) log("No running session is on old code.");
-	else for (const line of ["Sessions that may still run old code (nothing was restarted):", ...old]) log(line);
+	for (const line of sessionReport(has.head, env, proc)) log(line);
 	return failure ? 1 : 0;
 }
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = update();

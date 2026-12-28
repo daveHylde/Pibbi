@@ -96,6 +96,8 @@ test("lists each running session on old code with its folder and pane, and those
 	m.process(900004, { args: ["pi", "-p", "hello"] });
 	m.process(900005, { args: ["pi", "update", "--extensions"] });
 	m.process(900006, { comm: "bash" });
+	m.process(900008, { args: ["pi", "--print", "hello"] });
+	m.process(900009, { args: ["pi", "--mode", "rpc"] });
 	mkdirSync(join(m.proc, "900007")); // ended meanwhile
 	assert.equal(m.run(), 0);
 	assert.equal(m.out[1], "Sessions that may still run old code (nothing was restarted):");
@@ -144,12 +146,43 @@ test("a pi that succeeds but leaves the install behind, or an upstream that cann
 	assert.match(offline.out[0], /^UPDATE FAILED: could not fetch/);
 });
 
-test("the command runs from a link, as in ~/.local/bin, and exits with the failure", () => {
-	const m = machine("exit 1");
-	for (const dir of ["scripts", "extensions"]) cpSync(join(PACKAGE_ROOT, dir), join(m.install, dir), { recursive: true });
+test("a record whose process has no folder to read says so", () => {
+	const m = machine();
+	m.record(git(m.install, "rev-parse", "HEAD"), null);
+	assert.equal(m.run(), 0);
+	assert.equal(m.out[2], `  folder unknown  "fix it"  pid ${process.pid}: loaded ${m.old}`);
+});
+
+test("without /proc the update succeeds, lists the recorded sessions and says they could not be checked", () => {
+	const m = machine();
+	rmSync(m.proc, { recursive: true });
+	assert.equal(m.run(), 0);
+	assert.equal(m.out[1], `Running sessions could not be checked: ${m.proc} cannot be read.`);
+	m.out.length = 0;
+	const sessions = join(m.env.XDG_STATE_HOME, "pibbi", "sessions");
+	mkdirSync(sessions, { recursive: true });
+	// As a session writes it there: no start time to read. The second one's process is gone.
+	for (const pid of [process.pid, 2 ** 22 + 1]) writeFileSync(join(sessions, `${pid}.json`), JSON.stringify({ pid, pane: "w1:p1", name: null, loaded: null }));
+	assert.equal(m.run(), 0);
+	assert.deepEqual(m.out.slice(1), [
+		`Running sessions could not be checked: ${m.proc} cannot be read. These left a record and may still run old code, or have ended:`,
+		`  folder unknown  pane w1:p1  pid ${process.pid}: unknown`,
+	]);
+});
+
+test("the command runs from a link on an npm install, under node_modules, and exits with the update's result", () => {
+	const m = machine("exit 0");
+	const installed = join(m.dir, "node_modules", "pibbi");
+	for (const dir of ["scripts", "extensions"]) cpSync(join(PACKAGE_ROOT, dir), join(installed, dir), { recursive: true });
+	writeFileSync(join(installed, "package.json"), JSON.stringify({ version: "2.0.0", type: "module" }));
 	const link = join(m.dir, "pibbi-update");
-	symlinkSync(join(m.install, "scripts", "bin", "pibbi-update"), link);
-	const run = spawnSync(link, { encoding: "utf8", env: { ...m.env, PATH: `${m.env.PATH}` } });
-	assert.equal(run.status, 1, run.stderr);
-	assert.match(run.stdout, /UPDATE FAILED: `pi update` exited with 1\. Pibbi was 1\.0\.0/);
+	symlinkSync(join(installed, "scripts", "bin", "pibbi-update"), link);
+	const run = () => spawnSync(link, { encoding: "utf8", env: m.env });
+	const done = run();
+	assert.equal(done.status, 0, done.stderr);
+	assert.match(done.stdout, /^Pibbi 2\.0\.0: nothing newer\n/);
+	writeFileSync(join(m.dir, "bin", "pi"), "#!/bin/sh\nexit 1\n");
+	const failed = run();
+	assert.equal(failed.status, 1, failed.stderr);
+	assert.match(failed.stdout, /^UPDATE FAILED: `pi update` exited with 1\. Pibbi was 2\.0\.0/);
 });

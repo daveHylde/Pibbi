@@ -12,7 +12,7 @@ context-budget compaction, handoff, rewind). Stable at v3.x.
 pi install npm:pibbi                       # add it: code, skills, agents, roles, themes
 scripts/pibbi-setup                        # once per machine: host config, LSP paths, provider notes
 pi config                                  # see and toggle each piece
-pi update --extensions                     # update to the latest 3.x (a git install: pibbi-update)
+pi update --extensions                     # update to the latest 3.x (or: pibbi-update)
 pi remove npm:pibbi                        # take it out again
 ```
 
@@ -199,7 +199,7 @@ start. A failed run removes its worktree and local branch. `/slim-sync` runs it 
 ## Updates and the changelog
 
 Nothing in Pibbi updates it: no timer, no session. `pibbi-update` brings a machine to
-the newest, for the git install:
+the newest:
 
 ```
 $ pibbi-update
@@ -215,7 +215,11 @@ load the new commit, by folder and herdr pane. A session that left no record of 
 commit is `unknown`. It restarts none. A failed update, or an install still behind its
 upstream afterwards, prints `UPDATE FAILED` and exits 1. `scripts/pibbi-setup` offers
 to link it into `~/.local/bin`; by hand:
-`ln -s ~/.pi/agent/git/github.com/daveHylde/Pibbi/scripts/bin/pibbi-update ~/.local/bin/`.
+`ln -s <Pibbi>/scripts/bin/pibbi-update ~/.local/bin/`, `<Pibbi>` the directory pi
+installed the package in (git: `~/.pi/agent/git/github.com/daveHylde/Pibbi`). An npm
+install has no commit: only its version is said, and every session is `unknown`.
+Without `/proc` (macOS) it lists the sessions that left a record and says they could
+not be checked.
 Update hooks of your own (a system updater's, say) are yours to keep or remove.
 
 After an update, the next fresh launch shows Pi's "Extension
@@ -2205,7 +2209,7 @@ skipped), skill collisions and broken skill links, core rules listed in
 `pibbi.coreRules.disabled` that the global `AGENTS.md` does not state (so no
 session gets them), a pi version outside Pibbi's tested range (`^1.7.0`), and a
 git-installed Pibbi (under `<agent dir>/git/`) that is behind its upstream
-(run `pi update --extensions`) or carries local edits; the `package-lock.json`
+(run `pibbi-update`) or carries local edits; the `package-lock.json`
 Pi's install rewrites does not count.
 
 **Startup check.** An interactive pi start runs the same checks in the

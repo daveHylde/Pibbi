@@ -189,7 +189,7 @@ test("installStaleness: a git install behind upstream or edited is reported; a l
 	await writeFile(join(install, "a.md"), "edited\n");
 	const notes = installStaleness(install, agentDir);
 	assert.equal(notes.length, 2);
-	assert.match(notes[0], /is 1 commit\(s\) behind its upstream — run: pi update --extensions/);
+	assert.match(notes[0], /is 1 commit\(s\) behind its upstream — run: pibbi-update/);
 	assert.match(notes[1], /has local changes \(a\.md\)/);
 	assert.deepEqual(installStaleness(install, join(dir, "elsewhere")), [], "a checkout outside <agentDir>/git");
 });

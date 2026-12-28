@@ -1,3 +1,5 @@
-#!/usr/bin/env bash
-# `pibbi-update`: scripts/update.ts, found from this file, also through a link to it.
-exec node --experimental-strip-types "$(dirname "$(readlink -f "$0")")/../update.ts" "$@"
+#!/bin/sh
+# `pibbi-update`: calls update.mjs beside this directory, also through a link to here.
+self=$0
+[ -L "$self" ] && self=$(readlink -f "$self")
+exec node --no-warnings "${self%/*}/../update.mjs" "$@"
