@@ -70,13 +70,13 @@ before(() => {
 after(() => rmSync(root, { recursive: true, force: true }));
 
 /** What the command starts for `args`: the node test files and the Go packages, and each test command's limit flags. */
-function run(args: string[], env: Record<string, string> = {}) {
+function run(args: string[], env: Record<string, string> = {}, cwd = repo) {
 	const calls = join(root, "calls");
 	writeFileSync(calls, "");
 	const inherited = { ...process.env };
 	for (const name of ["HEAVY_SLOT", "HEAVY_CORES", "TEST_CONCURRENCY"]) delete inherited[name];
 	const r = spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], {
-		cwd: repo,
+		cwd,
 		env: { ...inherited, PATH: `${root}${delimiter}${process.env.PATH}`, CALLS: calls, ...env },
 		encoding: "utf8",
 	});
@@ -166,6 +166,16 @@ test("conflict markers in tracked files name file and line before any test start
 		writeFileSync(file, FILES["extensions/alpha.ts"]);
 		execFileSync("git", ["rm", "--cached", "-q", "-f", "--", "extensions/alpha.ts"], { cwd: repo });
 	}
+});
+
+test("a conflict-marker read failure exits 2 before any test starts", () => {
+	const outside = join(root, "outside");
+	mkdirSync(outside);
+	const r = run([], {}, outside);
+	assert.equal(r.status, 2, r.stderr);
+	assert.match(r.stderr, /^targeted-check: .+/);
+	assert.deepEqual(r.tests, []);
+	assert.deepEqual(r.go, []);
 });
 
 test("outside a heavy slot, the whole suite is refused before any test starts", () => {
