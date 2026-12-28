@@ -461,7 +461,7 @@ function bedrockSystemSlot(payload: Record<string, unknown>): SystemTextSlot {
 /** Every system-prompt location in the serialized shapes Pi's providers use. */
 function systemTextSlots(payload: Record<string, unknown>, api: string | undefined): SystemTextSlot[] {
 	const slots: SystemTextSlot[] = [];
-	// With no prompt, Bedrock and the Claude bridge send the key unset and Anthropic leaves it out; none
+	// With no prompt, Bedrock and a bridge provider send the key unset and Anthropic leaves it out; none
 	// of them takes a system message in messages instead.
 	if (payload.system === undefined && "modelId" in payload) slots.push(bedrockSystemSlot(payload));
 	else if ("system" in payload || api === "anthropic-messages") slots.push(valueSlot(payload, "system"));

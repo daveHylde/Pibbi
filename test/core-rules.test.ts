@@ -404,7 +404,7 @@ test("no rule's text holds another rule's marker, which would hide that the othe
 test("before_provider_request: an unset system field is filled, never a system message in messages", () => {
 	const user = { role: "user", content: "hello" };
 	const cases: Array<[Record<string, unknown>, string | undefined]> = [
-		[{ model: "stub", system: undefined, messages: [] }, undefined], // the Claude bridge
+		[{ model: "stub", system: undefined, messages: [] }, undefined], // a bridge provider
 		[{ model: "stub", messages: [user] }, "anthropic-messages"],
 		[{ modelId: "stub", system: undefined, messages: [user] }, "bedrock-converse-stream"],
 	];
