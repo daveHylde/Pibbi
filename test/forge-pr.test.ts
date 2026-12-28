@@ -157,6 +157,10 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		const p = await project("race");
 		await p.protect();
 		const head = await p.feature();
+		assert.deepEqual(
+			await until(() => p.view(1, "headRefOid,mergeable"), (v) => v.headRefOid === head && v.mergeable === "MERGEABLE"),
+			{ headRefOid: head, mergeable: "MERGEABLE" },
+		);
 		await p.status(head, "pending");
 
 		// A `tea` that pushes a commit just before it asks Gitea to schedule the merge.
@@ -194,6 +198,24 @@ case $body in *merge_when_checks_succeed*) [ -e "$bin/refused" ] || { : >"$bin/r
 			const done = run(p.dir, ["pr", "merge", "1", "--squash", "--auto", "--match-head-commit", head, "--body", message], env);
 			assert.equal(done.status, 0, done.stderr);
 		}
+		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
+	});
+
+	test("auto-merge retries the initial merge POST when Gitea says to try later", async () => {
+		const p = await project("initial-later");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+		const marker = path.join(tmpDir("initial-later-"), "refused");
+		const env = wrappedTea(`case $body in
+*merge_when_checks_succeed*) ;;
+*Do*) [ -e "${marker}" ] || { : >"${marker}"; refuse; } ;;
+esac`);
+
+		const done = run(p.dir, ["pr", "merge", "1", "--squash", "--auto", "--match-head-commit", head], env);
+
+		assert.equal(done.status, 0, done.stderr);
+		assert.ok(fs.existsSync(marker), "the initial merge POST was refused");
 		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
 	});
 
