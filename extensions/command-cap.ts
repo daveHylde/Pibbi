@@ -11,10 +11,14 @@
  *
  * Importing it gives every session's plain bash tool and `!` the cap, `isolated` subagents included: they load no
  * extensions, but share `AgentSession` with the session that started them.
+ *
+ * While a command runs it also watches /tmp, a tmpfs (#797): at 90% of its space or files, a command that made most of
+ * its recent growth and holds a tenth of it, as the scope's memory.stat tells, is stopped; with no such command the
+ * sessions of those running are warned.
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statfsSync, watch, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { AgentSession, type BashOperations, createBashToolDefinition, createLocalBashOperations, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { isDisposed } from "./send-when-idle.ts";
@@ -29,7 +33,18 @@ interface Cap {
 	swap: number;
 }
 
+/** The tmpfs that is watched while commands run. */
+interface Tmp {
+	path: string;
+	/** The share of its space, or of its files, at which it is full enough to act. */
+	full: number;
+	/** Between two looks, in ms. */
+	period: number;
+	statfs(path: string): { type: number; bsize: number; blocks: number; bfree: number; files: number; ffree: number };
+}
+
 interface Settings extends Cap {
+	tmp?: Partial<Tmp>;
 	slice: string;
 	/** Stands for this process's cgroup path. */
 	self?: string;
@@ -72,6 +87,81 @@ const OWNER = "Pibbi command of process ";
 
 /** A longer command does not fit in the environment variable that carries it to the scope. */
 const MAX_COMMAND_BYTES = 131_000;
+
+const TMPFS = 0x01021994;
+/** What a tmpfs file adds to its writer's `slab_unreclaimable`, measured. */
+const SLAB_PER_FILE = 730;
+/** The looks that make up the recent past: 10 s. */
+const WINDOW = 10;
+
+/** Bytes and files. */
+type Use = Record<"bytes" | "files", number>;
+const RESOURCES = { bytes: "space", files: "files" } as const;
+
+interface Filler {
+	message: string | undefined;
+	/** Whose command it is, where a session is to be warned. */
+	owner?: { session: object; command: string };
+	sample(tmp: Use): void;
+	/** Whether this command is clearly what fills `resource`, of which /tmp holds `total`. */
+	fills(resource: keyof Use, total: number): boolean;
+	stopFilling(message: string): void;
+}
+
+// One look for all of this process's scopes, whichever module instance made them.
+const tmpWatch = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.command-cap.tmp")] ??= { scopes: new Set(), warned: new WeakSet() }) as {
+	scopes: Set<Filler>;
+	/** The sessions warned since /tmp was last well below full. */
+	warned: WeakSet<object>;
+	poll?: ReturnType<typeof setInterval>;
+};
+
+const tmpSettings = (): Tmp => ({ path: "/tmp", full: 0.9, period: 1000, statfs: statfsSync, ...capSettings.tmp });
+
+/** How full /tmp is, where it is a tmpfs. */
+function readTmp(): { used: Use; total: Use } | undefined {
+	const { path, statfs } = tmpSettings();
+	try {
+		const { type, bsize, blocks, bfree, files, ffree } = statfs(path);
+		if (type !== TMPFS) return;
+		return { used: { bytes: (blocks - bfree) * bsize, files: files - ffree }, total: { bytes: blocks * bsize, files } };
+	} catch {
+		// No such directory: nothing to watch.
+	}
+}
+
+/** Stops the command that fills /tmp, or warns the sessions of those running that it is nearly full. */
+function lookAtTmp(): void {
+	const tmp = readTmp();
+	if (!tmp) return;
+	const { full, path } = tmpSettings();
+	const scopes = [...tmpWatch.scopes];
+	for (const scope of scopes) scope.sample(tmp.used);
+	const over = (share: number) => (["bytes", "files"] as const).filter((resource) => tmp.used[resource] / tmp.total[resource] >= share);
+	const [resource] = over(full);
+	if (!resource) {
+		if (!over(full - 0.05).length) tmpWatch.warned = new WeakSet();
+		return;
+	}
+	const percent = `${Math.round(full * 100)}%`;
+	let stoppedOne = false;
+	for (const filled of over(full)) {
+		const culprit = scopes.find((scope) => !scope.message && scope.fills(filled, tmp.total[filled]));
+		if (!culprit) continue;
+		culprit.stopFilling(`Stopped: the command was filling ${path}, which reached ${percent} of its ${RESOURCES[filled]}. All its processes were killed. Its files are still there: delete them.`);
+		stoppedOne = true;
+	}
+	if (stoppedOne) return;
+	for (const { message, owner } of scopes) {
+		const session = owner && sessions.get(owner.session);
+		if (message || !session || tmpWatch.warned.has(session)) continue;
+		tmpWatch.warned.add(session);
+		void wake(
+			session,
+			`${path} is nearly full: over ${percent} of its ${RESOURCES[resource]} is in use. Which command fills it is unclear, so none was stopped. Delete what is no longer needed there.\nRunning command: ${shorten(owner.command)}`,
+		);
+	}
+}
 
 // The scope's first shell. No single quotes: it is quoted with them. Descriptor `stderr` holds the command's, so what
 // systemd-run says never reaches the output. The mark goes to descriptor `mark`; `run` then runs the command.
@@ -188,14 +278,14 @@ async function sweep(): Promise<void> {
 }
 let swept = false;
 
+const shorten = (command: string) => (command.length > 500 ? `${command.slice(0, 500)} …` : command);
+
 /**
- * Tells `session` that a command it left running was stopped: a turn of its own when idle, else at the working run's
+ * Tells `session` of a command it has running, as that it was stopped: a turn of its own when idle, else at the working run's
  * next request. An idle subagent (subagents.ts marks its session) gets it without a turn, which nobody would see and a
  * resume would run into: it reads it when it goes on. A session that was disposed gets nothing.
  */
-async function wake(session: any, command: string, stop: string): Promise<void> {
-	const shown = command.length > 500 ? `${command.slice(0, 500)} …` : command;
-	const content = `A command you left running in the background was stopped.\nCommand: ${shown}\n${stop}`;
+async function wake(session: any, content: string): Promise<void> {
 	try {
 		// A compaction outside a run: a turn started during it would be lost.
 		if (!session.isStreaming) await session.waitForIdle();
@@ -259,10 +349,35 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 			// Already gone.
 		}
 	};
+	/** What the scope's processes hold in a tmpfs, and their files' share of the kernel's memory. */
+	const holds = () => {
+		const stat = read("memory.stat");
+		const value = (name: string) => Number(new RegExp(`^${name} (\\d+)`, "m").exec(stat)?.[1] ?? 0);
+		return { bytes: value("shmem"), slab: value("slab_unreclaimable") };
+	};
+	const startSlab = holds().slab;
+	const looks: { tmp: Use; own: Use }[] = [];
 	const scope = {
+		owner: undefined as Filler["owner"],
+		sample(tmp: Use) {
+			const { bytes, slab } = holds();
+			looks.push({ tmp, own: { bytes, files: (slab - startSlab) / SLAB_PER_FILE } });
+			if (looks.length > WINDOW + 1) looks.shift();
+		},
+		// More than half of what /tmp grew, as `shmem` counts every tmpfs, and a tenth of all it has room for.
+		fills(resource: keyof Use, total: number) {
+			const first = looks[0]!;
+			const last = looks.at(-1)!;
+			const grown = last.tmp[resource] - first.tmp[resource];
+			return grown > 0 && last.own[resource] - first.own[resource] > grown / 2 && last.own[resource] >= total / 10;
+		},
+		stopFilling(message: string) {
+			stop(message);
+			kill();
+		},
 		/** The CPU time of everything that has run in the scope, in µs; 0 once it is gone. */
 		cpu: () => Number(/^usage_usec (\d+)/m.exec(read("cpu.stat"))?.[1] ?? 0),
-		/** The message, once the command was stopped at its cap. */
+		/** The message, once the command was stopped at its cap or for filling /tmp. */
 		message: undefined as string | undefined,
 		/** Resolves with `message` when there is one. */
 		stopped: stoppedAtCap,
@@ -282,6 +397,11 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 		if (existsSync(dir) && !/^populated 0/m.test(read("cgroup.events"))) return;
 		done = true;
 		clearInterval(poll);
+		tmpWatch.scopes.delete(scope);
+		if (!tmpWatch.scopes.size) {
+			clearInterval(tmpWatch.poll);
+			tmpWatch.poll = undefined;
+		}
 		for (const watcher of watchers) watcher.close();
 		end();
 		// The notices come in no order, so the one of the memory may be still to come. The count is final in an empty
@@ -316,6 +436,10 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 		hitOwnMax ||= /^max [1-9]/m.test(read("memory.events"));
 		check();
 	}, 500).unref();
+	const tmp = readTmp();
+	if (tmp) scope.sample(tmp.used);
+	tmpWatch.scopes.add(scope);
+	tmpWatch.poll ??= setInterval(lookAtTmp, tmpSettings().period).unref();
 	// A refusal before the watch was armed is in the file.
 	check();
 	return scope;
@@ -341,6 +465,8 @@ export function cappedBashOperations(options?: { shellPath?: string; session?: o
 
 			let scope: ReturnType<typeof watchScope> | undefined;
 			const read = markReader(made);
+			const prefix = options?.commandPrefix ? `${options.commandPrefix}\n` : "";
+			const own = command.startsWith(prefix) ? command.slice(prefix.length) : command;
 			const measure = options?.session ? capSettings.ran : undefined;
 			const started = Date.now();
 			let cpu = 0;
@@ -352,6 +478,7 @@ export function cappedBashOperations(options?: { shellPath?: string; session?: o
 				const marked = read(data);
 				if (!marked) return;
 				scope = marked.scope;
+				if (options?.session) scope.owner = { session: options.session, command: own };
 				if (measure) sampler = setInterval(sample, measure.period).unref();
 				if (marked.rest.length) run.onData(marked.rest);
 			};
@@ -372,9 +499,7 @@ export function cappedBashOperations(options?: { shellPath?: string; session?: o
 				if (scope.message) return { exitCode: 137 };
 				// Nothing was told, so a stop from here on is told to the session, once.
 				const session = options?.session && sessions.get(options.session);
-				const prefix = options?.commandPrefix ? `${options.commandPrefix}\n` : "";
-				const own = command.startsWith(prefix) ? command.slice(prefix.length) : command;
-				if (session) void scope.stopped.then((stop) => wake(session, own, stop));
+				if (session) void scope.stopped.then((stop) => wake(session, `A command you left running in the background was stopped.\nCommand: ${shorten(own)}\n${stop}`));
 				return result;
 			} catch (error) {
 				kill();
@@ -402,7 +527,7 @@ export function cappedBashOperations(options?: { shellPath?: string; session?: o
 	};
 }
 
-/** The message, if the command that just ended was stopped at its cap. `killed`: its shell was (SIGKILL), as one is for memory. */
+/** The message, if the command that just ended was stopped. `killed`: its shell was (SIGKILL), as one is for memory. */
 async function stopMessage(scope: ReturnType<typeof watchScope>, killed: boolean): Promise<string | undefined> {
 	if (killed) await ended(scope);
 	else {

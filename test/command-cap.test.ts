@@ -2,7 +2,7 @@
 // the test's own; small caps; a fixed number of short sleeps, never a fork loop.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import fs, { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, delimiter, join } from "node:path";
 import test from "node:test";
@@ -588,4 +588,94 @@ test("a command makes no scope below the heavy slice, and one too long for one s
 	chunks.length = 0;
 	await exec(`echo long # ${"x".repeat(131_040)}`);
 	assert.equal(chunks.join(""), "long\n");
+});
+
+// /tmp is never filled: a few MB go to a folder of the test's own in /dev/shm, a tmpfs, and `statfs` is made to tell of a
+// small /tmp that holds them.
+const TMPFS = 0x01021994;
+function fakeTmp(t: test.TestContext, options: { bytes?: number; files?: number; type?: number; ready?: () => boolean } = {}) {
+	const folder = mkdtempSync("/dev/shm/pibbi-test-");
+	const tmp = { folder, old: 0 };
+	const { bytes = 10 * MB, files = 1_000_000, type = TMPFS, ready = () => true } = options;
+	capSettings.tmp = {
+		period: 500,
+		statfs: () => {
+			const sizes = ready() ? readdirSync(folder).map((name) => statSync(join(folder, name)).size) : [];
+			const used = tmp.old + sizes.reduce((sum, size) => sum + size, 0);
+			return { type, bsize: 1024, blocks: bytes / 1024, bfree: (bytes - used) / 1024, files, ffree: files - sizes.length };
+		},
+	};
+	t.after(() => {
+		capSettings.tmp = undefined;
+		rmSync(folder, { recursive: true, force: true });
+	});
+	return tmp;
+}
+const write = (file: string, kb: number) => `head -c ${kb}k /dev/zero >${file}`;
+const fillStop = (resource: string) => `Stopped: the command was filling /tmp, which reached 90% of its ${resource}. All its processes were killed. Its files are still there: delete them.`;
+const WARNING = "Which command fills it is unclear, so none was stopped.";
+
+test("a command that fills /tmp's space is stopped and its result says so; its files stay", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	const result = await run(`${write(`${tmp.folder}/big`, 9500)}; sleep 30; echo after`);
+	assert.ok(result.error);
+	assert.ok(result.text.includes(fillStop("space")), result.text);
+	assert.doesNotMatch(result.text, /^after$/m);
+	assert.equal(statSync(`${tmp.folder}/big`).size, 9500 * 1024);
+});
+
+test("a background command that fills /tmp with files is stopped and its session told", scoped, async (t) => {
+	const tmp = fakeTmp(t, { files: 5000 });
+	const { session, bash, wakes } = await talkingSession();
+	const pids = join(dir, unique());
+	await run(`{ sleep 1; seq 4600 | sed "s|^|${tmp.folder}/f|" | xargs touch; echo $BASHPID >${pids}; exec sleep 30; } >/dev/null 2>&1 &`, { tool: bash });
+	assert.ok(await until(() => wakes().some((wake) => wake.includes(fillStop("files")))), `${wakes()}`);
+	await session.waitForIdle();
+	assert.ok(await allDead(pidsIn(pids)));
+});
+
+test("two commands that grow /tmp alike are not stopped, and their session is warned once", scoped, async (t) => {
+	const done = [join(dir, unique()), join(dir, unique())];
+	// /tmp is seen to grow only once both have written.
+	const tmp = fakeTmp(t, { ready: () => done.every((file) => existsSync(file)) });
+	const { session, bash, wakes } = await talkingSession();
+	const results = await Promise.all(done.map((file, i) => run(`sleep 1; ${write(`${tmp.folder}/${i}`, 4752)}; touch ${file}; sleep 4; echo over`, { tool: bash })));
+	await session.waitForIdle();
+	assert.deepEqual(results.map((result) => result.text), ["over\n", "over\n"]);
+	assert.equal(wakes().length, 1, `${wakes()}`);
+	assert.ok(wakes()[0].includes(WARNING), wakes()[0]);
+});
+
+test("a /tmp full of old files warns once until it has been well below full, and stops nothing", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	tmp.old = 9500 * 1024;
+	const { session, bash, wakes } = await talkingSession();
+	const quiet = async (command: string) => {
+		const result = await run(command, { tool: bash });
+		await session.waitForIdle();
+		assert.doesNotMatch(result.text, /Stopped:/);
+	};
+	await quiet(`${write(`${tmp.folder}/small`, 100)}; sleep 2`);
+	assert.equal(wakes().length, 1, `${wakes()}`);
+	assert.ok(wakes()[0].includes(WARNING), wakes()[0]);
+	// Just below full is the same episode.
+	tmp.old = 8700 * 1024;
+	await quiet("sleep 1");
+	tmp.old = 9500 * 1024;
+	await quiet("sleep 1");
+	assert.equal(wakes().length, 1);
+	tmp.old = 0;
+	await quiet("sleep 1");
+	tmp.old = 9500 * 1024;
+	await quiet("sleep 1");
+	assert.equal(wakes().length, 2);
+});
+
+test("where /tmp is no tmpfs, or is not there, nothing is stopped or told", scoped, async (t) => {
+	const tmp = fakeTmp(t, { type: 0xef53 });
+	const { bash, wakes } = await talkingSession();
+	assert.equal((await run(`${write(`${tmp.folder}/big`, 9500)}; sleep 2; echo over`, { tool: bash })).text, "over\n");
+	capSettings.tmp = { path: join(dir, "missing"), period: 100 };
+	assert.equal((await run("sleep 1; echo over", { tool: bash })).text, "over\n");
+	assert.deepEqual(wakes(), []);
 });

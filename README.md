@@ -572,6 +572,13 @@ main session and every subagent, `isolated` ones too ([`extensions/command-cap.t
 - Aborting or timing out a command, or interrupting a wizard step, ends everything in its scope, also a process that
   left its process group.
 - A command inside a capped command shares that cap. A heavy job has a scope of its own.
+- While such a command runs, Pi looks every second at how full `/tmp` is, in bytes and in files, where it is a tmpfs.
+  At 90% of either, a command that made more than half of the growth in the last 10 seconds and holds at least a tenth
+  of what `/tmp` has room for is stopped, as at a cap: its result (or its session, see below) and a gate check or wizard
+  step say that it was filling `/tmp`. Its files stay, for you or the agent to delete.
+- With no such command, nothing is stopped, and each session with a bash tool command running gets one warning, until
+  `/tmp` has been below 85% again. It is delivered like the background stop's message below. What a heavy job writes is
+  not counted as its command's, and a command of another Pi process is judged by that process.
 - A command left in the background is stopped at the cap too, and its session gets one message with the command and
   the limit: an idle session starts a turn on it, a working one reads it at its next step, without losing what it is
   doing. None for a command that ends by itself or that the session stops, or whose result already said so, and none
