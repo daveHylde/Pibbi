@@ -311,7 +311,7 @@ export function gateCommand(json: string | undefined): string | undefined {
 // `heavy` ended without running it, so `code` and `output` are heavy's and say nothing about the code either.
 // `cancelled`: the round was cancelled while it waited or ran. `moved`: the full check passed, but the working tree
 // changed while it waited or ran, so no state has the pass.
-// `stopped`: why it was stopped at its cap on processes and memory (the command's, or its `heavy` job's).
+// `stopped`: why it was stopped: its cap on processes and memory (the command's, or its `heavy` job's), or filling /tmp.
 // `kind`: which of the two it is, unset where the repo names no targeted check. `why`: why that one ran, or did not
 // run again (a pass on this exact state).
 export type CheckKind = "targeted" | "full";

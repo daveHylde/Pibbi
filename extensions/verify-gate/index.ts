@@ -576,7 +576,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			: await exec("bash", ["-c", ...args], { cwd: c.root, timeout: cap, signal, capped: true });
 		if (r.aborted) return { command, ok: false, code: r.code, output: "", cancelled: true };
 		const out = `${r.stdout}\n${r.stderr}`.trim();
-		// Stopped at its cap: the command's, or the `heavy` job's, which heavy says on stderr.
+		// Stopped: at the command's cap or for filling /tmp, or at the `heavy` job's cap, which heavy says on stderr.
 		const byHeavy = r.code === 137 ? /^heavy: stopped: (.*)$/m.exec(r.stderr)?.[1] : undefined;
 		const stopped = r.stopped ?? (byHeavy && `Stopped: ${byHeavy}`);
 		// `heavy` gave up before running it: not the check's failure.
