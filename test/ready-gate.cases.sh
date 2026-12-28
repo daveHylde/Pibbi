@@ -374,7 +374,7 @@ test_an_approval_it_cannot_check_or_record_exits_2() {
   run_gate --approved "$ID" 12
   [ "$CODE" = 2 ] && [[ $OUT == *"cannot record #12's approval"* ]] || fail "exit $CODE: $OUT"
   for id in "" 12 xyz; do
-    run_gate --approved $id 12
+    run_gate --approved "$id" 12
     [ "$CODE" = 2 ] || fail "took '$id' for a change ($CODE): $OUT"
   done
   queued && fail "queued it anyway"
@@ -682,6 +682,72 @@ test_merge_check_leaves_the_merge_to_a_running_train() {
   true
 }
 
+# The probe is shared and let go at once: a second check, and a starting train, get the lock while the first reads CI.
+test_two_merge_checks_at_once_do_not_see_each_other_as_a_train() {
+  setup_gate
+  ready_pr 12 fix-typo
+  mkdir -p "$T/state/merge-train/o_r"
+  # Another check in the middle of its probe.
+  exec 8>"$T/state/merge-train/o_r/lock"
+  flock -sn 8 || fail "cannot take a probe's lock"
+  run_check 12
+  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12 sha12" ] || fail "during a probe: exit $CODE: $OUT"
+  exec 8>&-
+  # The first check stops in its CI read until the second is done.
+  mv "$T/bin/gh" "$T/bin/gh.real"
+  cat >"$T/bin/gh" <<'SH'
+#!/bin/bash
+if [[ "$*" == *actions/runs* || "$1 $2" == "run list" ]] && mkdir "$T/first" 2>/dev/null; then
+  for _ in $(seq 200); do [ -e "$T/go" ] && break; /bin/sleep 0.05; done
+fi
+exec "$T/bin/gh.real" "$@"
+SH
+  chmod +x "$T/bin/gh"
+  (run_check 12; echo "$CODE $OUT" >"$T/first.out") &
+  for _ in $(seq 200); do [ -d "$T/first" ] && break; /bin/sleep 0.05; done
+  [ -d "$T/first" ] || fail "the first check never read CI"
+  flock -n "$T/state/merge-train/o_r/lock" true || fail "the first check still holds the lock while it reads CI"
+  run_check 12
+  : >"$T/go"
+  wait
+  [ "$CODE" = 0 ] && [ "$OUT" = "merge #12 sha12" ] || fail "second: exit $CODE: $OUT"
+  [ "$(cat "$T/first.out")" = "0 merge #12 sha12" ] || fail "first: $(cat "$T/first.out")"
+}
+
+# A copy of the skill whose forge answers `pr view` with labels no one can read.
+copy_skill_with_unreadable_labels() {
+  copy_skill_with_failing_forge "no such"
+  local real=$(cd "$(dirname "$CASES")/../scripts/bin" && pwd)/forge
+  cat >"$T/copy/scripts/bin/forge" <<SH
+#!/bin/bash
+[[ "\$1 \$2" == "pr view" && "\$*" == *labels* ]] || exec "$real" "\$@"
+"$real" "\$@" | jq -c '.labels = null'
+SH
+}
+
+test_the_gate_stops_on_labels_it_cannot_read() {
+  setup_gate
+  ready_pr 12 fix-typo
+  # Red CI too: without the guard the gate would answer not-ready (1).
+  echo '[]' >"$T/gh/runs.json"
+  copy_skill_with_unreadable_labels
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  queued && fail "queued it"
+  true
+}
+
+test_merge_check_stops_on_labels_it_cannot_read() {
+  setup_gate
+  ready_pr 12 fix-typo
+  copy_skill_with_unreadable_labels
+  # A stale approval too: without the guard the check would relabel the PR and answer held (1).
+  run_check --approved 000000000000 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  grep -q '^pr edit ' "$T/gh.log" && fail "went on past the unreadable labels"
+  true
+}
+
 test_merge_check_recognizes_merged_and_refuses_draft_or_closed() {
   setup_gate
   jq '.state = "MERGED"' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
@@ -843,7 +909,7 @@ test_merge_check_missing_ci_holds() {
 test_merge_check_bad_approved_arg_exits_2() {
   setup_gate
   for id in "" 12 xyz abc123; do
-    run_check --approved $id 12
+    run_check --approved "$id" 12
     [ "$CODE" = 2 ] || fail "took '$id' for a change: $CODE: $OUT"
   done
   run_check --approved

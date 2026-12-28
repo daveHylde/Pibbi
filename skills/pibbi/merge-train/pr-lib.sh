@@ -39,3 +39,26 @@ needs_human() {
   done
   echo "$flagged"
 }
+
+# change_of: a hash of the diff of PR $pr, whose `forge pr view --json changedFiles` is $view, without its line numbers:
+# new work changes it; merging the base branch does so only when it changes the lines around the PR's own.
+change_of() {
+  listable "$pr" "$(jq -r '.changedFiles // 0' <<<"$view")"
+  "$forge" api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | [.filename, .previous_filename, .status,
+    (if .patch then [.patch | split("\n")[] | select(startswith("@@") | not)] else .sha end)] | tojson' | sha256sum | cut -c1-12
+}
+
+# keep_approval: an approval outlives one run, a red check and a pull from the train. $approved is --approved's id, or
+# empty; it is kept in $state/approved-$pr. PR $pr no longer being the approved change puts needs-human back and sets
+# $flagged, before anything can merge or queue it.
+keep_approval() {
+  local approval=$state/approved-$pr change
+  [ -n "$approved" ] || [ -e "$approval" ] || return 0
+  change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
+  if [ "$change" = "${approved:-$(cat "$approval")}" ]; then
+    { mkdir -p "$state" && echo "$change" >"$approval"; } || { echo "cannot record #$pr's approval" >&2; exit 2; }
+  else
+    "$forge" pr edit "$pr" --add-label needs-human >/dev/null || { echo "cannot label #$pr needs-human" >&2; exit 2; }
+    flagged="the PR (it is not the change the user approved)"
+  fi
+}

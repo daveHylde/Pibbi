@@ -1937,8 +1937,8 @@ gets a yes: it is then `ready-for-agent` work.
   already has, merges duplicates, ranks by expected gain (hours, then tokens;
   `Seen` where the time is not known), grills you on the survivors
   in rounds (build, reword, drop or mark big) and builds every confirmed note:
-  one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
-  merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
+  one PR per repo via `/shippediduda green` whose `Fixes` lines close the notes
+  once you ask to ship it, dotfiles as one commit on `main`. Dropped notes close as not planned.
 
 The automatic retro (`scripts/retro-check.ts`) has nothing that runs it by
 itself. Run it by hand, from a Pibbi checkout:

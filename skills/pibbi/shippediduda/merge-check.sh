@@ -13,11 +13,13 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/../merge-train/pr-lib.sh"
 
 approved=""
-case "${1:-}" in
-  --approved) approved="${2:-}"; shift 2 ;;
-esac
-[ $# -eq 1 ] && [[ $1 =~ ^[0-9]+$ ]] || { echo "usage: merge-check.sh [--approved <change>] <pr>" >&2; exit 2; }
-[ -z "$approved" ] || [[ $approved =~ ^[0-9a-f]{12}$ ]] || { echo "usage: merge-check.sh [--approved <change>] <pr>" >&2; exit 2; }
+usage() { echo "usage: merge-check.sh [--approved <change>] <pr>" >&2; exit 2; }
+if [ "${1:-}" = --approved ]; then
+  [[ ${2:-} =~ ^[0-9a-f]{12}$ ]] || usage
+  approved=$2
+  shift 2
+fi
+[ $# -eq 1 ] && [[ $1 =~ ^[0-9]+$ ]] || usage
 pr=$1
 repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
 key=$("$forge" repo key "$repo") && [ -n "$key" ] || { echo "cannot work out what $repo's files are named by" >&2; exit 2; }
@@ -36,26 +38,8 @@ esac
 held=$(hold_labels "$view") || exit 2
 [ -z "$held" ] || { echo "held #$pr: it is labelled $held"; exit 1; }
 
-# change_of: a hash of the PR's diff without its line numbers, as ready-gate.sh computes it: new work changes it.
-change_of() {
-  listable "$pr" "$(jq -r '.changedFiles // 0' <<<"$view")"
-  "$forge" api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | [.filename, .previous_filename, .status,
-    (if .patch then [.patch | split("\n")[] | select(startswith("@@") | not)] else .sha end)] | tojson' | sha256sum | cut -c1-12
-}
-
-# An approval outlives this run. The PR no longer being the approved change puts needs-human back.
-approval=$state/approved-$pr
 flagged=""
-if [ -n "$approved" ] || [ -e "$approval" ]; then
-  change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
-  if [ "$change" = "${approved:-$(cat "$approval")}" ]; then
-    approved=$change
-    { mkdir -p "$state" && echo "$change" >"$approval"; } || { echo "cannot record #$pr's approval" >&2; exit 2; }
-  else
-    "$forge" pr edit "$pr" --add-label needs-human >/dev/null || { echo "cannot label #$pr needs-human" >&2; exit 2; }
-    flagged="the PR (it is not the change the user approved)"
-  fi
-fi
+keep_approval
 
 [ -n "$flagged" ] || flagged=$(needs_human "$pr" "$view") || exit 2
 if [ -n "$flagged" ]; then
@@ -67,10 +51,13 @@ fi
 mkdir -p "$state" || { echo "cannot read the merge-train state for $repo" >&2; exit 2; }
 
 exec 8>"$state/lock" || { echo "cannot read the merge-train lock for $repo" >&2; exit 2; }
-if ! flock -n 8; then
+# A probe only, shared so that two checks never take each other for a train (which holds the lock exclusively), and
+# let go at once: what follows is slow, and a train may start meanwhile.
+if ! flock -sn 8; then
   echo "train #$pr"
   exit 3
 fi
+exec 8>&-
 
 # CI must be green on the head this run would merge; ci-green.sh prints the SHA it judged.
 ci=$("$here/../merge-train/ci-green.sh" "$pr" 2>&1)

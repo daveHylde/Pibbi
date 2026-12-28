@@ -36,7 +36,8 @@ gitea=0
 [ "$key" = "${repo//\//_}" ] || gitea=1
 mkdir -p "$state"
 exec 9>"$state/lock"
-flock -n 9 || { echo "a train already runs for $repo" >&2; exit 3; }
+# -w: merge-check.sh probes this lock for an instant, which must not stop a train from starting.
+flock -w 2 9 || { echo "a train already runs for $repo" >&2; exit 3; }
 
 log() { echo "$(date +%T) $*"; }
 
