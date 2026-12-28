@@ -1466,7 +1466,8 @@ It is strict once any of these holds:
   package manifests and lockfiles. Docs do not count, agent prompts do;
 - a changed path matches the repo's `strictPaths`;
 - a reviewer says so. Each ends its report with `STRICT: yes` or `STRICT: no`;
-  any `yes`, or a missing or unclear line, counts;
+  any `yes`, or a missing or unclear line, counts (a reviewer that never started
+  was asked nothing, and does not);
 - the changed paths cannot be read.
 
 The report says `Strict branch: …` and why. The mark is kept per branch in a
@@ -1543,7 +1544,8 @@ Once the check that runs first passes, on
 
 Reviewers run on the active profile's strong tier (model and thinking level), or
 on the session's model when the profile declares none. When that tier's exact
-model is not available, no reviewer starts and the round is not verified. The
+model is not available, or its start on the tier is refused, the reviewer does
+not start, the round is not verified and the report says why. The
 tier wins over a `model:` or `thinking:` in your own copy of a reviewer.
 
 The **spec** the SpecReviewer and CombinedReviewer judge against is your
@@ -1582,7 +1584,8 @@ label, when that line holds nothing but the label and `NONE` or a whole number
 (markdown and punctuation aside). Anything else is none: a report cut off
 mid-review, an echo of the instruction (`FINDINGS: <count>`), prose such as
 `Findings: none so far`, a list on the lines below `Findings:`. Such a reviewer
-is launched once more (not one whose agent type is unknown), and if it still
+is launched once more (not one whose agent type is unknown, or whose start on
+the strong tier failed), and if it still
 gives no verdict it is not verified: a round with no other problem ends like
 after a timeout, with no new turn, and `verify_gate` tells the agent to stop
 and report it to you. A round with a missing verdict records no review at all:
@@ -1641,7 +1644,7 @@ branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
 A reviewer without a verdict, a timed-out (its budget) or throttled one
-included, gets one retry with a fresh budget; if its retry gives none either,
+included, gets one retry with a fresh budget (the two exceptions above aside); if its retry gives none either,
 or a check or prove-it-works agent times out or is throttled, or no check
 command is configured, the round ends not verified (unless there is something
 to fix, above). Even then the round logs its findings line, each reviewer that never
