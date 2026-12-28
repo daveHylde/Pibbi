@@ -35,12 +35,15 @@
  *
  * Sections are set once in `before_agent_start`, but a provider switch does not
  * rebuild the prompt, compaction does not re-fire it, and a provider that builds
- * its own system prompt can drop the sections. A `before_provider_request`
- * handler therefore re-checks the text actually sent on every request — first,
- * after a switch, after compaction — puts back any enabled rule whose section tag
- * or body is missing, and warns the user (naming the rule, never the prompt text). It cannot
- * reach a transport that never fires the hook, and it warns about a missing skill
- * list without rebuilding it (Pi's own section, built from the loaded skills).
+ * its own system prompt can drop the sections and the skill list. A
+ * `before_provider_request` handler therefore re-checks the text actually sent on
+ * every request — first, after a switch, after compaction — puts back any enabled
+ * rule whose section tag or body is missing and the skill list when it is absent,
+ * and warns the user (naming the rule, never the prompt text). The skill list is
+ * captured at `before_agent_start` from `event.systemPromptOptions.skills` (the
+ * loaded skills the public API exposes) and refreshed from the payload text
+ * whenever present. It cannot reach a transport that never fires the hook, and a
+ * subagent intentionally carries no skill index, so none is re-added there.
  *
  * The interfaces below mirror the host extension API this file uses
  * (`pi.on("before_agent_start")`, `pi.on("before_provider_request")`,
@@ -56,10 +59,18 @@ interface ContextFile {
 	content?: string;
 }
 
+interface SkillLike {
+	name: string;
+	description: string;
+	filePath: string;
+	disableModelInvocation?: boolean;
+}
+
 interface SystemPromptOptions {
 	sections: Record<string, string>;
 	contextFiles?: ContextFile[];
 	customPrompt?: string;
+	skills?: SkillLike[];
 }
 
 interface BeforeAgentStartEvent {
@@ -417,10 +428,56 @@ function appendToFirstSystemText(payload: Record<string, unknown>, text: string)
 	return false; // coverage-ignore: the handler returns early when no system text exists, so this is defensive
 }
 
+/** The skills block as Pi renders it (pi-agent-core formatSkillsForSystemPrompt), captured at before_agent_start. */
+let capturedSkillsBlock: string | undefined;
+
+function escapeXml(value: string): string {
+	return value
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&apos;");
+}
+
+/** Render the skill list the way Pi does, from the loaded skills the public API exposes. */
+function renderSkillsBlock(skills: SkillLike[] | undefined): string | undefined {
+	if (!Array.isArray(skills)) return undefined;
+	const visible = skills.filter((skill) => !skill.disableModelInvocation);
+	if (visible.length === 0) return undefined;
+	const lines = [
+		"The following skills provide specialized instructions for specific tasks.",
+		"Read the full skill file when the task matches its description.",
+		"When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
+		"",
+		"<available_skills>",
+	];
+	for (const skill of visible) {
+		lines.push("  <skill>");
+		lines.push(`    <name>${escapeXml(skill.name)}</name>`);
+		lines.push(`    <description>${escapeXml(skill.description)}</description>`);
+		lines.push(`    <location>${escapeXml(skill.filePath)}</location>`);
+		lines.push("  </skill>");
+	}
+	lines.push("</available_skills>");
+	return lines.join("\n");
+}
+
+/** Extract the rendered skills block (intro through </available_skills>) from sent text, when present. */
+function extractSkillsBlock(text: string): string | undefined {
+	const match = text.match(
+		/The following skills provide specialized instructions[\s\S]*?<\/available_skills>/,
+	);
+		return match ? match[0] : undefined;
+}
+
 export default function coreRulesExtension(pi: PiLike): void {
 	pi.on("before_agent_start", (event) => {
 		const options = event?.systemPromptOptions;
 		if (!options || !isRecord(options.sections)) return;
+
+		// Capture the loaded skills so a missing skill list can be rebuilt per-request (#804).
+		capturedSkillsBlock = renderSkillsBlock(options.skills);
 
 		const settings = resolveSettings(pi.getSettings());
 		const role = activeRole();
@@ -444,21 +501,26 @@ export default function coreRulesExtension(pi: PiLike): void {
 	// Per-request guarantee (#804): before_agent_start sets the sections once, but
 	// a provider switch does not rebuild the prompt and compaction does not re-fire
 	// it, and a provider that builds its own system prompt (a bridge, a preset) can
-	// drop the sections entirely. before_provider_request fires on every request —
-	// first, after a switch, after compaction — and sees the text actually sent, so
-	// this is where a missing enabled rule is put back and the user warned. The
-	// payload text is the authority: dedup's context files may have been compacted
-	// away, so the check runs against the payload, not the context files. Boundaries:
-	// a transport that never fires this hook cannot be reached from the extension,
-	// and the skill list is Pi's own section — this hook warns about it but cannot
-	// rebuild it, not having the loaded skills.
+	// drop the sections and the skill list entirely. before_provider_request fires
+	// on every request — first, after a switch, after compaction — and sees the text
+	// actually sent, so this is where a missing enabled rule or skill list is put
+	// back and the user warned. The payload text is the authority: dedup's context
+	// files may have been compacted away, so the check runs against the payload, not
+	// the context files. The skill list is captured at before_agent_start from
+	// event.systemPromptOptions.skills (the loaded skills the public API exposes)
+	// and refreshed from the payload text whenever it is present, so the re-added
+	// block matches what Pi last rendered. Boundaries: a transport that never fires
+	// this hook cannot be reached from the extension, and a subagent intentionally
+	// carries no skill index, so the skill list is neither re-added nor warned about
+	// there.
 	pi.on("before_provider_request", (event, ctx) => {
 		const payload = event?.payload;
 		if (!isRecord(payload)) return;
 
 		const systemTexts = extractSystemTexts(payload);
 		if (systemTexts.length === 0) return;
-		const sent = normalize(systemTexts.join("\n"));
+		const rawSent = systemTexts.join("\n");
+		const sent = normalize(rawSent);
 
 		const settings = resolveSettings(pi.getSettings());
 		if (!settings.enabled) return;
@@ -466,6 +528,14 @@ export default function coreRulesExtension(pi: PiLike): void {
 		const role = activeRole();
 		const subagent = sent.includes(normalize(SUBAGENT_MARKER));
 		const tierLine = dispatchTierLine(activeProfile(pi.getSettings()));
+
+		// Refresh the captured skill list from the payload whenever Pi rendered it,
+		// so a re-add matches the exact block Pi last sent (roles, slim, etc. may
+		// have narrowed it since before_agent_start).
+		if (!subagent) {
+			const block = extractSkillsBlock(rawSent);
+			if (block !== undefined) capturedSkillsBlock = block;
+		}
 
 		const missing: string[] = [];
 		const injections: string[] = [];
@@ -479,14 +549,18 @@ export default function coreRulesExtension(pi: PiLike): void {
 			missing.push(rule.id);
 		}
 
-		const skillsMissing = !sent.includes(normalize("<available_skills>"));
+		// A subagent intentionally carries no skill index (Pi omits it); only a main
+		// session's missing skill list is restored.
+		const skillsMissing = !subagent && !sent.includes(normalize("<available_skills>")) && capturedSkillsBlock !== undefined;
 		if (missing.length === 0 && !skillsMissing) return;
 
 		if (injections.length > 0) appendToFirstSystemText(payload, injections.join("\n\n"));
+		if (skillsMissing && capturedSkillsBlock !== undefined)
+			appendToFirstSystemText(payload, capturedSkillsBlock);
 
 		// Name what was restored, never the prompt text or any secret in it.
 		const restored = missing.length > 0 ? `core rule(s) re-added: ${missing.join(", ")}` : "";
-		const skills = skillsMissing ? "skill list missing from the request (Pi's own section; not re-addable here)" : "";
+		const skills = skillsMissing ? "skill list re-added" : "";
 		ctx.ui.notify(
 			`core-rules: the request to the model was missing ${[restored, skills].filter(Boolean).join("; ")}.`,
 			"warning",

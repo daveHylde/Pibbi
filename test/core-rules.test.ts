@@ -8,11 +8,38 @@ import { test } from "node:test";
 import { expect } from "./expect.ts";
 import coreRules, { CORE_RULES, disabledRuleGaps, dispatchTierLine, SUBAGENT_RULES } from "../extensions/core-rules.ts";
 
+/** Sample loaded skills, as event.systemPromptOptions.skills exposes them. */
+const TEST_SKILLS = [
+	{ name: "tdd", description: "Test-driven development", filePath: "/home/u/.pi/agent/skills/tdd/SKILL.md" },
+	{ name: "grilling", description: "Stress-test a plan", filePath: "/home/u/.pi/agent/skills/grilling/SKILL.md" },
+	{ name: "hidden", description: "Slash-only", filePath: "/home/u/.pi/agent/skills/hidden/SKILL.md", disableModelInvocation: true },
+];
+
+/** The skill list block as Pi renders it from TEST_SKILLS (disableModelInvocation filtered out). */
+const TEST_SKILLS_BLOCK = [
+	"The following skills provide specialized instructions for specific tasks.",
+	"Read the full skill file when the task matches its description.",
+	"When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
+	"",
+	"<available_skills>",
+	"  <skill>",
+	"    <name>tdd</name>",
+	"    <description>Test-driven development</description>",
+	"    <location>/home/u/.pi/agent/skills/tdd/SKILL.md</location>",
+	"  </skill>",
+	"  <skill>",
+	"    <name>grilling</name>",
+	"    <description>Stress-test a plan</description>",
+	"    <location>/home/u/.pi/agent/skills/grilling/SKILL.md</location>",
+	"  </skill>",
+	"</available_skills>",
+].join("\n");
+
 function runWith(customPrompt?: string, agentsMd?: string, settings: Record<string, unknown> = {}): Record<string, string> {
 	const handlers: Record<string, Function> = {};
 	coreRules({ getSettings: () => settings, on: (event, fn) => (handlers[event] = fn) });
 	const contextFiles = agentsMd === undefined ? [] : [{ path: "/home/u/.pi/agent/AGENTS.md", content: agentsMd }];
-	const options = { sections: { pibbi_one_slice: "stale copy" } as Record<string, string>, contextFiles, customPrompt };
+	const options = { sections: { pibbi_one_slice: "stale copy" } as Record<string, string>, contextFiles, customPrompt, skills: TEST_SKILLS };
 	handlers["before_agent_start"]?.({ systemPromptOptions: options });
 	return options.sections;
 }
@@ -108,7 +135,7 @@ test("a disabled rule the global AGENTS.md does not state is a gap; one it state
 	expect(disabledRuleGaps({ pibbi: { retroNotes: true, coreRules: { disabled: ["retro-notes"] } } }, "").length).toBe(1);
 });
 
-/** Fire the before_provider_request handler against a payload, capturing warnings. */
+/** Fire before_agent_start (capturing the skill list) then before_provider_request, capturing warnings. */
 function runProviderRequest(
 	payload: Record<string, unknown>,
 	settings: Record<string, unknown> = {},
@@ -116,6 +143,8 @@ function runProviderRequest(
 	const handlers: Record<string, Function> = {};
 	const warnings: string[] = [];
 	coreRules({ getSettings: () => settings, on: (event, fn) => (handlers[event] = fn) });
+	// before_agent_start runs first in a real session and captures the loaded skills.
+	handlers["before_agent_start"]?.({ systemPromptOptions: { sections: {}, skills: TEST_SKILLS } });
 	const ctx = { ui: { notify: (message: string) => warnings.push(message) } };
 	handlers["before_provider_request"]?.({ payload }, ctx);
 	return { payload, warnings };
@@ -155,7 +184,7 @@ function fullPayload(): Record<string, unknown> {
 	const body = Object.entries(sections)
 		.map(([tag, text]) => "<" + tag + ">\n" + text + "\n</" + tag + ">")
 		.join("\n\n");
-	return providerBuiltPayload(body + "\n\n<available_skills>\n<name>tdd</name>\n</available_skills>");
+	return providerBuiltPayload(body + "\n\n" + TEST_SKILLS_BLOCK);
 }
 
 /** Whether the normalized sent text carries the rule: its section tag or its body text. */
@@ -229,14 +258,49 @@ test("before_provider_request: core rules disabled entirely means no check, no w
 	expect(systemTextOf(payload)).toBe("You are a coding assistant.");
 });
 
-test("before_provider_request: a missing skill list is warned about", () => {
+test("before_provider_request: a missing skill list is restored and warned about", () => {
 	const sections = runWith();
 	const body = Object.entries(sections)
 		.map(([tag, text]) => "<" + tag + ">\n" + text + "\n</" + tag + ">")
 		.join("\n\n");
-	const { warnings } = runProviderRequest(providerBuiltPayload(body));
+	const { payload, warnings } = runProviderRequest(providerBuiltPayload(body));
+	const sent = systemTextOf(payload);
+	expect(sent).toContain("<available_skills>");
+	expect(sent).toContain("<name>tdd</name>");
+	expect(sent).toContain("<name>grilling</name>");
+	// disableModelInvocation skills stay out of the model-visible list.
+	expect(sent).not.toContain("<name>hidden</name>");
 	expect(warnings.length).toBe(1);
 	expect(warnings[0]).toContain("skill list");
+});
+
+test("before_provider_request: a second pass does not duplicate the restored skill list", () => {
+	const first = runProviderRequest(providerBuiltPayload("You are a coding assistant."));
+	const sentFirst = systemTextOf(first.payload);
+	expect(sentFirst).toContain("<available_skills>");
+	const second = runProviderRequest(first.payload);
+	expect(second.warnings.length).toBe(0);
+	const sentSecond = systemTextOf(second.payload);
+	expect(sentSecond.split("<available_skills>").length - 1).toBe(1);
+});
+
+test("before_provider_request: the warning names what was restored, never prompt contents", () => {
+	const secret = "sk-proj-secret-key-12345";
+	const { warnings } = runProviderRequest(providerBuiltPayload(`You are a coding assistant. API key: ${secret}`));
+	expect(warnings.length).toBe(1);
+	expect(warnings[0]).not.toContain(secret);
+	expect(warnings[0]).not.toContain("You are a coding assistant");
+	expect(warnings[0]).not.toContain("<available_skills>");
+	expect(warnings[0]).not.toContain("<name>tdd</name>");
+});
+
+test("before_provider_request: a subagent payload gets no skill list re-added and no skill warning", () => {
+	const subagentSystem = "Parent.\n\n<active_agent name=\"general-purpose\"/>\n\nTask.";
+	const { payload, warnings } = runProviderRequest(providerBuiltPayload(subagentSystem));
+	const sent = systemTextOf(payload);
+	expect(sent).not.toContain("<available_skills>");
+	expect(warnings.length).toBe(1);
+	expect(warnings[0]).not.toContain("skill list");
 });
 
 test("before_provider_request: provider switch shape (system as block array) is restored too", () => {
