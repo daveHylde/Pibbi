@@ -129,6 +129,10 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		await p.protect();
 		const old = await p.feature();
 		const head = await p.commit("feat", "b");
+		assert.deepEqual(
+			await until(() => p.view(1, "headRefOid,mergeable"), (v) => v.headRefOid === head && v.mergeable === "MERGEABLE"),
+			{ headRefOid: head, mergeable: "MERGEABLE" },
+		);
 		const unmerged = async () => {
 			await settle();
 			assert.deepEqual(p.view(1, "state,autoMergeRequest,headRefOid"), { state: "OPEN", autoMergeRequest: null, headRefOid: head });
@@ -558,7 +562,63 @@ printf %s "$body" | ${real} "$@"
 		const open = () => p.json("issue", "list", "--state", "open", "--json", "number");
 		assert.deepEqual(await until(open, (found) => found.length === 0), []);
 		const { mergeCommit } = p.view(4, "mergeCommit");
-		assert.match((await gitea.api("GET", `${p.at}/git/commits/${mergeCommit.oid}`)).commit.message, /Mine\./);
+		const { message } = (await gitea.api("GET", `${p.at}/git/commits/${mergeCommit.oid}`)).commit;
+		assert.match(message, /closes tester\/autocloses#3, closes tester\/autocloses#2, closes tester\/autocloses#1/);
+		assert.match(message, /Mine\./);
+	});
+
+	test("an auto-merge message names closing issues when none depend on another", async () => {
+		const p = await project("independent-closes");
+		await p.protect();
+		for (const title of ["spec", "ticket"]) p.forge("issue", "create", "--title", title, "--body", "");
+		const head = await p.commit("feat", "a", "main");
+		const pr = p.forge("pr", "create", "--head", "feat", "--title", "x", "--body", "Closes #2\nCloses #1").split("/").pop()!;
+		await p.status(head, "pending");
+		p.forge("pr", "merge", pr, "--squash", "--auto", "--body", "Mine.");
+		await p.status(head, "success");
+		const merged = await until(() => p.view(Number(pr), "state,mergeCommit"), (v) => v.state === "MERGED");
+		assert.equal(merged.state, "MERGED");
+		const { message } = (await gitea.api("GET", `${p.at}/git/commits/${merged.mergeCommit.oid}`)).commit;
+		assert.match(message, /closes tester\/independent-closes#1, closes tester\/independent-closes#2\n\nMine\./);
+	});
+
+	test("auto-merge fails closed when the dependency order cannot be read", async () => {
+		const p = await project("order-read-error");
+		for (const title of ["spec", "ticket"]) p.forge("issue", "create", "--title", title, "--body", "");
+		await gitea.api("POST", `${p.at}/issues/1/dependencies`, { owner: "tester", repo: "order-read-error", index: 2 });
+		const head = await p.commit("feat", "a", "main");
+		await p.protect();
+		await p.status(head, "pending");
+		const pr = p.forge("pr", "create", "--head", "feat", "--title", "x", "--body", "Closes #1\nCloses #2").split("/").pop()!;
+		const env = wrappedTea(`case "$*" in *dependencies*) echo "HTTP/1.1 500 Internal Server Error" >&2; echo '{"message":"dependency read broke"}'; exit 0 ;; esac`);
+		const done = run(p.dir, ["pr", "merge", pr, "--squash", "--auto"], env);
+
+		assert.notEqual(done.status, 0, done.stdout);
+		assert.match(done.stderr, /dependency read broke/);
+		assert.equal(p.view(Number(pr), "autoMergeRequest").autoMergeRequest, null);
+	});
+
+	test("auto-merge fails closed when the dependency order is cyclic", async () => {
+		const p = await project("order-cycle");
+		for (const title of ["spec", "ticket"]) p.forge("issue", "create", "--title", title, "--body", "");
+		const head = await p.commit("feat", "a", "main");
+		await p.protect();
+		await p.status(head, "pending");
+		const pr = p.forge("pr", "create", "--head", "feat", "--title", "x", "--body", "Closes #1\nCloses #2").split("/").pop()!;
+		const env = wrappedTea(`answer() { echo "HTTP/1.1 200 OK" >&2; echo "$1"; exit 0; }
+case "$*" in
+*dependencies*page=1*)
+  case "$*" in
+  *issues/1/dependencies*) answer '[{"number":2,"repository":{"full_name":"tester/order-cycle"}}]' ;;
+  *issues/2/dependencies*) answer '[{"number":1,"repository":{"full_name":"tester/order-cycle"}}]' ;;
+  esac ;;
+*dependencies*) answer '[]' ;;
+esac`);
+		const done = run(p.dir, ["pr", "merge", pr, "--squash", "--auto"], env);
+
+		assert.notEqual(done.status, 0, done.stdout);
+		assert.match(done.stderr, /dependency cycle/);
+		assert.equal(p.view(Number(pr), "autoMergeRequest").autoMergeRequest, null);
 	});
 
 	test("an auto-merge turned on again takes the message of the last call", async () => {
