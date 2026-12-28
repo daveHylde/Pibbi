@@ -29,7 +29,8 @@
  * `/pibbi profile` prints the active profile, its model, its tier resolution and
  * every known profile; `/pibbi profile <name>` switches for this session and
  * persists `pibbi.profile` in the agent directory's settings file, so the next
- * start comes up in that profile.
+ * start comes up in that profile. The footer shows the active profile's name
+ * (`pibbi-profile`, dim).
  *
  * Nothing here throws at the host: a profile whose model is not in the catalog,
  * or whose provider has no credentials, leaves the session's model alone and
@@ -64,6 +65,8 @@ interface ModelRegistry {
 
 interface Ui {
 	notify(message: string, level?: "info" | "warning" | "error"): void;
+	setStatus?(key: string, text: string | undefined): void;
+	theme?: { fg?(color: "dim", text: string): string };
 }
 
 /** What the model layer needs from the host. */
@@ -111,8 +114,7 @@ export function dispatchTier<M extends { provider: string; id: string }>(
 	const model = registry.getAvailable().find((m) => m.provider === tier.provider && m.id === tier.model);
 	if (!model)
 		throw new Error(
-			// implementer.test.ts and verify-gate.test.ts assert this text; the copy jiti compiles for another test shifts the merged coverage.
-			`${agent} not started: profile ${name}, ${tierName} tier: ${tier.provider}/${tier.model} is not available (not in the model catalog, or no credentials for ${tier.provider}). Fix the tier or the key; no other model is used.`, // coverage-ignore: tested, misreported
+			`${agent} not started: profile ${name}, ${tierName} tier: ${tier.provider}/${tier.model} is not available (not in the model catalog, or no credentials for ${tier.provider}). Fix the tier or the key; no other model is used.`,
 		);
 	return { model, thinkingLevel: tier.thinkingLevel };
 } // coverage-ignore: closing brace after the return
@@ -226,13 +228,36 @@ export function profileReport(
 	return lines.join("\n");
 }
 
+/**
+ * Publish the footer status: the active profile's name, dim; none clears it.
+ * Silent where the host has no theme: Pi's proxy throws on any read before
+ * `initTheme()`, and a label must not keep the profile from applying.
+ */
+function showProfileStatus(ui: Ui | undefined, { name }: ResolvedProfile): void {
+	try {
+		ui?.setStatus?.("pibbi-profile", name === "" ? undefined : (ui.theme?.fg?.("dim", name) ?? name));
+	} catch {} // an uninitialised theme, or a stale context whose session was replaced
+}
+
+/** `/pibbi` completions that switch profile: each known profile with the model it runs. */
+export function profileCompletions(
+	settings: Record<string, unknown> | undefined,
+): Array<{ value: string; label: string; description: string }> {
+	const active = activeProfile(settings).name;
+	return profileDefinitions(settings).map((profile) => {
+		const value = `profile ${profile.name}`;
+		const mark = profile.name === active ? "active, " : "";
+		return { value, label: value, description: `${mark}${describeChoice(profileChoice(profile))}` };
+	});
+}
+
 /** `/pibbi profile` message or `/pibbi profile <name>` switch. True when a switch was saved to settings. */
 export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: Ui }, pi: ProfileCommandApi): Promise<boolean> {
 	const settings = pi.getSettings();
-	const [name] = args.trim().split(/\s+/).filter((word) => word !== "");
+	const name = args.trim(); // whole: a settings key may hold a space
 	const send = (content: string): void => pi.sendMessage({ customType: "pibbi-profile", content, display: true });
 
-	if (name === undefined) {
+	if (name === "") {
 		send(profileReport(settings, activeProfile(settings), { model: ctx.model, thinkingLevel: ctx.thinkingLevel }));
 		return false;
 	}
@@ -247,6 +272,7 @@ export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: 
 	}
 
 	setSwitchedProfile(name);
+	showProfileStatus(ctx.ui, activeProfile(settings));
 	const result = await applyProfile(activeProfile(settings), ctx, pi);
 
 	// Report the model the session now runs, not the one it had before the switch.
@@ -310,7 +336,9 @@ export default function profilesExtension(pi: ProfilePi): void {
 			if (holder[STARTUP_SEEN_KEY]) return;
 			holder[STARTUP_SEEN_KEY] = true;
 		}
+		const active = activeProfile(pi.getSettings());
+		showProfileStatus(ctx.ui, active);
 		if (process.argv.some((arg) => arg === "--model" || arg.startsWith("--model="))) return;
-		await applyProfile(activeProfile(pi.getSettings()), ctx, pi);
+		await applyProfile(active, ctx, pi);
 	});
 }

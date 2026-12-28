@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, test } from "node:test";
+import { stopCoverage, takeCoverage } from "node:v8";
 import { setSwitchedProfile } from "../extensions/profile-config.ts";
 import profilesExtension from "../extensions/profiles.ts";
 import { fired } from "./fired.ts";
@@ -120,6 +121,9 @@ test("filling the tier and refusing a dispatch each record the guard once; a cal
 test("the tier a workflow's spawn gets, or is refused, records the guard too", async () => {
 	// jiti, as Pi loads extensions: pi-subagents is TypeScript under node_modules, which node does not load
 	// no cache: it would stay in this run's temp directory
+	// jiti's offsets, merged into the suite's coverage, mark tested lines unreached: write what ran so far, then stop.
+	takeCoverage();
+	stopCoverage();
 	const jiti = createJiti(import.meta.url, { fsCache: false });
 	await jiti.import("../extensions/subagents.ts");
 	const { AgentManager } = await jiti.import<{ AgentManager: { prototype: { spawn: Function } } }>("../node_modules/@tintinweb/pi-subagents/src/agent-manager.ts");
