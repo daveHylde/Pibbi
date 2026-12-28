@@ -108,7 +108,7 @@ esac
 	const spawn = (program: string, args: string[]) => {
 		const r = spawnSync(program, args, {
 			cwd: repo,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: path.join(T, "tmp"), PI_CODING_AGENT_DIR: agent, XDG_STATE_HOME: path.join(home, "state"), HERDR_PANE_ID: "w1:p2", DISPATCH_NOW: String(Date.parse(later(minute)) / 1000) },
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: path.join(T, "tmp"), PI_CODING_AGENT_DIR: agent, XDG_STATE_HOME: path.join(home, "state"), HERDR_PANE_ID: "w1:p2", PIBBI_NOW: String(Date.parse(later(minute)) / 1000) },
 			encoding: "utf8",
 		});
 		return { code: r.status, out: r.stdout.trim(), err: r.stderr };

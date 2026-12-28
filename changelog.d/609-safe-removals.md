@@ -4,4 +4,4 @@
 
 ### Changed
 
-- **A retro result says more about what moved the number (#609).** An accepted change saves the setup report's number it should lower and is measured by it, the comment names the other pull requests merged in those two weeks, and two changes aimed at one number in one week are reported as impossible to tell apart. `setup-report.ts` takes `--days <n>`. Verified by `test/retro-removals.test.ts`, `test/retro-measure.test.ts`, `test/dispatch.test.ts`.
+- **A retro result says more about what moved the number (#609).** An accepted change saves the setup report's number it should lower and is measured by it, the comment names the other pull requests merged in those two weeks, and two changes aimed at one number in one week are reported as impossible to tell apart. `setup-report.ts` takes `--days <n>`. Verified by `test/retro-removals.test.ts`, `test/retro-measure.test.ts`.
