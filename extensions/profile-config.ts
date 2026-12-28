@@ -29,7 +29,7 @@
  * only in the fields it declares, so an unconfigured tier always runs the
  * profile's model. Subagents then follow the session, and nothing here touches
  * agent definitions; `profiles.ts` puts an `Implementer` dispatch on the
- * standard tier.
+ * standard tier, and the verify gate its reviewers on the strong one.
  *
  * The one shipped default (`openai`) is thin: a model id and a thinking level —
  * no keys, no rotation, no provider opinions beyond that starting point. A user entry with a
