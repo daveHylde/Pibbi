@@ -133,23 +133,23 @@ function specs(w: ReturnType<typeof world>) {
 	w.refresh(B);
 }
 
-test("an Urgent spec's job goes before a Low one that came first, also across repos", (t) => {
+test("jobs go in arrival order across repos, whatever their spec or agent", (t) => {
 	const w = world(t);
 	specs(w);
 	const low = w.job(A, "spec1-owner");
 	const high = w.job(B, "spec3-two-owner");
 	const urgent = w.job(A, "spec2-owner");
 	assert.equal(low.turn(), "next 1", "alone in line");
-	assert.equal(high.turn(), "next 1");
-	assert.equal(urgent.turn(), "next 1");
-	assert.equal(low.turn(), "wait 1 2");
 	assert.equal(high.turn(), "wait 1 1");
-	urgent.leave();
+	assert.equal(urgent.turn(), "wait 1 2");
+	assert.equal(low.turn(), "next 1");
+	assert.equal(high.turn(), "wait 1 1");
+	low.leave();
 	assert.equal(high.turn(), "next 1");
-	assert.equal(low.turn(), "wait 1 1");
+	assert.equal(urgent.turn(), "wait 1 1");
 });
 
-test("David's own jobs go before every spec's", (t) => {
+test("agent names give no priority over arrival order", (t) => {
 	const w = world(t);
 	specs(w);
 	const urgent = w.job(A, "spec2-owner");
@@ -158,25 +158,30 @@ test("David's own jobs go before every spec's", (t) => {
 	const unnamed = w.job(A, null);
 	const other = w.job(A, "pibbi-wizard");
 	for (const own of [nilsson, unnamed, other]) own.turn();
-	assert.equal(urgent.turn(), "wait 1 3");
-	assert.equal(nilsson.turn(), "next 1", "first come among David's own");
-	assert.equal(unnamed.turn(), "wait 1 1");
+	assert.equal(urgent.turn(), "next 1");
+	assert.equal(nilsson.turn(), "wait 1 1");
+	assert.equal(unnamed.turn(), "wait 1 2");
+	assert.equal(other.turn(), "wait 1 3");
 });
 
 test("a job that has waited 10 minutes goes first, the longest first", (t) => {
 	const w = world(t);
-	specs(w);
-	const nilsson = w.job(A, "herr-nilsson-one");
-	nilsson.turn();
-	const low = w.job(A, "spec1-owner");
-	const longer = w.job(B, "spec3-two-owner");
-	assert.equal(low.turn(0, "--waited", "590"), "wait 1 1", "not yet");
-	assert.equal(low.turn(0), "wait 1 1", "since is kept from the first ask");
-	const older = w.job(A, "spec1-owner");
-	assert.equal(older.turn(0, "--waited", "600"), "next 1");
-	assert.equal(longer.turn(0, "--waited", "700"), "next 1");
-	assert.equal(older.turn(), "wait 1 1");
-	assert.equal(nilsson.turn(), "wait 1 2");
+	const first = w.process();
+	const second = w.process();
+	const start = new Date("2026-05-01T12:00:00Z");
+	const at = (seconds: number) => new Date(start.getTime() + seconds * 1000);
+	const question = (child: ChildProcess, waited?: number) => ({ kind: "heavy" as const, pid: child.pid!, id: "heavy", held: 0, waited, cwd: w.dir });
+	ask(question(first), w.env, at(0));
+	ask(question(second), w.env, at(1));
+	assert.deepEqual(ask(question(first), w.env, at(2)), { next: true, slots: 1, ahead: 0 });
+	const long = w.process();
+	const longer = w.process();
+	ask(question(long, 600), w.env, at(3));
+	assert.deepEqual(ask(question(long), w.env, at(4)), { next: true, slots: 1, ahead: 0 });
+	ask(question(longer, 700), w.env, at(5));
+	assert.deepEqual(ask(question(longer), w.env, at(6)), { next: true, slots: 1, ahead: 0 });
+	assert.deepEqual(ask(question(long), w.env, at(7)), { next: false, slots: 1, ahead: 1 });
+	assert.deepEqual(ask(question(first), w.env, at(8)), { next: false, slots: 1, ahead: 2 });
 });
 
 test("as many are next as slots are free, and one that cannot use them holds nobody up", (t) => {
@@ -194,17 +199,17 @@ test("as many are next as slots are free, and one that cannot use them holds nob
 	assert.equal(three.turn(2), "next 5", "the number is read at every ask");
 });
 
-test("a job of a spec that is not in the order comes after those that are", (t) => {
+test("a spec missing from the order has no effect on arrival order", (t) => {
 	const w = world(t);
 	specs(w);
 	const unknown = w.job(A, "spec99-owner");
 	unknown.turn();
 	const low = w.job(A, "spec1-owner");
-	assert.equal(low.turn(), "next 1");
-	assert.equal(unknown.turn(), "wait 1 1");
+	assert.equal(unknown.turn(), "next 1");
+	assert.equal(low.turn(), "wait 1 1");
 });
 
-test("without a pane the branch names the spec: spec/<n>-…, or a ticket through its parent", (t) => {
+test("branch names and ticket parents give no priority", (t) => {
 	const w = world(t);
 	specs(w);
 	const ticket = w.job(A, null, w.checkout(A, "7-a-ticket-of-the-low-spec"));
@@ -212,37 +217,23 @@ test("without a pane the branch names the spec: spec/<n>-…, or a ticket throug
 	const own = w.job(A, null, w.checkout(A, "tidy-up"));
 	const alone = w.job(A, null, w.checkout(A, "2-a-ticket-without-parent"));
 	for (const j of [ticket, urgent, own, alone]) j.bare();
-	assert.equal(own.bare(), "next 1", "David's own");
-	assert.equal(alone.bare(), "wait 1 1");
-	assert.equal(urgent.bare(), "wait 1 2");
-	assert.equal(ticket.bare(), "wait 1 3");
+	assert.equal(ticket.bare(), "next 1");
+	assert.equal(urgent.bare(), "wait 1 1");
+	assert.equal(own.bare(), "wait 1 2");
+	assert.equal(alone.bare(), "wait 1 3");
 });
 
-test("first come, first served when the order or herdr cannot be read", (t) => {
+test("order and herdr failures do not change arrival order", (t) => {
 	const w = world(t);
 	w.repo(A, [{ number: 1, priority: "Low" }, { number: 2, priority: "Urgent" }]);
 	const low = w.job(A, "spec1-owner");
 	const urgent = w.job(A, "spec2-owner");
 	writeFileSync(join(w.dir, "gh.sleep"), "5");
+	writeFileSync(join(w.dir, "herdr.fail"), "");
 	assert.equal(low.turn(), "next 1");
+	assert.equal(urgent.turn(), "wait 1 1");
 	const nilsson = w.job(A, "herr-nilsson-one");
-	assert.equal(urgent.turn(), "wait 1 1", "the order is not read yet");
-	assert.equal(nilsson.turn(), "wait 1 2", "so David's own wait their turn too");
-
-	const w2 = world(t);
-	specs(w2);
-	writeFileSync(join(w2.dir, "herdr.fail"), "");
-	const first = w2.job(A, "spec1-owner");
-	const second = w2.job(A, "spec2-owner");
-	assert.equal(first.turn(), "next 1");
-	assert.equal(second.turn(), "wait 1 1", "nobody knows who the two work for");
-
-	const w3 = world(t);
-	specs(w3);
-	const lost = w3.job(A, "spec1-owner", w3.dir);
-	const urgent3 = w3.job(A, "spec2-owner");
-	assert.equal(lost.turn(), "next 1");
-	assert.equal(urgent3.turn(), "wait 1 1", "a spec in a folder without an origin");
+	assert.equal(nilsson.turn(), "wait 1 2");
 });
 
 test("a waiter that died, left or stopped asking does not hold up the line", async (t) => {
@@ -262,19 +253,18 @@ test("a waiter that died, left or stopped asking does not hold up the line", asy
 	assert.deepEqual(ask(question(silent), env, at(41)), { next: true, slots: 1, ahead: 0 }, "back in its old place");
 });
 
-test("GitHub is read in the background, at most every 6 minutes, and the line does not wait for it", async (t) => {
+test("the line never reads GitHub; explicit refresh keeps its six-minute cache", (t) => {
 	const w = world(t);
 	w.repo(A, [{ number: 1, priority: "Low" }]);
 	writeFileSync(join(w.dir, "gh.sleep"), "1");
 	const jobs = [w.job(A, "spec1-owner"), w.job(A, "spec1-owner"), w.job(A, "spec1-owner")];
-	const before = Date.now();
 	for (const job of jobs) job.turn();
-	assert.ok(Date.now() - before < 15_000);
-	for (let i = 0; i < 100 && !existsSync(w.cache(A)); i++) await sleep(100);
-	assert.ok(existsSync(w.cache(A)), "the order was read");
-	for (const job of jobs) job.turn();
+	assert.equal(w.calls(), 0, "the line called the forge");
+	assert.equal(existsSync(w.cache(A)), false);
 	w.refresh(A);
-	assert.equal(w.calls(), 2, "one read: the issues and the branches");
+	assert.equal(w.calls(), 2, "one explicit read: the issues and the branches");
+	for (const job of jobs) job.turn();
+	assert.equal(w.calls(), 2, "asking still reads nothing");
 	const lastTry = (seconds: number) => utimesSync(`${w.cache(A)}.try`, new Date(), new Date(Date.now() - seconds * 1000));
 	lastTry(300);
 	w.refresh(A);
@@ -284,7 +274,7 @@ test("GitHub is read in the background, at most every 6 minutes, and the line do
 	assert.equal(w.calls(), 4, "read again");
 });
 
-test("a marks file that cannot be read makes the line first come, first served; a mark moves a spec up", (t) => {
+test("marks and spec order do not change arrival order", (t) => {
 	const w = world(t);
 	specs(w);
 	const marks = join(w.dir, "state", "pibbi", "next.json");
@@ -293,8 +283,11 @@ test("a marks file that cannot be read makes the line first come, first served; 
 	const high = w.job(B, "spec3-two-owner");
 	low.turn();
 	high.turn();
+	assert.equal(low.turn(), "next 1");
+	assert.equal(high.turn(), "wait 1 1");
 	writeFileSync(marks, JSON.stringify({ version: 1, marks: [{ repo: A, issue: 1, at: "2026-05-01T00:00:00Z" }] }));
-	assert.equal(high.turn(), "wait 1 1", "#1 is marked next, in the other repo");
+	assert.equal(low.turn(), "next 1");
+	assert.equal(high.turn(), "wait 1 1");
 	writeFileSync(marks, "{");
 	assert.equal(low.turn(), "next 1");
 	assert.equal(high.turn(), "wait 1 1");

@@ -1,24 +1,21 @@
 /**
- * The waiting line for heavy slots (spec #437, ticket #440): who may try for a free one. It never gives a slot: the
- * caller takes it (dotfiles' `heavy` its flocks), so nothing here can let more run than there are slots, or than the
- * room takes.
+ * The waiting line for heavy slots: who may try for a free one. It never gives a slot: the caller takes it (dotfiles'
+ * `heavy` its flocks), so nothing here can let more run than there are slots, or than the room takes.
  *
- * In order: a job that has waited 10 minutes, the longest first; David's own; then by their spec's place in the order
- * (work-order.ts), a spec not found in it last; then first come, first served. When the order or whom a waiter works for
- * cannot be read, the whole line is first come, first served.
+ * Jobs are in arrival order, except that a job that has waited 10 minutes goes first, the longest first. Where the
+ * machine file has a room, a job is next while its size fits beside the running ones and those before it that start:
+ * several at once, and one behind a job that does not fit yet passes it (room.ts). A job that has waited 10 minutes and
+ * does not fit saves room. `line turn heavy` answers an earlier `heavy`, whose job states no size and counts as M.
  *
- * Where the machine file has a room, a heavy job is next while its size fits beside the running ones and those before it
- * that start: several at once, and one behind a job that does not fit yet passes it (room.ts). `line wait` is one
- * process per waiting job, which says so five times a second until the job holds its slot; `line turn heavy` answers an
- * earlier `heavy`, whose job states no size and counts as M.
+ * `line wait` is one process per waiting job. It polls once a second, writes when its answer changes, and writes the
+ * same answer every 30 seconds so `heavy` can still tell a live waiter from a silent or dead one.
  *
- * A heavy job that got its slot stays in the file as running until its process ends.
- *
- * The line is `${XDG_STATE_HOME:-~/.local/state}/slots/line.json`. Each repo's order is read from its forge into
- * `slots/order/`; the line reads one by a process of its own, at most every 6 minutes, so asking never waits for it.
+ * A heavy job that got its slot stays in the file as running until its process ends. The active line is shared by all
+ * users in `sizes/line.json` beside the slot locks, so status can see every waiter. The old per-user
+ * `${XDG_STATE_HOME:-~/.local/state}/slots/line.json` is still read and migrated, for old and new versions side by side.
  */
-import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { accessSync, constants, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,8 +23,8 @@ import { type Size, sizeCommand } from "./heavy-size.ts";
 import { REPO_NAME } from "./lib/forge-address.ts";
 import { locked } from "./lock.ts";
 import { machine, startTime, storeDir } from "./slots.ts";
-import { cost, isSize, LONG_WAIT, runningJobs, saves, used, walk } from "./room.ts";
-import { inOrder, type Item, marksFile, orderWork, originRepo, readMarks, readWork } from "./work-order.ts";
+import { cost, heavyDir, isSize, LONG_WAIT, runningJobs, saves, used, walk } from "./room.ts";
+import { originRepo, readWork } from "./work-order.ts";
 
 export type LineKind = "heavy";
 
@@ -76,10 +73,7 @@ export const REFRESH = 360_000;
  * unreadable from minute 10 until a retry succeeds, and the line is first come, first served meanwhile.
  */
 const TOO_OLD = 600_000;
-const SPEC_OWNER = /^spec(\d+)(?:-[\w.-]+)?-owner$/;
 const SLOTS = fileURLToPath(new URL("./slots.ts", import.meta.url));
-
-const run = (command: string, args: string[], env: Env, cwd?: string) => spawnSync(command, args, { env, cwd, encoding: "utf8", timeout: 1000 });
 
 function repoOf(cwd: string, env: Env): string | null {
 	try {
@@ -87,30 +81,6 @@ function repoOf(cwd: string, env: Env): string | null {
 	} catch {
 		return null;
 	}
-}
-
-/** The herdr agent name of this pane: "" when it has none; throws when herdr cannot tell. */
-export function herdrName(env: Env): string {
-	const herdr = run("herdr", ["agent", "list"], env);
-	const agents = JSON.parse(herdr.stdout).result.agents as { pane_id: string; name?: string }[];
-	return agents.find((a) => a.pane_id === env.HERDR_PANE_ID)?.name ?? "";
-}
-
-/** The agent in the herdr pane, else the branch of the working directory. */
-export function whoFor(cwd: string, env: Env): Who {
-	if (env.HERDR_PANE_ID) {
-		try {
-			const spec = SPEC_OWNER.exec(herdrName(env))?.[1];
-			return spec ? { repo: repoOf(cwd, env), spec: Number(spec) } : "own";
-		} catch {
-			return null;
-		}
-	}
-	const branch = run("git", ["symbolic-ref", "--short", "-q", "HEAD"], env, cwd).stdout?.trim() ?? "";
-	const spec = /^spec\/(\d+)-/.exec(branch)?.[1];
-	if (spec) return { repo: repoOf(cwd, env), spec: Number(spec) };
-	const ticket = /^(\d+)-/.exec(branch)?.[1];
-	return ticket ? { repo: repoOf(cwd, env), ticket: Number(ticket) } : "own";
 }
 
 const orderFile = (repo: string, env: Env) => join(storeDir(env), "order", `${repo.toLowerCase().replaceAll("/", "_")}.json`);
@@ -178,76 +148,55 @@ function lastWork(repo: string, env: Env, now: number): { at: number; work: Work
 	return cached;
 }
 
-/** What ranks a waiter beside its wait: David's own, its spec's place, or "none" when the order has no such spec. */
-type Standing = "own" | "none" | Item;
-
-/** The repo's work in order. What waits keeps its place. */
-export function itemsOf(read: Work, env: Env, now: number): Item[] {
-	const { order, waiting } = orderWork({ ...read, marks: readMarks(marksFile(env)), locks: [], now: new Date(now) });
-	return [...order, ...waiting];
+/** The line in arrival order, with the longest wait of 10 minutes or more first. */
+function rank(line: Waiter[], now: number): Waiter[] {
+	return line
+		.map((waiter) => ({ waiter, long: now - waiter.since >= LONG_WAIT }))
+		.sort((a, b) => Number(b.long) - Number(a.long) || a.waiter.since - b.waiter.since || a.waiter.pid - b.waiter.pid)
+		.map((place) => place.waiter);
 }
 
-/** Each waiter's standing; undefined when one cannot be told, and the line is first come, first served. */
-function standings(line: Waiter[], env: Env, now: number): Standing[] | undefined {
-	const works = new Map<string, Work | undefined>();
-	const work = (repo: string) => {
-		if (!works.has(repo)) works.set(repo, workOf(repo, env, now));
-		return works.get(repo);
-	};
-	const items = new Map<string, Item[]>();
-	const itemsIn = (repo: string, read: Work) => {
-		if (!items.has(repo)) items.set(repo, itemsOf(read, env, now));
-		return items.get(repo)!;
-	};
-	const standing = (who: Who): Standing | undefined => {
-		if (who === null || who === "own") return who ?? undefined;
-		if (!who.repo) return undefined;
-		let { repo, spec } = who;
-		if (who.ticket !== undefined) {
-			const read = work(repo);
-			if (!read) return undefined;
-			const parent = read.issues.find((i) => i.number === who.ticket)?.parent;
-			if (!parent) return "own";
-			({ repo, number: spec } = parent);
-		}
-		const read = work(repo);
-		return read && (itemsIn(repo, read).find((i) => i.number === spec) ?? "none");
-	};
-	// Every waiter is asked about, so that every order that is missing or old gets read.
-	const all = line.map((w) => standing(w.who));
-	return all.includes(undefined) ? undefined : (all as Standing[]);
-}
+const legacyLineFile = (env: Env) => join(storeDir(env), "line.json");
+const sharedLineDir = (env: Env) => join(heavyDir(env), "sizes");
+const lineFile = (env: Env) => join(sharedLineDir(env), "line.json");
+const sameEntry = (a: Waiter, b: Waiter) => a.kind === b.kind && a.pid === b.pid && a.id === b.id && a.start === b.start;
 
-/** The line in the order it gets slots. */
-function rank(line: Waiter[], env: Env, now: number): Waiter[] {
-	let known: Standing[] | undefined;
+/** The shared line and this user's legacy line, without duplicates during migration. */
+export const readLine = (env: Env): Waiter[] => {
+	const shared = readJson<Waiter[]>(lineFile(env)) ?? [];
+	const legacy = readJson<Waiter[]>(legacyLineFile(env)) ?? [];
+	return [...shared, ...legacy.filter((waiter) => !shared.some((other) => sameEntry(waiter, other)))];
+};
+
+function sharedWritable(env: Env): boolean {
 	try {
-		known = standings(line, env, now);
+		const dir = sharedLineDir(env);
+		mkdirSync(dir, { recursive: true, mode: 0o2770 });
+		accessSync(dir, constants.W_OK);
+		return true;
 	} catch {
-		known = undefined; // a marks file that cannot be read
+		return false;
 	}
-	const place = line.map((waiter, at) => {
-		const standing = known?.[at];
-		const long = known && now - waiter.since >= LONG_WAIT;
-		const tier = !known || long ? 0 : standing === "own" ? 1 : standing === "none" ? 3 : 2;
-		return { waiter, tier, item: tier === 2 ? (standing as Item) : null };
-	});
-	place.sort((a, b) => a.tier - b.tier || (a.item && b.item ? inOrder(a.item, b.item) : 0) || a.waiter.since - b.waiter.since || a.waiter.pid - b.waiter.pid);
-	return place.map((p) => p.waiter);
 }
 
-const lineFile = (env: Env) => join(storeDir(env), "line.json");
-
-/** The line as it is stored, the dead perhaps still in it. */
-export const readLine = (env: Env) => readJson<Waiter[]>(lineFile(env)) ?? [];
+function writeLine(file: string, line: Waiter[]): void {
+	const temporary = `${file}.${process.pid}.new`;
+	try {
+		writeFileSync(temporary, JSON.stringify(line));
+		renameSync(temporary, file);
+	} finally {
+		rmSync(temporary, { force: true });
+	}
+}
 
 /** Changes the line with no other process in between, without the dead. */
 function change(env: Env, edit: (line: Waiter[]) => Waiter[]): Waiter[] {
-	mkdirSync(storeDir(env), { recursive: true, mode: 0o700 });
-	return locked(join(storeDir(env), "line.lock"), () => {
-		const line = edit((readJson<Waiter[]>(lineFile(env)) ?? []).filter((w) => startTime(w.pid) === w.start));
-		writeFileSync(`${lineFile(env)}.new`, JSON.stringify(line));
-		renameSync(`${lineFile(env)}.new`, lineFile(env));
+	const shared = sharedWritable(env);
+	const dir = shared ? sharedLineDir(env) : storeDir(env);
+	if (!shared) mkdirSync(dir, { recursive: true, mode: 0o700 });
+	return locked(join(dir, "line.lock"), () => {
+		const line = edit(readLine(env).filter((w) => startTime(w.pid) === w.start));
+		writeLine(shared ? lineFile(env) : legacyLineFile(env), line);
 		return line;
 	});
 }
@@ -260,8 +209,8 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 	const now = at.getTime();
 	const start = startTime(pid);
 	if (!start) throw new Error(`no running process ${pid}`);
-	const before = readJson<Waiter[]>(lineFile(env))?.find((w) => is(w, kind, pid, id) && w.start === start);
-	const who = before?.who ?? whoFor(question.cwd ?? process.cwd(), env);
+	const before = readLine(env).find((w) => is(w, kind, pid, id) && w.start === start);
+	const who = before?.who ?? null;
 	const { size, command, ci } = question;
 	const repo = size ? (before ? before.repo : repoOf(question.cwd ?? process.cwd(), env)) : undefined;
 	const me: Waiter = { kind, pid, id, start, since: before?.since ?? now - (question.waited ?? 0) * 1000, seen: now, slots: question.slots, who, size, command, repo, ci };
@@ -273,7 +222,7 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 	const room = kind === "heavy" ? config.room : undefined;
 	const jobs = room ? runningJobs(env) : [];
 	const holding = new Set(jobs.map((job) => job.pid)); // took its slot, and its line entry not yet marked
-	const ranked = rank(line.filter((w) => w.kind === kind && !w.running && now - w.seen < SILENT && (w.pid === pid || !holding.has(w.pid))), env, now);
+	const ranked = rank(line.filter((w) => w.kind === kind && !w.running && now - w.seen < SILENT && (w.pid === pid || !holding.has(w.pid))), now);
 	const usable = (w: Waiter) => !!room || (w.slots ?? total) > held;
 	const free = slots - held;
 	// An earlier `heavy` states no size, and takes a slot only while fewer are held than the number.
@@ -298,17 +247,19 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 }
 
 /**
- * `line wait`: says `go <slots>`, `wait <slots> <ahead>` or `save <slots> <ahead>` five times a second, each with a room
+ * `line wait`: says `go <slots>`, `wait <slots> <ahead>` or `save <slots> <ahead>`, each with a room
  * followed by `<cores> <memoryGb>` of the job, of the room and of its part for S (`heavy` checks them again under its
- * gate), until the job of `pid` holds a slot, when it marks it running, or the process ends. The line is asked when a job ended, came or started,
- * and once a second.
+ * gate), until the job of `pid` holds a slot, when it marks it running, or the process ends. It asks once a second,
+ * writes changed answers at once, and repeats an unchanged answer every 30 seconds as a keepalive.
  */
 export async function waitForTurn(question: Omit<Ask, "kind" | "held">, env: Env = process.env): Promise<void> {
 	const { pid, id } = question;
 	const start = startTime(pid);
 	let answer: Answer | undefined;
 	let before = "";
+	let said = "";
 	let asked = 0;
+	let lastSaid = 0;
 	process.stdout.on("error", () => {}); // `heavy` closes the pipe once it has its slot
 	while (start && startTime(pid) === start) {
 		const jobs = runningJobs(env);
@@ -321,8 +272,14 @@ export async function waitForTurn(question: Omit<Ask, "kind" | "held">, env: Env
 		const { room } = machine(env);
 		const takes = room && cost(question.size!, room);
 		const limits = room && takes ? ` ${takes.cores} ${takes.memoryGb} ${room.cores} ${room.memoryGb} ${room.small.cores} ${room.small.memoryGb}` : "";
-		process.stdout.write(`${answer.next ? `go ${answer.slots}` : `${answer.save ? "save" : "wait"} ${answer.slots} ${answer.ahead}`}${limits}\n`);
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		const text = `${answer.next ? `go ${answer.slots}` : `${answer.save ? "save" : "wait"} ${answer.slots} ${answer.ahead}`}${limits}`;
+		const now = Date.now();
+		if (text !== said || now - lastSaid >= 30_000) {
+			process.stdout.write(`${text}\n`);
+			said = text;
+			lastSaid = now;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 1000));
 	}
 }
 
@@ -340,7 +297,7 @@ export function fits(size: Size, env: Env = process.env, at: Date = new Date()):
 	const me: Waiter = { kind: "heavy", pid: process.pid, id: "fits", start: "", since: now, seen: now, who: null, size };
 	// Another user's waiter that saves; one of this line is walk's own to see.
 	const elsewhere = saves(env).some((s) => !waiting.some((w) => w.pid === s.pid));
-	return walk([...rank(waiting, env, now), me], me, used(jobs), room, now, elsewhere) === "go";
+	return walk([...rank(waiting, now), me], me, used(jobs), room, now, elsewhere) === "go";
 }
 
 /** Out of line. `heavy` leaves with its slot in hand, so its job is kept, as running, until its process ends. */

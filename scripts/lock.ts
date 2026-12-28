@@ -6,7 +6,13 @@ import { closeSync, openSync } from "node:fs";
  * With `skip`, another holder means `run` is not run, and undefined at once.
  */
 export function locked<T>(file: string, run: () => T, { skip = false } = {}): T {
-	const lock = openSync(file, "a");
+	let lock: number;
+	try {
+		lock = openSync(file, "a");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+		lock = openSync(file, "r"); // flock needs no write access; another user may own the lock file
+	}
 	try {
 		const flock = spawnSync("flock", skip ? ["-n", "3"] : ["-w", "30", "3"], { stdio: ["ignore", "ignore", "inherit", lock] });
 		if (skip && flock.status === 1) return undefined as T;

@@ -30,7 +30,7 @@ import { join } from "node:path";
 
 import { main as namedLocks } from "./named-locks.ts";
 import type { Size } from "./heavy-size.ts";
-import { cost, isRoom, type Job, type Room, runningJobs, used } from "./room.ts";
+import { cost, isRoom, type Job, type Room, runningJobs, saves, used } from "./room.ts";
 import { lineCommand, readLine, SILENT } from "./slot-line.ts";
 import { originRepo, main as workOrder } from "./work-order.ts";
 import { rewrite } from "./heavy-rewrite.ts";
@@ -50,7 +50,7 @@ export interface Machine {
 export interface Status {
 	heavy: { used: number; total: number };
 	room: Record<"cores" | "memoryGb", { used: number; total: number | null; small: number | null }>;
-	jobs: ({ state: "running" | "waiting" } & Omit<Job, "size"> & { size: Size })[];
+	jobs: ({ state: "running" | "waiting" } & Omit<Job, "size"> & { size: Size; saving?: boolean })[];
 }
 
 type Env = NodeJS.ProcessEnv;
@@ -100,12 +100,13 @@ export const storeDir = (env: Env) => join(env.XDG_STATE_HOME || join(homedir(),
 /** The running heavy jobs, then this user's waiting ones. */
 function heavyJobs(running: Job[], env: Env, at: Date, room?: Room): Status["jobs"] {
 	const pids = new Set(running.map((job) => job.pid));
+	const saving = new Set(saves(env).map((save) => save.pid));
 	const waiting = readLine(env).filter((w) => w.kind === "heavy" && !w.running && at.getTime() - w.seen < SILENT && !pids.has(w.pid) && startTime(w.pid) === w.start).sort((a, b) => a.since - b.since);
 	return [
 		...running.map((job) => ({ state: "running" as const, size: job.size, cores: job.cores, memoryGb: job.memoryGb, command: job.command, repo: job.repo, pid: job.pid, ci: job.ci })),
 		...waiting.map((w) => {
 			const size = w.size ?? "M";
-			return { state: "waiting" as const, size, ...cost(size, room), command: w.command ?? null, repo: w.repo ?? null, pid: w.pid, ci: w.ci ?? null };
+			return { state: "waiting" as const, size, ...cost(size, room), command: w.command ?? null, repo: w.repo ?? null, pid: w.pid, ci: w.ci ?? null, saving: saving.has(w.pid) };
 		}),
 	];
 }
