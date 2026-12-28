@@ -12,7 +12,7 @@ context-budget compaction, handoff, rewind). Stable at v3.x.
 pi install npm:pibbi                       # add it: code, skills, agents, roles, themes
 scripts/pibbi-setup                        # once per machine: host config, LSP paths, provider notes
 pi config                                  # see and toggle each piece
-pi update --extensions                     # update to the latest 3.x
+pi update --extensions                     # update to the latest 3.x (or: pibbi-update)
 pi remove npm:pibbi                        # take it out again
 ```
 
@@ -22,8 +22,7 @@ Install is the code; the wizard is the machine. Pi runs no post-install script,
 so `scripts/pibbi-setup --check` reports what a host is still missing and the
 wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
 the local resources it vouches for), an optional `pi-lsp.json` for servers
-outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
-`https://router.requesty.ai`), a [`forge`](#forge) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
+outside `PATH`, a [`forge`](#forge) and a [`pibbi-update`](#updates-and-the-changelog) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
@@ -32,7 +31,7 @@ the role: who this machine is for. It offers every known role — the shipped
 and a pick makes the same write as `/role <name>` (switches the session, saves
 the role in `role-state.json`, named in the question). Then it covers the model layer:
 it detects the provider names in pi's `auth.json` and the set
-key variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY`) — names only, never a value —
+key variable (`OPENAI_API_KEY`) — names only, never a value —
 offers only the profiles that are ready, and asks once; a pick goes through
 `/pibbi profile` (switches the session, saves `pibbi.profile` in `settings.json`,
 both named in the question). It never logs in for you: a profile without credentials
@@ -55,7 +54,7 @@ and Pibbi leaves it alone.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
-  all eleven rules, LSP/DAP, jev), `designer` as the second preset.
+  all eleven rules, LSP/DAP), `designer` as the second preset.
 - **Provider-agnostic**: Pibbi ships no provider of its own; profiles name
   the relays you already use, and account-bound providers stay in your own config.
 - **Subagents run on the least capable tier that fits**: cheap for routine
@@ -71,9 +70,8 @@ and Pibbi leaves it alone.
   ([footer](#footer)).
 - **The session tooling, absorbed**: payload slimming with lazy tool groups,
   the verify gate (checks on `task_done`, one review at ship), context-budget compaction, handoff/rewind, queued
-  messages, a 75-column wrap, the `jev` classifier tool (TypeSafe Jev via
-  Requesty; registers only when `REQUESTY_API_KEY` is set) — the extensions
-  Pibbi's own sessions run, gated by role and toggleable in `pi config`.
+  messages, a 75-column wrap — the extensions Pibbi's own sessions run, gated by
+  role and toggleable in `pi config`.
 - **No review reply ahead of the push**: a bash call that replies to a PR
   review comment or resolves a review thread is blocked while its branch has
   unpushed commits or was never pushed (`extensions/review-push-guard.ts`).
@@ -147,7 +145,7 @@ costs: short descriptions and rule bullets for the tools Pibbi ships, a lean
 default loadout (read, bash, edit, write, grep, find, ls, Agent,
 ask_user_question, task_done, verify_gate, enable_tools, memory_search,
 memory_add and the lsp tools) with every other tool in a lazy group (`chrome`, `dbg`,
-`workflow`, `jev`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
+`workflow`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
 `web`) that the model declares with `enable_tools` when it needs it (its
 description lists the lazy groups). claude-bridge fixes its tool list for a
 whole run, so an enabled tool can be missing until the next prompt: a second
@@ -176,6 +174,7 @@ Everything personal lives in `pibbi-host.json` in the agent dir (see
 | `lazyGroups` | The groups that start undeclared (replaces the default set). |
 | `toolGroups` | Extra groups for tools Pibbi does not ship: `{ "name": { "tools": ["x_*"], "about": "…" } }`. |
 | `descriptions` / `guidelines` | Short descriptions and rule bullets for any tool; they win over Pibbi's. |
+| `slimAutoSync` | Set to `false` to disable automatic slim-sync; `/slim-sync` still runs it on demand. |
 
 **Drift.** Pibbi ships `config/slim-baseline.json`, hashes of the upstream text
 slim shortens. When a Pi or package update changes that text, slim writes
@@ -193,13 +192,37 @@ and exits 2 without running, and does not count towards its set's cooldown.
 The fix is automatic, so it stays quiet; slim notifies only when it cannot act:
 from a plain package install (it only reports the drift), when a retry stayed
 dirty after the cooldown (it asks for `/slim-sync`), or when the fix cannot
-start. `/slim-sync` runs it on demand; its log is
+start. A failed run removes its worktree and local branch. `/slim-sync` runs it on demand; its log is
 `~/.local/state/slim-sync.log`. A leftover `slim.ts` in the agent dir's
 `extensions/` is a twin `/pibbi doctor` names: delete it.
 
 ## Updates and the changelog
 
-After `pi update --extensions`, the next fresh launch shows Pi's "Extension
+Nothing in Pibbi updates it: no timer, no session. `pibbi-update` brings a machine to
+the newest:
+
+```
+$ pibbi-update
+Pibbi 3.9.0 (5a7aad7) -> 3.9.0 (948f049)
+Sessions that may still run old code (nothing was restarted):
+  ~/repos/app  pane w1:p2  "fix login"  pid 4941: loaded 5a7aad7
+  ~/repos/other  pid 6565: unknown
+```
+
+It runs `pi update --extensions --no-approve`, so your other Pi packages update too,
+says the version the install had and has, and lists the running sessions that did not
+load the new commit, by folder and herdr pane. A session that left no record of its
+commit is `unknown`. It restarts none. A failed update, or an install still behind its
+upstream afterwards, prints `UPDATE FAILED` and exits 1. `scripts/pibbi-setup` offers
+to link it into `~/.local/bin`; by hand:
+`ln -s <Pibbi>/scripts/bin/pibbi-update ~/.local/bin/`, `<Pibbi>` the directory pi
+installed the package in (git: `~/.pi/agent/git/github.com/daveHylde/Pibbi`). An npm
+install has no commit: only its version is said, and every session is `unknown`.
+Without `/proc` (macOS) it lists the sessions that left a record and says they could
+not be checked.
+Update hooks of your own (a system updater's, say) are yours to keep or remove.
+
+After an update, the next fresh launch shows Pi's "Extension
 Updates" block with the [changelog](CHANGELOG.md) entries newer than the version
 you ran before. Only the package's own files change: the update reconciles the
 checkout and leaves your settings, roles, profiles and rule toggles as they are.
@@ -220,7 +243,8 @@ or `!` command runs, which would die with pi; what a command left in the
 background survives. A check that fails counts as not safe. An idle session also
 notices an update within ten seconds and says to restart. A reader must match
 the file's `started` against the process's start time, so a crashed session's
-file is not taken for a live one. `/pibbi doctor` lists the sessions on old code.
+file is not taken for a live one. `/pibbi doctor` and [`pibbi-update`](#updates-and-the-changelog)
+list the sessions on old code.
 
 ## Core rules
 
@@ -236,14 +260,14 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
-| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
-| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Where there is a `heavy`, every test run and build goes through it, however small; lint, format and type checks run directly. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume, stopped subagents too, on your word or once the session runs again on that provider (after an account swap, say), since the limit is then lifted; if a subagent hits it again, wait for either. |
+| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. No `git stash` in a worktree, since all worktrees share one stash. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. Tests and builds take `heavy` by themselves ([Heavy jobs](#heavy-jobs)); a runner it does not know gets it typed in front, and no slot is held with `sleep` or a placeholder. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume, stopped subagents too, on your word or once the session runs again on that provider (after an account swap, say), since the limit is then lifted; if a subagent hits it again, wait for either. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
 | `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
-| `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. |
+| `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. Env files and process environments are never printed, even masked; no `rm -rf` on a path from a variable that may be empty, no test script on real paths, no privileged container on the host. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
 | `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `needs-triage` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
@@ -293,7 +317,7 @@ Two presets ship, and `developer` is the default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all eleven | icons, LSP, DAP, jev |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all eleven | icons, LSP, DAP |
 | `designer` | `productivity`, `misc`, plus `catch`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style`, `live-changes` | icons |
 
 ## Defining and editing roles
@@ -319,8 +343,8 @@ Review the diff you are given. Do not edit files.
 ```
 
 - `skills` take skill names or `suite:<suite>` (`suite:engineering`); `rules`
-  take a rule id or its section tag; `extensions` are `icons`, `lsp`, `dap`,
-  `jev`; `prompts` match a Pibbi prompt template by name (see [Skills](#skills)).
+  take a rule id or its section tag; `extensions` are `icons`, `lsp`, `dap`;
+  `prompts` match a Pibbi prompt template by name (see [Skills](#skills)).
   `!x` excludes, an omitted key selects everything, an empty one selects nothing.
 - `tools` lists tool names or `*` patterns to remove; `sections` lists
   system-prompt section ids to drop.
@@ -356,14 +380,15 @@ reload, a resume and a fork alike — unless Pi was started with an explicit
 `--model`, so a session launched on a tier keeps it, and a subagent, which
 starts on its dispatch's tier, keeps that too; `/pibbi profile <name>`
 applies either way, and `/model` inside a session still wins for that session:
-a profile is a starting point, not a lock.
+a profile is a starting point, not a lock. Typing `/pibbi pro` lists the profiles
+with their models, and the footer shows the active one (status key
+`pibbi-profile`).
 
-Two thin relay defaults ship — a model id and a thinking level only, no keys
-and no rotation machinery:
+One thin default ships — a model id and a thinking level only, no keys and no
+rotation machinery:
 
 | Profile | Provider | Model | Thinking |
 | --- | --- | --- | --- |
-| `opencode-go` | `opencode-go` | `glm-4.6` | `medium` |
 | `openai` | `openai` | `gpt-5.4` | `medium` |
 
 With no `pibbi.profile` set, Pibbi leaves Pi's own model and thinking level
@@ -376,7 +401,8 @@ are capability names, and a tier settings do not override inherits the profile's
 own model. Each tier the profile declares is listed with its `provider/model`
 in the [`subagent-dispatch`](#core-rules) rule, so a dispatch on that tier
 passes it as `model`; a subagent on an undeclared tier follows the session. A
-ticket's [`Implementer`](#implementer) gets the standard tier from code.
+ticket's [`Implementer`](#implementer) gets the standard tier from code, and the
+verify gate's reviewers the strong one.
 
 ### Defining and editing profiles
 
@@ -385,15 +411,15 @@ Profiles are settings, beside `pibbi.coreRules`:
 ```json
 {
   "pibbi": {
-    "profile": "opencode-go",
+    "profile": "openai",
     "profiles": {
-      "opencode-go": { "thinkingLevel": "high" },
+      "openai": { "thinkingLevel": "high" },
       "work": {
         "provider": "openrouter",
-        "model": "typesafe/jev-1.13",
+        "model": "z-ai/glm-4.6",
         "thinkingLevel": "medium",
         "tiers": {
-          "cheap": { "model": "typesafe/jev-1.13" },
+          "cheap": { "model": "z-ai/glm-4.6" },
           "strong": { "provider": "openai", "model": "gpt-5.4", "thinkingLevel": "high" }
         }
       }
@@ -405,29 +431,12 @@ Profiles are settings, beside `pibbi.coreRules`:
 - A new name is a new profile; `provider` and `model` are required, while
   `thinkingLevel` may be left out to keep the level in effect.
 - An entry with a shipped profile's name edits that profile field by field: the
-  example above keeps `opencode-go`'s provider and model and raises only its
+  example above keeps `openai`'s provider and model and raises only its
   thinking level. Because the edit lives in your settings, it survives a switch
   to another profile and back.
 - `tiers` declares only what diverges. `cheap` above changes the model and keeps
   the profile's provider and thinking level; `standard` ships no override at all,
   so it runs the profile's model.
-
-## OpenCode Go key rotation
-
-`vendor/pi-opencode-go-rotation/` is
-[`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation)
-1.6.0: add several OpenCode Go keys with `/opencode add <name> <key>` and it
-rotates to the next one on a 429 or a stalled stream; `/opencode home <n>` keeps
-it on key n while that key is free. Pibbi's copy carries recorded patches to the
-stall watchdog (a stall rotates once and continues the turn instead of ending
-it; on a free home key it continues on that key); see
-[`PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md). Without keys it does
-nothing. On by default; turn it off in `pi config`.
-
-**If the npm package or an older local copy is installed, remove it first**
-(`pi remove npm:@lnilluv/pi-opencode-go-rotation`, or the path entry). Two copies
-rotate on the same 429 and Pi renames the second `/opencode` to `/opencode:1`;
-`/pibbi doctor` reports either one as a twin.
 
 ## Subagents
 
@@ -438,11 +447,11 @@ design, hard bugs and review. A tier the active profile declares is passed as
 the dispatch's `model` — the [`subagent-dispatch`](#core-rules) rule lists each
 declared tier with its `provider/model` — and a tier it leaves unset passes no
 model override, so the subagent runs on the session's provider/profile and its
-custom thinking level. An `opencode/GLM` session with no tiers spawns GLM
+custom thinking level. A GLM session with no tiers spawns GLM
 subagents; no unrelated provider quota is touched. Pibbi's
 [agent types](#the-agent-types-pibbi-ships) leave the model to the dispatch, and
-the policy is that rule plus this guidance (only `Implementer` is also enforced
-by code):
+the policy is that rule plus this guidance (code also enforces it for
+`Implementer` and for the reviewers the [verify gate](#verify-gate) starts):
 
 - Never pin provider-tier fuzzy names (`haiku`, `sonnet`, `opus`) or a literal
   model in a dispatch beyond the tier line: capability, resolved through the
@@ -474,8 +483,9 @@ This holds for the `Agent` tool (a hook in `extensions/profiles.ts` sets the
 model) and for `agent()` in a `SubagentWorkflow` script. A script's spawn
 passes no hook, so Pibbi loads pi-subagents through `extensions/subagents.ts`,
 which sets the tier where every spawn starts; a script's own `effort` wins over
-the tier's thinking level. Reviewers, Diagnoser and hard bugs stay where they
-were.
+the tier's thinking level. Reviewers, Diagnoser and hard bugs dispatched this
+way follow the rule; only the reviewers the verify gate starts get their tier,
+the strong one, from code.
 
 ### What a subagent sees
 
@@ -501,13 +511,14 @@ the package (`pi.subagents.agents` in `package.json`): Explore, Diagnoser,
 Implementer, Researcher, Browser and the three reviewers. A file of the same
 name in your own agent directory or `.pi/agents/` overrides Pibbi's.
 
-The tier policy for every type but `Implementer` is the shipped rule plus this
-section. If you eject or copy an agent to customize it, leave `model:` and
+The tier policy for every type but `Implementer` and the verify gate's reviewers
+is the shipped rule plus this section. If you eject or copy an agent to customize it, leave `model:` and
 `thinking:` out of its frontmatter: agent frontmatter wins over what an `Agent`
 dispatch passes, and an `Implementer` copy that pins a model leaves the standard
 tier. The session's model and its tiers come from the
 [active profile](#profiles), so switching profiles moves every subagent that
-pins none.
+pins none. The verify gate is the exception: when the profile declares a strong
+tier, its reviewers run on that, also where your copy pins a model or thinking.
 
 ## Heavy jobs
 
@@ -535,6 +546,9 @@ but room: cores and memory, by its size.
   ones. Part of the room is for S jobs only, and no larger job counts for more
   than the rest. A later job that fits passes one that does not, until that one
   has waited 10 minutes.
+- **Line.** Jobs wait in arrival order, whatever repo or agent they come from. No new job starts while the kernel
+  reports memory pressure or has less memory available than the job's size; with no job running, one that has waited
+  10 minutes starts anyway.
 - **Running.** The job is held to its cores and reads their number in
   `HEAVY_CORES`. A `heavy` inside it runs in the same job.
 - **Cap.** Whatever its size, a job may use 4096 processes and threads, 24 GB
@@ -591,6 +605,14 @@ main session and every subagent, `isolated` ones too ([`extensions/command-cap.t
 - Aborting or timing out a command, or interrupting a wizard step, ends everything in its scope, also a process that
   left its process group.
 - A command inside a capped command shares that cap. A heavy job has a scope of its own.
+- While such a command runs, Pi looks every second at how full `/tmp` is, in bytes and in files, where it is a tmpfs.
+  At 90% of either, a command that in the last 10 seconds made more than half of the growth, and took at least a quarter
+  of the room there was, is stopped, as at a cap. What its heavy jobs write counts as its own. Its result (or its
+  session, see below) and a gate check or wizard step say that it was filling `/tmp`. Its files stay, for you or the
+  agent to delete.
+- With no such command, nothing is stopped, and each session with a bash tool command running gets one warning, until
+  `/tmp` has been below 85% again. It is delivered like the background stop's message below. A gate check, a wizard step
+  or a `!` command can be stopped but gives no warning. A command of another Pi process is judged by that process.
 - A command left in the background is stopped at the cap too, and its session gets one message with the command and
   the limit: an idle session starts a turn on it, a working one reads it at its next step, without losing what it is
   doing. None for a command that ends by itself or that the session stops, or whose result already said so, and none
@@ -800,8 +822,8 @@ you get the step as a card for your own browser.
 ## Footer
 
 [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship)
-is Pi's statusline, and Pibbi ships it: upstream 0.70.5's published tree in
-[`vendor/pi-starship/`](vendor/pi-starship/) with three recorded patches (both in
+is Pi's statusline, and Pibbi ships it: upstream 0.70.7's published tree in
+[`vendor/pi-starship/`](vendor/pi-starship/) with four recorded patches (listed in
 [`THIRD-PARTY.md`](THIRD-PARTY.md)). A machine that installs Pibbi renders a bar
 with **no `pi-starship.toml` at all**:
 
@@ -840,8 +862,8 @@ asserted by `npm test` and the smoke):
 - **the model card reads the registry's name**, so a name renders with no alias
   table — an explicit `[model.model_aliases]` entry still wins, and a model with
   no registry name falls back to its id exactly as upstream has it;
-- **the built-in config is the bar above** — provider glyphs for `anthropic`,
-  `opencode` and `opencode-go`, the model without an icon, and
+- **the built-in config is the bar above** — a provider glyph for `anthropic`,
+  the model without an icon, and
   the directory/branch pair on the right;
 - **a status keeps its extension's colour** — upstream strips the escape codes
   from every status, so the context budget gauge drew yellow and red as plain
@@ -952,7 +974,7 @@ always be past the point.
 This extension never nudges the agent to hand off. Handing off is for the move
 from planning to implementation: the `auto-handoff` skill does it once
 `/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
-ticket too). A long session compacts instead, implementation sessions included.
+ticket too). A long session compacts instead.
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -1129,9 +1151,11 @@ Starting one on another issue moves the link. You are warned when the issue
 already carries another machine's label, or another session on this machine has
 it; a closed or unknown number is not marked.
 
-Closing the session removes the label, but not while another session on this
-machine has the issue; Status stays. A label a crash left is removed when the
-next session starts on that machine. A resumed session takes its issue again.
+Closing the session removes its local record and the label, leaving the label
+while another session on this machine has the issue; Status stays. The shipping
+skill does the same after the linked issue's PR merges, while the tab stays open
+(shippediduda's `CLEANUP.md`). A label a crash left is removed when the next session starts on
+that machine. A resumed session takes its issue again.
 Only the interactive session writes: subagents and `pi -p` runs do not. All
 forge calls run in the background, and an unreachable forge costs one warning
 line.
@@ -1444,12 +1468,15 @@ once it is strict it stays so, also after the path that made it strict is gone.
 It is strict once any of these holds:
 
 - a changed path (a renamed file's old name too) is a built-in strict path:
-  migrations, CI config, infrastructure and deploy, auth and secrets. These are
-  the [merge train](skills/pibbi/merge-train/SKILL.md)'s risky paths without
-  package manifests and lockfiles. Docs do not count, agent prompts do;
+  migrations, CI config, infrastructure and deploy, auth and secrets. Docs do
+  not count, agent prompts do. This verify-gate group is separate from
+  `/shippediduda`'s repo-declared `needs-human` shipping review, whose kinds
+  of change a repo lists in words in `.pi/settings.json`, read on its default
+  branch: `{ "pibbi": { "riskyChanges": ["database schema and data"] } }`;
 - a changed path matches the repo's `strictPaths`;
 - a reviewer says so. Each ends its report with `STRICT: yes` or `STRICT: no`;
-  any `yes`, or a missing or unclear line, counts;
+  any `yes`, or a missing or unclear line, counts (a reviewer that never started
+  was asked nothing, and does not);
 - the changed paths cannot be read.
 
 The report says `Strict branch: …` and why. The mark is kept per branch in a
@@ -1524,6 +1551,12 @@ Once the check that runs first passes, on
   Their reports are posted side by side, unmerged and unranked. `/verify full`
   and mode `full` force these two.
 
+Reviewers run on the active profile's strong tier (model and thinking level), or
+on the session's model when the profile declares none. When that tier's exact
+model is not available, or its start on the tier is refused, the reviewer does
+not start, the round is not verified and the report says why. The
+tier wins over a `model:` or `thinking:` in your own copy of a reviewer.
+
 The **spec** the SpecReviewer and CombinedReviewer judge against is your
 request and your messages since the change began (answers to clarifying
 questions included). On a branch named `<n>-<slug>` or `spec/<n>-<slug>` (the
@@ -1560,7 +1593,8 @@ label, when that line holds nothing but the label and `NONE` or a whole number
 (markdown and punctuation aside). Anything else is none: a report cut off
 mid-review, an echo of the instruction (`FINDINGS: <count>`), prose such as
 `Findings: none so far`, a list on the lines below `Findings:`. Such a reviewer
-is launched once more (not one whose agent type is unknown), and if it still
+is launched once more (not one whose agent type is unknown, or whose start on
+the strong tier failed), and if it still
 gives no verdict it is not verified: a round with no other problem ends like
 after a timeout, with no new turn, and `verify_gate` tells the agent to stop
 and report it to you. A round with a missing verdict records no review at all:
@@ -1619,7 +1653,7 @@ branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
 A reviewer without a verdict, a timed-out (its budget) or throttled one
-included, gets one retry with a fresh budget; if its retry gives none either,
+included, gets one retry with a fresh budget (the two exceptions above aside); if its retry gives none either,
 or a check or prove-it-works agent times out or is throttled, or no check
 command is configured, the round ends not verified (unless there is something
 to fix, above). Even then the round logs its findings line, each reviewer that never
@@ -1802,9 +1836,11 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
   other protection rules do not show there.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
-- A merge closes the issues the pull request closes, dependencies first. Where
-  one of them depends on another, `pr merge --auto` names them in that order in
-  the merge message, and `--auto --rebase`, which writes none, is refused.
+- A merge closes the issues the pull request closes, dependencies first. `pr
+  merge --auto` names them in that order in the merge message: Gitea closes in
+  the message's order and never retries a refusal, so nothing is scheduled
+  when the order cannot be read or computed. `--auto --rebase`, which writes
+  no message, is refused where one depends on another.
 - Gitea has no sub-issues: a ticket carries `Part of #<spec>` and the spec
   depends on it. A spec's own tickets are not listed as its blockers.
 - Priority is at most one of the labels `priority:urgent`, `priority:high`,
@@ -1827,7 +1863,7 @@ request segment shows only GitHub's.
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them in
-`skills/pibbi/` (47 in total). Nothing is required from you: they are
+`skills/pibbi/` (48 in total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
@@ -1837,7 +1873,7 @@ the skill is model-invocable) as soon as the package loads.
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
-| `pibbi/` | 7 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `spin-up-local`, `stop-local`, `merge-train` |
+| `pibbi/` | 8 | Pibbi's own: `shippediduda`, `own`, `spec-branch`, `auto-handoff`, `catch`, `spin-up-local`, `stop-local`, `merge-train` |
 
 The everyday loop, out of the box:
 
@@ -1904,14 +1940,14 @@ gets a yes: it is then `ready-for-agent` work.
   already has, merges duplicates, ranks by expected gain (hours, then tokens;
   `Seen` where the time is not known), grills you on the survivors
   in rounds (build, reword, drop or mark big) and builds every confirmed note:
-  one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
-  merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
+  one PR per repo via `/shippediduda green` whose `Fixes` lines close the notes
+  once you ask to ship it, dotfiles as one commit on `main`. Dropped notes close as not planned.
 
 The automatic retro (`scripts/retro-check.ts`) has nothing that runs it by
 itself. Run it by hand, from a Pibbi checkout:
 
 ```sh
-f=~/.pi/agent/herr-nilsson/retro.json    # its state file
+f=~/.pi/agent/retro/retro.json    # its state file
 node --experimental-strip-types scripts/retro-check.ts check --state "$f" --checkout .    # none, run or card
 node --experimental-strip-types scripts/retro-check.ts run --state "$f" --checkout .
 node --experimental-strip-types scripts/retro-check.ts answer --state "$f" --home <owner/name> yes [--priority <name>]    # or: no
@@ -1950,8 +1986,8 @@ most 20, 4000 characters of each body, those offered longest ago or never first,
 then the most seen. A forge that cannot be asked is said on stderr, what was
 offered from it is kept, and the retro works on the rest. The models' session
 logs are kept under `<agent dir>/sessions/retro-runs`, from which the setup
-report lists the retro as a part of its own. An agreed suggestion reaches you as
-one yes or no card, naming its numbers, what its expected gain
+report lists the retro as a part of its own. An agreed suggestion waits in the
+state file for your yes or no, naming its numbers, what its expected gain
 was calculated from, the number it should improve and the note it comes from, if
 any.
 
@@ -2185,7 +2221,7 @@ skipped), skill collisions and broken skill links, core rules listed in
 `pibbi.coreRules.disabled` that the global `AGENTS.md` does not state (so no
 session gets them), a pi version outside Pibbi's tested range (`^1.7.0`), and a
 git-installed Pibbi (under `<agent dir>/git/`) that is behind its upstream
-(run `pi update --extensions`) or carries local edits; the `package-lock.json`
+(run `pibbi-update`) or carries local edits; the `package-lock.json`
 Pi's install rewrites does not count.
 
 **Startup check.** An interactive pi start runs the same checks in the

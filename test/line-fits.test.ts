@@ -16,7 +16,6 @@ const ROOM = { cores: 16, memoryGb: 32, small: { cores: 4, memoryGb: 4 } };
 const dir = mkdtempSync(join(tmpdir(), "line-fits-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 let n = 0;
-// Waiters ask from `dir`: from a spec's checkout, the line would read its order from GitHub in the background.
 
 function setup(extra: Record<string, unknown> = { room: ROOM }) {
 	const home = join(dir, String(++n));
@@ -54,9 +53,9 @@ function fits(env: NodeJS.ProcessEnv, size: string) {
 }
 
 test("a job fits an empty room and does not join the line", () => {
-	const { env } = setup();
+	const { env, heavy } = setup();
 	assert.equal(fits(env, "L"), "yes");
-	assert.equal(existsSync(join(env.XDG_STATE_HOME!, "slots", "line.json")), false);
+	assert.equal(existsSync(join(heavy, "sizes", "line.json")), false);
 });
 
 test("beside running jobs a job fits while the room holds it", async (t) => {

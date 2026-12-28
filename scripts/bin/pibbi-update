@@ -1,0 +1,5 @@
+#!/bin/sh
+# `pibbi-update`: calls update.mjs beside this directory, also through a link to here.
+self=$0
+[ -L "$self" ] && self=$(readlink -f "$self")
+exec node --no-warnings "${self%/*}/../update.mjs" "$@"

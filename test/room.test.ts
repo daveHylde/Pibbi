@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,29 @@ const SCRIPT = new URL("../scripts/slots.ts", import.meta.url).pathname;
 const ROOM = { cores: 16, memoryGb: 32, small: { cores: 4, memoryGb: 4 } };
 
 const made: string[] = [];
-after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+const children = new Set<ChildProcess>();
+
+async function stop(child: ChildProcess, group = false): Promise<void> {
+	if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return;
+	const exited = once(child, "exit");
+	try {
+		process.kill(group ? -child.pid : child.pid, "SIGKILL");
+	} catch {
+		return;
+	}
+	await exited;
+}
+
+function track<T extends ChildProcess>(child: T): T {
+	children.add(child);
+	child.once("exit", () => children.delete(child));
+	return child;
+}
+
+after(async () => {
+	await Promise.all([...children].map((child) => stop(child)));
+	made.forEach((dir) => rmSync(dir, { recursive: true, force: true }));
+});
 
 /** A made-up machine: its file, store and heavy lock folder. */
 function machine(room: object | null = ROOM) {
@@ -29,19 +52,15 @@ function machine(room: object | null = ROOM) {
 
 /** A process that lives until the test ends. */
 function sleeper(t: TestContext) {
-	const child = spawn("sleep", ["60"], { stdio: "ignore" });
-	t.after(() => child.kill("SIGKILL"));
+	const child = track(spawn("sleep", ["60"], { stdio: "ignore" }));
+	t.after(() => stop(child));
 	return child.pid!;
 }
 
 /** Holds slot `n` as `heavy` does, until the returned function or the test ends. */
 async function hold(t: TestContext, heavy: string, n: number) {
-	const child = spawn("flock", [join(heavy, `slot.${n}`), "bash", "-c", "echo; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
-	const free = () => {
-		try {
-			process.kill(-child.pid!, "SIGKILL");
-		} catch {}
-	};
+	const child = track(spawn("flock", [join(heavy, `slot.${n}`), "bash", "-c", "echo; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"], detached: true }));
+	const free = () => stop(child, true);
 	t.after(free);
 	await new Promise((resolve) => child.stdout!.once("data", resolve));
 	return free;
@@ -55,7 +74,7 @@ test("a held slot counts whatever disk its folder is on, and through a symlink",
 	// The checkout's own disk, btrfs on some machines, where stat gives another device than /proc/locks (#778); and tmpfs.
 	for (const parent of [process.cwd(), "/dev/shm"].filter((d) => existsSync(d))) {
 		const heavy = mkdtempSync(join(parent, ".room-test-"));
-		t.after(() => rmSync(heavy, { recursive: true, force: true }));
+		made.push(heavy);
 		writeFileSync(join(heavy, "slot.1"), "");
 		const m = machine();
 		const link = join(m.dir, "link");
@@ -178,8 +197,8 @@ test("once one has waited 10 minutes and does not fit, only S jobs within the pa
  */
 function waiter(t: TestContext, env: NodeJS.ProcessEnv, size: string, extra: string[] = []) {
 	const pid = sleeper(t);
-	const child = spawn("node", ["--experimental-strip-types", SCRIPT, "line", "wait", "heavy", "--pid", String(pid), "--id", "heavy", "--size", size, ...extra], { cwd: tmpdir(), env, stdio: ["ignore", "pipe", "inherit"] });
-	t.after(() => child.kill("SIGKILL"));
+	const child = track(spawn("node", ["--experimental-strip-types", SCRIPT, "line", "wait", "heavy", "--pid", String(pid), "--id", "heavy", "--size", size, ...extra], { cwd: tmpdir(), env, stdio: ["ignore", "pipe", "inherit"] }));
+	t.after(() => stop(child));
 	let said = "";
 	child.stdout!.on("data", (data) => (said += data));
 	const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
@@ -225,7 +244,7 @@ test("line wait says save to the first that has waited 10 minutes and does not f
 	await big.says(/^save 4 0 12 28 16 32 4 4$/);
 	await waiter(t, m.env, "M").says(/^wait 4 1 4 4 16 32 4 4$/);
 	await waiter(t, m.env, "S").says(/^go 4 2 2 16 32 4 4$/);
-	free();
+	await free();
 	await big.says(/^go 4 12 28 16 32 4 4$/);
 });
 
@@ -266,7 +285,7 @@ test("a save held by a waiter of another line keeps its room: only S jobs within
 	await waiter(t, m.env, "S").says(/^go 4 2 2 16 32 4 4$/);
 	// one that began to wait before the save did does not give way to it
 	await waiter(t, m.env, "L", ["--waited", "800"]).says(/^go 4 8 8 16 32 4 4$/);
-	free();
+	await free();
 	await m4.says(/^go /);
 });
 
@@ -299,6 +318,18 @@ test("a living process's record with a size that is none counts as M", async (t)
 	record(join(m.heavy, "sizes"), 1, sleeper(t), "HUGE", 1, 1);
 	await hold(t, m.heavy, 1);
 	assert.deepEqual(status(m.env).jobs.map((j) => [j.size, j.cores]), [["M", 4]]);
+});
+
+test("status says when a waiting job's save record holds room", async (t) => {
+	const m = machine();
+	const job = waiter(t, m.env, "M");
+	await job.says(/^go /);
+	const free = await hold(t, m.heavy, 1);
+	record(join(m.heavy, "sizes"), 1, job.pid, "save", Math.floor(Date.now() / 1000), 0);
+	const waiting = status(m.env).jobs.find((job) => job.state === "waiting");
+	assert.equal(waiting?.pid, job.pid);
+	assert.equal(waiting?.saving, true);
+	await free();
 });
 
 test("line wait ends when its job's process is gone", async (t) => {

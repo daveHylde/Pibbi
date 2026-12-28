@@ -33,7 +33,6 @@ import {
 } from "./doctor.ts";
 import { disabledRuleGaps } from "./core-rules.ts";
 import { installStaleness, looseResources, pinDrift } from "./host-setup.ts";
-import { jevDoctorNotes } from "./jev.ts";
 import { baselineDriftNotes } from "./slim-lib/lib.ts";
 import {
 	modelDisplayName,
@@ -44,7 +43,7 @@ import {
 	type ModelRef,
 } from "./model-names.ts";
 import { runOnboard } from "./onboard.ts";
-import { runProfileCommand } from "./profiles.ts";
+import { profileCompletions, runProfileCommand } from "./profiles.ts";
 import { runPrune } from "./prune.ts";
 import { sessionNotes } from "./session-state.ts";
 import { agentDirPath } from "./settings-file.ts";
@@ -283,7 +282,10 @@ export default function pibbiExtension(pi: PiLike): void {
 	pi.registerCommand("pibbi", {
 		description: "Set up Pibbi on a new machine, probe and install its machine dependencies, show or switch the active profile, prune old sessions and memory debris, report usage stats, and show or write a model's derived display name",
 		getArgumentCompletions: (prefix) => {
-			const items = SUBCOMMANDS.filter((item) => item.value.startsWith(prefix));
+			// Names are listed beside `profile` itself: Pi does not reopen the list on the space after a completed word.
+			const items = SUBCOMMANDS.flatMap((item) =>
+				item.value === "profile" ? [item, ...profileCompletions(pi.getSettings())] : [item],
+			).filter((item) => item.value.startsWith(prefix));
 			return items.length > 0 ? items : null;
 		},
 		handler: async (args, ctx) => {
@@ -353,7 +355,6 @@ export default function pibbiExtension(pi: PiLike): void {
 					...installStaleness(),
 					...pinDrift().map((note) => `Pin drift: ${note}`),
 					...looseResources().map((file) => `Loose local resource: ${file} — no installed package ships it.`),
-					...jevDoctorNotes(),
 					...baselineDriftNotes(path.join(agentDir, "slim-drift.json")),
 					...skillIssues,
 					...rules,

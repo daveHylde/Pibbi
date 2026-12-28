@@ -6,7 +6,7 @@
  * The active role shapes the session:
  *
  *   - **Tools** — its `tools:` patterns and the tool families of the Pibbi
- *     extensions it turns off (`lsp_*`, `dbg_*`, `jev`) are removed with
+ *     extensions it turns off (`lsp_*`, `dbg_*`) are removed with
  *     `setActiveTools`. Tools present at session start, or added later (pi-chrome
  *     after `/chrome authorize`), come back on a switch to a role that keeps them.
  *   - **Thinking** — an optional `thinkingLevel` overrides the profile's level;

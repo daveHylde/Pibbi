@@ -24,7 +24,7 @@ export interface GroupResult {
 	started?: boolean;
 	/** Set when `signal` aborted: the group was killed, or nothing was spawned. */
 	aborted?: boolean;
-	/** With `capped`: why the command was stopped at its cap (`code` is then 137). */
+	/** With `capped`: why the command was stopped, at its cap or for filling /tmp (`code` is then 137). */
 	stopped?: string;
 }
 

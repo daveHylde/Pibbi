@@ -393,7 +393,7 @@ test("given heavy jobs from before the structured log, when the report runs, the
 test("given a wait through forge or ci-watch.sh, when the report runs, then it counts as waiting for CI", () => {
 	const f = fixture();
 	const cwd = f.repo("app");
-	f.session("a", cwd, [...bash("forge pr checks 7 --watch", ago(1, 3), ago(1, 2)), ...bash("bash ~/skills/herr-nilsson/ci-watch.sh --wait 7", ago(1, 2), ago(1))]);
+	f.session("a", cwd, [...bash("forge pr checks 7 --watch", ago(1, 3), ago(1, 2)), ...bash("bash ~/skills/shippediduda/ci-watch.sh --wait 7", ago(1, 2), ago(1))]);
 
 	assert.equal(f.report().time.ci.sum.current, 3);
 });
@@ -402,19 +402,19 @@ test("given a session and its subagent, when the report runs, then a tool only t
 	const f = fixture();
 	const cwd = f.repo("app");
 	const day = ago(1);
-	f.session("main", cwd, [loads(day, {}, "jev", "todo"), used(model(day, day + 1000), { input: 100, cacheRead: 0 }), used(model(day + 2000, day + 3000), { input: 10, cacheRead: 5000 })]);
-	f.session("sub", cwd, [loads(day, {}, "jev"), ...ran("mcp__custom-tools__jev", {}, day, day + 1000)], "main.jsonl");
+	f.session("main", cwd, [loads(day, {}, "web_search", "todo"), used(model(day, day + 1000), { input: 100, cacheRead: 0 }), used(model(day + 2000, day + 3000), { input: 10, cacheRead: 5000 })]);
+	f.session("sub", cwd, [loads(day, {}, "web_search"), ...ran("mcp__custom-tools__web_search", {}, day, day + 1000)], "main.jsonl");
 	// Older than both weeks: it only says when the tool was last used.
 	const old = f.session("old", cwd, [...ran("todo", {}, ago(30), ago(30) + 1000)]);
 	utimesSync(old, new Date(ago(30)), new Date(ago(30)));
 
 	const report = f.report();
 
-	const jev = part(report, "tool:jev");
-	assert.equal(jev.area, "tools");
-	assert.deepEqual(jev.uses, { current: 1, previous: 0 });
-	assert.deepEqual(jev.sessions, { current: 2, previous: 0 });
-	assert.equal(jev.size > 100, true);
+	const search = part(report, "tool:web_search");
+	assert.equal(search.area, "tools");
+	assert.deepEqual(search.uses, { current: 1, previous: 0 });
+	assert.deepEqual(search.sessions, { current: 2, previous: 0 });
+	assert.equal(search.size > 100, true);
 	const todo = part(report, "tool:todo");
 	assert.deepEqual(todo.uses, { current: 0, previous: 0 });
 	assert.equal(todo.lastUsed.slice(0, 10), iso(ago(30)).slice(0, 10));

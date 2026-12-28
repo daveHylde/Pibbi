@@ -8,15 +8,15 @@
  *
  *   {
  *     "pibbi": {
- *       "profile": "opencode-go",
+ *       "profile": "openai",
  *       "profiles": {
- *         "opencode-go": { "thinkingLevel": "high" },
+ *         "openai": { "thinkingLevel": "high" },
  *         "work": {
  *           "provider": "openrouter",
- *           "model": "typesafe/jev-1.13",
+ *           "model": "z-ai/glm-4.6",
  *           "thinkingLevel": "medium",
  *           "tiers": {
- *             "cheap": { "model": "typesafe/jev-1.13" },
+ *             "cheap": { "model": "z-ai/glm-4.6" },
  *             "strong": { "provider": "openai", "model": "gpt-5.4" }
  *           }
  *         }
@@ -29,11 +29,10 @@
  * only in the fields it declares, so an unconfigured tier always runs the
  * profile's model. Subagents then follow the session, and nothing here touches
  * agent definitions; `profiles.ts` puts an `Implementer` dispatch on the
- * standard tier.
+ * standard tier, and the verify gate its reviewers on the strong one.
  *
- * Shipped defaults are thin: a model id and a thinking level for two common
- * relays (`opencode-go`, `openai`) — no keys, no rotation, no provider
- * opinions beyond those two starting points. A user entry with a
+ * The one shipped default (`openai`) is thin: a model id and a thinking level —
+ * no keys, no rotation, no provider opinions beyond that starting point. A user entry with a
  * shipped name edits that profile field by field; a new name is a new profile,
  * and its omitted fields declare nothing.
  *
@@ -79,17 +78,8 @@ export interface ResolvedProfile {
 	missing?: string;
 }
 
-/** The two relay defaults Pibbi ships. Thin on purpose: a model id and a thinking level. */
+/** The default Pibbi ships. Thin on purpose: a model id and a thinking level. */
 export const SHIPPED_PROFILES: ProfileDefinition[] = [
-	{
-		name: "opencode-go",
-		description: "GLM through opencode-go; thinking at a middle level.",
-		edited: false,
-		provider: "opencode-go",
-		model: "glm-4.6",
-		thinkingLevel: "medium",
-		tiers: {},
-	},
 	{
 		name: "openai",
 		description: "OpenAI directly; thinking at a middle level.",

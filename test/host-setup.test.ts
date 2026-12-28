@@ -53,18 +53,21 @@ async function runWizard(dir: string, answers: string, home = tmpDir("pibbi-home
 const FORGE = fileURLToPath(new URL("../scripts/bin/forge", import.meta.url));
 
 test("pibbi-setup: offers the forge link for a plain terminal, and makes it only on a yes", async () => {
-	// Asks in order: host config, jev, skill-commands opt-out, setup marker, forge link.
+	// Asks in order: host config, skill-commands opt-out, setup marker, forge link, pibbi-update link.
 	const no = tmpDir("pibbi-home-");
-	const refused = await runWizard(tmpDir("pibbi-wizard-"), "n\nn\nn\nn\nn", no);
+	const refused = await runWizard(tmpDir("pibbi-wizard-"), "n\nn\nn\nn", no);
 	assert.equal(refused.status, 0, refused.stderr + refused.stdout);
 	assert.equal(existsSync(join(no, ".local/bin/forge")), false);
 
 	const home = tmpDir("pibbi-home-");
 	const dir = tmpDir("pibbi-wizard-");
-	const made = await runWizard(dir, "n\nn\nn\nn\ny", home);
+	const made = await runWizard(dir, "n\nn\nn\ny", home);
 	assert.equal(made.status, 0, made.stderr + made.stdout);
 	assert.equal(await readlink(join(home, ".local/bin/forge")), FORGE);
 	assert.match(made.stdout, /\.local\/bin is not on your PATH/);
+	assert.equal(existsSync(join(home, ".local/bin/pibbi-update")), false);
+	await runWizard(dir, "n\nn\nn\ny", home); // forge is linked already, so the next ask is pibbi-update's
+	assert.equal(await readlink(join(home, ".local/bin/pibbi-update")), fileURLToPath(new URL("../scripts/bin/pibbi-update", import.meta.url)));
 	const again = await runWizard(dir, "n\nn\nn\nn", home);
 	assert.match(again.stdout, /forge: .* links here already/);
 });
@@ -76,7 +79,7 @@ test("pibbi-setup: never replaces a forge it did not make", async () => {
 		await mkdir(join(home, ".local/bin"), { recursive: true });
 		await make(file);
 		const before = await lstat(file);
-		const run = await runWizard(tmpDir("pibbi-wizard-"), "n\nn\nn\nn\ny", home);
+		const run = await runWizard(tmpDir("pibbi-wizard-"), "n\nn\nn\ny", home);
 		assert.equal(run.status, 0, run.stderr + run.stdout);
 		assert.match(run.stdout, /is not Pibbi's; left as it is/);
 		assert.equal((await lstat(file)).ino, before.ino);
@@ -94,8 +97,8 @@ async function readSettings(dir: string): Promise<Record<string, unknown>> {
 
 test("pibbi-setup: opting out of skill commands writes enableSkillCommands false, once", async () => {
 	const dir = tmpDir("pibbi-wizard-");
-	// Asks in order: host config, jev, skill-commands opt-out, setup marker.
-	const run = await runWizard(dir, "n\nn\ny\nn");
+	// Asks in order: host config, skill-commands opt-out, setup marker.
+	const run = await runWizard(dir, "n\ny\nn");
 	assert.equal(run.status, 0, run.stderr + run.stdout);
 	assert.deepEqual(await readSettings(dir), { enableSkillCommands: false });
 	assert.equal(existsSync(join(dir, ".pibbi-setup.json")), false, "an unanswered marker ask marks nothing");
@@ -111,12 +114,12 @@ test("pibbi-setup: the default keeps skill commands on and writes no settings ke
 test("pibbi-setup: a host's explicit false is reported, not asked about", async () => {
 	const dir = tmpDir("pibbi-wizard-");
 	await writeFile(join(dir, "settings.json"), `${JSON.stringify({ enableSkillCommands: false }, null, 2)}\n`);
-	// Asks in order: host config, jev, setup marker — no skill-commands ask. A third "y" would
+	// Asks in order: host config, setup marker — no skill-commands ask. A second "y" would
 	// toggle skill commands off if the wizard asked, and leave the marker unmarked.
-	const run = await runWizard(dir, "n\nn\ny");
+	const run = await runWizard(dir, "n\ny");
 	assert.equal(run.status, 0, run.stderr + run.stdout);
 	assert.deepEqual(await readSettings(dir), { enableSkillCommands: false });
-	assert.equal(existsSync(join(dir, ".pibbi-setup.json")), true, "the third answer reached the marker ask");
+	assert.equal(existsSync(join(dir, ".pibbi-setup.json")), true, "the second answer reached the marker ask");
 });
 
 test("missingKeys: one level deep, non-objects treated as empty", () => {
@@ -186,7 +189,7 @@ test("installStaleness: a git install behind upstream or edited is reported; a l
 	await writeFile(join(install, "a.md"), "edited\n");
 	const notes = installStaleness(install, agentDir);
 	assert.equal(notes.length, 2);
-	assert.match(notes[0], /is 1 commit\(s\) behind its upstream — run: pi update --extensions/);
+	assert.match(notes[0], /is 1 commit\(s\) behind its upstream — run: pibbi-update/);
 	assert.match(notes[1], /has local changes \(a\.md\)/);
 	assert.deepEqual(installStaleness(install, join(dir, "elsewhere")), [], "a checkout outside <agentDir>/git");
 });
@@ -212,6 +215,11 @@ test("parseHostConfig: slim's personal lists come from the host file", () => {
 	assert.deepEqual(config.descriptions, { own: "Short." });
 	assert.deepEqual(config.guidelines, { own: ["rule"] });
 	assert.deepEqual(config.toolGroups, { extra: { tools: ["x_*"], about: "x things", note: "close x" }, noabout: { tools: ["y"], about: "y" } });
+});
+
+test("parseHostConfig: slimAutoSync accepts only a boolean", () => {
+	assert.equal(parseHostConfig({ slimAutoSync: false }).slimAutoSync, false);
+	assert.equal(parseHostConfig({ slimAutoSync: "no" }).slimAutoSync, undefined);
 });
 
 test("parseHostConfig: bad shapes degrade to the published defaults", () => {

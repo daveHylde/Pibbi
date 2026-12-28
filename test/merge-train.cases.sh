@@ -355,3 +355,26 @@ test_on_gitea_another_state_or_head_starts_the_conflict_count_again() {
   taken_off && fail "pulled for another head's DIRTY"
   true
 }
+
+test_a_held_pr_is_pulled_off_the_train() {
+  setup_train
+  echo "[$(pr 9 CLEAN | jq -c '.labels = [{"name":"On-Hold"}]'), $(pr 12 CLEAN | jq -c '.labels = [{"name":"merge-later"}]')]" >"$T/gh/prs.json"
+  checks 9 pass; checks 12 pass
+  run_train
+  grep -qx 'pr merge 9 --disable-auto' "$T/gh.log" || fail "did not pull on-hold #9: $(cat "$T/gh.log")"
+  grep -qx 'pr merge 12 --disable-auto' "$T/gh.log" || fail "did not pull merge-later #12: $(cat "$T/gh.log")"
+  grep -q 'pulled #9 from the train: it is labelled on-hold' "$T/train.log" || fail "hold not reported: $(cat "$T/train.log")"
+  grep -q 'pulled #12 from the train: it is labelled merge-later' "$T/train.log" || fail "hold not reported: $(cat "$T/train.log")"
+}
+
+# merge-check.sh holds a shared lock for an instant: a train that starts just then waits for it.
+test_a_train_starting_during_a_merge_checks_probe_still_starts() {
+  setup_train
+  echo '[]' >"$T/gh/prs.json"
+  local lock="$T/state/merge-train/o_r/lock"
+  mkdir -p "${lock%/*}"
+  (flock -sn 8 && : >"$T/probing" && /bin/sleep 0.5) 8>"$lock" &
+  for _ in $(seq 100); do [ -e "$T/probing" ] && break; /bin/sleep 0.02; done
+  run_train || fail "the train did not start: $OUT"
+  wait
+}

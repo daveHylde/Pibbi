@@ -10,7 +10,6 @@
     "chrome",
     "dbg",
     "workflow",
-    "jev",
     "memory",
     "mcp",
     "todo",
@@ -26,5 +25,5 @@
   "descriptions": { "notes_add": "Add one note." },
   "guidelines": { "notes_add": ["Save notes unprompted."] },
   "allowLooseResources": ["example-extension.ts"],
-  "jev": { "endpoint": "https://router.requesty.ai" }
+  "slimAutoSync": false
 }

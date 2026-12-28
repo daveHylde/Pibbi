@@ -1,6 +1,6 @@
 # Pibbi
 
-How agent work is shared out on David's machines: what may run at once, in what order, what its sessions tell each other, how their work is checked, and where its repositories live.
+How agent work is shared out on David's machines: what may run at once, in what order, how their work is checked, and where its repositories live.
 
 ## Language
 
@@ -48,7 +48,7 @@ _Avoid_: Reserve
 The numbers of one machine: its **heavy job** slots and its **room**.
 
 **Order**:
-The one calculated sequence of all waiting work, followed for every **slot**.
+The one calculated sequence of all waiting work. **Heavy jobs** do not follow it: they go in the order they arrived.
 _Avoid_: Plan, queue
 
 **Inherited Priority**:
@@ -59,7 +59,7 @@ A mark by David that puts one item at the front of the **order** until it starts
 _Avoid_: Pin, bump
 
 **Runaway command**:
-A session's command that reaches the cap on processes or memory that it runs under. It is stopped with everything it started and its result says so; the session never is. Nothing watches what fills the temp directory or a session's folder.
+A session's command that reaches the cap on processes or memory that it runs under. It is stopped with everything it started and its result says so; the session never is.
 _Avoid_: Rogue process, leak
 
 **Lock**:
@@ -95,7 +95,6 @@ _Avoid_: Quick test, partial check
 
 **Strict group**:
 Changes to production, databases, login and access, secrets, or deletion of data. They get the **full check** in every round.
-_Avoid_: Risky list (that is the merge gate's own)
 
 **Setup**:
 Everything that shapes how agents work: tools, skills, rules, prompts, agent types, extensions, settings, MD files and the workflow.

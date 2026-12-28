@@ -3,14 +3,14 @@
  * commit it loaded, the one installed, since when it is idle, and whether a restart
  * would lose nothing (`safe`, with `reasons` when not). Written at session start, around every turn, on every event
  * that changes a reason, and every 10 s, so an idle session also notices an update; removed at shutdown. A reader
- * takes a file only when its `pid` still runs the process that started at `started`. `/pibbi doctor` lists the
- * sessions on old code.
+ * takes a file only when its `pid` still runs the process that started at `started` (scripts/lib/live-sessions.ts).
+ * `/pibbi doctor` and `pibbi-update` list the sessions on old code.
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { liveSessions, sessionsDir, type SessionState } from "../scripts/lib/live-sessions.ts";
 import { staleSessionNote, staleSessionWatch } from "./host-setup.ts";
 import { agentDirPath } from "./settings-file.ts";
 import { VERIFY_GATE_RUNNING } from "./verify-gate/index.ts";
@@ -20,27 +20,12 @@ import { startedAt } from "./wizard/plan.ts";
 const PACKAGE_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const POLL_MS = 10_000;
 
-export interface SessionState {
-	pid: number;
-	/** The process's start time, as a pid is used again. */
-	started: string;
-	pane: string | null;
-	name: string | null;
-	sessionFile: string | null;
-	loaded: string | null;
-	installed: string | null;
-	/** Epoch ms; null in a turn. */
-	idleSince: number | null;
-	safe: boolean;
-	reasons: string[];
-}
+export { liveSessions, type SessionState };
 
 // A notification that has not come by now never will: pi-subagents evicts its record after ten minutes.
 const RESULT_WAIT_MS = 10 * 60_000;
 
 type Env = NodeJS.ProcessEnv;
-
-const sessionsDir = (env: Env) => path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local/state"), "pibbi", "sessions");
 
 /**
  * Which processes die when pi quits, by trial (pi 1.10.0, `/quit`): only the shells pi itself runs, a bash tool call
@@ -117,24 +102,6 @@ export function restartReasons(ctx: ExtensionContext, tracked: Tracked, env: Env
 	check("the verify gate", () => tracked.verifying && "the verify gate is running");
 	check("background jobs", () => dyingJobs(env).map((job) => `a background job would die: ${job}`));
 	return reasons;
-}
-
-/** The state files of the sessions that still run; a crashed session's file is not one. */
-export function liveSessions(env: Env = process.env): SessionState[] {
-	let files: string[];
-	try {
-		files = readdirSync(sessionsDir(env)).filter((file) => file.endsWith(".json"));
-	} catch {
-		return [];
-	}
-	return files.sort().flatMap((file) => {
-		try {
-			const state = JSON.parse(readFileSync(path.join(sessionsDir(env), file), "utf8")) as SessionState;
-			return state.started && startedAt(state.pid) === state.started ? [state] : [];
-		} catch {
-			return [];
-		}
-	});
 }
 
 /** The doctor's lines: each running session on old code, and whether it can be restarted. */

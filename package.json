@@ -47,14 +47,12 @@
       "./extensions/task-name.ts",
       "./extensions/issue-mark.ts",
       "./extensions/chrome-defaults.ts",
-      "./extensions/jev.ts",
       "./extensions/review-push-guard.ts",
       "./extensions/wizard/index.ts",
       "./vendor/pi-lsp/index.ts",
       "./vendor/pi-dap/index.ts",
       "./vendor/pi-starship/dist/index.ts",
       "./vendor/rpiv-ask-user-question/index.ts",
-      "./vendor/pi-opencode-go-rotation/dist/index.js",
       "./extensions/subagents.ts",
       "./node_modules/@juicesharp/rpiv-todo/index.ts",
       "./node_modules/@sting8k/pi-vcc/index.ts",
@@ -105,16 +103,15 @@
   "dependencies": {
     "@juicesharp/rpiv-config": "^2.16.0",
     "@juicesharp/rpiv-todo": "2.16.0",
-    "@narumitw/pi-tui-kit": "^0.80.0",
+    "@narumitw/pi-tui-kit": "^0.80.1",
     "@sting8k/pi-vcc": "0.12.1",
     "@tintinweb/pi-subagents": "0.26.3",
-    "@typesafe-ai/sdk": "0.7.0",
     "pi-btw": "0.8.1",
     "pi-chrome": "0.15.57",
     "pi-hermes-memory": "0.11.0",
     "pi-mcp-adapter": "7.0.1",
     "pi-web-access": "0.48.0",
-    "re2js": "^2.11.0",
+    "re2js": "^2.12.0",
     "semver": "^7.8.6",
     "smol-toml": "^1.9.1",
     "yaml": "^2.9.1",
@@ -132,5 +129,8 @@
   "devDependencies": {
     "@types/node": "^24",
     "typescript": "^5"
+  },
+  "allowScripts": {
+    "better-sqlite3": false
   }
 }

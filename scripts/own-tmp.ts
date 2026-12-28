@@ -16,7 +16,7 @@ import { spawn } from "node:child_process";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
-import { findHeavy } from "./lib/find-heavy.ts";
+import { HEAVY_REFUSAL, outsideHeavy } from "./lib/find-heavy.ts";
 
 const PREFIX = "pibbi-test-run-";
 const RUN_DIR = new RegExp(`^${PREFIX}(\\d+)-[A-Za-z0-9]{6}$`);
@@ -83,8 +83,8 @@ function leftovers(dir: string): string[] {
 
 const [command, ...args] = process.argv.slice(2);
 // Refused rather than started under `heavy`: the wait in line would be cut by the caller's own timeout.
-if (!process.env.HEAVY_SLOT && !process.env.CI && findHeavy(process.env.PATH)) {
-	console.error("own-tmp: not run: tests take one heavy slot, else each Gitea test queues a job of its own. Put `heavy` in front of the whole command, e.g. `heavy npm run check:diff`.");
+if (outsideHeavy()) {
+	console.error(`own-tmp: ${HEAVY_REFUSAL}`);
 	process.exit(1);
 }
 removeKilledRuns();

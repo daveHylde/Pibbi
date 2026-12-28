@@ -22,7 +22,9 @@ Keep both sides' intent. No refactors, formatting sweeps or renames. Regenerate 
 | CI failing, or `UNSTABLE`                            | 8.1                                                                                        |
 | New comments, unresolved threads                     | 8.2–8.5                                                                                    |
 | The review bot (8.1) is not done                     | 8.1                                                                                        |
-| `BEHIND` or `DIRTY`                                  | step 7's merge, step 4's gate if it touched PR files, gated push, one CI wait               |
+| `BEHIND` or `DIRTY` (direct path)                    | step 7's merge, step 4's gate if it touched PR files, gated push, one CI wait               |
 | `UNKNOWN` (the forge still computing)                | re-query after a minute; still unknown after 5 is a blocker                                |
 | `BLOCKED` (required approval or rule you can't meet) | blocker                                                                                    |
+| `on-hold` or `merge-later`                           | blocker naming the label; no merge until it is removed                                     |
+| `needs-human`                                        | the verify round (the ready gate) or a hold for it (the merge check); no merge until approval removes the label |
 | A decision only the user can make                    | blocker: leave the thread unresolved                                                       |

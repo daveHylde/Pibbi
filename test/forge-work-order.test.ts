@@ -1,9 +1,9 @@
 /**
- * The work order, slots, slot line and named locks on a throwaway Gitea (ticket #595): the commands run as their callers
+ * The work order, slots and named locks on a throwaway Gitea (ticket #595): the commands run as their callers
  * run them. GitHub is a fake `gh` on PATH; state and the machine file are the test's own.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -57,7 +57,7 @@ describe("work order, slots and named locks on Gitea", { skip: noDocker }, () =>
 		key = `${new URL(gitea.url).host}/tester/app`;
 		dir = tmpDir("forge-work-order-");
 		const bin = path.join(dir, "bin");
-		for (const d of [bin, path.join(dir, "agent", "herr-nilsson")]) fs.mkdirSync(d, { recursive: true });
+		fs.mkdirSync(bin, { recursive: true });
 		fs.writeFileSync(path.join(dir, "issues.json"), JSON.stringify([GITHUB_ISSUES]));
 		fs.writeFileSync(path.join(dir, "branches.json"), JSON.stringify([GITHUB_BRANCHES]));
 		fs.writeFileSync(
@@ -177,29 +177,6 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 		assert.equal(slots(["order", "--repo", "github.com/tester/app"]).status, 2);
 		const cached = fs.readdirSync(path.join(dir, "state/slots/order")).filter((f) => f.endsWith(".json"));
 		assert.equal(cached.length, 2, cached.join());
-	});
-
-	test("specs of both forges share the machine's slots in one order", async (t) => {
-		for (const repo of [key, "tester/app"]) ok(["line", "refresh", "--repo", repo]);
-		const job = (cwd: string, name: string) => {
-			spawnSync("git", ["symbolic-ref", "HEAD", `refs/heads/${name}`], { cwd, env, timeout: 60_000 });
-			const child = spawn("sleep", ["300"]);
-			t.after(() => child.kill("SIGKILL"));
-			const who = ["heavy", "--pid", String(child.pid), "--id", "heavy"];
-			return {
-				turn: () => ok(["line", "turn", ...who, "--held", "0"], cwd, { HERDR_PANE_ID: "" }),
-				leave: () => ok(["line", "leave", ...who], cwd),
-			};
-		};
-		// GitHub's spec #1 is Low; on Gitea, `high` is a High spec of its own. First come is GitHub's.
-		const low = job(hub, "spec/1-x");
-		assert.equal(low.turn(), "next 1");
-		const high = job(app, `spec/${ids.high}-x`);
-		assert.equal(high.turn(), "next 1");
-		assert.equal(low.turn(), "wait 1 1");
-		assert.equal(high.turn(), "next 1");
-		low.leave();
-		high.leave();
 	});
 
 	test("a named lock is held until its spec's pull request is merged or closed", async () => {

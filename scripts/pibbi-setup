@@ -67,37 +67,7 @@ say
 say "  Providers and keys are yours: run \`pi\` and use /login (or an env key), then pick the"
 say "  models in /model. Pibbi ships model profiles; it never stores credentials."
 
-# 4. jev: the Requesty route for the classifier tool. Off until REQUESTY_API_KEY is set.
-say
-JEV_DEFAULT=$(sed -n 's/^export const DEFAULT_ENDPOINT = "\(.*\)";$/\1/p' "$(dirname "$(readlink -f "$0")")/../extensions/jev.ts")
-if [[ -n ${REQUESTY_API_KEY:-} ]]; then
-	say "  jev: REQUESTY_API_KEY is set, so the jev tool registers."
-else
-	say "  jev: REQUESTY_API_KEY is not set, so the jev tool stays off (doctor says \"disabled\")"
-	say "  until you export it in your shell profile."
-fi
-if ask "  Set jev's Requesty endpoint in $HOST?"; then
-	current=$(node -e 'try { const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).jev; process.stdout.write((j && j.endpoint) || "") } catch {}' "$HOST")
-	read -r -p "  Endpoint [${current:-$JEV_DEFAULT}]: " endpoint
-	endpoint=${endpoint:-${current:-$JEV_DEFAULT}}
-	if node -e '
-		const fs = require("fs");
-		const [file, endpoint] = process.argv.slice(1);
-		let host = {};
-		try { host = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { if (e.code !== "ENOENT") throw e; }
-		if (!host || typeof host !== "object" || Array.isArray(host)) throw new Error("not a JSON object");
-		host.jev = { ...(host.jev && typeof host.jev === "object" ? host.jev : {}), endpoint };
-		fs.writeFileSync(file, JSON.stringify(host, null, 2) + "\n");
-	' "$HOST" "$endpoint"; then
-		say "  wrote jev.endpoint = $endpoint"
-	else
-		say "  could not update $HOST; set \"jev\": { \"endpoint\": \"$endpoint\" } by hand."
-	fi
-else
-	say "  skipped; jev keeps pibbi-host.json's \"jev\" endpoint, or the default $JEV_DEFAULT."
-fi
-
-# 5. Local resources Pibbi does not ship: acknowledged, so doctor stops asking.
+# 4. Local resources Pibbi does not ship: acknowledged, so doctor stops asking.
 say
 loose=$(find "$AGENT_DIR/extensions" "$AGENT_DIR/agents" "$AGENT_DIR/prompts" "$AGENT_DIR/themes" -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%f\n' 2>/dev/null | sort -u)
 mapfile -t loose_list <<<"$loose"
@@ -107,7 +77,7 @@ if [[ -n $loose ]]; then
 	say '  Keep them and list them in "allowLooseResources", or delete them if a package now ships them.'
 fi
 
-# 6. Skill commands: bare /name commands with autocomplete hints are on by default;
+# 5. Skill commands: bare /name commands with autocomplete hints are on by default;
 # settings.json "enableSkillCommands": false turns them off. The key is written only
 # on an explicit opt-out; the shipped settings default (and merge-write) keeps it true.
 say
@@ -140,20 +110,22 @@ else
 	say "  not marked; the first-load notice stays."
 fi
 
-# 7. `forge` for scripts run from a plain terminal; a session has it on its PATH already. Nothing that is there is replaced.
+# 6. `forge` and `pibbi-update` for a plain terminal; a session has them on its PATH already. Nothing that is there is replaced.
 say
-FORGE=$(dirname "$(readlink -f "$0")")/bin/forge
-LINK=$HOME/.local/bin/forge
-if [[ -L $LINK && $(readlink "$LINK") == "$FORGE" ]]; then
-	say "  forge: $LINK links here already."
-elif [[ -e $LINK || -L $LINK ]]; then
-	say "  forge: $LINK is not Pibbi's; left as it is. Pibbi's is $FORGE"
-elif ask "  Link $LINK to Pibbi's forge, for scripts run outside a session?"; then
-	if mkdir -p "$HOME/.local/bin" && ln -s "$FORGE" "$LINK"; then
-		say "  linked."
-		[[ :$PATH: == *":$HOME/.local/bin:"* ]] || say "  $HOME/.local/bin is not on your PATH: add it in your shell profile."
+for TOOL in forge pibbi-update; do
+	SOURCE=$(dirname "$(readlink -f "$0")")/bin/$TOOL
+	LINK=$HOME/.local/bin/$TOOL
+	if [[ -L $LINK && $(readlink "$LINK") == "$SOURCE" ]]; then
+		say "  $TOOL: $LINK links here already."
+	elif [[ -e $LINK || -L $LINK ]]; then
+		say "  $TOOL: $LINK is not Pibbi's; left as it is. Pibbi's is $SOURCE"
+	elif ask "  Link $LINK to Pibbi's $TOOL, to run it outside a session?"; then
+		if mkdir -p "$HOME/.local/bin" && ln -s "$SOURCE" "$LINK"; then
+			say "  linked."
+			[[ :$PATH: == *":$HOME/.local/bin:"* ]] || say "  $HOME/.local/bin is not on your PATH: add it in your shell profile."
+		fi
 	fi
-fi
+done
 
 say
 say "Next: /pibbi doctor — probes and installs the language servers and debuggers."

@@ -13,6 +13,7 @@
 # One run at a time: while another holds the lock, a copy says so and exits 2 without checking anything.
 # The typecheck and tests run through `heavy` when it is on PATH, for at most 30 minutes. The
 # worktree is made without the worktree tool's hooks, which could move the checkout this runs from.
+# A failed run removes its worktree and local branch; a successful PR run leaves them for review.
 #
 #   slim-sync               check, and fix through a PR
 #   slim-sync --check-only  check only: write/delete the drift report, print it, exit 1 on drift
@@ -28,6 +29,29 @@ SNAPSHOT=$STATE/slim-drift.snapshot.json
 mkdir -p "$STATE"
 # Every pi run below loads slim; this keeps its auto-sync from spawning another slim-sync.
 export SLIM_SYNC_RUN=1
+
+WT=
+branch=
+created=
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  if [[ $rc -ne 0 && -n $created ]]; then
+    echo "cleaning up failed run: ${WT:-$branch} ($branch)"
+    if command -v wt >/dev/null; then
+      (cd "$ROOT" && wt remove --foreground -f -D "$branch") ||
+        echo "slim-sync: could not remove $branch; remove its worktree and branch manually" >&3
+    else
+      local path=$WT
+      [[ -n $path ]] || path=$ROOT.${branch//\//-}
+      git -C "$ROOT" worktree remove --force "$path" &&
+        git -C "$ROOT" branch -D "$branch" ||
+        echo "slim-sync: could not remove $branch; remove its worktree and branch manually" >&3
+    fi
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
 
 # The session's own model for every run; without one, pi's default.
 MODEL_ARGS=()
@@ -110,6 +134,7 @@ if command -v wt >/dev/null; then
 else
 	git -C "$ROOT" worktree add -q -b "$branch" "$ROOT.${branch//\//-}" "origin/$base" || fail "git worktree add $branch failed"
 fi
+created=1
 WT=$(git -C "$ROOT" worktree list --porcelain | awk -v ref="branch refs/heads/$branch" '/^worktree /{p=substr($0, 10)} $0 == ref {print p}')
 [[ -n $WT && -d $WT ]] || fail "no worktree found for $branch"
 [[ $(git -C "$WT" branch --show-current) == "$branch" ]] || fail "$WT is not on $branch"
@@ -147,8 +172,8 @@ EOF
 out=$(cd "$WT" && timeout 1800 pi -p --no-session "${MODEL_ARGS[@]}" "$PROMPT" 2>&1)
 status=$?
 echo "$out"
-[[ $status -eq 0 ]] || fail "fix agent exited $status (worktree kept: $WT)"
-[[ $(tail -n1 <<<"$out") == "SLIM-SYNC: OK" ]] || fail "fix agent: $(grep 'SLIM-SYNC:' <<<"$out" | tail -n1) (worktree kept: $WT)"
+[[ $status -eq 0 ]] || fail "fix agent exited $status"
+[[ $(tail -n1 <<<"$out") == "SLIM-SYNC: OK" ]] || fail "fix agent: $(grep 'SLIM-SYNC:' <<<"$out" | tail -n1)"
 
 # One job slot for all of them, as the verify gate takes for its check.
 slot=()
@@ -156,8 +181,8 @@ command -v heavy >/dev/null && slot=(heavy)
 # The limit goes inside heavy: the wait for a slot does not count.
 (cd "$WT" && "${slot[@]}" timeout 1800 bash -c 'npm run typecheck && npm test && { ! command -v go >/dev/null || npm run test:go; }')
 status=$?
-[[ $status -ne 124 ]] || fail "typecheck or tests timed out after 30 minutes (worktree kept: $WT)"
-[[ $status -eq 0 ]] || fail "typecheck or tests fail after the fix (worktree kept: $WT)"
+[[ $status -ne 124 ]] || fail "typecheck or tests timed out after 30 minutes"
+[[ $status -eq 0 ]] || fail "typecheck or tests fail after the fix"
 
 # The installed slim hashes the upstream text it sees; the branch's baseline takes those hashes.
 check 1 "$WT/config/slim-baseline.json"
@@ -184,7 +209,7 @@ The headless fix agent ($(IFS=' '; echo "${MODEL_ARGS[*]:-pi default model}")) r
 
 Versions:
 $(versions)"
-url=$(cd "$WT" && gh pr create --base "$base" --head "$branch" --title "fix(slim): sync overrides with upstream" --body "$body") ||
+url=$(cd "$WT" && gh pr create --draft --base "$base" --head "$branch" --title "fix(slim): sync overrides with upstream" --body "$body") ||
 	fail "gh pr create failed (branch $branch pushed)"
 echo "OK: opened $url for $keys"
 exit 0

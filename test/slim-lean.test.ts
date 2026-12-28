@@ -33,7 +33,7 @@ const ALL = [
 	...ALWAYS_ON, ...DBG,
 	"mcp", "todo", "vcc_recall", "get_subagent_result", "steer_subagent", "role_session", "handoff_session",
 	"web_fetch", "web_search", "get_search_content",
-	"memory_replace", "memory_remove", "session_search", "skill_manage", "jev", "SubagentWorkflow", "chrome_tab",
+	"memory_replace", "memory_remove", "session_search", "skill_manage", "SubagentWorkflow", "chrome_tab",
 ];
 
 type Entry = { type: string; customType?: string; data?: unknown };
@@ -165,11 +165,11 @@ test("/resume and /reload restore auto-enabled and enable_tools groups", async (
 });
 
 test("enabling a group never brings back tools the active role turns off", async () => {
-	// The designer role: only icons, so LSP, DAP (dbg_*) and jev are off.
+	// The designer role: only icons, so LSP and DAP (dbg_*) are off.
 	setActiveRole({ name: "designer", description: "", removeTools: [], dropSections: [], context: "full", extensions: ["icons"], isDefault: false, body: "", path: "", problems: [] });
 	try {
 		// roles.ts already took the role's tools off the active set.
-		const { enable, loadout } = load([], ALL.filter((n) => !/^(dbg_|lsp_)|^jev$/.test(n)));
+		const { enable, loadout } = load([], ALL.filter((n) => !/^(dbg_|lsp_)/.test(n)));
 		const declared = loadout('<skill name="debug" location="/p/skills/debug/SKILL.md">\nStart with dbg_start.\n</skill>');
 		expect(declared).not.toContain("dbg_start");
 		const result = await enable("dbg");

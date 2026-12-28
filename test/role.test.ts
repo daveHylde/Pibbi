@@ -172,7 +172,7 @@ test("matchesPattern_Glob_NeverOverMatches", () => {
 	assert.equal(matchesPattern("lsp_hover", ["lsp_*"]), true);
 	assert.equal(matchesPattern("lsp", ["lsp_*"]), false);
 	assert.equal(matchesPattern("agent_browser_code", ["agent_browser"]), false);
-	assert.equal(matchesPattern("jev", ["jev"]), true);
+	assert.equal(matchesPattern("todo", ["todo"]), true);
 });
 
 test("allows_ExclusionOmittedAndEmpty_FollowPibbiFilterIdiom", () => {
@@ -227,10 +227,10 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	for (const suite of ["engineering", "productivity", "misc", "in-progress", "pibbi"]) {
 		assert.equal(skillAllowed(developer, { name: "any", suite }), true, suite);
 	}
-	for (const id of ["worktree-changes", "process-waits", "user-input", "output-style", "subagent-dispatch", "main-thread-writes", "one-slice", "live-changes", "human-steps", "smallest-change", "retro-notes"]) {
+	for (const id of ["worktree-changes", "process-waits", "user-input", "output-style", "subagent-dispatch", "main-thread-writes", "one-slice", "live-changes", "human-steps", "wizard-hands", "smallest-change", "retro-notes"]) {
 		assert.equal(ruleAllowed(developer, id, `pibbi_${id.replaceAll("-", "_")}`), true, id);
 	}
-	for (const id of ["icons", "lsp", "dap", "jev"]) assert.equal(extensionEnabled(developer, id), true, id);
+	for (const id of ["icons", "lsp", "dap"]) assert.equal(extensionEnabled(developer, id), true, id);
 
 	const designer = byName(cwd, "designer");
 	assert.equal(skillAllowed(designer, { name: "to-spec", suite: "engineering" }), false);
@@ -247,9 +247,10 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	assert.equal(skillAllowed(designer, { name: "shippediduda", suite: "pibbi" }), false);
 	assert.equal(ruleAllowed(designer, "user-input", "pibbi_user_input"), true);
 	assert.equal(ruleAllowed(designer, "output-style", "pibbi_output_style"), true);
+	assert.equal(ruleAllowed(designer, "wizard-hands", "pibbi_wizard_hands"), true);
 	assert.equal(ruleAllowed(designer, "worktree-changes", "pibbi_worktree_changes"), false);
 	assert.equal(extensionEnabled(designer, "icons"), true);
-	for (const id of ["lsp", "dap", "jev"]) assert.equal(extensionEnabled(designer, id), false, id);
+	for (const id of ["lsp", "dap"]) assert.equal(extensionEnabled(designer, id), false, id);
 	assert.equal(promptAllowed(designer, "anything"), true);
 });
 
@@ -409,7 +410,7 @@ async function host(o: HostOptions = {}) {
 	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
 	const tools = new Map<string, { execute: (...args: any[]) => Promise<any> }>();
 	const state = {
-		active: [...(o.tools ?? ["read", "bash", "edit", "lsp_hover", "dbg_start", "jev", "jevish"])],
+		active: [...(o.tools ?? ["read", "bash", "edit", "lsp_hover", "dbg_start"])],
 		model: o.model ?? { provider: "acme", id: "mid-5" },
 		thinking: o.thinking ?? ("medium" as ThinkingLevel),
 		thinkingCalls: 0,
@@ -580,13 +581,13 @@ test("tools_DesignerRole_RemovesExtensionToolsAndRoleTools", async () => {
 	const cwd = await repo({ reviewer: "---\ntools: -edit, -dbg_*\n---\n" });
 	const h = await host({ cwd });
 	await h.start();
-	assert.deepEqual(h.state.active, ["read", "bash", "edit", "lsp_hover", "dbg_start", "jev", "jevish"]);
+	assert.deepEqual(h.state.active, ["read", "bash", "edit", "lsp_hover", "dbg_start"]);
 
 	await h.role("designer");
-	assert.deepEqual(h.state.active, ["read", "bash", "edit", "jevish"]);
+	assert.deepEqual(h.state.active, ["read", "bash", "edit"]);
 
 	await h.role("reviewer");
-	assert.deepEqual(h.state.active, ["read", "bash", "lsp_hover", "jev", "jevish"], "tools present at start come back");
+	assert.deepEqual(h.state.active, ["read", "bash", "lsp_hover"], "tools present at start come back");
 });
 
 test("tools_AddedAfterStart_SurviveASwitch", async () => {

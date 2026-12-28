@@ -15,7 +15,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, beforeEach, test } from "node:test";
 
-import profilesExtension, { applyProfile, profileReport, runProfileCommand } from "../extensions/profiles.ts";
+import profilesExtension, { applyProfile, profileCompletions, profileReport, runProfileCommand } from "../extensions/profiles.ts";
 import {
 	activeProfile,
 	DISPATCH_TIERS,
@@ -59,6 +59,9 @@ function settings(pibbi: Record<string, unknown> | undefined): Record<string, un
 	return pibbi === undefined ? {} : { pibbi };
 }
 
+/** A profile a user defines beside the shipped one. */
+const GLM = { glm: { provider: "openrouter", model: "glm-4.6", thinkingLevel: "medium" } };
+
 function profile(name: string, pibbi?: Record<string, unknown>): ProfileDefinition {
 	const found = profileDefinitions(settings(pibbi)).find((entry) => entry.name === name);
 	assert.ok(found, `profile ${name} is not defined`);
@@ -67,10 +70,10 @@ function profile(name: string, pibbi?: Record<string, unknown>): ProfileDefiniti
 
 // --- the shipped defaults --------------------------------------------------
 
-test("two thin relay defaults ship: provider, model and thinking level only", () => {
+test("one thin default ships: provider, model and thinking level only", () => {
 	assert.deepEqual(
 		SHIPPED_PROFILES.map((entry) => entry.name),
-		["opencode-go", "openai"],
+		["openai"],
 	);
 	for (const shipped of SHIPPED_PROFILES) {
 		assert.equal(shipped.provider, shipped.name, `${shipped.name} resolves its own provider`);
@@ -99,7 +102,7 @@ test("no profile is active until settings name one", () => {
 
 	assert.deepEqual(
 		profileDefinitions(settings({ profiles: { zebra: {}, alpha: {} } })).map((entry) => entry.name),
-		["opencode-go", "openai", "alpha", "zebra"],
+		["openai", "alpha", "zebra"],
 	);
 });
 
@@ -110,7 +113,7 @@ test("a user profile declares its own choice, description and tiers", () => {
 		profiles: {
 			work: {
 				provider: "openrouter",
-				model: "typesafe/jev-1.13",
+				model: "z-ai/glm-4.6",
 				thinkingLevel: "medium",
 				tiers: { strong: { provider: "anthropic", model: "big-model-1" } },
 			},
@@ -120,7 +123,7 @@ test("a user profile declares its own choice, description and tiers", () => {
 	assert.equal(defined.description, "User-defined profile.");
 	assert.deepEqual(profileChoice(defined), {
 		provider: "openrouter",
-		model: "typesafe/jev-1.13",
+		model: "z-ai/glm-4.6",
 		thinkingLevel: "medium",
 	});
 	assert.deepEqual(tierChoice(defined, "strong"), {
@@ -131,12 +134,12 @@ test("a user profile declares its own choice, description and tiers", () => {
 });
 
 test("a shipped preset is edited field by field and keeps the rest as shipped", () => {
-	const edited = profile("opencode-go", { profiles: { "opencode-go": { thinkingLevel: "high" } } });
+	const edited = profile("openai", { profiles: { openai: { thinkingLevel: "high" } } });
 	assert.equal(edited.edited, true);
 	assert.equal(edited.description, SHIPPED_PROFILES[0].description);
 	assert.deepEqual(profileChoice(edited), {
-		provider: "opencode-go",
-		model: "glm-4.6",
+		provider: "openai",
+		model: "gpt-5.4",
 		thinkingLevel: "high",
 	});
 
@@ -182,11 +185,11 @@ test("every unconfigured tier inherits the profile's model", () => {
 	}
 
 	const defined = profile("work", {
-		profiles: { work: { provider: "openrouter", model: "typesafe/jev-1.13", thinkingLevel: "low" } },
+		profiles: { work: { provider: "openrouter", model: "z-ai/glm-4.6", thinkingLevel: "low" } },
 	});
 	assert.deepEqual(
 		tierChoices(defined),
-		DISPATCH_TIERS.map((tier) => ({ tier, choice: { provider: "openrouter", model: "typesafe/jev-1.13", thinkingLevel: "low" } })),
+		DISPATCH_TIERS.map((tier) => ({ tier, choice: { provider: "openrouter", model: "z-ai/glm-4.6", thinkingLevel: "low" } })),
 	);
 });
 
@@ -195,7 +198,7 @@ test("a configured tier diverges in the field it declares and inherits the rest"
 		profiles: {
 			work: {
 				provider: "openrouter",
-				model: "typesafe/jev-1.13",
+				model: "z-ai/glm-4.6",
 				thinkingLevel: "medium",
 				tiers: {
 					cheap: { thinkingLevel: "off" },
@@ -207,7 +210,7 @@ test("a configured tier diverges in the field it declares and inherits the rest"
 	});
 	assert.deepEqual(tierChoice(defined, "cheap"), {
 		provider: "openrouter",
-		model: "typesafe/jev-1.13",
+		model: "z-ai/glm-4.6",
 		thinkingLevel: "off",
 	});
 	assert.deepEqual(tierChoice(defined, "standard"), {
@@ -234,17 +237,17 @@ test("a shipped preset's tiers survive an edit to its model", () => {
 // --- resolution ------------------------------------------------------------
 
 test("settings, a session switch and an unknown name resolve as the profile in effect", () => {
-	const configured = settings({ profile: "openai" });
+	const configured = settings({ profile: "openai", profiles: GLM });
 	assert.equal(resolveProfile(configured).name, "openai");
-	assert.equal(resolveProfile(configured, "opencode-go").name, "opencode-go", "a session switch beats settings");
+	assert.equal(resolveProfile(configured, "glm").name, "glm", "a session switch beats settings");
 
 	const unknown = resolveProfile(settings({ profile: "nope" }));
 	assert.equal(unknown.name, "");
 	assert.equal(unknown.profile, undefined);
 	assert.equal(unknown.missing, "nope");
 
-	setSwitchedProfile("opencode-go");
-	assert.equal(activeProfile(configured).name, "opencode-go");
+	setSwitchedProfile("glm");
+	assert.equal(activeProfile(configured).name, "glm");
 });
 
 // --- persistence -----------------------------------------------------------
@@ -254,10 +257,10 @@ test("a switch writes pibbi.profile and leaves every other key alone", () => {
 		defaultModel: "glm-5",
 		packages: [{ source: "github.com/daveHylde/Pibbi", skills: ["!**/engineering/**"] }],
 		pibbi: {
-			profile: "opencode-go",
+			profile: "glm",
 			role: "designer",
 			roles: { designer: { skills: ["engineering"] } },
-			profiles: { work: { provider: "openrouter", model: "typesafe/jev-1.13" } },
+			profiles: { work: { provider: "openrouter", model: "z-ai/glm-4.6" } },
 		},
 	};
 	const after = JSON.parse(nextSettingsContent(JSON.stringify(before, null, 2), { profile: "openai" }));
@@ -276,12 +279,12 @@ test("a switch persists to the agent directory's settings file, creating it when
 	const file = settingsFilePath(dir);
 	assert.equal(settingsFilePath(undefined).endsWith(path.join(".pi", "agent", "settings.json")), true);
 
-	await writeProfileSetting(file, "opencode-go");
-	assert.equal(JSON.parse(await fs.readFile(file, "utf8")).pibbi.profile, "opencode-go");
+	await writeProfileSetting(file, "glm");
+	assert.equal(JSON.parse(await fs.readFile(file, "utf8")).pibbi.profile, "glm");
 
 	await fs.writeFile(
 		file,
-		JSON.stringify({ pibbi: { profile: "opencode-go", profiles: { work: {} } }, skills: [] }),
+		JSON.stringify({ pibbi: { profile: "glm", profiles: { work: {} } }, skills: [] }),
 	);
 	await writeProfileSetting(file, "openai");
 	const written = JSON.parse(await fs.readFile(file, "utf8"));
@@ -484,9 +487,9 @@ test("/pibbi profile <name> persists the switch, applies it at once and beats se
 	const file = settingsFilePath(dir);
 	await fs.writeFile(
 		file,
-		JSON.stringify({ pibbi: { profile: "opencode-go", profiles: { openai: { model: "gpt-5.4" } } }, skills: [] }),
+		JSON.stringify({ pibbi: { profile: "glm", profiles: { openai: { model: "gpt-5.4" } } }, skills: [] }),
 	);
-	const host = stubHost(settings({ profile: "opencode-go" }), { model: { provider: "openai", id: "gpt-5.4" } });
+	const host = stubHost(settings({ profile: "glm", profiles: GLM }), { model: { provider: "openai", id: "gpt-5.4" } });
 	const env = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = dir;
 	try {
@@ -510,49 +513,113 @@ test("/pibbi profile <name> persists the switch, applies it at once and beats se
 });
 
 test("/pibbi profile reports the active profile and refuses an unknown name", async () => {
-	const host = stubHost(settings({ profile: "opencode-go" }), {
-		model: { provider: "opencode-go", id: "glm-4.6" },
+	const host = stubHost(settings({ profile: "glm", profiles: GLM }), {
+		model: { provider: "openrouter", id: "glm-4.6" },
 	});
 	await runProfileCommand(
 		"",
-		{ ...host.ctx, model: { provider: "opencode-go", id: "glm-4.6" }, thinkingLevel: "medium" },
+		{ ...host.ctx, model: { provider: "openrouter", id: "glm-4.6" }, thinkingLevel: "medium" },
 		host.pi,
 	);
-	assert.match(host.sent[0] ?? "", /^Profile: opencode-go — /);
-	assert.match(host.sent[0] ?? "", /Session: opencode-go\/glm-4\.6 \(thinking medium\)/);
+	assert.match(host.sent[0] ?? "", /^Profile: glm — /);
+	assert.match(host.sent[0] ?? "", /Session: openrouter\/glm-4\.6 \(thinking medium\)/);
 	assert.equal(host.calls.model, undefined, "viewing a profile never changes the model");
 
 	await runProfileCommand("nope", host.ctx, host.pi);
-	assert.match(host.notified.at(-1) ?? "", /Unknown profile "nope"\. Available: opencode-go, openai/);
-	assert.equal(activeProfile(host.pi.getSettings()).name, "opencode-go", "a refused switch changes nothing");
+	assert.match(host.notified.at(-1) ?? "", /Unknown profile "nope"\. Available: openai, glm/);
+	assert.equal(activeProfile(host.pi.getSettings()).name, "glm", "a refused switch changes nothing");
+});
+
+test("the footer names the active profile from session start, follows a switch and clears without one", async () => {
+	const statuses = new Map<string, string | undefined>();
+	const withFooter = (host: StubHost) => ({
+		...host.ctx,
+		ui: {
+			...host.ctx.ui,
+			setStatus: (key: string, text: string | undefined) => void statuses.set(key, text),
+			theme: { fg: (color: string, text: string) => `<${color}>${text}` },
+		},
+	});
+	const host = stubHost(settings({ profile: "openai", profiles: GLM }), { model: { provider: "openai", id: "gpt-5.4" } });
+	await host.handlers.get("session_start")?.({ reason: "startup" }, withFooter(host));
+	assert.equal(statuses.get("pibbi-profile"), "<dim>openai");
+
+	const env = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = await tempDir();
+	try {
+		await runProfileCommand("glm", withFooter(host), host.pi);
+	} finally {
+		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = env;
+	}
+	assert.equal(statuses.get("pibbi-profile"), "<dim>glm");
+
+	setSwitchedProfile(undefined);
+	const none = stubHost(settings(undefined));
+	await none.handlers.get("session_start")?.({ reason: "new" }, withFooter(none));
+	assert.equal(statuses.get("pibbi-profile"), undefined);
+});
+
+test("a host whose theme is not initialised still gets the profile's model", async () => {
+	const host = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
+	const ui = {
+		...host.ctx.ui,
+		setStatus: () => undefined,
+		get theme(): never {
+			throw new Error("Theme not initialized");
+		},
+	};
+	await host.handlers.get("session_start")?.({ reason: "startup" }, { ...host.ctx, ui });
+	assert.deepEqual(host.calls.model, { provider: "openai", id: "gpt-5.4" });
+});
+
+test("a completed profile name holding a space switches to that profile", async () => {
+	const host = stubHost(settings({ profiles: { "my work": GLM.glm } }), { model: { provider: "openrouter", id: "glm-4.6" } });
+	const env = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = await tempDir();
+	try {
+		await runProfileCommand("my work", host.ctx, host.pi);
+	} finally {
+		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = env;
+	}
+	assert.deepEqual(host.calls.model, { provider: "openrouter", id: "glm-4.6" });
+});
+
+test("completions list every profile with its model and mark the active one", () => {
+	assert.deepEqual(profileCompletions(settings({ profile: "glm", profiles: { ...GLM, bare: {} } })), [
+		{ value: "profile openai", label: "profile openai", description: "openai/gpt-5.4 (thinking medium)" },
+		{ value: "profile bare", label: "profile bare", description: "not configured" },
+		{ value: "profile glm", label: "profile glm", description: "active, openrouter/glm-4.6 (thinking medium)" },
+	]);
 });
 
 test("a switch whose save fails still applies to the session and says so", async () => {
-	const host = stubHost(settings({ profile: "openai" }), {
-		model: { provider: "opencode-go", id: "glm-4.6" },
+	const host = stubHost(settings({ profile: "openai", profiles: GLM }), {
+		model: { provider: "openrouter", id: "glm-4.6" },
 	});
 	const env = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = path.join(await tempDir(), "not-a-directory");
 	await fs.writeFile(process.env.PI_CODING_AGENT_DIR, "not a directory");
 	try {
-		await runProfileCommand("opencode-go", host.ctx, host.pi);
+		await runProfileCommand("glm", host.ctx, host.pi);
 	} finally {
 		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = env;
 	}
-	assert.equal(activeProfile(host.pi.getSettings()).name, "opencode-go");
+	assert.equal(activeProfile(host.pi.getSettings()).name, "glm");
 	assert.match(host.notified[0] ?? "", /could not save/);
 	assert.match(host.sent.at(-1) ?? "", /this session only/);
 });
 
 test("the profile report names the model, the tiers and every profile", () => {
-	const active = resolveProfile(settings({ profile: "opencode-go" }));
-	const report = profileReport(settings({ profile: "opencode-go" }), active);
-	assert.match(report, /^Profile: opencode-go — /);
-	assert.match(report, /Model: opencode-go\/glm-4\.6 \(thinking medium\)/);
-	assert.match(report, /Tiers: cheap → opencode-go\/glm-4\.6 \(thinking medium\), standard → /);
+	const active = resolveProfile(settings({ profile: "glm", profiles: GLM }));
+	const report = profileReport(settings({ profile: "glm", profiles: GLM }), active);
+	assert.match(report, /^Profile: glm — /);
+	assert.match(report, /Model: openrouter\/glm-4\.6 \(thinking medium\)/);
+	assert.match(report, /Tiers: cheap → openrouter\/glm-4\.6 \(thinking medium\), standard → /);
 	assert.match(report, /openai — /);
-	assert.match(report, /opencode-go \(active\)/);
+	assert.match(report, /glm \(active, edited\)/);
 	assert.match(report, /switch with \/pibbi profile <name>/);
 
 	const none = profileReport(settings(undefined));
@@ -560,7 +627,7 @@ test("the profile report names the model, the tiers and every profile", () => {
 	assert.doesNotMatch(none, /\(active\)/);
 
 	const edited = profileReport(
-		settings({ profile: "work", profiles: { work: { provider: "openrouter", model: "typesafe/jev-1.13" } } }),
+		settings({ profile: "work", profiles: { work: { provider: "openrouter", model: "z-ai/glm-4.6" } } }),
 	);
 	assert.match(edited, /work \(active, edited\) — User-defined profile\./);
 });

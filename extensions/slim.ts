@@ -112,7 +112,6 @@ export const SHIPPED_GROUPS: Record<string, Group> = {
 		about: "language server: diagnostics, definition, references, hover, symbols, rename (prefer it to find/replace)",
 	},
 	workflow: { match: (n) => n === "SubagentWorkflow", about: "SubagentWorkflow: deterministic multi-agent workflow scripts (also saved/named workflows)" },
-	jev: { match: (n) => n === "jev", about: "jev: batched classifier judgments (choice, score, yes/no) with probabilities" },
 	memory: {
 		match: (n) => ["memory_replace", "memory_remove", "session_search", "skill_manage"].includes(n),
 		about: "edit/remove memory entries, search past sessions, create or edit saved skills",
@@ -155,7 +154,6 @@ const DESCRIPTIONS: Record<string, string> = {
 		"Create, view, patch, update or delete saved procedural skills (reusable how-tos, never task state). create needs name, description (the only indexed field: put the trigger phrases a user would type there) and scope (global = portable, project = tied to this repo). Prefer structured fields: when_to_use, procedure_steps, pitfalls, verification_steps; patch = section + matching field; view before patch/update.",
 	ask_user_question:
 		"Ask the user 1–12 structured questions (preferences, requirements, ambiguous instructions, implementation choices, direction), each with 2–4 options (a label plus a description). The card shows every description and preview in full. The preselected first row of every card is the free-text editor — the user can start typing to dictate a custom answer, or Esc to abandon: never author \"Other\" or \"Type something.\" (reserved labels are rejected; authored options are rows 2+). multiSelect when several answers are valid. A recommended option goes first, its label ending \"(Recommended)\". preview (single-select only): multi-line markdown in a monospace box, for concrete artifacts to compare (mockups, code, diagrams, configs), not simple preference questions.",
-	jev: "Judge supplied state with independent questions (choice, score or yes/no) in one external classifier request. Put each item in a named state field and ask one question per item per dimension. Results are model judgments with probabilities, not proof or authorization. No secrets.",
 	// {servers} is filled from the upstream description, which lists the host's configured servers.
 	mcp: "MCP gateway{servers}. {} status; {server} list its tools; {search}; {describe: tool}; {tool, args} call (object or JSON string); {connect: server}; {instructions: server}; {action:'install', url} when the user gives an MCP URL; {action:'ui-messages'}; {action:'save-script', args:{name, description, code, inputSchema}} (asks first); {action:'auth-start', server} (opens OAuth, watches for completion); {action:'auth-complete', server, args:{redirectUrl}} (manual OAuth). Precedence: action > tool > connect > describe > instructions > search > server. Call non-MCP tools directly.",
 	todo: "Task list for multi-step work: create (subject, or tasks[] for several independent ones), update (id + status/fields, addBlockedBy/removeBlockedBy), list, get, delete, clear. Status: pending → in_progress → completed, plus deleted.",
@@ -176,7 +174,6 @@ const GUIDELINES: Record<string, string[]> = {
 		"Read web pages, docs and URLs with web_fetch (`enable_tools web`), not curl/wget; gh for GitHub issues, PRs and API data when available.",
 		"Use todo (`enable_tools todo`) for work with 3+ steps or a user-given task list: mark a task in_progress before starting it and completed right after, never while tests fail or work is partial.",
 	],
-	jev: [],
 	// The user-input core rule says it.
 	ask_user_question: [],
 	// bash's bullets carry it while todo is lazy.
@@ -259,7 +256,7 @@ export default function (pi: ExtensionAPI) {
 	/** Skills only the user starts (`disable-model-invocation`): named after the index so rules that cite them resolve. */
 	let slashOnly: string[] = [];
 	const lazy = (name: string) => Object.entries(GROUPS).some(([group, g]) => lazyGroups.has(group) && !enabled.has(group) && g.match(name));
-	/** A group's registered tools, minus those the active role turns off (designer drops lsp, dbg, jev). */
+	/** A group's registered tools, minus those the active role turns off (designer drops lsp, dbg). */
 	const activate = (group: string) => {
 		const role = activeRole();
 		const barred = role ? removedTools(role) : [];
@@ -428,7 +425,7 @@ export default function (pi: ExtensionAPI) {
 		if (autoSynced) return;
 		autoSynced = true;
 		// slim-sync's own pi runs (its checks, its fix agent) must not start a second slim-sync.
-		if (!report || child || syncing || process.env.SLIM_SYNC_RUN) return;
+		if (!report || child || syncing || process.env.SLIM_SYNC_RUN || readHostConfig().config.slimAutoSync === false) return;
 		let attempts = readAttempts(undefined);
 		try {
 			attempts = readAttempts(JSON.parse(readFileSync(SYNC_ATTEMPT, "utf8")));

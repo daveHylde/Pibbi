@@ -8,7 +8,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { AgentManager } from "../node_modules/@tintinweb/pi-subagents/src/agent-manager.js";
 import subagents from "../node_modules/@tintinweb/pi-subagents/src/index.js";
 import { recordGuard } from "./usage-stats.ts";
-import { implementerTier } from "./profiles.ts";
+import { dispatchTier } from "./profiles.ts";
 
 // A workflow host fills in the session's model when the script names none, so the spawn alone cannot tell the two
 // apart. The paths that start a workflow see a copy of the session's model: a spawn carrying a copy named no model.
@@ -31,9 +31,9 @@ AgentManager.prototype.spawn = function (pi, ctx, type, prompt, options) {
 	// A named model is kept; a reopened session restores its own.
 	if (type.toLowerCase() === "implementer" && !named && !options.resumeSessionFile) {
 		// Throws when the tier's model is unavailable: the caller reports it and nothing starts.
-		let tier: ReturnType<typeof implementerTier<ReturnType<typeof ctx.modelRegistry.getAvailable>[number]>>;
+		let tier: ReturnType<typeof dispatchTier<ReturnType<typeof ctx.modelRegistry.getAvailable>[number]>>;
 		try {
-			tier = implementerTier(pi.getSettings() as unknown as Record<string, unknown>, ctx.modelRegistry);
+			tier = dispatchTier(pi.getSettings() as unknown as Record<string, unknown>, ctx.modelRegistry, "standard", "Implementer");
 		} catch (error) {
 			recordGuard(pi, "implementer-tier");
 			throw error;

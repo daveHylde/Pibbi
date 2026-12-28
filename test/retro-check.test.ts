@@ -132,19 +132,6 @@ test("given a suggestion for a public repo that names a private file, when it is
 	assert.match(b.read().history[0].reason, /ops\/payroll\.md of o\/tools, which is private/);
 });
 
-test("the states each old dispatcher kept are merged into one, keeping changes, refusals and history", () => {
-	const b = box();
-	const old = path.join(path.dirname(b.state), "o_x.retro.json");
-	const change = { title: "A change", repo: "o/x", issue: 5, kind: "doc", problems: [], next: 9e15 };
-	fs.writeFileSync(old, JSON.stringify({ since: 1, handled: { k: 7 }, changes: [change], history: [{ title: "No", outcome: "refused", at: 1, problems: [] }] }));
-	b.check();
-	const state = b.read();
-	assert.deepEqual(state.changes, [change]);
-	assert.equal(state.handled.k, 7);
-	assert.equal(state.history[0].outcome, "refused");
-	assert.equal(state.since, 1);
-	assert.ok(!fs.existsSync(old) && fs.existsSync(`${old}.merged`));
-});
 
 test("a session with five failed gate rounds is friction, four are not", () => {
 	const b = box();

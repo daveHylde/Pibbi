@@ -77,7 +77,7 @@ export const STRICT_GLOBS = [
 	"*infra/*", "*deploy*", "*Deploy*", "*terraform/*", "*.tf", "*.tfvars", "*.bicep", "*k8s/*", "*helm/*", "*charts/*", "*Dockerfile*", "*docker-compose*", "*compose.yml", "*compose.yaml",
 	"*[Aa]uth*", "*[Ss]ecret*", "*[Cc]redential*", "*[Pp]assword*", "*.env", "*.env.*", "*.pem", "*.key",
 ];
-// A glob over a whole repo-relative path, as the merge gate's `case` reads it: `*` crosses `/`; `**/` also matches no
+// A glob over a whole repo-relative path: `*` crosses `/`; `**/` also matches no
 // directory and `{a,b}` either of them. Throws on a glob that is no pattern.
 function globRegExp(glob: string): RegExp {
 	const source = (g: string): string =>
@@ -311,7 +311,7 @@ export function gateCommand(json: string | undefined): string | undefined {
 // `heavy` ended without running it, so `code` and `output` are heavy's and say nothing about the code either.
 // `cancelled`: the round was cancelled while it waited or ran. `moved`: the full check passed, but the working tree
 // changed while it waited or ran, so no state has the pass.
-// `stopped`: why it was stopped at its cap on processes and memory (the command's, or its `heavy` job's).
+// `stopped`: why it was stopped: its cap on processes and memory (the command's, or its `heavy` job's), or filling /tmp.
 // `kind`: which of the two it is, unset where the repo names no targeted check. `why`: why that one ran, or did not
 // run again (a pass on this exact state).
 export type CheckKind = "targeted" | "full";
