@@ -691,7 +691,7 @@ test("every way the skills reach the agent links once, and the prompt is left as
 		"/implement-spec the 2 remaining tickets of #5",
 		"/implement ticket 5",
 		"/skill:implement #5 and keep it small",
-		"/implement-spec 5 — started by the dispatcher for herr-nilsson-jobbi, not 12",
+		"/implement-spec 5 — started by the dispatcher for helper-jobbi, not 12",
 		"/skill:implement-spec\nhttps://github.com/o/r/issues/5 then 6",
 		expanded("implement", "Please do issue 5."),
 		templated("implement", "5 — only the zoom, not #12"),

@@ -1551,7 +1551,7 @@ async function main(argv: string[]): Promise<number> {
 		return refused ? 1 : 0;
 	}
 	let file = flags.state;
-	if ((verb === "review" || verb === "accept") && !file) file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "herr-nilsson", "retro.json");
+	if ((verb === "review" || verb === "accept") && !file) file = join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "retro", "retro.json");
 	if (!file || !["check", "run", "review", "accept", "measure", "opened", "release", "answer"].includes(verb)) return usage();
 	if ((verb === "check" || verb === "run" || verb === "review") && !flags.checkout) return usage();
 	if (verb === "answer" && (!flags.home || (words[0] !== "yes" && words[0] !== "no"))) return usage();

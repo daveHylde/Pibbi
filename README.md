@@ -1940,7 +1940,7 @@ The automatic retro (`scripts/retro-check.ts`) has nothing that runs it by
 itself. Run it by hand, from a Pibbi checkout:
 
 ```sh
-f=~/.pi/agent/herr-nilsson/retro.json    # its state file
+f=~/.pi/agent/retro/retro.json    # its state file
 node --experimental-strip-types scripts/retro-check.ts check --state "$f" --checkout .    # none, run or card
 node --experimental-strip-types scripts/retro-check.ts run --state "$f" --checkout .
 node --experimental-strip-types scripts/retro-check.ts answer --state "$f" --home <owner/name> yes [--priority <name>]    # or: no
