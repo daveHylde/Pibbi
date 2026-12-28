@@ -33,8 +33,24 @@
  * carries only SUBAGENT_RULES: the rules about doing the work, not the ones
  * about orchestrating it, which only the main session acts on.
  *
+ * Sections are set once in `before_agent_start`, but a provider switch does not
+ * rebuild the prompt, compaction does not re-fire it, and a provider that builds
+ * its own system prompt can drop the sections and the skill list. A
+ * `before_provider_request` handler therefore re-checks the text actually sent on
+ * every request — first, after a switch, after compaction — puts back any enabled
+ * rule whose section tag or body is missing and the skill list when it is absent,
+ * and warns the user (naming the rule, never the prompt text). The skill list is
+ * captured at `before_agent_start` from `event.systemPromptOptions.skills` (the
+ * loaded skills the public API exposes) and refreshed from the payload text
+ * whenever present. The payload walker covers system, messages/input,
+ * context.messages and config.systemInstruction, creating a missing system
+ * field on those recognized shapes. It cannot reach a transport that never
+ * fires the hook or a payload with no recognized system-text field, and a
+ * subagent intentionally carries no skill index, so none is re-added there.
+ *
  * The interfaces below mirror the host extension API this file uses
- * (`pi.on("before_agent_start")`, `event.systemPromptOptions`, `pi.getSettings()`)
+ * (`pi.on("before_agent_start")`, `pi.on("before_provider_request")`,
+ * `event.systemPromptOptions`, `event.payload`, `pi.getSettings()`)
  * so the file typechecks without the host package installed.
  */
 
@@ -46,19 +62,37 @@ interface ContextFile {
 	content?: string;
 }
 
+interface SkillLike {
+	name: string;
+	description: string;
+	filePath: string;
+	disableModelInvocation?: boolean;
+}
+
 interface SystemPromptOptions {
 	sections: Record<string, string>;
 	contextFiles?: ContextFile[];
 	customPrompt?: string;
+	skills?: SkillLike[];
 }
 
 interface BeforeAgentStartEvent {
 	systemPromptOptions: SystemPromptOptions;
 }
 
+interface BeforeProviderRequestEvent {
+	payload: unknown;
+}
+
+interface ProviderRequestContext {
+	ui: { notify(message: string, type?: string): void };
+	model?: { api: string };
+}
+
 interface PiLike {
 	getSettings(): Record<string, unknown>;
 	on(event: "before_agent_start", handler: (event: BeforeAgentStartEvent) => void): void;
+	on(event: "before_provider_request", handler: (event: BeforeProviderRequestEvent, ctx: ProviderRequestContext) => void): void;
 }
 
 export interface CoreRule {
@@ -188,6 +222,16 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Manual steps go in ready-for-human issues",
 		markers: ["ready-for-human"],
 		body: "Work only the user can do (prod commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (add a missing label) before session end: title the action, body checklist and source spec/PR; link it in the final reply. A `ready-for-agent` issue that turns human-only moves to `ready-for-human`, commenting why.",
+	},
+	{
+		id: "wizard-hands",
+		tag: "pibbi_wizard_hands",
+		title: "Anything needing the user's hands goes through wizard_start",
+		markers: ["needs the user's hands goes through wizard_start", "never as a command or a list of steps in the chat"],
+		body: [
+			"Anything that needs the user's hands — a secret, a login, a dashboard, an approval, a hardware key, a check by eye — goes through `wizard_start` (or `/wizard <goal>`), never as a command to copy out of the chat or a list of steps in the chat.",
+			"A step you can do yourself, you do yourself. The wizard skill's own text says the same; this rule puts it in every session's instructions, not only in the skill an agent opens once.",
+		].join("\n"),
 	},
 	{
 		id: "smallest-change",
@@ -329,10 +373,164 @@ export function activeSections(
 	return true;
 }
 
+/** Whether a rule reached the text sent to the model: its section tag or its body text is there. */
+function rulePresent(rule: CoreRule, sent: string, tierLine: string): boolean {
+	if (sent.includes(normalize(`<${rule.tag}>`))) return true;
+	const body = rule.id === "subagent-dispatch" && tierLine !== "" ? `${rule.body}\n${tierLine}` : rule.body;
+	return sent.includes(normalize(body));
+}
+
+/** One mutable system-prompt location in a provider payload. */
+interface SystemTextSlot {
+	read(): string[];
+	append(text: string): boolean;
+}
+
+function contentTexts(content: unknown): string[] {
+	if (typeof content === "string") return [content];
+	if (!Array.isArray(content)) return [];
+	return content.flatMap((block) => (isRecord(block) && typeof block.text === "string" ? [block.text] : []));
+}
+
+function appendValue(owner: Record<string, unknown>, key: string, text: string): boolean {
+	const content = owner[key];
+	if (content === undefined) {
+		owner[key] = text;
+		return true;
+	}
+	if (typeof content === "string") {
+		owner[key] = `${content}\n\n${text}`;
+		return true;
+	}
+	if (!Array.isArray(content)) return false;
+	const last = [...content].reverse().find((block) => isRecord(block) && typeof block.text === "string");
+	if (isRecord(last) && typeof last.text === "string") last.text = `${last.text}\n\n${text}`;
+	else content.push({ type: "text", text });
+	return true;
+}
+
+/** A system message's text: its content, and the named sections Pi's own transcript keeps beside it. */
+function messageTexts(message: Record<string, unknown>): string[] {
+	const sections = isRecord(message.sections) ? Object.values(message.sections) : [];
+	return [...contentTexts(message.content), ...sections.filter((text) => typeof text === "string")];
+}
+
+function valueSlot(owner: Record<string, unknown>, key: string): SystemTextSlot {
+	return {
+		read: () => contentTexts(owner[key]),
+		append: (text) => appendValue(owner, key, text),
+	};
+}
+
+function* systemMessages(messages: unknown[]): Generator<Record<string, unknown>> {
+	for (const message of messages) {
+		if (!isRecord(message)) continue;
+		if (message.role !== "system" && message.role !== "developer") continue;
+		yield message;
+	}
+}
+
+/** A messages/input or context.messages collection, including a missing system message. */
+function messagesSlot(messages: unknown[]): SystemTextSlot {
+	return {
+		read: () => [...systemMessages(messages)].flatMap(messageTexts),
+		append: (text) => {
+			let found = false;
+			for (const message of systemMessages(messages)) {
+				found = true;
+				if (appendValue(message, "content", text)) return true;
+			}
+			if (found) return false;
+			messages.unshift({ role: "system", content: text });
+			return true;
+		},
+	};
+}
+
+/** Bedrock's system field, unset when there is no prompt: it takes text blocks, never a string. */
+function bedrockSystemSlot(payload: Record<string, unknown>): SystemTextSlot {
+	return {
+		read: () => [],
+		append: (text) => {
+			payload.system = [...(Array.isArray(payload.system) ? payload.system : []), { text }];
+			return true;
+		},
+	};
+}
+
+/** Every system-prompt location in the serialized shapes Pi's providers use. */
+function systemTextSlots(payload: Record<string, unknown>, api: string | undefined): SystemTextSlot[] {
+	const slots: SystemTextSlot[] = [];
+	// With no prompt, Bedrock and a bridge provider send the key unset and Anthropic leaves it out; none
+	// of them takes a system message in messages instead.
+	if (payload.system === undefined && "modelId" in payload) slots.push(bedrockSystemSlot(payload));
+	else if ("system" in payload || api === "anthropic-messages") slots.push(valueSlot(payload, "system"));
+	const messages = payload.messages ?? payload.input;
+	if (Array.isArray(messages)) slots.push(messagesSlot(messages));
+	// pi-messages sends the transcript as context.messages.
+	if (isRecord(payload.context) && Array.isArray(payload.context.messages))
+		slots.push(messagesSlot(payload.context.messages));
+	// Google and Vertex send the leading system message as config.systemInstruction.
+	if (isRecord(payload.config) && Array.isArray(payload.contents))
+		slots.push(valueSlot(payload.config, "systemInstruction"));
+	return slots;
+}
+
+function appendToFirstSystemText(slots: SystemTextSlot[], text: string): boolean {
+	for (const slot of slots) if (slot.append(text)) return true;
+	return false;
+}
+
+/** The skills block as Pi renders it (pi-agent-core formatSkillsForSystemPrompt), captured at before_agent_start. */
+let capturedSkillsBlock: string | undefined;
+
+function escapeXml(value: string): string {
+	return value
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&apos;");
+}
+
+/** Render the skill list the way Pi does, from the loaded skills the public API exposes. */
+function renderSkillsBlock(skills: SkillLike[] | undefined): string | undefined {
+	if (!Array.isArray(skills)) return undefined;
+	const visible = skills.filter((skill) => !skill.disableModelInvocation);
+	if (visible.length === 0) return undefined;
+	const lines = [
+		"The following skills provide specialized instructions for specific tasks.",
+		"Read the full skill file when the task matches its description.",
+		"When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
+		"",
+		"<available_skills>",
+	];
+	for (const skill of visible) {
+		lines.push("  <skill>");
+		lines.push(`    <name>${escapeXml(skill.name)}</name>`);
+		lines.push(`    <description>${escapeXml(skill.description)}</description>`);
+		lines.push(`    <location>${escapeXml(skill.filePath)}</location>`);
+		lines.push("  </skill>");
+	}
+	lines.push("</available_skills>");
+	return lines.join("\n");
+}
+
+/** Extract the rendered skills block (intro through </available_skills>) from sent text, when present. */
+function extractSkillsBlock(text: string): string | undefined {
+	const match = text.match(
+		/The following skills provide specialized instructions[\s\S]*?<\/available_skills>/,
+	);
+	return match ? match[0] : undefined;
+}
+
 export default function coreRulesExtension(pi: PiLike): void {
 	pi.on("before_agent_start", (event) => {
 		const options = event?.systemPromptOptions;
 		if (!options || !isRecord(options.sections)) return;
+
+		// Capture the loaded skills so a missing skill list can be rebuilt per-request (#804).
+		capturedSkillsBlock = renderSkillsBlock(options.skills);
 
 		const settings = resolveSettings(pi.getSettings());
 		const role = activeRole();
@@ -351,5 +549,78 @@ export default function coreRulesExtension(pi: PiLike): void {
 				delete options.sections[rule.tag];
 			}
 		}
+	});
+
+	// Per-request guarantee (#804): before_agent_start sets the sections once, but
+	// a provider switch does not rebuild the prompt and compaction does not re-fire
+	// it, and a provider that builds its own system prompt (a bridge, a preset) can
+	// drop the sections and the skill list entirely. before_provider_request fires
+	// on every request — first, after a switch, after compaction — and sees the text
+	// actually sent, so this is where a missing enabled rule or skill list is put
+	// back and the user warned. The payload text is the authority: dedup's context
+	// files may have been compacted away, so the check runs against the payload, not
+	// the context files. The skill list is captured at before_agent_start from
+	// event.systemPromptOptions.skills (the loaded skills the public API exposes)
+	// and refreshed from the payload text whenever it is present, so the re-added
+	// block matches what Pi last rendered. The walker covers system, messages/input,
+	// context.messages and config.systemInstruction, and creates a missing system
+	// field on those recognized shapes. Boundaries: a transport that never fires this
+	// hook or a payload with no recognized system-text field cannot be reached, and a
+	// subagent intentionally carries no skill index, so the skill list is neither
+	// re-added nor warned about there.
+	pi.on("before_provider_request", (event, ctx) => {
+		const payload = event?.payload;
+		if (!isRecord(payload)) return;
+
+		const slots = systemTextSlots(payload, ctx.model?.api);
+		if (slots.length === 0) return;
+		const rawSent = slots.flatMap((slot) => slot.read()).join("\n");
+		const sent = normalize(rawSent);
+
+		const settings = resolveSettings(pi.getSettings());
+		if (!settings.enabled) return;
+
+		const role = activeRole();
+		const subagent = sent.includes(normalize(SUBAGENT_MARKER));
+		const tierLine = dispatchTierLine(activeProfile(pi.getSettings()));
+
+		// Refresh the captured skill list from the payload whenever Pi rendered it,
+		// so a re-add matches the exact block Pi last sent (roles, slim, etc. may
+		// have narrowed it since before_agent_start).
+		if (!subagent) {
+			const block = extractSkillsBlock(rawSent);
+			if (block !== undefined) capturedSkillsBlock = block;
+		}
+
+		const missing: string[] = [];
+		const injections: string[] = [];
+		for (const rule of CORE_RULES) {
+			if (subagent && !SUBAGENT_RULES.has(rule.id)) continue;
+			// The payload text, not the context files, decides here: a rule it states in the user's own words counts.
+			if (!activeSections(rule, settings, sent, role)) continue;
+			if (rulePresent(rule, sent, tierLine)) continue;
+			const body = rule.id === "subagent-dispatch" && tierLine !== "" ? `${rule.body}\n${tierLine}` : rule.body;
+			injections.push(`<${rule.tag}>\n${body}\n</${rule.tag}>`);
+			missing.push(rule.id);
+		}
+
+		// A subagent intentionally carries no skill index (Pi omits it); only a main
+		// session's missing skill list is restored.
+		const skillsMissing = !subagent && !sent.includes(normalize("<available_skills>")) && capturedSkillsBlock !== undefined;
+		if (missing.length === 0 && !skillsMissing) return;
+
+		const rulesRestored =
+			injections.length > 0 && appendToFirstSystemText(slots, injections.join("\n\n"));
+		const skillsRestored =
+			skillsMissing && capturedSkillsBlock !== undefined && appendToFirstSystemText(slots, capturedSkillsBlock);
+
+		// Name what was restored, never the prompt text or any secret in it.
+		const restored = rulesRestored ? `core rule(s) re-added: ${missing.join(", ")}` : "";
+		const skills = skillsRestored ? "skill list re-added" : "";
+		if (!restored && !skills) return;
+		ctx.ui.notify(
+			`core-rules: the request to the model was missing ${[restored, skills].filter(Boolean).join("; ")}.`,
+			"warning",
+		);
 	});
 }
