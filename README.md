@@ -355,7 +355,9 @@ reload, a resume and a fork alike — unless Pi was started with an explicit
 `--model`, so a session launched on a tier keeps it, and a subagent, which
 starts on its dispatch's tier, keeps that too; `/pibbi profile <name>`
 applies either way, and `/model` inside a session still wins for that session:
-a profile is a starting point, not a lock.
+a profile is a starting point, not a lock. Typing `/pibbi pro` lists the profiles
+with their models, and the footer shows the active one (status key
+`pibbi-profile`).
 
 One thin default ships — a model id and a thinking level only, no keys and no
 rotation machinery:

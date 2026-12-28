@@ -335,6 +335,7 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 	assert.equal(registered?.options.getArgumentCompletions?.("ro"), null, "roles moved to /role");
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("pr"), [
 		{ value: "profile", label: "profile" },
+		{ value: "profile openai", label: "profile openai", description: "openai/gpt-5.4 (thinking medium)" },
 		{ value: "prune", label: "prune" },
 	]);
 

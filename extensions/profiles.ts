@@ -28,7 +28,8 @@
  * `/pibbi profile` prints the active profile, its model, its tier resolution and
  * every known profile; `/pibbi profile <name>` switches for this session and
  * persists `pibbi.profile` in the agent directory's settings file, so the next
- * start comes up in that profile.
+ * start comes up in that profile. The footer shows the active profile's name
+ * (`pibbi-profile`, dim).
  *
  * Nothing here throws at the host: a profile whose model is not in the catalog,
  * or whose provider has no credentials, leaves the session's model alone and
@@ -62,6 +63,8 @@ interface ModelRegistry {
 
 interface Ui {
 	notify(message: string, level?: "info" | "warning" | "error"): void;
+	setStatus?(key: string, text: string | undefined): void;
+	theme?: { fg?(color: "dim", text: string): string };
 }
 
 /** What the model layer needs from the host. */
@@ -221,6 +224,23 @@ export function profileReport(
 	return lines.join("\n");
 }
 
+/** Publish the footer status: the active profile's name, dim; none clears it. */
+function showProfileStatus(ui: Ui | undefined, { name }: ResolvedProfile): void {
+	ui?.setStatus?.("pibbi-profile", name === "" ? undefined : (ui.theme?.fg?.("dim", name) ?? name));
+}
+
+/** `/pibbi` completions that switch profile: each known profile with the model it runs. */
+export function profileCompletions(
+	settings: Record<string, unknown> | undefined,
+): Array<{ value: string; label: string; description: string }> {
+	const active = activeProfile(settings).name;
+	return profileDefinitions(settings).map((profile) => {
+		const value = `profile ${profile.name}`;
+		const mark = profile.name === active ? "active, " : "";
+		return { value, label: value, description: `${mark}${describeChoice(profileChoice(profile))}` };
+	});
+}
+
 /** `/pibbi profile` message or `/pibbi profile <name>` switch. True when a switch was saved to settings. */
 export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: Ui }, pi: ProfileCommandApi): Promise<boolean> {
 	const settings = pi.getSettings();
@@ -242,6 +262,7 @@ export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: 
 	}
 
 	setSwitchedProfile(name);
+	showProfileStatus(ctx.ui, activeProfile(settings));
 	const result = await applyProfile(activeProfile(settings), ctx, pi);
 
 	// Report the model the session now runs, not the one it had before the switch.
@@ -305,7 +326,9 @@ export default function profilesExtension(pi: ProfilePi): void {
 			if (holder[STARTUP_SEEN_KEY]) return;
 			holder[STARTUP_SEEN_KEY] = true;
 		}
+		const active = activeProfile(pi.getSettings());
+		showProfileStatus(ctx.ui, active);
 		if (process.argv.some((arg) => arg === "--model" || arg.startsWith("--model="))) return;
-		await applyProfile(activeProfile(pi.getSettings()), ctx, pi);
+		await applyProfile(active, ctx, pi);
 	});
 }

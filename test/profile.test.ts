@@ -15,7 +15,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, beforeEach, test } from "node:test";
 
-import profilesExtension, { applyProfile, profileReport, runProfileCommand } from "../extensions/profiles.ts";
+import profilesExtension, { applyProfile, profileCompletions, profileReport, runProfileCommand } from "../extensions/profiles.ts";
 import {
 	activeProfile,
 	DISPATCH_TIERS,
@@ -528,6 +528,40 @@ test("/pibbi profile reports the active profile and refuses an unknown name", as
 	await runProfileCommand("nope", host.ctx, host.pi);
 	assert.match(host.notified.at(-1) ?? "", /Unknown profile "nope"\. Available: openai, glm/);
 	assert.equal(activeProfile(host.pi.getSettings()).name, "glm", "a refused switch changes nothing");
+});
+
+test("the footer names the active profile from session start, follows a switch and clears without one", async () => {
+	const statuses = new Map<string, string | undefined>();
+	const withFooter = (host: StubHost) => ({
+		...host.ctx,
+		ui: { ...host.ctx.ui, setStatus: (key: string, text: string | undefined) => void statuses.set(key, text) },
+	});
+	const host = stubHost(settings({ profile: "openai", profiles: GLM }), { model: { provider: "openai", id: "gpt-5.4" } });
+	await host.handlers.get("session_start")?.({ reason: "startup" }, withFooter(host));
+	assert.equal(statuses.get("pibbi-profile"), "openai");
+
+	const env = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = await tempDir();
+	try {
+		await runProfileCommand("glm", withFooter(host), host.pi);
+	} finally {
+		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = env;
+	}
+	assert.equal(statuses.get("pibbi-profile"), "glm");
+
+	setSwitchedProfile(undefined);
+	const none = stubHost(settings(undefined));
+	await none.handlers.get("session_start")?.({ reason: "new" }, withFooter(none));
+	assert.equal(statuses.get("pibbi-profile"), undefined);
+});
+
+test("completions list every profile with its model and mark the active one", () => {
+	assert.deepEqual(profileCompletions(settings({ profile: "glm", profiles: { ...GLM, bare: {} } })), [
+		{ value: "profile openai", label: "profile openai", description: "openai/gpt-5.4 (thinking medium)" },
+		{ value: "profile bare", label: "profile bare", description: "not configured" },
+		{ value: "profile glm", label: "profile glm", description: "active, openrouter/glm-4.6 (thinking medium)" },
+	]);
 });
 
 test("a switch whose save fails still applies to the session and says so", async () => {
