@@ -33,7 +33,7 @@ case $at in
     found=$("$0" pr checks "${n#sha}" $watch --json bucket) || exit
     [ -n "$found" ] || found='[{"bucket": "pass"}]'
     jq <<<"$found" '{pass: "success", fail: "failure", cancel: "cancelled", skipping: "skipped"} as $c
-      | [{check_runs: [to_entries[] | {id: .key, name: "check \(.key)", status: (if .value.bucket == "pending" then "queued" else "completed" end), conclusion: $c[.value.bucket]}]}]' ;;
+      | [{check_runs: [to_entries[] | {id: .key, name: (.value.name // "check \(.key)"), status: (if .value.bucket == "pending" then "queued" else "completed" end), conclusion: $c[.value.bucket]}]}]' ;;
   /commits/*/status) echo '[{"statuses": []}]' ;;
   *) echo "gh-rest.sh: $2 has no answer" >&2; exit 1 ;;
 esac

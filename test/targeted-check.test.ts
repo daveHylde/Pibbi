@@ -84,7 +84,7 @@ function run(args: string[], env: Record<string, string> = {}) {
 	const nodeTests = lines.filter(([name]) => name === "node").flatMap((l) => l.filter((a) => /\.test\.ts$/.test(a)));
 	const go = lines.filter(([name]) => name === "go").flatMap((l) => l.filter((a) => a.startsWith("./")));
 	const limits = lines.map((l) => l.filter((a) => /^(--test-concurrency|-p|-parallel)=/.test(a)).join(" "));
-	return { status: r.status, tests: nodeTests.sort(), go: go.sort(), limits };
+	return { status: r.status, tests: nodeTests.sort(), go: go.sort(), limits, stdout: r.stdout, stderr: r.stderr };
 }
 const ran = (args: string[]) => {
 	const { status, tests, go } = run(args);
@@ -152,6 +152,22 @@ test("without Go installed, the Go tests are skipped as in the full check", () =
 	assert.deepEqual({ status, tests, go }, { ...WHOLE, go: [] });
 });
 
+test("conflict markers in tracked files name file and line before any test starts", () => {
+	const file = join(repo, "extensions/alpha.ts");
+	writeFileSync(file, "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n");
+	execFileSync("git", ["add", "--", "extensions/alpha.ts"], { cwd: repo });
+	try {
+		const r = run(["extensions/alpha.ts"]);
+		assert.notEqual(r.status, 0);
+		assert.match(r.stderr, /extensions\/alpha\.ts:1:<<<<<<< HEAD/);
+		assert.match(r.stderr, /extensions\/alpha\.ts:5:>>>>>>> branch/);
+		assert.deepEqual(r.tests, []);
+	} finally {
+		writeFileSync(file, FILES["extensions/alpha.ts"]);
+		execFileSync("git", ["rm", "--cached", "-q", "-f", "--", "extensions/alpha.ts"], { cwd: repo });
+	}
+});
+
 test("outside a heavy slot, the whole suite is refused before any test starts", () => {
 	const bin = join(root, "with-heavy");
 	mkdirSync(bin);
@@ -168,7 +184,7 @@ test("given a failing test run, the command fails", () => {
 
 test("Pibbi's gate settings name the targeted check: the type check, then the tests of the changed files", () => {
 	const { pibbi } = JSON.parse(readFileSync(new URL("../.pi/settings.json", import.meta.url), "utf8"));
-	assert.equal(pibbi.verifyGate.targetedCheck, 'bun run typecheck && node --experimental-strip-types scripts/targeted-check.ts "$@"');
+	assert.equal(pibbi.verifyGate.targetedCheck, 'node --experimental-strip-types scripts/conflict-markers.ts && bun run typecheck && node --experimental-strip-types scripts/targeted-check.ts "$@"');
 });
 
 // CI splits the full check over several jobs, so compare what both run in the end, through package.json's scripts.

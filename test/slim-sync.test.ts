@@ -53,8 +53,16 @@ exit 1
 // hook runs first and fast-forwards the checkout it was started from.
 const WT_STUB = `#!/usr/bin/env bash
 echo "wt $*" >> "$T/calls.log"
-[[ " $* " == *" --no-hooks "* ]] || git merge -q --ff-only origin/main
 branch= base=
+if [[ $1 == remove ]]; then
+  shift
+  while [[ $# -gt 0 ]]; do case $1 in --foreground|-D|-f|--force) ;; *) branch=$1 ;; esac; shift; done
+  path=$(git worktree list --porcelain | awk -v ref="branch refs/heads/$branch" '/^worktree /{p=substr($0, 10)} $0 == ref {print p}')
+  git worktree remove --force "$path"
+  git branch -D "$branch"
+  exit
+fi
+[[ " $* " == *" --no-hooks "* ]] || git merge -q --ff-only origin/main
 while [[ $# -gt 0 ]]; do case $1 in switch|--no-cd|--no-hooks|--yes|-y) ;; --create|-c) ;; --base|-b) base=$2; shift ;; *) branch=$1 ;; esac; shift; done
 git worktree add -q -b "$branch" "$PWD.\${branch//\\//-}" "$base"
 `;
@@ -233,6 +241,9 @@ for (const heavy of [true, false])
 		expect(fx.log()).toMatch(/^FAIL: typecheck or tests timed out/m);
 		expect(fx.calls()).toMatch(/^timeout 1800 bash$/m);
 		expect(fx.calls()).not.toMatch(/gh pr create/);
+		expect(spawnSync("git", ["-C", fx.root, "show-ref", "--verify", "--quiet", "refs/heads/slim-sync/9.9.9"]).status).not.toBe(0);
+		expect(sh(fx.root, "worktree", "list", "--porcelain")).not.toMatch(/refs\/heads\/slim-sync\//);
+		expect(fx.log()).toMatch(/cleaning up failed run/);
 	});
 
 test("the checkout slim-sync runs from does not move, and the worktree gets its dependencies", () => {

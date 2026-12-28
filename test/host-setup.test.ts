@@ -214,6 +214,11 @@ test("parseHostConfig: slim's personal lists come from the host file", () => {
 	assert.deepEqual(config.toolGroups, { extra: { tools: ["x_*"], about: "x things", note: "close x" }, noabout: { tools: ["y"], about: "y" } });
 });
 
+test("parseHostConfig: slimAutoSync accepts only a boolean", () => {
+	assert.equal(parseHostConfig({ slimAutoSync: false }).slimAutoSync, false);
+	assert.equal(parseHostConfig({ slimAutoSync: "no" }).slimAutoSync, undefined);
+});
+
 test("parseHostConfig: bad shapes degrade to the published defaults", () => {
 	assert.deepEqual(parseHostConfig(null), { hiddenSkills: [], hiddenSkillsByPath: [], allowLooseResources: [] });
 	assert.deepEqual(parseHostConfig({ hiddenSkills: ["a", 2], hiddenSkillsByPath: [{ path: "~/x", skills: ["b"] }, {}, "nope"], allowLooseResources: "no" }), {
