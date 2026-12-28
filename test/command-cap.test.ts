@@ -8,6 +8,7 @@ import { basename, delimiter, join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { stopCoverage, takeCoverage } from "node:v8";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { DefaultResourceLoader, SessionManager, SettingsManager, createAgentSession, createBashTool } from "@earendil-works/pi-coding-agent";
 import { tmpDir } from "./sandbox.ts";
@@ -312,45 +313,6 @@ for (const order of [
 		assert.equal(ended.requests.length, 0);
 	});
 }
-
-test("a finished subagent reads the message when it is resumed, without a turn of its own; a working one at its next step", scoped, async () => {
-	const { session, faux, requests, answer } = await talkingSession([SUBAGENTS]);
-	const call = (name: string, args: Record<string, string | boolean>) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
-	const bash = (command: string) => answer(call("bash", { command, reasoning: "test" }));
-	const agent = { subagent_type: "general-purpose", description: "t", prompt: "go", run_in_background: false };
-	const pids = [join(dir, unique()), join(dir, unique())];
-	const background = (file: string) => `{ sleep 1; ${forty(file)}; } >/dev/null 2>&1 &`;
-	const seen = (index: number) => JSON.stringify(requests[index]);
-
-	faux.setResponses([
-		answer(call("Agent", agent)),
-		bash(background(pids[0])),
-		bash("sleep 4; echo worked on"),
-		answer(fauxAssistantMessage("child done")),
-		answer(fauxAssistantMessage("main done")),
-	]);
-	await session.prompt("go");
-	await session.waitForIdle();
-	assert.equal(requests.length, 5);
-	assert.ok(seen(2).indexOf(PROCESS_STOP) < 0 && seen(3).includes(PROCESS_STOP), "the working subagent did not read it at its next step");
-
-	faux.setResponses([answer(call("Agent", agent)), bash(background(pids[1])), answer(fauxAssistantMessage("child done")), answer(fauxAssistantMessage("main done"))]);
-	await session.prompt("again");
-	await session.waitForIdle();
-	assert.equal(requests.length, 9);
-	assert.ok(await until(() => pidsIn(pids[1]).length > 0));
-	assert.ok(await allDead(pidsIn(pids[1])));
-	await sleep(1000);
-	// Calls made, answered or not: an unwanted turn finds no answer queued.
-	assert.equal(faux.state.callCount, 9, "the finished subagent ran a turn");
-
-	const { agentId } = (session.messages.findLast((m: any) => m.toolName === "Agent") as any).details;
-	faux.setResponses([answer(call("Agent", { ...agent, resume: agentId })), answer(fauxAssistantMessage("child resumed")), answer(fauxAssistantMessage("main done"))]);
-	await session.prompt("resume");
-	await session.waitForIdle();
-	assert.equal(requests.length, 12);
-	assert.ok(seen(10).includes(PROCESS_STOP), "the resumed subagent did not read it");
-});
 
 test("where the scope cannot be watched, a command is stopped at its cap all the same and says which", scoped, async (t) => {
 	const { session, bash, wakes } = await talkingSession();
@@ -746,4 +708,47 @@ test("where /tmp is no tmpfs, or is not there, nothing is stopped or told", scop
 	capSettings.tmp = { path: join(dir, "missing"), period: 100 };
 	assert.equal((await run("sleep 1; echo over", { tool: bash })).text, "over\n");
 	assert.deepEqual(wakes(), []);
+});
+
+// Last in the file: jiti compiles the extension, and Pibbi's modules with it, in this process, and its offsets would spoil
+// the suite's coverage. So what ran so far is written, and nothing after.
+test("a finished subagent reads the message when it is resumed, without a turn of its own; a working one at its next step", scoped, async () => {
+	takeCoverage();
+	stopCoverage();
+	const { session, faux, requests, answer } = await talkingSession([SUBAGENTS]);
+	const call = (name: string, args: Record<string, string | boolean>) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+	const bash = (command: string) => answer(call("bash", { command, reasoning: "test" }));
+	const agent = { subagent_type: "general-purpose", description: "t", prompt: "go", run_in_background: false };
+	const pids = [join(dir, unique()), join(dir, unique())];
+	const background = (file: string) => `{ sleep 1; ${forty(file)}; } >/dev/null 2>&1 &`;
+	const seen = (index: number) => JSON.stringify(requests[index]);
+
+	faux.setResponses([
+		answer(call("Agent", agent)),
+		bash(background(pids[0])),
+		bash("sleep 4; echo worked on"),
+		answer(fauxAssistantMessage("child done")),
+		answer(fauxAssistantMessage("main done")),
+	]);
+	await session.prompt("go");
+	await session.waitForIdle();
+	assert.equal(requests.length, 5);
+	assert.ok(seen(2).indexOf(PROCESS_STOP) < 0 && seen(3).includes(PROCESS_STOP), "the working subagent did not read it at its next step");
+
+	faux.setResponses([answer(call("Agent", agent)), bash(background(pids[1])), answer(fauxAssistantMessage("child done")), answer(fauxAssistantMessage("main done"))]);
+	await session.prompt("again");
+	await session.waitForIdle();
+	assert.equal(requests.length, 9);
+	assert.ok(await until(() => pidsIn(pids[1]).length > 0));
+	assert.ok(await allDead(pidsIn(pids[1])));
+	await sleep(1000);
+	// Calls made, answered or not: an unwanted turn finds no answer queued.
+	assert.equal(faux.state.callCount, 9, "the finished subagent ran a turn");
+
+	const { agentId } = (session.messages.findLast((m: any) => m.toolName === "Agent") as any).details;
+	faux.setResponses([answer(call("Agent", { ...agent, resume: agentId })), answer(fauxAssistantMessage("child resumed")), answer(fauxAssistantMessage("main done"))]);
+	await session.prompt("resume");
+	await session.waitForIdle();
+	assert.equal(requests.length, 12);
+	assert.ok(seen(10).includes(PROCESS_STOP), "the resumed subagent did not read it");
 });

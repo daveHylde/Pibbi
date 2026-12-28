@@ -114,8 +114,7 @@ export function dispatchTier<M extends { provider: string; id: string }>(
 	const model = registry.getAvailable().find((m) => m.provider === tier.provider && m.id === tier.model);
 	if (!model)
 		throw new Error(
-			// implementer.test.ts and verify-gate.test.ts assert this text; the copy jiti compiles for another test shifts the merged coverage.
-			`${agent} not started: profile ${name}, ${tierName} tier: ${tier.provider}/${tier.model} is not available (not in the model catalog, or no credentials for ${tier.provider}). Fix the tier or the key; no other model is used.`, // coverage-ignore: tested, misreported
+			`${agent} not started: profile ${name}, ${tierName} tier: ${tier.provider}/${tier.model} is not available (not in the model catalog, or no credentials for ${tier.provider}). Fix the tier or the key; no other model is used.`,
 		);
 	return { model, thinkingLevel: tier.thinkingLevel };
 } // coverage-ignore: closing brace after the return
