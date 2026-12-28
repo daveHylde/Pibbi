@@ -44,6 +44,7 @@ import {
 import { getCapabilities as getCapabilities2, truncateToWidth, visibleWidth as visibleWidth3, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 // src/editor-borders.ts
+import { contentText } from "@earendil-works/pi-ai";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, stripTerminalSequences, visibleWidth as visibleWidth2 } from "@earendil-works/pi-tui";
 
@@ -230,10 +231,7 @@ function createEditorBorders() {
           );
           for (const entry of ctx.sessionManager.buildContextEntries()) {
             if (entry.type !== "message" || entry.message.role !== "user") continue;
-            const { content } = entry.message;
-            editor.addToHistory(
-              typeof content === "string" ? content : content.flatMap((part) => part.type === "text" ? [part.text] : []).join("")
-            );
+            editor.addToHistory(contentText(entry.message.content, ""));
           }
           return editor;
         }
@@ -897,7 +895,7 @@ var EMPTY_TOKEN_TOTALS = summarizeFooterUsage([]);
 var starshipCommandsPromise;
 function loadStarshipCommands() {
   if (!starshipCommandsPromise) {
-    starshipCommandsPromise = import("./chunks/commands-E3SOHGFN.ts").catch((error) => {
+    starshipCommandsPromise = import("./chunks/commands-6FEB272A.ts").catch((error) => {
       starshipCommandsPromise = void 0;
       throw error;
     });

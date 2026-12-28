@@ -819,8 +819,8 @@ you get the step as a card for your own browser.
 ## Footer
 
 [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship)
-is Pi's statusline, and Pibbi ships it: upstream 0.70.5's published tree in
-[`vendor/pi-starship/`](vendor/pi-starship/) with three recorded patches (both in
+is Pi's statusline, and Pibbi ships it: upstream 0.70.7's published tree in
+[`vendor/pi-starship/`](vendor/pi-starship/) with four recorded patches (listed in
 [`THIRD-PARTY.md`](THIRD-PARTY.md)). A machine that installs Pibbi renders a bar
 with **no `pi-starship.toml` at all**:
 
