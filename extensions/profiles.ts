@@ -224,9 +224,15 @@ export function profileReport(
 	return lines.join("\n");
 }
 
-/** Publish the footer status: the active profile's name, dim; none clears it. */
+/**
+ * Publish the footer status: the active profile's name, dim; none clears it.
+ * Silent where the host has no theme: Pi's proxy throws on any read before
+ * `initTheme()`, and a label must not keep the profile from applying.
+ */
 function showProfileStatus(ui: Ui | undefined, { name }: ResolvedProfile): void {
-	ui?.setStatus?.("pibbi-profile", name === "" ? undefined : (ui.theme?.fg?.("dim", name) ?? name));
+	try {
+		ui?.setStatus?.("pibbi-profile", name === "" ? undefined : (ui.theme?.fg?.("dim", name) ?? name));
+	} catch {} // an uninitialised theme, or a stale context whose session was replaced
 }
 
 /** `/pibbi` completions that switch profile: each known profile with the model it runs. */
@@ -244,10 +250,10 @@ export function profileCompletions(
 /** `/pibbi profile` message or `/pibbi profile <name>` switch. True when a switch was saved to settings. */
 export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: Ui }, pi: ProfileCommandApi): Promise<boolean> {
 	const settings = pi.getSettings();
-	const [name] = args.trim().split(/\s+/).filter((word) => word !== "");
+	const name = args.trim(); // whole: a settings key may hold a space
 	const send = (content: string): void => pi.sendMessage({ customType: "pibbi-profile", content, display: true });
 
-	if (name === undefined) {
+	if (name === "") {
 		send(profileReport(settings, activeProfile(settings), { model: ctx.model, thinkingLevel: ctx.thinkingLevel }));
 		return false;
 	}

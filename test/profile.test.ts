@@ -534,11 +534,15 @@ test("the footer names the active profile from session start, follows a switch a
 	const statuses = new Map<string, string | undefined>();
 	const withFooter = (host: StubHost) => ({
 		...host.ctx,
-		ui: { ...host.ctx.ui, setStatus: (key: string, text: string | undefined) => void statuses.set(key, text) },
+		ui: {
+			...host.ctx.ui,
+			setStatus: (key: string, text: string | undefined) => void statuses.set(key, text),
+			theme: { fg: (color: string, text: string) => `<${color}>${text}` },
+		},
 	});
 	const host = stubHost(settings({ profile: "openai", profiles: GLM }), { model: { provider: "openai", id: "gpt-5.4" } });
 	await host.handlers.get("session_start")?.({ reason: "startup" }, withFooter(host));
-	assert.equal(statuses.get("pibbi-profile"), "openai");
+	assert.equal(statuses.get("pibbi-profile"), "<dim>openai");
 
 	const env = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = await tempDir();
@@ -548,12 +552,38 @@ test("the footer names the active profile from session start, follows a switch a
 		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = env;
 	}
-	assert.equal(statuses.get("pibbi-profile"), "glm");
+	assert.equal(statuses.get("pibbi-profile"), "<dim>glm");
 
 	setSwitchedProfile(undefined);
 	const none = stubHost(settings(undefined));
 	await none.handlers.get("session_start")?.({ reason: "new" }, withFooter(none));
 	assert.equal(statuses.get("pibbi-profile"), undefined);
+});
+
+test("a host whose theme is not initialised still gets the profile's model", async () => {
+	const host = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
+	const ui = {
+		...host.ctx.ui,
+		setStatus: () => undefined,
+		get theme(): never {
+			throw new Error("Theme not initialized");
+		},
+	};
+	await host.handlers.get("session_start")?.({ reason: "startup" }, { ...host.ctx, ui });
+	assert.deepEqual(host.calls.model, { provider: "openai", id: "gpt-5.4" });
+});
+
+test("a completed profile name holding a space switches to that profile", async () => {
+	const host = stubHost(settings({ profiles: { "my work": GLM.glm } }), { model: { provider: "openrouter", id: "glm-4.6" } });
+	const env = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = await tempDir();
+	try {
+		await runProfileCommand("my work", host.ctx, host.pi);
+	} finally {
+		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = env;
+	}
+	assert.deepEqual(host.calls.model, { provider: "openrouter", id: "glm-4.6" });
 });
 
 test("completions list every profile with its model and mark the active one", () => {
