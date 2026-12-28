@@ -376,7 +376,8 @@ are capability names, and a tier settings do not override inherits the profile's
 own model. Each tier the profile declares is listed with its `provider/model`
 in the [`subagent-dispatch`](#core-rules) rule, so a dispatch on that tier
 passes it as `model`; a subagent on an undeclared tier follows the session. A
-ticket's [`Implementer`](#implementer) gets the standard tier from code.
+ticket's [`Implementer`](#implementer) gets the standard tier from code, and the
+verify gate's reviewers the strong one.
 
 ### Defining and editing profiles
 
@@ -424,8 +425,8 @@ model override, so the subagent runs on the session's provider/profile and its
 custom thinking level. A GLM session with no tiers spawns GLM
 subagents; no unrelated provider quota is touched. Pibbi's
 [agent types](#the-agent-types-pibbi-ships) leave the model to the dispatch, and
-the policy is that rule plus this guidance (only `Implementer` is also enforced
-by code):
+the policy is that rule plus this guidance (code also enforces it for
+`Implementer` and for the reviewers the [verify gate](#verify-gate) starts):
 
 - Never pin provider-tier fuzzy names (`haiku`, `sonnet`, `opus`) or a literal
   model in a dispatch beyond the tier line: capability, resolved through the
@@ -457,8 +458,9 @@ This holds for the `Agent` tool (a hook in `extensions/profiles.ts` sets the
 model) and for `agent()` in a `SubagentWorkflow` script. A script's spawn
 passes no hook, so Pibbi loads pi-subagents through `extensions/subagents.ts`,
 which sets the tier where every spawn starts; a script's own `effort` wins over
-the tier's thinking level. Reviewers, Diagnoser and hard bugs stay where they
-were.
+the tier's thinking level. Reviewers, Diagnoser and hard bugs dispatched this
+way follow the rule; only the reviewers the verify gate starts get their tier,
+the strong one, from code.
 
 ### What a subagent sees
 
@@ -484,13 +486,14 @@ the package (`pi.subagents.agents` in `package.json`): Explore, Diagnoser,
 Implementer, Researcher, Browser and the three reviewers. A file of the same
 name in your own agent directory or `.pi/agents/` overrides Pibbi's.
 
-The tier policy for every type but `Implementer` is the shipped rule plus this
-section. If you eject or copy an agent to customize it, leave `model:` and
+The tier policy for every type but `Implementer` and the verify gate's reviewers
+is the shipped rule plus this section. If you eject or copy an agent to customize it, leave `model:` and
 `thinking:` out of its frontmatter: agent frontmatter wins over what an `Agent`
 dispatch passes, and an `Implementer` copy that pins a model leaves the standard
 tier. The session's model and its tiers come from the
 [active profile](#profiles), so switching profiles moves every subagent that
-pins none.
+pins none. The verify gate is the exception: when the profile declares a strong
+tier, its reviewers run on that, also where your copy pins a model or thinking.
 
 ## Heavy jobs
 
@@ -574,6 +577,14 @@ main session and every subagent, `isolated` ones too ([`extensions/command-cap.t
 - Aborting or timing out a command, or interrupting a wizard step, ends everything in its scope, also a process that
   left its process group.
 - A command inside a capped command shares that cap. A heavy job has a scope of its own.
+- While such a command runs, Pi looks every second at how full `/tmp` is, in bytes and in files, where it is a tmpfs.
+  At 90% of either, a command that in the last 10 seconds made more than half of the growth, and took at least a quarter
+  of the room there was, is stopped, as at a cap. What its heavy jobs write counts as its own. Its result (or its
+  session, see below) and a gate check or wizard step say that it was filling `/tmp`. Its files stay, for you or the
+  agent to delete.
+- With no such command, nothing is stopped, and each session with a bash tool command running gets one warning, until
+  `/tmp` has been below 85% again. It is delivered like the background stop's message below. A gate check, a wizard step
+  or a `!` command can be stopped but gives no warning. A command of another Pi process is judged by that process.
 - A command left in the background is stopped at the cap too, and its session gets one message with the command and
   the limit: an idle session starts a turn on it, a working one reads it at its next step, without losing what it is
   doing. None for a command that ends by itself or that the session stops, or whose result already said so, and none
@@ -1506,6 +1517,11 @@ Once the check that runs first passes, on
   the spec line behind each finding) in parallel, each with fresh context.
   Their reports are posted side by side, unmerged and unranked. `/verify full`
   and mode `full` force these two.
+
+Reviewers run on the active profile's strong tier (model and thinking level), or
+on the session's model when the profile declares none. When that tier's exact
+model is not available, no reviewer starts and the round is not verified. The
+tier wins over a `model:` or `thinking:` in your own copy of a reviewer.
 
 The **spec** the SpecReviewer and CombinedReviewer judge against is your
 request and your messages since the change began (answers to clarifying

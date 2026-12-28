@@ -647,6 +647,9 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 	sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
 	sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
 	const spawned: string[] = [];
+	const options: any[] = []; // the options of each spawn, in the order of `spawned`
+	let userSettings: object = {}; // what pi.getSettings() returns: the profile
+	let available = [{ provider: "relay", id: "big" }, { provider: "relay", id: "bigger" }];
 	const prompts: Record<string, string> = {}; // agent type -> its latest prompt
 	let reply: Reply = passReply;
 	const refused = new Set<string>(); // agent types pi-subagents no longer knows, as after a package update
@@ -684,6 +687,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 				live();
 				if (name === "subagents:rpc:spawn") {
 					spawned.push(d.type);
+					options.push(d.options);
 					order.push(d.type);
 					prompts[d.type] = d.prompt;
 					const id = `agent-${spawned.length}`;
@@ -695,6 +699,10 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 					});
 				} else emit(name, d);
 			},
+		},
+		getSettings: () => {
+			live();
+			return userSettings;
 		},
 		registerTool: (t: any) => tools.set(t.name, t),
 		registerCommand: (name: string, c: any) => commands.set(name, c),
@@ -729,6 +737,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 	load();
 	const ctx = {
 		cwd: dir,
+		modelRegistry: { getAvailable: () => available },
 		hasUI: true,
 		isIdle: () => true,
 		hasPendingMessages: () => false,
@@ -747,6 +756,13 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 		session,
 		dir,
 		spawned,
+		options,
+		set userSettings(s: object) {
+			userSettings = s;
+		},
+		set available(models: typeof available) {
+			available = models;
+		},
 		prompts,
 		set reply(r: Reply) {
 			reply = r;
@@ -3014,6 +3030,34 @@ test("a reviewer whose retry also fails leaves the round not verified; a refused
 	await stale.verify("");
 	expect(stale.spawned).toEqual(["CombinedReviewer"]); // gone for good: no retry
 	expect(stale.messages.at(-1)).toContain("restart pi");
+});
+
+const strongProfile = (strong?: object) => ({ pibbi: { profile: "t", profiles: { t: { provider: "relay", model: "big", thinkingLevel: "low", tiers: strong ? { strong } : {} } } } });
+
+test("reviewers run on the profile's strong tier, model and thinking, the retry too; without one they follow the session", async () => {
+	const h = await gateHost(passing);
+	h.userSettings = strongProfile({ model: "bigger", thinkingLevel: "max" });
+	h.reply = () => "(CombinedReviewer timed out after 10 minutes)";
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	for (const o of h.options) expect(o).toMatchObject({ model: { provider: "relay", id: "bigger" }, thinkingLevel: "max" });
+	const plain = await gateHost(passing);
+	plain.userSettings = strongProfile();
+	await plain.write("a.ts", "2\n");
+	await plain.verify("full");
+	expect(plain.spawned.length).toBe(2);
+	for (const o of plain.options) expect([o.model, o.thinkingLevel]).toEqual([undefined, undefined]);
+});
+
+test("a strong tier whose exact model is not available starts no reviewer: not verified, and the report says why", async () => {
+	const h = await gateHost(passing);
+	h.userSettings = strongProfile({ model: "bigger" });
+	h.available = [{ provider: "relay", id: "big" }];
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(h.spawned).toEqual([]);
+	for (const part of ["not verified", "strong tier", "relay/bigger"]) expect(h.messages.at(-1)).toContain(part);
 });
 
 test("a report that is not a pass records the guard, content-free; a passed one does not", async () => {
