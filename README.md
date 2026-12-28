@@ -1442,7 +1442,7 @@ It is strict once any of these holds:
 - a changed path matches the repo's `strictPaths`;
 - a reviewer says so. Each ends its report with `STRICT: yes` or `STRICT: no`;
   any `yes`, or a missing or unclear line, counts (a reviewer that never started
-  on its strong tier was asked nothing, and does not);
+  was asked nothing, and does not);
 - the changed paths cannot be read.
 
 The report says `Strict branch: …` and why. The mark is kept per branch in a

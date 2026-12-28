@@ -3100,20 +3100,22 @@ test("a refused start on the strong tier is not retried, leaves no strict mark, 
 });
 
 test("an unknown agent type under a strong tier asks for a restart, not reported as a tier refusal", async () => {
-	const { h, run } = await tierBranch();
+	const { h, run, marked } = await tierBranch();
 	h.refused.add("CombinedReviewer");
 	const header = await run();
 	expect(header).toContain("restart pi");
 	expect(header).not.toContain("could not start");
+	expect(marked()).toBe(false);
 });
 
 test("without a strong tier a refused start is retried once and counts as a missing verdict", async () => {
-	const { h, run } = await tierBranch(null);
+	const { h, run, marked } = await tierBranch(null);
 	h.spawnError = "spawn failed";
 	const header = await run();
 	expect(header).toContain("a reviewer gave no `FINDINGS:` verdict");
 	expect(header).not.toContain("could not start");
 	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(marked()).toBe(false);
 });
 
 test("a report that is not a pass records the guard, content-free; a passed one does not", async () => {

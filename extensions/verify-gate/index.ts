@@ -838,6 +838,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// One retry with a fresh budget: a reviewer without a verdict (timed out and throttled ones too) gets a second
 					// chance (an unknown agent type is gone for good, and a start refused on the strong tier is not asked again);
 					// the retry's report is the one judged.
+					const refused = (r: Reviewer, text: string) => text.startsWith(`(${r} could not start: `);
 					const runReviewer = async (r: Reviewer) => {
 						let strong: ReturnType<typeof dispatchTier>;
 						try {
@@ -848,7 +849,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 						}
 						const run = () => runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines), strong);
 						const text = await run();
-						if (strong && !staleAgent(text) && text.startsWith(`(${r} could not start: `)) {
+						if (strong && !staleAgent(text) && refused(r, text)) {
 							noStart.set(r, text.slice(1, -1));
 							return text;
 						}
@@ -862,7 +863,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// A reviewer that does not say the change is not strict makes the branch strict. Without a targeted check the
 					// mark is only kept, for when one is named: every round runs the full check anyway, so the report omits it.
 					let strict = plan.strict;
-					const asked = reviewers.filter((r) => !noStart.has(r));
+					const asked = reviewers.filter((r) => !noStart.has(r) && !refused(r, reports[r]!));
 					const says = strict ? undefined : (asked.find((r) => strictAnswer(reports[r]!) === "YES") ?? asked.find((r) => strictAnswer(reports[r]!) !== "NO"));
 					if (says) {
 						const why = strictAnswer(reports[says]!) === "YES" ? `${says} says the change is strict` : `${says} gave no clear \`STRICT:\` line`;
