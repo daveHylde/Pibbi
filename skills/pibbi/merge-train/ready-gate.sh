@@ -91,7 +91,7 @@ conflict=0
 [ "$mergeable" != CONFLICTING ] && [ "$merge_state" != DIRTY ] || conflict=1
 [ $conflict = 0 ] || missing+=("it conflicts with $base: merge $base in, resolve, wait for green CI")
 [ "$draft" != true ] || missing+=("it is a draft: once the user asked to ship it, run forge pr ready $pr")
-held=$(hold_labels "$view")
+held=$(hold_labels "$view") || exit 2
 [ -z "$held" ] || missing+=("it is labelled $held: it does not merge until the label is removed")
 # `forge pr merge --auto` merges at once only in these states, and otherwise turns auto-merge on, which the repo refuses.
 if [ "$auto" = false ] && [ $conflict = 0 ] && [ "$draft" != true ]; then

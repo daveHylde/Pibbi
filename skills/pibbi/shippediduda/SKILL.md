@@ -13,8 +13,8 @@ Zero-config: labels are the repo's business, a review bot is either a required c
 
 `/shippediduda [green|auto|draft|cleanup] [#PR] [extra guidance]`
 
-- **Mode**: the first word if it is exactly a mode, else `auto`.
-- **PR**: the next word if it is `#123` or a number, whoever authored it. Else the current branch's open PR. Else this run opens one.
+- **Mode**: a word that is exactly `green`, `auto`, `draft` or `cleanup`, on either side of the PR number. No mode word means `auto`. A word that looks like a mistyped mode (within one edit of a mode name, e.g. `gren` or `autoo`) → ask which was meant; never read it as `auto`.
+- **PR**: a word that is `#123` or a number, whoever authored it. Else the current branch's open PR. Else this run opens one.
 - **Guidance**: the rest.
 
 | Mode    | Runs       | Ends                                                                                        |
@@ -144,21 +144,21 @@ Each pass through 1–5 is a round. **Green mode ends here**: step 12, without m
 
 ## 9. Mark ready and choose the merge path (default and auto)
 
-1. **Risk and holds.** Read the repo's own list of risky kinds of change, if it has one (Jobbi lists production, databases, login and access, secrets and data deletion). A matching diff gets `needs-human` on the PR (`forge pr edit <n> --add-label needs-human`) and one line in the report and a PR comment (`forge pr comment <n> --body "Needs human: <risk>"`) saying what is risky. `on-hold` or `merge-later` stops the run: say which label and why. `needs-human` stays until the human verification approves it; the merge check holds it for that round, and neither path merges while it is on.
+1. **Risk and holds.** Read the repo's own list of risky kinds of change, if it has one (Jobbi lists production, databases, login and access, secrets and data deletion). A matching diff gets `needs-human` on the PR (`forge pr edit <n> --add-label needs-human`) and one line in the report and a PR comment (`forge pr comment <n> --body "Needs human: <risk>"`) saying what is risky — unless the PR already carries a recorded approval whose change still matches (the verify round's `<change>` id, kept by `merge-check.sh --approved` or `ready-gate.sh --approved` in the train's state dir): skip relabelling while it matches, so approval does not loop. `on-hold` or `merge-later` stops the run: say which label and why. `needs-human` stays until the human verification approves it; the merge check holds it for that round, and neither path merges while it is on.
 2. **Ready.** Only now, under the default or auto's explicit shipping request, mark a draft ready: `forge pr ready <n>`. `green` and `draft` never reach this step.
 3. **Re-check one head** (`forge pr view <n> --json headRefOid,isDraft,state,mergeable,mergeStateStatus,reviewDecision`): open, not a draft; CI green (8.1, a network error follows [`FAILURES.md`](FAILURES.md#ci), never a state); zero unresolved threads and no named blocker; no unhandled feedback (8.2), `reviewDecision` isn't `CHANGES_REQUESTED`; the review bot is done; `mergeable` is `MERGEABLE`, `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`. A failing line → [`FAILURES.md`](FAILURES.md#merge-gate), then check again. Each gate round counts.
-4. **Choose.** Run `<skill dir>/merge-check.sh <n>` from the repo's checkout. Exit 0, `merge #N` → the direct merge in step 10; exit 0, `merged #N` → cleanup in step 10; exit 3, `train #N` → the train path in step 10. Exit 1 names a hold: say why. For `needs-human`, run the verify round and return here only after its approval removed the label; other holds stop the run. Exit 2 is an error, not a merge verdict.
+4. **Choose.** Run `<skill dir>/merge-check.sh [--approved <change>] <n>` from the repo's checkout, passing the verify round's `<change>` id after an approval. Exit 0, `merge #N <sha>` → the direct merge in step 10 of exactly that SHA; exit 0, `merged #N` → cleanup in step 10; exit 3, `train #N` → the train path in step 10. Exit 1 names a hold: say why. A `needs-human` hold names the change id (`run your verify round on change <id>`): run the verify round on that id and return here only after its approval removed the label, passing `--approved <id>` so the approval is tied to the change David saw; other holds stop the run. Exit 2 is an error, not a merge verdict.
 
 ## 10. Merge and clean up (default and auto)
 
-- **Direct (`merge #N`: no train holds its lock).** Merge it here:
+- **Direct (`merge #N <sha>`: no train holds its lock).** Merge exactly the SHA the check judged:
 
   ```bash
   message=$(forge pr squash-message <n>) && [ -n "$message" ] &&
-  forge pr merge <n> --squash --match-head-commit <headRefOid> --subject "${message%%$'\n'*}" --body-file - <<<"${message#*$'\n\n'}"
+  forge pr merge <n> --squash --match-head-commit <sha> --subject "${message%%$'\n'*}" --body-file - <<<"${message#*$'\n\n'}"
   ```
 
-  A message that cannot be read or is empty → stop and report it: the default quotes the commits, and a `[skip ci]` in one skips CI on `<default>`. Squash disallowed (`forge repo view --json squashMergeAllowed`) → the allowed method, without the message. A refusal means a push landed after the gate: back to step 9. No `--delete-branch`: cleanup checks out nothing in the main checkout. Done when `state` is `MERGED`.
+  `<sha>` is the head `merge-check.sh` printed after `ci-green.sh` judged it green; never substitute a newer head. A message that cannot be read or is empty → stop and report it: the default quotes the commits, and a `[skip ci]` in one skips CI on `<default>`. Squash disallowed (`forge repo view --json squashMergeAllowed`) → the allowed method, without the message. A refusal means a push landed after the gate: back to step 9. No `--delete-branch`: cleanup checks out nothing in the main checkout. Done when `state` is `MERGED`.
 - **Train (`train #N`).** Run `<merge-train skill dir>/ready-gate.sh <n>`; it re-checks CI, threads, holds, conflict and mergeability for one head SHA, then queues the PR. Its exit 1 or 4 names why nothing queued: fix it or run the verify round, then return to step 9; exit 2 is an error. On exit 0 read `forge pr view <n> --json state,mergeCommit`: `MERGED` → cleanup below; still open → the train owns it. Report the PR as queued and do not clean up yet; when the train reports it merged, do the cleanup below. The tab stays open.
 
 Once `state` is `MERGED`, follow [`CLEANUP.md`](CLEANUP.md) now, not only in cleanup mode: check and close its issues, pull the main checkout, stop dev servers, remove the worktree and branch, and remove the session's machine label while leaving Status and the tab open. Report the merge and cleanup in a few lines.
