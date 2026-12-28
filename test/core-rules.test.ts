@@ -1,17 +1,19 @@
 /**
- * Core rules in a subagent: pi-subagents marks every subagent prompt with `<active_agent name="…"/>`,
- * and a subagent carries only the rules about doing the work itself, not the ones about orchestrating it.
+ * Core rules: which sections a main session and a subagent carry, and the per-request
+ * guarantee (#804) — before_provider_request puts back any enabled rule missing from
+ * the text actually sent to the model, on the first request, after a provider switch
+ * and after compaction, and warns the user.
  */
 import { test } from "node:test";
 import { expect } from "./expect.ts";
 import coreRules, { CORE_RULES, disabledRuleGaps, dispatchTierLine, SUBAGENT_RULES } from "../extensions/core-rules.ts";
 
 function runWith(customPrompt?: string, agentsMd?: string, settings: Record<string, unknown> = {}): Record<string, string> {
-	let handler: Function | undefined;
-	coreRules({ getSettings: () => settings, on: (_event, fn) => (handler = fn) });
+	const handlers: Record<string, Function> = {};
+	coreRules({ getSettings: () => settings, on: (event, fn) => (handlers[event] = fn) });
 	const contextFiles = agentsMd === undefined ? [] : [{ path: "/home/u/.pi/agent/AGENTS.md", content: agentsMd }];
 	const options = { sections: { pibbi_one_slice: "stale copy" } as Record<string, string>, contextFiles, customPrompt };
-	handler?.({ systemPromptOptions: options });
+	handlers["before_agent_start"]?.({ systemPromptOptions: options });
 	return options.sections;
 }
 
@@ -46,7 +48,7 @@ test("the dispatch rule lists each tier the active profile declares, with its mo
 	expect(runWith(undefined, undefined, providerless).pibbi_subagent_dispatch).toBe(shipped);
 });
 
-const RULES_LIMIT_BYTES = 6300;
+const RULES_LIMIT_BYTES = 6800;
 
 test(`the always-on rule context stays under ${RULES_LIMIT_BYTES} B`, () => {
 	expect(Buffer.byteLength(rendered(), "utf8") < RULES_LIMIT_BYTES).toBe(true);
@@ -104,4 +106,211 @@ test("a disabled rule the global AGENTS.md does not state is a gap; one it state
 	// An opt-in rule left off is off by design: disabling it too is no gap, unless the settings opt into it.
 	expect(disabledRuleGaps({ pibbi: { coreRules: { disabled: ["retro-notes"] } } }, "")).toEqual([]);
 	expect(disabledRuleGaps({ pibbi: { retroNotes: true, coreRules: { disabled: ["retro-notes"] } } }, "").length).toBe(1);
+});
+
+/** Fire the before_provider_request handler against a payload, capturing warnings. */
+function runProviderRequest(
+	payload: Record<string, unknown>,
+	settings: Record<string, unknown> = {},
+): { payload: Record<string, unknown>; warnings: string[] } {
+	const handlers: Record<string, Function> = {};
+	const warnings: string[] = [];
+	coreRules({ getSettings: () => settings, on: (event, fn) => (handlers[event] = fn) });
+	const ctx = { ui: { notify: (message: string) => warnings.push(message) } };
+	handlers["before_provider_request"]?.({ payload }, ctx);
+	return { payload, warnings };
+}
+
+/** The system text of a payload, across the serialized shapes, joined for marker checks. */
+function systemTextOf(payload: Record<string, unknown>): string {
+	const texts: string[] = [];
+	const collect = (content: unknown): void => {
+		if (typeof content === "string") texts.push(content);
+		else if (Array.isArray(content))
+			for (const block of content) {
+				if (block && typeof block === "object" && typeof (block as { text?: unknown }).text === "string")
+					texts.push((block as { text: string }).text);
+			}
+	};
+	collect(payload.system);
+	const messages = (payload.messages ?? payload.input) as unknown[] | undefined;
+	if (Array.isArray(messages))
+		for (const message of messages) {
+			if (!message || typeof message !== "object") continue;
+			const role = (message as { role?: unknown }).role;
+			if (role !== "system" && role !== "developer") continue;
+			collect((message as { content?: unknown }).content);
+		}
+	return texts.join("\n");
+}
+
+/** A payload whose provider built its own system prompt: no Pibbi sections in it. */
+function providerBuiltPayload(system: string): Record<string, unknown> {
+	return { model: "stub", messages: [{ role: "system", content: system }, { role: "user", content: "hello" }] };
+}
+
+/** A payload carrying every enabled rule's markers and the skill list, as a conforming request has. */
+function fullPayload(): Record<string, unknown> {
+	const sections = runWith();
+	const body = Object.entries(sections)
+		.map(([tag, text]) => "<" + tag + ">\n" + text + "\n</" + tag + ">")
+		.join("\n\n");
+	return providerBuiltPayload(body + "\n\n<available_skills>\n<name>tdd</name>\n</available_skills>");
+}
+
+/** Whether the normalized sent text carries the rule: its section tag or its body text. */
+function carries(sent: string, rule: (typeof CORE_RULES)[number]): boolean {
+	const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+	const text = norm(sent);
+	if (text.includes(norm("<" + rule.tag + ">"))) return true;
+	return text.includes(norm(rule.body));
+}
+
+test("before_provider_request: a payload missing an enabled rule gets it back and warns", () => {
+	const { payload, warnings } = runProviderRequest(providerBuiltPayload("You are a coding assistant."));
+	const sent = systemTextOf(payload);
+	for (const rule of CORE_RULES.filter((r) => !r.optIn)) expect(carries(sent, rule)).toBe(true);
+	expect(warnings.length).toBe(1);
+	expect(warnings[0]).toContain("core-rules:");
+	expect(warnings[0]).toContain("output-style");
+});
+
+test("before_provider_request: a payload already carrying every rule is left alone, no warning", () => {
+	const { payload, warnings } = runProviderRequest(fullPayload());
+	expect(warnings.length).toBe(0);
+	expect(systemTextOf(payload)).toBe(systemTextOf(fullPayload()));
+});
+
+test("before_provider_request: a second pass over the restored payload does not inject twice", () => {
+	const withSkills = providerBuiltPayload("You are a coding assistant.\n\n<available_skills>\n<name>tdd</name>\n</available_skills>");
+	const first = runProviderRequest(withSkills);
+	const second = runProviderRequest(first.payload);
+	expect(second.warnings.length).toBe(0);
+	const sent = systemTextOf(second.payload);
+	for (const rule of CORE_RULES.filter((r) => !r.optIn)) {
+		expect(sent.split("<" + rule.tag + ">").length - 1).toBe(1);
+	}
+});
+
+test("before_provider_request: a disabled rule is not re-added", () => {
+	const settings = { pibbi: { coreRules: { disabled: ["output-style"] } } };
+	const { payload, warnings } = runProviderRequest(providerBuiltPayload("You are a coding assistant."), settings);
+	const sent = systemTextOf(payload);
+	const outputStyle = CORE_RULES.find((r) => r.id === "output-style")!;
+	expect(carries(sent, outputStyle)).toBe(false);
+	expect(warnings.length).toBe(1);
+	expect(warnings[0]).not.toContain("output-style");
+});
+
+test("before_provider_request: an opt-in rule not opted in is not re-added; opted in and missing, it is", () => {
+	const retro = CORE_RULES.find((r) => r.id === "retro-notes")!;
+	const off = runProviderRequest(providerBuiltPayload("You are a coding assistant."));
+	expect(carries(systemTextOf(off.payload), retro)).toBe(false);
+
+	const on = runProviderRequest(providerBuiltPayload("You are a coding assistant."), { pibbi: { retroNotes: true } });
+	expect(carries(systemTextOf(on.payload), retro)).toBe(true);
+});
+
+test("before_provider_request: a subagent payload gets only the subagent rules", () => {
+	const subagentSystem = "Parent.\n\n<active_agent name=\"general-purpose\"/>\n\nTask.";
+	const { payload } = runProviderRequest(providerBuiltPayload(subagentSystem));
+	const sent = systemTextOf(payload);
+	for (const rule of CORE_RULES) {
+		if (SUBAGENT_RULES.has(rule.id)) expect(carries(sent, rule)).toBe(true);
+		else expect(carries(sent, rule)).toBe(false);
+	}
+});
+
+test("before_provider_request: core rules disabled entirely means no check, no warning", () => {
+	const { payload, warnings } = runProviderRequest(providerBuiltPayload("You are a coding assistant."), {
+		pibbi: { coreRules: { enabled: false } },
+	});
+	expect(warnings.length).toBe(0);
+	expect(systemTextOf(payload)).toBe("You are a coding assistant.");
+});
+
+test("before_provider_request: a missing skill list is warned about", () => {
+	const sections = runWith();
+	const body = Object.entries(sections)
+		.map(([tag, text]) => "<" + tag + ">\n" + text + "\n</" + tag + ">")
+		.join("\n\n");
+	const { warnings } = runProviderRequest(providerBuiltPayload(body));
+	expect(warnings.length).toBe(1);
+	expect(warnings[0]).toContain("skill list");
+});
+
+test("before_provider_request: provider switch shape (system as block array) is restored too", () => {
+	const payload: Record<string, unknown> = {
+		model: "stub",
+		system: [{ type: "text", text: "You are a coding assistant." }],
+		messages: [{ role: "user", content: "hello" }],
+	};
+	const { warnings } = runProviderRequest(payload);
+	expect(warnings.length).toBe(1);
+	const sent = systemTextOf(payload);
+	for (const rule of CORE_RULES.filter((r) => !r.optIn)) expect(carries(sent, rule)).toBe(true);
+});
+
+test("before_provider_request: after compaction (system text replaced by a summary) rules are restored", () => {
+	const compacted = providerBuiltPayload(
+		"## Goal\nImplement feature X.\n\n## Progress\n- [x] Started.\n\n<available_skills>\n<name>tdd</name>\n</available_skills>",
+	);
+	const { payload, warnings } = runProviderRequest(compacted);
+	expect(warnings.length).toBe(1);
+	const sent = systemTextOf(payload);
+	for (const rule of CORE_RULES.filter((r) => !r.optIn)) expect(carries(sent, rule)).toBe(true);
+	expect(sent).toContain("Implement feature X.");
+});
+
+test("before_provider_request: a payload with no system text is left alone", () => {
+	const { payload, warnings } = runProviderRequest({ model: "stub", messages: [{ role: "user", content: "hello" }] });
+	expect(warnings.length).toBe(0);
+	expect(payload.messages).toEqual([{ role: "user", content: "hello" }]);
+});
+
+test("the wizard-hands rule ships in the main session and not in a subagent", () => {
+	const rule = CORE_RULES.find((r) => r.id === "wizard-hands");
+	expect(rule).toBeDefined();
+	expect(rule!.tag).toBe("pibbi_wizard_hands");
+	expect(SUBAGENT_RULES.has("wizard-hands")).toBe(false);
+	expect("pibbi_wizard_hands" in runWith()).toBe(true);
+	expect("pibbi_wizard_hands" in runWith("Parent.\n\n<active_agent name=\"general-purpose\"/>\n\nTask.")).toBe(false);
+	expect(rule!.markers.length > 0).toBe(true);
+});
+
+
+test("before_provider_request: a system block array with no text block gets a new one", () => {
+	// extractSystemTexts finds text in the system message; appendToFirstSystemText
+	// tries payload.system first, finds an array with no text block, and pushes one.
+	const payload: Record<string, unknown> = {
+		model: "stub",
+		system: [{ type: "image", source: "data:..." }],
+		messages: [
+			{ role: "system", content: "You are a coding assistant." },
+			{ role: "user", content: "hello" },
+		],
+	};
+	const { warnings } = runProviderRequest(payload);
+	expect(warnings.length).toBe(1);
+	const system = payload.system as Array<{ type?: string; text?: string }>;
+	expect(system.some((b) => typeof b.text === "string")).toBe(true);
+});
+
+test("before_provider_request: a non-text system field falls through to the messages", () => {
+	// append returns undefined for a non-string, non-array system field, so the
+	// injection lands in the system message instead.
+	const payload: Record<string, unknown> = {
+		model: "stub",
+		system: 12345,
+		messages: [
+			{ role: "system", content: "You are a coding assistant." },
+			{ role: "user", content: "hello" },
+		],
+	};
+	const { warnings } = runProviderRequest(payload);
+	expect(warnings.length).toBe(1);
+	const messages = payload.messages as Array<{ role?: string; content?: unknown }>;
+	const content = messages[0].content as string;
+	expect(typeof content).toBe("string");
+	expect(content.length > "You are a coding assistant.".length).toBe(true);
 });

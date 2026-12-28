@@ -34,6 +34,7 @@ const EXPECTED_SECTIONS: Record<string, string> = {
 	pibbi_main_thread_writes: "Main decides and writes code",
 	pibbi_one_slice: "Scope a session to one ticket or vertical slice",
 	pibbi_human_steps: "becomes a `ready-for-human` issue",
+	pibbi_wizard_hands: "goes through `wizard_start`",
 	pibbi_live: "Right before a live change, recheck blockers and locks",
 	pibbi_smallest_change: "No abstraction, option or \"for later\" code",
 };

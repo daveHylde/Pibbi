@@ -1,0 +1,7 @@
+### Added
+
+- **A core rule sends anything needing the user's hands through `wizard_start` (#804).** A step only the user can do (a secret, a login, a dashboard, an approval, a hardware key, a check by eye) could be handed over as a command to copy out of the chat. The new `wizard-hands` rule (`pibbi_wizard_hands` section) sends it through `wizard_start` (or `/wizard <goal>`), never as a command or a list of steps in the chat; until now only the wizard skill's own text said so, which an agent reads only once it has opened the skill. Verified by `test/core-rules.test.ts` and `smoke.ts`.
+
+### Fixed
+
+- **Core rules are checked on every request, not only at session start (#804).** The rules were injected once in `before_agent_start`; a provider switch does not rebuild the prompt, compaction does not re-fire it, and a provider that builds its own system prompt can drop the sections, so a long session could lose them silently. A `before_provider_request` handler now re-checks the text actually sent on every request — first, after a switch, after compaction — puts back any enabled rule whose section tag or body is missing, and warns the user (naming the rule, never the prompt text). A missing skill list is warned about; it is Pi's own section and cannot be rebuilt from the extension. A transport that never fires the hook cannot be reached from the extension. Verified by `test/core-rules.test.ts`.

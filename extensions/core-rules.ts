@@ -33,8 +33,18 @@
  * carries only SUBAGENT_RULES: the rules about doing the work, not the ones
  * about orchestrating it, which only the main session acts on.
  *
+ * Sections are set once in `before_agent_start`, but a provider switch does not
+ * rebuild the prompt, compaction does not re-fire it, and a provider that builds
+ * its own system prompt can drop the sections. A `before_provider_request`
+ * handler therefore re-checks the text actually sent on every request — first,
+ * after a switch, after compaction — puts back any enabled rule whose section tag
+ * or body is missing, and warns the user (naming the rule, never the prompt text). It cannot
+ * reach a transport that never fires the hook, and it warns about a missing skill
+ * list without rebuilding it (Pi's own section, built from the loaded skills).
+ *
  * The interfaces below mirror the host extension API this file uses
- * (`pi.on("before_agent_start")`, `event.systemPromptOptions`, `pi.getSettings()`)
+ * (`pi.on("before_agent_start")`, `pi.on("before_provider_request")`,
+ * `event.systemPromptOptions`, `event.payload`, `pi.getSettings()`)
  * so the file typechecks without the host package installed.
  */
 
@@ -56,9 +66,18 @@ interface BeforeAgentStartEvent {
 	systemPromptOptions: SystemPromptOptions;
 }
 
+interface BeforeProviderRequestEvent {
+	payload: unknown;
+}
+
+interface ProviderRequestContext {
+	ui: { notify(message: string, type?: string): void };
+}
+
 interface PiLike {
 	getSettings(): Record<string, unknown>;
 	on(event: "before_agent_start", handler: (event: BeforeAgentStartEvent) => void): void;
+	on(event: "before_provider_request", handler: (event: BeforeProviderRequestEvent, ctx: ProviderRequestContext) => void): void;
 }
 
 export interface CoreRule {
@@ -188,6 +207,16 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Manual steps go in ready-for-human issues",
 		markers: ["ready-for-human"],
 		body: "Work only the user can do (prod commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (add a missing label) before session end: title the action, body checklist and source spec/PR; link it in the final reply. A `ready-for-agent` issue that turns human-only moves to `ready-for-human`, commenting why.",
+	},
+	{
+		id: "wizard-hands",
+		tag: "pibbi_wizard_hands",
+		title: "Anything needing the user's hands goes through wizard_start",
+		markers: ["needs the user's hands goes through wizard_start", "never as a command or a list of steps in the chat"],
+		body: [
+			"Anything that needs the user's hands — a secret, a login, a dashboard, an approval, a hardware key, a check by eye — goes through `wizard_start` (or `/wizard <goal>`), never as a command to copy out of the chat or a list of steps in the chat.",
+			"A step you can do yourself, you do yourself. The wizard skill's own text says the same; this rule puts it in every session's instructions, not only in the skill an agent opens once.",
+		].join("\n"),
 	},
 	{
 		id: "smallest-change",
@@ -329,6 +358,65 @@ export function activeSections(
 	return true;
 }
 
+/** Whether a rule reached the text sent to the model: its section tag or its body text is there. */
+function rulePresent(rule: CoreRule, sent: string, tierLine: string): boolean {
+	if (sent.includes(normalize(`<${rule.tag}>`))) return true;
+	const body = rule.id === "subagent-dispatch" && tierLine !== "" ? `${rule.body}\n${tierLine}` : rule.body;
+	return sent.includes(normalize(body));
+}
+
+/** Every system-prompt text in a provider payload, across the serialized shapes Pi's providers use. */
+function extractSystemTexts(payload: Record<string, unknown>): string[] {
+	const texts: string[] = [];
+	const collect = (content: unknown): void => {
+		if (typeof content === "string") texts.push(content);
+		else if (Array.isArray(content))
+			for (const block of content) if (isRecord(block) && typeof block.text === "string") texts.push(block.text);
+	};
+	collect(payload.system);
+	const messages = payload.messages ?? payload.input;
+	if (Array.isArray(messages))
+		for (const message of messages) {
+			if (!isRecord(message)) continue;
+			if (message.role !== "system" && message.role !== "developer") continue;
+			collect(message.content);
+		}
+	return texts;
+}
+
+/** Append text to the first system-prompt field of a provider payload, matching extractSystemTexts. */
+function appendToFirstSystemText(payload: Record<string, unknown>, text: string): boolean {
+	const append = (content: unknown): unknown => {
+		if (typeof content === "string") return `${content}\n\n${text}`;
+		if (Array.isArray(content)) {
+			const last = [...content].reverse().find((block) => isRecord(block) && typeof block.text === "string");
+			if (isRecord(last)) last.text = `${last.text}\n\n${text}`;
+			else content.push({ type: "text", text });
+			return content;
+		}
+		return undefined;
+	};
+	if (payload.system !== undefined) {
+		const next = append(payload.system);
+		if (next !== undefined) {
+			payload.system = next;
+			return true;
+		}
+	}
+	const messages = payload.messages ?? payload.input;
+	if (Array.isArray(messages))
+		for (const message of messages) {
+			if (!isRecord(message)) continue;
+			if (message.role !== "system" && message.role !== "developer") continue;
+			const next = append(message.content);
+			if (next !== undefined) {
+				message.content = next;
+				return true;
+			}
+		}
+	return false; // coverage-ignore: the handler returns early when no system text exists, so this is defensive
+}
+
 export default function coreRulesExtension(pi: PiLike): void {
 	pi.on("before_agent_start", (event) => {
 		const options = event?.systemPromptOptions;
@@ -351,5 +439,57 @@ export default function coreRulesExtension(pi: PiLike): void {
 				delete options.sections[rule.tag];
 			}
 		}
+	});
+
+	// Per-request guarantee (#804): before_agent_start sets the sections once, but
+	// a provider switch does not rebuild the prompt and compaction does not re-fire
+	// it, and a provider that builds its own system prompt (a bridge, a preset) can
+	// drop the sections entirely. before_provider_request fires on every request —
+	// first, after a switch, after compaction — and sees the text actually sent, so
+	// this is where a missing enabled rule is put back and the user warned. The
+	// payload text is the authority: dedup's context files may have been compacted
+	// away, so the check runs against the payload, not the context files. Boundaries:
+	// a transport that never fires this hook cannot be reached from the extension,
+	// and the skill list is Pi's own section — this hook warns about it but cannot
+	// rebuild it, not having the loaded skills.
+	pi.on("before_provider_request", (event, ctx) => {
+		const payload = event?.payload;
+		if (!isRecord(payload)) return;
+
+		const systemTexts = extractSystemTexts(payload);
+		if (systemTexts.length === 0) return;
+		const sent = normalize(systemTexts.join("\n"));
+
+		const settings = resolveSettings(pi.getSettings());
+		if (!settings.enabled) return;
+
+		const role = activeRole();
+		const subagent = sent.includes(normalize(SUBAGENT_MARKER));
+		const tierLine = dispatchTierLine(activeProfile(pi.getSettings()));
+
+		const missing: string[] = [];
+		const injections: string[] = [];
+		for (const rule of CORE_RULES) {
+			if (subagent && !SUBAGENT_RULES.has(rule.id)) continue;
+			// Empty context: the payload text, not the context files, decides here.
+			if (!activeSections(rule, settings, "", role)) continue;
+			if (rulePresent(rule, sent, tierLine)) continue;
+			const body = rule.id === "subagent-dispatch" && tierLine !== "" ? `${rule.body}\n${tierLine}` : rule.body;
+			injections.push(`<${rule.tag}>\n${body}\n</${rule.tag}>`);
+			missing.push(rule.id);
+		}
+
+		const skillsMissing = !sent.includes(normalize("<available_skills>"));
+		if (missing.length === 0 && !skillsMissing) return;
+
+		if (injections.length > 0) appendToFirstSystemText(payload, injections.join("\n\n"));
+
+		// Name what was restored, never the prompt text or any secret in it.
+		const restored = missing.length > 0 ? `core rule(s) re-added: ${missing.join(", ")}` : "";
+		const skills = skillsMissing ? "skill list missing from the request (Pi's own section; not re-addable here)" : "";
+		ctx.ui.notify(
+			`core-rules: the request to the model was missing ${[restored, skills].filter(Boolean).join("; ")}.`,
+			"warning",
+		);
 	});
 }
