@@ -179,6 +179,13 @@ test("without /proc the update succeeds, lists the recorded sessions and says th
 	]);
 });
 
+test("the command of this checkout reports a failed update and exits with it", () => {
+	const m = machine("exit 1");
+	const run = spawnSync(join(PACKAGE_ROOT, "scripts", "bin", "pibbi-update"), { encoding: "utf8", env: { ...process.env, ...m.env } });
+	assert.equal(run.status, 1, run.stderr);
+	assert.match(run.stdout, /^UPDATE FAILED: `pi update` exited with 1\. /);
+});
+
 test("the command runs from a link on an npm install, under node_modules, and exits with the update's result", () => {
 	const m = machine("exit 0");
 	const installed = join(m.dir, "node_modules", "pibbi");
