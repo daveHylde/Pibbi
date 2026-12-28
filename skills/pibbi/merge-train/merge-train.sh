@@ -10,7 +10,6 @@
 #     on one head);
 #   - stays BLOCKED with no check failing or running for 3 rounds (review or threads open);
 #   - is labelled needs-human: a human verifies it first, then the label comes off;
-#   - is labelled on-hold or merge-later: it may not merge until the label comes off;
 #   - is a draft: it is not finished.
 # Pulled and merged PRs are lines in that log, and status.json's last_pulled and last_merged.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
@@ -126,7 +125,6 @@ while :; do
   fi
   queued=$(jq -r '.[] | select(.autoMergeRequest != null) | "\(.number) \(.mergeStateStatus) \(.headRefOid)"' <<<"$prs")
   held=$(jq -r '.[] | select(.autoMergeRequest != null) | select([.labels[]?.name | ascii_downcase] | index("needs-human")) | .number' <<<"$prs")
-  parked=$(jq -r '.[] | select(.autoMergeRequest != null) | . as $p | [.labels[]?.name | ascii_downcase | select(. == "on-hold" or . == "merge-later")] | select(length > 0) | "\($p.number) \(join(", "))"' <<<"$prs")
   drafts=$(jq -r '.[] | select(.autoMergeRequest != null and .isDraft) | .number' <<<"$prs")
   ci=() pulled=()
 
@@ -152,8 +150,6 @@ while :; do
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
     [ "$mss" = DIRTY ] || rm -f "$state/dirty-$n"
     if grep -qx "$n" <<<"$held"; then pull "$n" "it is labelled needs-human: a human verifies it first" "approved"; continue; fi
-    why=$(sed -n "s/^$n //p" <<<"$parked")
-    if [ -n "$why" ]; then pull "$n" "it is labelled $why: it may not merge yet" "the label is off"; continue; fi
     if grep -qx "$n" <<<"$drafts"; then pull "$n" "it is a draft" "ready"; continue; fi
     if [ -n "${unread[$n]:-}" ]; then in_flight=1; continue; fi
     if [ "$mss" = DIRTY ]; then

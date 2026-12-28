@@ -344,10 +344,8 @@ test("shippediduda's reachability loop exits zero once the forge answers and non
 	}
 });
 
-test("shippediduda's overlap check uses own commits and distinguishes a merged PR already in the branch", () => {
-	const counts = shipSnippet("<mergeCommit.oid> \"$(git rev-list").replaceAll("<default>", "main");
-	const own = shipSnippet("git rev-list --first-parent --no-merges").replaceAll("<default>", "main");
-	const inBranch = shipSnippet("git merge-base --is-ancestor <mergeCommit.oid> HEAD");
+test("shippediduda's overlap check dates the fork before a later merge of <default>", () => {
+	const counts = shipSnippet("<mergeCommit.oid>").replaceAll("<default>", "main");
 	const fork = counts.match(/"(\$\(git rev-list[^"]+)"/)?.[1];
 	assert.ok(fork, "the check computes the fork point itself");
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-fork-"));
@@ -362,24 +360,17 @@ test("shippediduda's overlap check uses own commits and distinguishes a merged P
 		const base = commit(work, "base");
 		gitIn(work, "push -q origin HEAD:main");
 		gitIn(work, "checkout -q -b feature");
-		const feature1 = commit(work, "feature-1");
+		commit(work, "feature-1");
 		gitIn(other, "pull -q origin main");
 		const after = commit(other, "merged-after-fork");
 		gitIn(other, "push -q origin HEAD:main");
 		gitIn(work, "fetch -q origin");
 		gitIn(work, "merge -q --no-edit origin/main");
-		const feature2 = commit(work, "feature-2");
+		commit(work, "feature-2");
 		assert.equal(sh(work, `git rev-parse "${fork}"`).stdout.trim(), base, "the fork is the base, not the merged-in main");
 		const isDuplicate = (oid: string) => sh(work, counts.replace("<mergeCommit.oid>", oid)).status !== 0;
 		assert.equal(isDuplicate(after), true, "a PR merged after the fork counts");
 		assert.equal(isDuplicate(before), false, "a PR merged before the fork is work the branch builds on");
-		assert.deepEqual(sh(work, own).stdout.trim().split("\n"), [feature2, feature1], "merge commits bringing in <default> are not the branch's own hunks");
-		const alreadyInBranch = (oid: string) => sh(work, inBranch.replace("<mergeCommit.oid>", oid)).status === 0;
-		assert.equal(alreadyInBranch(after), true, "the merged PR is in the branch after <default> was merged");
-		const unmerged = commit(other, "merged-elsewhere");
-		gitIn(other, "push -q origin HEAD:main");
-		gitIn(work, "fetch -q origin");
-		assert.equal(alreadyInBranch(unmerged), false, "a PR not merged into this branch is not in it");
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

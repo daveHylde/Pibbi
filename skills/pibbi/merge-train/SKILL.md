@@ -6,8 +6,8 @@ description: "Land several PRs in one repo one at a time when main requires up-t
 The **train** is `merge-train.sh` beside this file: a script, no model, that lands the open PRs of a GitHub or Gitea
 repo that have auto-merge on, one at a time. Each round (every 60 s) it brings the oldest BEHIND PR level with main, but only while no other
 queued PR has CI running, so every PR merges on its own green run instead of racing the others back behind main.
-A queued PR labelled `needs-human` (a human verifies it before it merges), `on-hold` or `merge-later` is pulled at once:
-queue it again once the label is off. So is a queued draft: queue it again once it is ready.
+A queued PR labelled `needs-human` (a human verifies it before it merges) is pulled at once: queue it again once
+the human approves and the label is off. So is a queued draft: queue it again once it is ready.
 
 ## 1. Queue a PR
 
@@ -34,8 +34,8 @@ It prints one line whose first word is the outcome, and exits with that outcome'
 
 | Exit | Stdout | When | Then |
 |---|---|---|---|
-| 0 | `queued #N` | ready: CI green, no unresolved thread, no conflict, not a draft, and no hold label | with auto-merge off, it merged at once; with auto-merge on, the train lands it |
-| 1 | `not-ready #N: …` | it lists what is missing, including `on-hold` or `merge-later` | fix it or remove the label, run the gate again |
+| 0 | `queued #N` | ready: CI green, no unresolved thread, no conflict, not a draft, and no `needs-human` | the train lands it |
+| 1 | `not-ready #N: …` | it lists what is missing | fix it, run the gate again |
 | 4 | `verify #N: … on change <change>` | the PR, an issue it closes or its spec issue (`spec/<n>-…`) has `needs-human` | run your verify round; nothing was queued |
 | 2 | (stderr) | bad arguments, or the forge or the queue failed | read the error |
 
@@ -89,7 +89,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 
 ## 3. Act on its log
 
-- **merged #N**: the work is done. The author's shipping session follows `shippediduda`'s [`CLEANUP.md`](../shippediduda/CLEANUP.md): check its issues, remove the author's worktree and local/remote branches (`wt remove`, `-D` after a squash merge), remove the session's machine label with CLEANUP's other-session guard, and report briefly. The tab stays open.
+- **merged #N**: the work is done. Remove the author's worktree (`wt remove`, `-D` after a squash merge).
 - **#N could not be read for 5 rounds**: a queued PR the forge does not answer for holds up those behind it. The train
   keeps trying; look at the error it quotes.
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): its author owns the branch again, fixes
@@ -99,5 +99,4 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
   - it conflicts with main (on Gitea, seen in two rounds in a row, as it says the same while still checking): merge
     main and resolve;
   - blocked with no check failing or running for 3 rounds: a required review or an unresolved thread. Look before
-    handing back; a missing approval may be yours or the user's to give;
-  - labelled `needs-human`, `on-hold` or `merge-later`: say which label holds it; it merges only after the label is off.
+    handing back; a missing approval may be yours or the user's to give.

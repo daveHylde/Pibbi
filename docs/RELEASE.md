@@ -87,7 +87,8 @@ Every release repeats the check the smoke covers:
    (`PI_CODING_AGENT_DIR=/tmp/pibbi-check pi install git:github.com/daveHylde/Pibbi@<previous>`).
 2. Edit a Pibbi setting there (`pibbi.role`, a disabled rule) — the kind of edit
    a user makes.
-3. Update (`pi update --extensions`) and start a fresh session.
+3. Update (`pi update --extensions`, not `pibbi-update`: the previous version may
+   have none, and nothing links it for a scratch directory) and start a fresh session.
 4. Expect the "Extension Updates" block with the new entry, and a settings file
    unchanged apart from Pi's own bookkeeping (`extensionChangelogVersions`).
 5. Expect every piece still load: `/pibbi role`, `/pibbi profile`,
