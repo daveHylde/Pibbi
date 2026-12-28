@@ -671,6 +671,19 @@ test("a /tmp full of old files warns once until it has been well below full, and
 	assert.equal(wakes().length, 2);
 });
 
+test("a command that writes to another tmpfs while /tmp is nearly full is not stopped", scoped, async (t) => {
+	const tmp = fakeTmp(t);
+	tmp.old = 9300 * 1024;
+	const other = mkdtempSync("/dev/shm/pibbi-test-");
+	t.after(() => rmSync(other, { recursive: true, force: true }));
+	const { session, bash, wakes } = await talkingSession();
+	const result = await run(`${write(`${other}/big`, 5000)}; ${write(`${tmp.folder}/small`, 100)}; sleep 4; echo over`, { tool: bash });
+	await session.waitForIdle();
+	assert.equal(result.text, "over\n");
+	assert.equal(wakes().length, 1, `${wakes()}`);
+	assert.ok(wakes()[0].includes(WARNING), wakes()[0]);
+});
+
 test("where /tmp is no tmpfs, or is not there, nothing is stopped or told", scoped, async (t) => {
 	const tmp = fakeTmp(t, { type: 0xef53 });
 	const { bash, wakes } = await talkingSession();

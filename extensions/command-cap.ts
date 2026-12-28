@@ -364,12 +364,14 @@ function watchScope(unit: string, dir: string, cap: Cap) {
 			looks.push({ tmp, own: { bytes, files: (slab - startSlab) / SLAB_PER_FILE } });
 			if (looks.length > WINDOW + 1) looks.shift();
 		},
-		// More than half of what /tmp grew, as `shmem` counts every tmpfs, and a tenth of all it has room for.
+		// More than half of what /tmp grew, and a tenth of all it has room for. `shmem` counts every tmpfs, so a command
+		// that grew far more than /tmp did wrote elsewhere, as in /dev/shm: not clearly this one.
 		fills(resource: keyof Use, total: number) {
 			const first = looks[0]!;
 			const last = looks.at(-1)!;
 			const grown = last.tmp[resource] - first.tmp[resource];
-			return grown > 0 && last.own[resource] - first.own[resource] > grown / 2 && last.own[resource] >= total / 10;
+			const made = last.own[resource] - first.own[resource];
+			return made > grown / 2 && made < grown * 2 && last.own[resource] >= total / 10;
 		},
 		stopFilling(message: string) {
 			stop(message);
