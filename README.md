@@ -174,6 +174,7 @@ Everything personal lives in `pibbi-host.json` in the agent dir (see
 | `lazyGroups` | The groups that start undeclared (replaces the default set). |
 | `toolGroups` | Extra groups for tools Pibbi does not ship: `{ "name": { "tools": ["x_*"], "about": "…" } }`. |
 | `descriptions` / `guidelines` | Short descriptions and rule bullets for any tool; they win over Pibbi's. |
+| `slimAutoSync` | Set to `false` to disable automatic slim-sync; `/slim-sync` still runs it on demand. |
 
 **Drift.** Pibbi ships `config/slim-baseline.json`, hashes of the upstream text
 slim shortens. When a Pi or package update changes that text, slim writes
@@ -191,7 +192,7 @@ and exits 2 without running, and does not count towards its set's cooldown.
 The fix is automatic, so it stays quiet; slim notifies only when it cannot act:
 from a plain package install (it only reports the drift), when a retry stayed
 dirty after the cooldown (it asks for `/slim-sync`), or when the fix cannot
-start. `/slim-sync` runs it on demand; its log is
+start. A failed run removes its worktree and local branch. `/slim-sync` runs it on demand; its log is
 `~/.local/state/slim-sync.log`. A leftover `slim.ts` in the agent dir's
 `extensions/` is a twin `/pibbi doctor` names: delete it.
 
@@ -571,6 +572,14 @@ main session and every subagent, `isolated` ones too ([`extensions/command-cap.t
 - Aborting or timing out a command, or interrupting a wizard step, ends everything in its scope, also a process that
   left its process group.
 - A command inside a capped command shares that cap. A heavy job has a scope of its own.
+- While such a command runs, Pi looks every second at how full `/tmp` is, in bytes and in files, where it is a tmpfs.
+  At 90% of either, a command that in the last 10 seconds made more than half of the growth, and took at least a quarter
+  of the room there was, is stopped, as at a cap. What its heavy jobs write counts as its own. Its result (or its
+  session, see below) and a gate check or wizard step say that it was filling `/tmp`. Its files stay, for you or the
+  agent to delete.
+- With no such command, nothing is stopped, and each session with a bash tool command running gets one warning, until
+  `/tmp` has been below 85% again. It is delivered like the background stop's message below. A gate check, a wizard step
+  or a `!` command can be stopped but gives no warning. A command of another Pi process is judged by that process.
 - A command left in the background is stopped at the cap too, and its session gets one message with the command and
   the limit: an idle session starts a turn on it, a working one reads it at its next step, without losing what it is
   doing. None for a command that ends by itself or that the session stops, or whose result already said so, and none
@@ -1784,9 +1793,11 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
   other protection rules do not show there.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
-- A merge closes the issues the pull request closes, dependencies first. Where
-  one of them depends on another, `pr merge --auto` names them in that order in
-  the merge message, and `--auto --rebase`, which writes none, is refused.
+- A merge closes the issues the pull request closes, dependencies first. `pr
+  merge --auto` names them in that order in the merge message: Gitea closes in
+  the message's order and never retries a refusal, so nothing is scheduled
+  when the order cannot be read or computed. `--auto --rebase`, which writes
+  no message, is refused where one depends on another.
 - Gitea has no sub-issues: a ticket carries `Part of #<spec>` and the spec
   depends on it. A spec's own tickets are not listed as its blockers.
 - Priority is at most one of the labels `priority:urgent`, `priority:high`,

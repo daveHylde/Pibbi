@@ -1547,7 +1547,7 @@ test("a later round of a ship still reviews when the branch turns the gate off, 
 	};
 	const unreadable = await ship();
 	unreadable.sh("chmod", ["000", "b.ts"]);
-	expect(await unreadable.verifyGate()).toContain("NOT VERIFIED");
+	expect(await unreadable.verifyGate()).toContain("not verified — git could not snapshot the working tree");
 	const off = await ship();
 	await off.settings({ ...passing, mode: "off" });
 	expect(await off.verifyGate()).toContain("re-reviewed");
@@ -1595,7 +1595,7 @@ test("a branch ahead of main never reads as \"no changes\": a lockfile-only diff
 	const unreadable = await gateHost(passing);
 	await unreadable.write("b.ts", "2\n");
 	unreadable.sh("chmod", ["000", "b.ts"]); // git cannot snapshot the working tree
-	expect(await unreadable.verifyGate()).toContain("NOT VERIFIED");
+	expect(await unreadable.verifyGate()).toContain("not verified — git could not snapshot the working tree");
 });
 
 // Lines sharing nothing with "2\n", so a rewrite of it counts every line.
@@ -3236,6 +3236,20 @@ test("task_done says a diff git cannot read is not verified, not \"no diff\"", a
 	h.gitFails = () => false;
 	await h.verify("");
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("task_done names the full temp directory when snapshot fails, not \"no diff\"", async () => {
+	const h = await gateHost(passing);
+	await h.write("a.ts", "2\n");
+	h.fullDir = tmpdir();
+	h.gitFails = (args) => args.includes("add");
+	await h.taskDone();
+	const message = h.messages.at(-1);
+	expect(message).toContain("not verified");
+	expect(message).toContain("the temp directory is full");
+	expect(message).toContain(tmpdir());
+	expect(message).not.toContain("no diff");
+	expect(h.usage.filter((u) => u.kind === "task_done").map((u) => u.name)).toEqual(["not verified"]);
 });
 
 test("after a round without a verdict, a diff git cannot read is not passed as nothing new", async () => {

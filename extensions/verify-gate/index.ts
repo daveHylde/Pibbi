@@ -178,7 +178,7 @@ const PROVER = "general-purpose";
 // check's arguments.
 // `full`: Standards + Spec forced (`/verify full` or mode full), for a re-review's reviewers too.
 // `unread`: git could not read the diff, so the round is not verified and nothing is run or reviewed.
-type Change = { unread?: boolean; root: string; base: string; files: string[]; lines: number; code: boolean; tests: string[]; reviewers: Reviewer[]; full: boolean; check: CheckConfig; state: string; baseHead?: string; head?: string; since?: string };
+type Change = { unread?: boolean; gap?: string; root: string; base: string; files: string[]; lines: number; code: boolean; tests: string[]; reviewers: Reviewer[]; full: boolean; check: CheckConfig; state: string; baseHead?: string; head?: string; since?: string };
 // A spent review round's reviewed state: the tree snapshot reviewed and the branch's fork point then (empty when
 // unknown: a marker line written before it kept them). `partial`: the branch had earlier unreviewed commits that review did not see
 // (`coversBranch`), so it is spent for the task's /verify but not for the branch: no marker, and verify_gate goes by the marker there is.
@@ -214,7 +214,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		const r = await pi.exec("env", [...vars, "git", ...args], { cwd, timeout: 60_000 }).catch(() => undefined);
 		return r && r.code <= ok ? r.stdout.trim() : undefined;
 	};
-	const snap = (root: string) => snapshot((args, env) => git(root, args, env));
+	const snap = (root: string) => snapshot((args, env) => git(root, args, env)).catch(() => undefined);
 	// What the gate keeps per branch, in the worktree's own git dir so it outlives the task and the session (a ship
 	// subagent on the same branch): the review marker (`pibbi-reviewed`) and the last full pass (`pibbi-full-pass`), one
 	// line per branch, so switching branches in one checkout keeps each. None for a detached HEAD or the default branch.
@@ -415,8 +415,14 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			const b = await fastForwarded(g, stored, upstream);
 			bases.set(root, b);
 			const state = await snap(root);
-			if (!state) notify(`verify-gate: could not snapshot ${root}; skipped`);
-			if (!state || state === b.tree || checked.get(root) === state) continue;
+			if (!state) {
+				const tempFull = await fullTemp("");
+				const gap = `git could not snapshot the working tree${tempFull ? `: the temp directory is full (${tempFull})` : ""}`;
+				notify(`verify-gate: ${gap} (${root})`);
+				out.push({ unread: true, gap, root, base: b.tree, files: [], lines: 0, code: false, tests: [], reviewers: [], full: full || mode === "full", check: b.check ?? {}, state: b.tree, baseHead: b.head, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
+				continue;
+			}
+			if (state === b.tree || checked.get(root) === state) continue;
 			const base = await mergeAdjusted(g, b.tree, b.head, upstream);
 			const numstat = await git(root, ["diff", "--numstat", "-z", "--no-renames", base, state]);
 			const diff = diffStat(numstat ?? "");
@@ -570,7 +576,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			: await exec("bash", ["-c", ...args], { cwd: c.root, timeout: cap, signal, capped: true });
 		if (r.aborted) return { command, ok: false, code: r.code, output: "", cancelled: true };
 		const out = `${r.stdout}\n${r.stderr}`.trim();
-		// Stopped at its cap: the command's, or the `heavy` job's, which heavy says on stderr.
+		// Stopped: at the command's cap or for filling /tmp, or at the `heavy` job's cap, which heavy says on stderr.
 		const byHeavy = r.code === 137 ? /^heavy: stopped: (.*)$/m.exec(r.stderr)?.[1] : undefined;
 		const stopped = r.stopped ?? (byHeavy && `Stopped: ${byHeavy}`);
 		// `heavy` gave up before running it: not the check's failure.
@@ -786,7 +792,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			const settled = await Promise.all(
 				todo.map(async (c) => {
 					if (c.unread) {
-						const gap = "git could not read the diff";
+						const gap = c.gap ?? "git could not read the diff";
 						return { root: c.root, verdict: "not verified" as const, checkFailed: false, reviewedNow: false, silent: false, partial: false, gap, unconfigured: false, stale: false, stalled: false, noVerdict: false, proveMissing: false, line: `${c.root}: ${gap}`, text: `### ${c.root}\n${gap}` };
 					}
 					checked.set(c.root, c.state);

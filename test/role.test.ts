@@ -227,7 +227,7 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	for (const suite of ["engineering", "productivity", "misc", "in-progress", "pibbi"]) {
 		assert.equal(skillAllowed(developer, { name: "any", suite }), true, suite);
 	}
-	for (const id of ["worktree-changes", "process-waits", "user-input", "output-style", "subagent-dispatch", "main-thread-writes", "one-slice", "live-changes", "human-steps", "smallest-change", "retro-notes"]) {
+	for (const id of ["worktree-changes", "process-waits", "user-input", "output-style", "subagent-dispatch", "main-thread-writes", "one-slice", "live-changes", "human-steps", "wizard-hands", "smallest-change", "retro-notes"]) {
 		assert.equal(ruleAllowed(developer, id, `pibbi_${id.replaceAll("-", "_")}`), true, id);
 	}
 	for (const id of ["icons", "lsp", "dap"]) assert.equal(extensionEnabled(developer, id), true, id);
@@ -247,6 +247,7 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	assert.equal(skillAllowed(designer, { name: "shippediduda", suite: "pibbi" }), false);
 	assert.equal(ruleAllowed(designer, "user-input", "pibbi_user_input"), true);
 	assert.equal(ruleAllowed(designer, "output-style", "pibbi_output_style"), true);
+	assert.equal(ruleAllowed(designer, "wizard-hands", "pibbi_wizard_hands"), true);
 	assert.equal(ruleAllowed(designer, "worktree-changes", "pibbi_worktree_changes"), false);
 	assert.equal(extensionEnabled(designer, "icons"), true);
 	for (const id of ["lsp", "dap"]) assert.equal(extensionEnabled(designer, id), false, id);
