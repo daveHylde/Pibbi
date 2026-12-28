@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -70,6 +70,26 @@ test("jobs go in arrival order across repos, and one that left is out", (t) => {
 	one.leave();
 	assert.equal(two.turn(), "next 1");
 	assert.equal(three.turn(), "wait 1 1");
+});
+
+test("a user who cannot write the shared line keeps their own, and no waiter counts twice", (t) => {
+	const w = world(t);
+	const shared = join(w.env.SLOTS_HEAVY_DIR!, "sizes");
+	const own = join(w.env.XDG_STATE_HOME!, "slots", "line.json");
+	mkdirSync(shared, { recursive: true });
+	chmodSync(shared, 0o500);
+	t.after(() => chmodSync(shared, 0o700));
+	const one = w.job(A);
+	const two = w.job(B);
+	assert.equal(one.turn(), "next 1");
+	assert.equal(two.turn(), "wait 1 1");
+	assert.ok(existsSync(own));
+	const stale = readFileSync(own, "utf8");
+	chmodSync(shared, 0o700);
+	assert.equal(two.turn(), "wait 1 1", "both files read, its two entries count as one");
+	writeFileSync(own, stale); // the newer entry in the shared line wins over this one
+	assert.equal(two.turn(), "wait 1 1");
+	assert.equal(one.turn(), "next 1");
 });
 
 test("a job that has waited 10 minutes goes first, the longest first", (t) => {
