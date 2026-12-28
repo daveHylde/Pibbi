@@ -44,6 +44,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: No conflict markers in tracked files
+        run: node --experimental-strip-types scripts/conflict-markers.ts
       - name: Install upstream pi (${{ matrix.pi }})
         run: npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@${{ matrix.pi }}
       # The tests of the command cap make systemd scopes; without this they skip and their lines are uncovered.
@@ -58,6 +60,9 @@ jobs:
         run: npm run test:shard
         env:
           SHARD: ${{ matrix.shard }}/4
+      - name: Expose Node coverage-reporting failure
+        if: failure()
+        run: grep -n -m 1 -C 1 "Could not report" junit.xml || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

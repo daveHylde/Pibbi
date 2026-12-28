@@ -425,7 +425,7 @@ export default function (pi: ExtensionAPI) {
 		if (autoSynced) return;
 		autoSynced = true;
 		// slim-sync's own pi runs (its checks, its fix agent) must not start a second slim-sync.
-		if (!report || child || syncing || process.env.SLIM_SYNC_RUN) return;
+		if (!report || child || syncing || process.env.SLIM_SYNC_RUN || readHostConfig().config.slimAutoSync === false) return;
 		let attempts = readAttempts(undefined);
 		try {
 			attempts = readAttempts(JSON.parse(readFileSync(SYNC_ATTEMPT, "utf8")));

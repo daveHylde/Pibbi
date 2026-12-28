@@ -13,6 +13,18 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { conflictMarkers } from "./conflict-markers.ts";
+
+try {
+	const markers = conflictMarkers();
+	if (markers) {
+		console.error(markers.trimEnd());
+		process.exit(1);
+	}
+} catch (e) {
+	console.error("targeted-check: " + (e as Error).message);
+	process.exit(2);
+}
 
 const changed = process.argv.slice(2);
 const files = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 1 << 26 })

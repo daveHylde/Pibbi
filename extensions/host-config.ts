@@ -23,7 +23,8 @@
  *     },
  *     "descriptions": { "notes_add": "Add one note." },       // slim's short description for a tool
  *     "guidelines": { "notes_add": ["Save notes unprompted."] }, // slim's rule bullets for a tool ([] drops them)
- *     "allowLooseResources": ["my-own-extension.ts"]         // doctor stops warning about these
+ *     "allowLooseResources": ["my-own-extension.ts"],        // doctor stops warning about these
+ *     "slimAutoSync": false                             // no automatic slim-sync; /slim-sync still works
  *   }
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -49,6 +50,8 @@ export type HostConfig = {
 	descriptions?: Record<string, string>;
 	/** Slim guideline overrides; they win over Pibbi's own. */
 	guidelines?: Record<string, string[]>;
+	/** Automatic slim-sync at a main session's first prompt; absent means on. */
+	slimAutoSync?: boolean;
 };
 
 export const EMPTY_HOST_CONFIG: HostConfig = { hiddenSkills: [], hiddenSkillsByPath: [], allowLooseResources: [] };
@@ -105,6 +108,7 @@ export function parseHostConfig(raw: unknown): HostConfig {
 		...("guidelines" in value
 			? { guidelines: Object.fromEntries(Object.entries(record(value.guidelines)).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, strings(v)])) }
 			: {}),
+		...(typeof value.slimAutoSync === "boolean" ? { slimAutoSync: value.slimAutoSync } : {}),
 	};
 }
 

@@ -79,7 +79,7 @@ function untrackedNote(cwd: string, doc: string): string {
 	if (!repo || !isSessionPath(doc, repo.path) || !isDefaultBranch(repo.root, repo.branch)) return "";
 	const path = resolve(doc);
 	if (git(repo.root, "ls-files", "--", path)) return ""; // tracked already
-	return ` ${path} is untracked: ${repo.branch} is the default branch, so the handoff did not commit it. Move it to ${repo.template} on your worktree's branch (slashes in its name as "-") and commit it there; merge it into a note already there, never overwrite it.`;
+	return ` ${path} is untracked: ${repo.branch} is the default branch, so the handoff did not commit it. Move it to ${repo.template} on your worktree's branch (slashes in its name as "-") and merge it into a note already there, never overwrite it. Commit it only if work continues there across sessions; if this session ships the branch, keep it uncommitted and delete it before the verify gate.`;
 }
 
 /**

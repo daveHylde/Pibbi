@@ -2,7 +2,7 @@
 // and a required check that is skipped counts as passed.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -83,6 +83,41 @@ test("each shard records every test's time and its coverage, and uploads both al
 	assert.equal(upload.if, "always()");
 	assert.equal(upload.with?.name, "tests-pi-${{ matrix.pi }}-shard-${{ matrix.shard }}");
 	assert.deepEqual(String(upload.with?.path).trim().split("\n"), ["coverage.lcov", "junit.xml"]);
+});
+
+test("the shards expose Node's coverage-reporting error from junit.xml on failure", () => {
+	const step = shards().steps.find((s) => s.name === "Expose Node coverage-reporting failure")!;
+	assert.equal(step.if, "failure()");
+	const dir = mkdtempSync(join(tmpdir(), "pibbi-coverage-report-"));
+	try {
+		writeFileSync(join(dir, "junit.xml"), "<testsuite>Warning: Could not report code coverage. SyntaxError: Unexpected end of JSON input</testsuite>\n");
+		const r = spawnSync("bash", ["-c", step.run!], { cwd: dir, encoding: "utf8" });
+		assert.equal(r.status, 0);
+		assert.match(r.stdout, /Could not report code coverage/);
+		assert.match(r.stdout, /SyntaxError: Unexpected end of JSON input/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("the shards name tracked conflict markers before installing pi", () => {
+	const steps = shards().steps;
+	const marker = steps.find((s) => s.run === "node --experimental-strip-types scripts/conflict-markers.ts")!;
+	assert.ok(steps.indexOf(marker) < steps.findIndex((s) => s.name?.startsWith("Install upstream pi")));
+	const dir = mkdtempSync(join(tmpdir(), "pibbi-conflict-markers-"));
+	try {
+		mkdirSync(join(dir, "scripts"));
+		writeFileSync(join(dir, "scripts", "conflict-markers.ts"), readFileSync(join(ROOT, "scripts", "conflict-markers.ts")));
+		spawnSync("git", ["init", "-q"], { cwd: dir });
+		writeFileSync(join(dir, "bad.ts"), "<<<<<<< HEAD\nours\n>>>>>>> branch\n");
+		spawnSync("git", ["add", "--", "bad.ts"], { cwd: dir });
+		const r = spawnSync("bash", ["-c", marker.run!], { cwd: dir, encoding: "utf8" });
+		assert.equal(r.status, 1);
+		assert.match(r.stderr, /bad\.ts:1:<<<<<<< HEAD/);
+		assert.match(r.stderr, /bad\.ts:3:>>>>>>> branch/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("the Go job uploads its cover profile", () => {
