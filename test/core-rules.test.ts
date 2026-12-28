@@ -139,12 +139,13 @@ test("a disabled rule the global AGENTS.md does not state is a gap; one it state
 function runProviderRequest(
 	payload: Record<string, unknown>,
 	settings: Record<string, unknown> = {},
+	skills: unknown = TEST_SKILLS,
 ): { payload: Record<string, unknown>; warnings: string[] } {
 	const handlers: Record<string, Function> = {};
 	const warnings: string[] = [];
 	coreRules({ getSettings: () => settings, on: (event, fn) => (handlers[event] = fn) });
 	// before_agent_start runs first in a real session and captures the loaded skills.
-	handlers["before_agent_start"]?.({ systemPromptOptions: { sections: {}, skills: TEST_SKILLS } });
+	handlers["before_agent_start"]?.({ systemPromptOptions: { sections: {}, skills } });
 	const ctx = { ui: { notify: (message: string) => warnings.push(message) } };
 	handlers["before_provider_request"]?.({ payload }, ctx);
 	return { payload, warnings };
@@ -178,13 +179,16 @@ function providerBuiltPayload(system: string): Record<string, unknown> {
 	return { model: "stub", messages: [{ role: "system", content: system }, { role: "user", content: "hello" }] };
 }
 
-/** A payload carrying every enabled rule's markers and the skill list, as a conforming request has. */
-function fullPayload(): Record<string, unknown> {
-	const sections = runWith();
-	const body = Object.entries(sections)
+/** Every enabled rule rendered as sections, without the skill list. */
+function rulesBody(): string {
+	return Object.entries(runWith())
 		.map(([tag, text]) => "<" + tag + ">\n" + text + "\n</" + tag + ">")
 		.join("\n\n");
-	return providerBuiltPayload(body + "\n\n" + TEST_SKILLS_BLOCK);
+}
+
+/** A payload carrying every enabled rule's markers and the skill list, as a conforming request has. */
+function fullPayload(): Record<string, unknown> {
+	return providerBuiltPayload(rulesBody() + "\n\n" + TEST_SKILLS_BLOCK);
 }
 
 /** Whether the normalized sent text carries the rule: its section tag or its body text. */
@@ -259,11 +263,7 @@ test("before_provider_request: core rules disabled entirely means no check, no w
 });
 
 test("before_provider_request: a missing skill list is restored and warned about", () => {
-	const sections = runWith();
-	const body = Object.entries(sections)
-		.map(([tag, text]) => "<" + tag + ">\n" + text + "\n</" + tag + ">")
-		.join("\n\n");
-	const { payload, warnings } = runProviderRequest(providerBuiltPayload(body));
+	const { payload, warnings } = runProviderRequest(providerBuiltPayload(rulesBody()));
 	const sent = systemTextOf(payload);
 	expect(sent).toContain("<available_skills>");
 	expect(sent).toContain("<name>tdd</name>");
@@ -326,10 +326,107 @@ test("before_provider_request: after compaction (system text replaced by a summa
 	expect(sent).toContain("Implement feature X.");
 });
 
-test("before_provider_request: a payload with no system text is left alone", () => {
-	const { payload, warnings } = runProviderRequest({ model: "stub", messages: [{ role: "user", content: "hello" }] });
-	expect(warnings.length).toBe(0);
-	expect(payload.messages).toEqual([{ role: "user", content: "hello" }]);
+test("before_provider_request: Google systemInstruction is restored, even when the field is absent", () => {
+	for (const config of [{ systemInstruction: "You are a coding assistant." }, {}]) {
+		const payload: Record<string, unknown> = {
+			model: "stub",
+			contents: [{ role: "user", parts: [{ text: "hello" }] }],
+			config,
+		};
+		const { warnings } = runProviderRequest(payload);
+		const instruction = (payload.config as { systemInstruction?: string }).systemInstruction;
+		expect(warnings.length).toBe(1);
+		expect(instruction).toContain("<pibbi_output_style>");
+		expect(instruction).toContain("<available_skills>");
+		expect(payload.contents).toEqual([{ role: "user", parts: [{ text: "hello" }] }]);
+	}
+});
+
+test("before_provider_request: pi-messages context.messages is restored", () => {
+	const payload: Record<string, unknown> = {
+		model: "stub",
+		context: {
+			messages: [
+				null,
+				{ role: "user", content: "hello" },
+				{ role: "system", content: [{ type: "text", text: "You are a coding assistant." }] },
+			],
+		},
+		options: {},
+	};
+	const { warnings } = runProviderRequest(payload);
+	const messages = (payload.context as { messages: Array<Record<string, unknown> | null> }).messages;
+	const system = messages.find((message) => message?.role === "system")!;
+	const content = system.content as Array<{ text?: string }>;
+	expect(warnings.length).toBe(1);
+	expect(content[0].text).toContain("<pibbi_output_style>");
+	expect(content[0].text).toContain("<available_skills>");
+});
+
+test("before_provider_request: input fallback and developer messages are restored", () => {
+	const payload: Record<string, unknown> = {
+		model: "stub",
+		input: [null, { role: "user", content: "hello" }, { role: "developer", content: "You are a coding assistant." }],
+	};
+	const { warnings } = runProviderRequest(payload);
+	const input = payload.input as Array<Record<string, unknown> | null>;
+	expect(warnings.length).toBe(1);
+	expect(input[2]?.content).toContain("<pibbi_output_style>");
+	expect(input[2]?.content).toContain("<available_skills>");
+});
+
+test("before_provider_request: a recognized payload with no system message gets one", () => {
+	const payload: Record<string, unknown> = { model: "stub", messages: [{ role: "user", content: "hello" }] };
+	const { warnings } = runProviderRequest(payload);
+	const messages = payload.messages as Array<Record<string, unknown>>;
+	expect(warnings.length).toBe(1);
+	expect(messages.length).toBe(2);
+	expect(messages[0].role).toBe("system");
+	expect(messages[0].content).toContain("<pibbi_output_style>");
+	expect(messages[0].content).toContain("<available_skills>");
+	expect(messages[1]).toEqual({ role: "user", content: "hello" });
+});
+
+test("before_provider_request: unknown and malformed payloads are left alone without a warning", () => {
+	for (const payload of [{ model: "stub", prompt: "hello" }, { model: "stub", system: 12345 }]) {
+		const before = JSON.stringify(payload);
+		const { warnings } = runProviderRequest(payload);
+		expect(warnings.length).toBe(0);
+		expect(JSON.stringify(payload)).toBe(before);
+	}
+	for (const payload of [null, "bad", []]) {
+		const { warnings } = runProviderRequest(payload as unknown as Record<string, unknown>);
+		expect(warnings.length).toBe(0);
+	}
+});
+
+test("before_provider_request: no readable or visible skills means no skill restoration", () => {
+	const hidden = [{ name: "hidden", description: "Slash-only", filePath: "/hidden/SKILL.md", disableModelInvocation: true }];
+	for (const skills of ["not-an-array", hidden]) {
+		const { payload, warnings } = runProviderRequest(providerBuiltPayload(rulesBody()), {}, skills);
+		expect(warnings.length).toBe(0);
+		expect(systemTextOf(payload)).not.toContain("<available_skills>");
+	}
+});
+
+test("before_provider_request: the dispatch rule restores the active profile tier line", () => {
+	const settings = {
+		pibbi: {
+			profile: "work",
+			profiles: {
+				work: {
+					provider: "relay",
+					model: "big",
+					thinkingLevel: "high",
+					tiers: { cheap: { model: "small", thinkingLevel: "off" } },
+				},
+			},
+		},
+	};
+	const first = runProviderRequest(providerBuiltPayload("You are a coding assistant."), settings);
+	expect(systemTextOf(first.payload)).toContain("Tiers here: cheap `relay/small` (thinking off).");
+	const second = runProviderRequest(first.payload, settings);
+	expect(second.warnings.length).toBe(0);
 });
 
 test("the wizard-hands rule ships in the main session and not in a subagent", () => {

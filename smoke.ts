@@ -34,10 +34,12 @@ const EXPECTED_SECTIONS: Record<string, string> = {
 	pibbi_main_thread_writes: "Main decides and writes code",
 	pibbi_one_slice: "Scope a session to one ticket or vertical slice",
 	pibbi_human_steps: "becomes a `ready-for-human` issue",
-	pibbi_wizard_hands: "goes through `wizard_start`",
 	pibbi_live: "Right before a live change, recheck blockers and locks",
 	pibbi_smallest_change: "No abstraction, option or \"for later\" code",
 };
+
+/** Every core rule section the default role must load. */
+const EXPECTED_SECTION_TAGS = [...Object.keys(EXPECTED_SECTIONS), "pibbi_wizard_hands"];
 
 /**
  * Skills Matt Pocock's flow needs end to end (grill → to-spec → to-tickets →
@@ -1252,8 +1254,10 @@ async function checkSections(capture: PromptCapture): Promise<void> {
 	check("no extension load errors on a full run", !/failed to load extension/i.test(capture.stderr));
 	check("no extension warnings on a full run", !/extension warning/i.test(capture.stderr));
 
-	for (const [tag, text] of Object.entries(EXPECTED_SECTIONS)) {
+	for (const tag of EXPECTED_SECTION_TAGS) {
 		check(`core rule section "${tag}" is in the system prompt`, tag in capture.sections);
+	}
+	for (const [tag, text] of Object.entries(EXPECTED_SECTIONS)) {
 		check(`"${tag}" carries its rule text`, capture.sections[tag]?.includes(text) === true);
 	}
 
@@ -1578,11 +1582,11 @@ async function checkRolePresets(
 		engineeringRules.every((tag) => !(tag in designer.sections)),
 		engineeringRules.filter((tag) => tag in designer.sections).join(", ") || "all dropped",
 	);
-	const lightRules = ["pibbi_user_input", "pibbi_output_style"];
+	const lightRules = ["pibbi_user_input", "pibbi_output_style", "pibbi_wizard_hands"];
 	check(
 		"the designer role keeps the light rule sections",
 		lightRules.every((tag) => tag in designer.sections),
-		lightRules.filter((tag) => !(tag in designer.sections)).join(", ") || "both present",
+		lightRules.filter((tag) => !(tag in designer.sections)).join(", ") || "all present",
 	);
 	check(
 		"the designer role offers no bundled LSP/DAP tools",
@@ -1603,7 +1607,7 @@ async function checkRolePresets(
 	check(
 		"a user role file injects only its rule section",
 		"pibbi_output_style" in reviewer.sections &&
-			!Object.keys(EXPECTED_SECTIONS)
+			!EXPECTED_SECTION_TAGS
 				.filter((tag) => tag !== "pibbi_output_style")
 				.some((tag) => tag in reviewer.sections),
 		Object.keys(reviewer.sections).filter((tag) => tag.startsWith("pibbi_")).join(", "),
@@ -2281,7 +2285,7 @@ async function checkSectionToggle(capture: PromptCapture): Promise<void> {
 		dropped.every((tag) => !(tag in capture.sections)),
 		dropped.filter((tag) => tag in capture.sections).join(", ") || "both dropped",
 	);
-	const remaining = Object.keys(EXPECTED_SECTIONS).filter((tag) => !dropped.includes(tag));
+	const remaining = EXPECTED_SECTION_TAGS.filter((tag) => !dropped.includes(tag));
 	check(
 		'the other rule sections survive a disabled section',
 		remaining.every((tag) => tag in capture.sections),
@@ -2299,7 +2303,7 @@ async function checkUserOverlap(capture: PromptCapture, userRule: string): Promi
 		`${capture.prompt.match(overlaps)?.length ?? 0} occurrence(s)`,
 	);
 	check("the user's AGENTS.md text is still in the prompt", capture.prompt.includes(userRule.trim().split("\n")[0]));
-	const unaffected = Object.keys(EXPECTED_SECTIONS).filter((tag) => tag !== "pibbi_process_waits");
+	const unaffected = EXPECTED_SECTION_TAGS.filter((tag) => tag !== "pibbi_process_waits");
 	check(
 		"unrelated rule sections still ship",
 		unaffected.every((tag) => tag in capture.sections),

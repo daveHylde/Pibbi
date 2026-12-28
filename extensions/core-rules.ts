@@ -42,7 +42,10 @@
  * and warns the user (naming the rule, never the prompt text). The skill list is
  * captured at `before_agent_start` from `event.systemPromptOptions.skills` (the
  * loaded skills the public API exposes) and refreshed from the payload text
- * whenever present. It cannot reach a transport that never fires the hook, and a
+ * whenever present. The payload walker covers system, messages/input,
+ * context.messages and config.systemInstruction, creating a missing system
+ * field on those recognized shapes. It cannot reach a transport that never
+ * fires the hook or a payload with no recognized system-text field, and a
  * subagent intentionally carries no skill index, so none is re-added there.
  *
  * The interfaces below mirror the host extension API this file uses
@@ -376,56 +379,82 @@ function rulePresent(rule: CoreRule, sent: string, tierLine: string): boolean {
 	return sent.includes(normalize(body));
 }
 
-/** Every system-prompt text in a provider payload, across the serialized shapes Pi's providers use. */
-function extractSystemTexts(payload: Record<string, unknown>): string[] {
-	const texts: string[] = [];
-	const collect = (content: unknown): void => {
-		if (typeof content === "string") texts.push(content);
-		else if (Array.isArray(content))
-			for (const block of content) if (isRecord(block) && typeof block.text === "string") texts.push(block.text);
-	};
-	collect(payload.system);
-	const messages = payload.messages ?? payload.input;
-	if (Array.isArray(messages))
-		for (const message of messages) {
-			if (!isRecord(message)) continue;
-			if (message.role !== "system" && message.role !== "developer") continue;
-			collect(message.content);
-		}
-	return texts;
+/** One mutable system-prompt location in a provider payload. */
+interface SystemTextSlot {
+	read(): string[];
+	append(text: string): boolean;
 }
 
-/** Append text to the first system-prompt field of a provider payload, matching extractSystemTexts. */
-function appendToFirstSystemText(payload: Record<string, unknown>, text: string): boolean {
-	const append = (content: unknown): unknown => {
-		if (typeof content === "string") return `${content}\n\n${text}`;
-		if (Array.isArray(content)) {
-			const last = [...content].reverse().find((block) => isRecord(block) && typeof block.text === "string");
-			if (isRecord(last)) last.text = `${last.text}\n\n${text}`;
-			else content.push({ type: "text", text });
-			return content;
-		}
-		return undefined;
-	};
-	if (payload.system !== undefined) {
-		const next = append(payload.system);
-		if (next !== undefined) {
-			payload.system = next;
-			return true;
-		}
+function contentTexts(content: unknown): string[] {
+	if (typeof content === "string") return [content];
+	if (!Array.isArray(content)) return [];
+	return content.flatMap((block) => (isRecord(block) && typeof block.text === "string" ? [block.text] : []));
+}
+
+function appendValue(owner: Record<string, unknown>, key: string, text: string): boolean {
+	const content = owner[key];
+	if (content === undefined) {
+		owner[key] = text;
+		return true;
 	}
-	const messages = payload.messages ?? payload.input;
-	if (Array.isArray(messages))
-		for (const message of messages) {
-			if (!isRecord(message)) continue;
-			if (message.role !== "system" && message.role !== "developer") continue;
-			const next = append(message.content);
-			if (next !== undefined) {
-				message.content = next;
-				return true;
+	if (typeof content === "string") {
+		owner[key] = `${content}\n\n${text}`;
+		return true;
+	}
+	if (!Array.isArray(content)) return false;
+	const last = [...content].reverse().find((block) => isRecord(block) && typeof block.text === "string");
+	if (isRecord(last) && typeof last.text === "string") last.text = `${last.text}\n\n${text}`;
+	else content.push({ type: "text", text });
+	return true;
+}
+
+function valueSlot(owner: Record<string, unknown>, key: string): SystemTextSlot {
+	return {
+		read: () => contentTexts(owner[key]),
+		append: (text) => appendValue(owner, key, text),
+	};
+}
+
+function* systemMessages(messages: unknown[]): Generator<Record<string, unknown>> {
+	for (const message of messages) {
+		if (!isRecord(message)) continue;
+		if (message.role !== "system" && message.role !== "developer") continue;
+		yield message;
+	}
+}
+
+/** A messages/input or context.messages collection, including a missing system message. */
+function messagesSlot(messages: unknown[]): SystemTextSlot {
+	return {
+		read: () => [...systemMessages(messages)].flatMap((message) => contentTexts(message.content)),
+		append: (text) => {
+			for (const message of systemMessages(messages)) {
+				if (appendValue(message, "content", text)) return true;
 			}
-		}
-	return false; // coverage-ignore: the handler returns early when no system text exists, so this is defensive
+			messages.unshift({ role: "system", content: text });
+			return true;
+		},
+	};
+}
+
+/** Every system-prompt location in the serialized shapes Pi's providers use. */
+function systemTextSlots(payload: Record<string, unknown>): SystemTextSlot[] {
+	const slots: SystemTextSlot[] = [];
+	if (payload.system !== undefined) slots.push(valueSlot(payload, "system"));
+	const messages = payload.messages ?? payload.input;
+	if (Array.isArray(messages)) slots.push(messagesSlot(messages));
+	// pi-messages sends the transcript as context.messages.
+	if (isRecord(payload.context) && Array.isArray(payload.context.messages))
+		slots.push(messagesSlot(payload.context.messages));
+	// Google and Vertex send the leading system message as config.systemInstruction.
+	if (isRecord(payload.config) && Array.isArray(payload.contents))
+		slots.push(valueSlot(payload.config, "systemInstruction"));
+	return slots;
+}
+
+function appendToFirstSystemText(slots: SystemTextSlot[], text: string): boolean {
+	for (const slot of slots) if (slot.append(text)) return true;
+	return false;
 }
 
 /** The skills block as Pi renders it (pi-agent-core formatSkillsForSystemPrompt), captured at before_agent_start. */
@@ -468,7 +497,7 @@ function extractSkillsBlock(text: string): string | undefined {
 	const match = text.match(
 		/The following skills provide specialized instructions[\s\S]*?<\/available_skills>/,
 	);
-		return match ? match[0] : undefined;
+	return match ? match[0] : undefined;
 }
 
 export default function coreRulesExtension(pi: PiLike): void {
@@ -509,17 +538,19 @@ export default function coreRulesExtension(pi: PiLike): void {
 	// the context files. The skill list is captured at before_agent_start from
 	// event.systemPromptOptions.skills (the loaded skills the public API exposes)
 	// and refreshed from the payload text whenever it is present, so the re-added
-	// block matches what Pi last rendered. Boundaries: a transport that never fires
-	// this hook cannot be reached from the extension, and a subagent intentionally
-	// carries no skill index, so the skill list is neither re-added nor warned about
-	// there.
+	// block matches what Pi last rendered. The walker covers system, messages/input,
+	// context.messages and config.systemInstruction, and creates a missing system
+	// field on those recognized shapes. Boundaries: a transport that never fires this
+	// hook or a payload with no recognized system-text field cannot be reached, and a
+	// subagent intentionally carries no skill index, so the skill list is neither
+	// re-added nor warned about there.
 	pi.on("before_provider_request", (event, ctx) => {
 		const payload = event?.payload;
 		if (!isRecord(payload)) return;
 
-		const systemTexts = extractSystemTexts(payload);
-		if (systemTexts.length === 0) return;
-		const rawSent = systemTexts.join("\n");
+		const slots = systemTextSlots(payload);
+		if (slots.length === 0) return;
+		const rawSent = slots.flatMap((slot) => slot.read()).join("\n");
 		const sent = normalize(rawSent);
 
 		const settings = resolveSettings(pi.getSettings());
@@ -554,13 +585,15 @@ export default function coreRulesExtension(pi: PiLike): void {
 		const skillsMissing = !subagent && !sent.includes(normalize("<available_skills>")) && capturedSkillsBlock !== undefined;
 		if (missing.length === 0 && !skillsMissing) return;
 
-		if (injections.length > 0) appendToFirstSystemText(payload, injections.join("\n\n"));
-		if (skillsMissing && capturedSkillsBlock !== undefined)
-			appendToFirstSystemText(payload, capturedSkillsBlock);
+		const rulesRestored =
+			injections.length > 0 && appendToFirstSystemText(slots, injections.join("\n\n"));
+		const skillsRestored =
+			skillsMissing && capturedSkillsBlock !== undefined && appendToFirstSystemText(slots, capturedSkillsBlock);
 
 		// Name what was restored, never the prompt text or any secret in it.
-		const restored = missing.length > 0 ? `core rule(s) re-added: ${missing.join(", ")}` : "";
-		const skills = skillsMissing ? "skill list re-added" : "";
+		const restored = rulesRestored ? `core rule(s) re-added: ${missing.join(", ")}` : "";
+		const skills = skillsRestored ? "skill list re-added" : "";
+		if (!restored && !skills) return;
 		ctx.ui.notify(
 			`core-rules: the request to the model was missing ${[restored, skills].filter(Boolean).join("; ")}.`,
 			"warning",
