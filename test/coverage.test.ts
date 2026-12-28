@@ -72,6 +72,7 @@ test("the away fake removes a killed child's coverage file only after the child 
 	await withCoverageDir(async (dir) => {
 		let file = "";
 		let pid = 0;
+		let presentAtClose = false;
 		await t.test("a job still running", async (t2) => {
 			const m = machines(t2);
 			m.job("setInterval(() => {}, 1000)");
@@ -82,9 +83,14 @@ test("the away fake removes a killed child's coverage file only after the child 
 			file = join(dir, `coverage-${pid}-truncated.json`);
 			writeFileSync(file, '{"truncated":');
 			assert.equal(existsSync(file), true, "present while the child can still write");
+			// Registered before the after hook's own close listener: removal before close fails here.
+			sent.child.once("close", () => {
+				presentAtClose = existsSync(file);
+			});
 		});
 		assert.ok(pid, "the subtest started a child");
 		// The subtest's after hook killed the child, waited for its close, then removed its coverage.
+		assert.equal(presentAtClose, true, "removed before the child closed");
 		assert.equal(alive(pid), false);
 		assert.equal(existsSync(file), false, "not removed after the child could no longer write");
 	});
