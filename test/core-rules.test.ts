@@ -388,7 +388,19 @@ test("before_provider_request: a recognized payload with no system message gets 
 });
 
 test("before_provider_request: unknown and malformed payloads are left alone without a warning", () => {
-	for (const payload of [{ model: "stub", prompt: "hello" }, { model: "stub", system: 12345 }]) {
+	for (const payload of [
+		{ model: "stub", prompt: "hello" },
+		{ model: "stub", system: 12345 },
+		{
+			model: "stub",
+			messages: [
+				{ role: "system", content: 12345 },
+				{ role: "developer", content: null },
+				{ role: "system", content: {} },
+				{ role: "user", content: "hello" },
+			],
+		},
+	]) {
 		const before = JSON.stringify(payload);
 		const { warnings } = runProviderRequest(payload);
 		expect(warnings.length).toBe(0);

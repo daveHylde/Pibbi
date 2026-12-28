@@ -428,9 +428,12 @@ function messagesSlot(messages: unknown[]): SystemTextSlot {
 	return {
 		read: () => [...systemMessages(messages)].flatMap((message) => contentTexts(message.content)),
 		append: (text) => {
+			let found = false;
 			for (const message of systemMessages(messages)) {
+				found = true;
 				if (appendValue(message, "content", text)) return true;
 			}
+			if (found) return false;
 			messages.unshift({ role: "system", content: text });
 			return true;
 		},
