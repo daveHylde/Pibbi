@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 import { expect } from "./expect.ts";
-import coreRules, { CORE_RULES, disabledRuleGaps, dispatchTierLine, SUBAGENT_RULES } from "../extensions/core-rules.ts";
+import coreRules, { alreadyShipped, CORE_RULES, disabledRuleGaps, dispatchTierLine, SUBAGENT_RULES } from "../extensions/core-rules.ts";
 
 /** Sample loaded skills, as event.systemPromptOptions.skills exposes them. */
 const TEST_SKILLS = [
@@ -140,13 +140,14 @@ function runProviderRequest(
 	payload: Record<string, unknown>,
 	settings: Record<string, unknown> = {},
 	skills: unknown = TEST_SKILLS,
+	api?: string,
 ): { payload: Record<string, unknown>; warnings: string[] } {
 	const handlers: Record<string, Function> = {};
 	const warnings: string[] = [];
 	coreRules({ getSettings: () => settings, on: (event, fn) => (handlers[event] = fn) });
 	// before_agent_start runs first in a real session and captures the loaded skills.
 	handlers["before_agent_start"]?.({ systemPromptOptions: { sections: {}, skills } });
-	const ctx = { ui: { notify: (message: string) => warnings.push(message) } };
+	const ctx = { ui: { notify: (message: string) => warnings.push(message) }, model: api === undefined ? undefined : { api } };
 	handlers["before_provider_request"]?.({ payload }, ctx);
 	return { payload, warnings };
 }
@@ -361,6 +362,64 @@ test("before_provider_request: pi-messages context.messages is restored", () => 
 	expect(warnings.length).toBe(1);
 	expect(content[0].text).toContain("<pibbi_output_style>");
 	expect(content[0].text).toContain("<available_skills>");
+});
+
+/** Pi's own transcript as pi-messages sends it: the prompt is in the system message's sections. */
+function sectionsPayload(sections: Record<string, string | null>): Record<string, unknown> {
+	return { model: "stub", context: { messages: [{ role: "system", content: "", sections }, { role: "user", content: "hello" }] } };
+}
+
+test("before_provider_request: rules and skills in a message's sections count as sent", () => {
+	const payload = sectionsPayload({ ...runWith(), skills: TEST_SKILLS_BLOCK, removed: null });
+	const before = JSON.stringify(payload);
+	expect(runProviderRequest(payload).warnings).toEqual([]);
+	expect(JSON.stringify(payload)).toBe(before);
+});
+
+test("before_provider_request: a subagent marked in a message's sections gets only the subagent rules", () => {
+	const payload = sectionsPayload({ agent: 'Parent.\n\n<active_agent name="general-purpose"/>' });
+	runProviderRequest(payload);
+	const sent = (payload.context as { messages: Array<{ content: string }> }).messages[0].content;
+	for (const rule of CORE_RULES) expect(carries(sent, rule)).toBe(SUBAGENT_RULES.has(rule.id));
+	expect(sent).not.toContain("<available_skills>");
+});
+
+test("before_provider_request: a rule the sent text states in the user's words is not re-added", () => {
+	const rule = CORE_RULES.find((r) => r.id === "output-style")!;
+	const stated = `My rules: ${rule.markers[0]}.`;
+	const { payload, warnings } = runProviderRequest(providerBuiltPayload(stated));
+	expect(carries(systemTextOf(payload), rule)).toBe(false);
+	expect(warnings[0]).not.toContain("output-style");
+	const off = runProviderRequest(providerBuiltPayload(stated), { pibbi: { coreRules: { dedup: false } } });
+	expect(carries(systemTextOf(off.payload), rule)).toBe(true);
+});
+
+test("no rule's text holds another rule's marker, which would hide that the other is missing", () => {
+	const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+	for (const rule of CORE_RULES)
+		for (const other of CORE_RULES)
+			if (rule !== other) expect(alreadyShipped(other, norm(rule.body))).toBe(false);
+});
+
+test("before_provider_request: an unset system field is filled, never a system message in messages", () => {
+	const user = { role: "user", content: "hello" };
+	const cases: Array<[Record<string, unknown>, string | undefined]> = [
+		[{ model: "stub", system: undefined, messages: [] }, undefined], // the Claude bridge
+		[{ model: "stub", messages: [user] }, "anthropic-messages"],
+		[{ modelId: "stub", system: undefined, messages: [user] }, "bedrock-converse-stream"],
+	];
+	for (const [payload, api] of cases) {
+		const messages = structuredClone(payload.messages);
+		const { warnings } = runProviderRequest(payload, {}, TEST_SKILLS, api);
+		expect(warnings.length).toBe(1);
+		expect(payload.messages).toEqual(messages);
+		const sent = systemTextOf(payload);
+		for (const rule of CORE_RULES.filter((r) => !r.optIn)) expect(carries(sent, rule)).toBe(true);
+		expect(sent).toContain("<available_skills>");
+		expect(runProviderRequest(payload, {}, TEST_SKILLS, api).warnings).toEqual([]);
+		if ("modelId" in payload)
+			for (const block of payload.system as object[]) expect(Object.keys(block)).toEqual(["text"]);
+	}
 });
 
 test("before_provider_request: input fallback and developer messages are restored", () => {

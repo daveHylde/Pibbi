@@ -86,6 +86,7 @@ interface BeforeProviderRequestEvent {
 
 interface ProviderRequestContext {
 	ui: { notify(message: string, type?: string): void };
+	model?: { api: string };
 }
 
 interface PiLike {
@@ -408,6 +409,12 @@ function appendValue(owner: Record<string, unknown>, key: string, text: string):
 	return true;
 }
 
+/** A system message's text: its content, and the named sections Pi's own transcript keeps beside it. */
+function messageTexts(message: Record<string, unknown>): string[] {
+	const sections = isRecord(message.sections) ? Object.values(message.sections) : [];
+	return [...contentTexts(message.content), ...sections.filter((text) => typeof text === "string")];
+}
+
 function valueSlot(owner: Record<string, unknown>, key: string): SystemTextSlot {
 	return {
 		read: () => contentTexts(owner[key]),
@@ -426,7 +433,7 @@ function* systemMessages(messages: unknown[]): Generator<Record<string, unknown>
 /** A messages/input or context.messages collection, including a missing system message. */
 function messagesSlot(messages: unknown[]): SystemTextSlot {
 	return {
-		read: () => [...systemMessages(messages)].flatMap((message) => contentTexts(message.content)),
+		read: () => [...systemMessages(messages)].flatMap(messageTexts),
 		append: (text) => {
 			let found = false;
 			for (const message of systemMessages(messages)) {
@@ -440,10 +447,24 @@ function messagesSlot(messages: unknown[]): SystemTextSlot {
 	};
 }
 
+/** Bedrock's system field, unset when there is no prompt: it takes text blocks, never a string. */
+function bedrockSystemSlot(payload: Record<string, unknown>): SystemTextSlot {
+	return {
+		read: () => [],
+		append: (text) => {
+			payload.system = [...(Array.isArray(payload.system) ? payload.system : []), { text }];
+			return true;
+		},
+	};
+}
+
 /** Every system-prompt location in the serialized shapes Pi's providers use. */
-function systemTextSlots(payload: Record<string, unknown>): SystemTextSlot[] {
+function systemTextSlots(payload: Record<string, unknown>, api: string | undefined): SystemTextSlot[] {
 	const slots: SystemTextSlot[] = [];
-	if (payload.system !== undefined) slots.push(valueSlot(payload, "system"));
+	// With no prompt, Bedrock and the Claude bridge send the key unset and Anthropic leaves it out; none
+	// of them takes a system message in messages instead.
+	if (payload.system === undefined && "modelId" in payload) slots.push(bedrockSystemSlot(payload));
+	else if ("system" in payload || api === "anthropic-messages") slots.push(valueSlot(payload, "system"));
 	const messages = payload.messages ?? payload.input;
 	if (Array.isArray(messages)) slots.push(messagesSlot(messages));
 	// pi-messages sends the transcript as context.messages.
@@ -551,7 +572,7 @@ export default function coreRulesExtension(pi: PiLike): void {
 		const payload = event?.payload;
 		if (!isRecord(payload)) return;
 
-		const slots = systemTextSlots(payload);
+		const slots = systemTextSlots(payload, ctx.model?.api);
 		if (slots.length === 0) return;
 		const rawSent = slots.flatMap((slot) => slot.read()).join("\n");
 		const sent = normalize(rawSent);
@@ -575,8 +596,8 @@ export default function coreRulesExtension(pi: PiLike): void {
 		const injections: string[] = [];
 		for (const rule of CORE_RULES) {
 			if (subagent && !SUBAGENT_RULES.has(rule.id)) continue;
-			// Empty context: the payload text, not the context files, decides here.
-			if (!activeSections(rule, settings, "", role)) continue;
+			// The payload text, not the context files, decides here: a rule it states in the user's own words counts.
+			if (!activeSections(rule, settings, sent, role)) continue;
 			if (rulePresent(rule, sent, tierLine)) continue;
 			const body = rule.id === "subagent-dispatch" && tierLine !== "" ? `${rule.body}\n${tierLine}` : rule.body;
 			injections.push(`<${rule.tag}>\n${body}\n</${rule.tag}>`);
