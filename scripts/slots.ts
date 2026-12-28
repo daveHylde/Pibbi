@@ -1,7 +1,8 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
- * The slot command: what heavy jobs this machine may run at once (GLOSSARY.md). Only free slots decide; CPU, memory and
- * AI usage are never read (docs/adr/0001-slots-decide-not-machine-load.md).
+ * The slot command: what heavy jobs this machine may run at once (GLOSSARY.md). Only the room and free slots decide
+ * here; CPU and AI usage are never read, and only `heavy` itself holds a start back for memory
+ * (docs/adr/0001-slots-decide-not-machine-load.md).
  *
  *   slots.ts status [--json]                      the heavy slots, the taken and total cores and memory of heavy jobs and
  *                                                 the part for S, and with --json each running and waiting job

@@ -516,6 +516,9 @@ but room: cores and memory, by its size.
   ones. Part of the room is for S jobs only, and no larger job counts for more
   than the rest. A later job that fits passes one that does not, until that one
   has waited 10 minutes.
+- **Line.** Jobs wait in arrival order, whatever repo or agent they come from. No new job starts while the kernel
+  reports memory pressure or has less memory available than the job's size; with no job running, one that has waited
+  10 minutes starts anyway.
 - **Running.** The job is held to its cores and reads their number in
   `HEAVY_CORES`. A `heavy` inside it runs in the same job.
 - **Cap.** Whatever its size, a job may use 4096 processes and threads, 24 GB
