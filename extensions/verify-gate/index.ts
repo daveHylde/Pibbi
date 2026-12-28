@@ -52,6 +52,7 @@ import {
 } from "./lib.ts";
 import { findHeavy } from "../../scripts/lib/find-heavy.ts";
 import { execGroup } from "../group-exec.ts";
+import { dispatchTier } from "../profiles.ts";
 import { cdDirs } from "../shell-cd.ts";
 import { recordGuard, USAGE_EVENT } from "../usage-stats.ts";
 
@@ -439,7 +440,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	}
 
 	// Spawn one subagent through pi-subagents' cross-extension RPC and await its final text.
-	function runAgent(type: string, task: string, cwd: string, timeoutMs: number): Promise<string> {
+	function runAgent(type: string, task: string, cwd: string, timeoutMs: number, on?: ReturnType<typeof dispatchTier>): Promise<string> {
 		return new Promise((resolveText) => {
 			let id: string | undefined;
 			const early = new Map<string, any>();
@@ -479,7 +480,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 				requestId,
 				type,
 				prompt: task,
-				options: { description: `verify-gate ${type}`, cwd, maxTurns: 40 },
+				options: { description: `verify-gate ${type}`, cwd, maxTurns: 40, ...on },
 			});
 		});
 	}
@@ -835,8 +836,15 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// One retry with a fresh budget: a reviewer without a verdict (timed out and throttled ones too) gets a second
 					// chance (an unknown agent type is gone for good); the retry's report is the one judged.
 					const runReviewer = async (r: Reviewer) => {
-						const text = await runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines));
-						return !hasVerdict(text) && !staleAgent(text) ? runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines)) : text;
+						let strong: ReturnType<typeof dispatchTier>;
+						try {
+							strong = dispatchTier(pi.getSettings() as unknown as Record<string, unknown>, ctx.modelRegistry, "strong");
+						} catch (error) {
+							return `(${r} could not start: ${(error as Error).message})`;
+						}
+						const run = () => runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines), strong);
+						const text = await run();
+						return !hasVerdict(text) && !staleAgent(text) ? run() : text;
 					};
 					const reviewing = Promise.all(reviewers.map(runReviewer));
 					const proving = skill && ran?.ok && ran.kind !== "targeted" ? prove() : undefined;

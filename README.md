@@ -374,7 +374,8 @@ are capability names, and a tier settings do not override inherits the profile's
 own model. Each tier the profile declares is listed with its `provider/model`
 in the [`subagent-dispatch`](#core-rules) rule, so a dispatch on that tier
 passes it as `model`; a subagent on an undeclared tier follows the session. A
-ticket's [`Implementer`](#implementer) gets the standard tier from code.
+ticket's [`Implementer`](#implementer) gets the standard tier from code, and the
+verify gate's reviewers the strong one.
 
 ### Defining and editing profiles
 
@@ -1504,6 +1505,10 @@ Once the check that runs first passes, on
   the spec line behind each finding) in parallel, each with fresh context.
   Their reports are posted side by side, unmerged and unranked. `/verify full`
   and mode `full` force these two.
+
+Reviewers run on the active profile's strong tier (model and thinking level), or
+on the session's model when the profile declares none. When that tier's exact
+model is not available, no reviewer starts and the round is not verified.
 
 The **spec** the SpecReviewer and CombinedReviewer judge against is your
 request and your messages since the change began (answers to clarifying
