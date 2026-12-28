@@ -110,20 +110,22 @@ else
 	say "  not marked; the first-load notice stays."
 fi
 
-# 6. `forge` for scripts run from a plain terminal; a session has it on its PATH already. Nothing that is there is replaced.
+# 6. `forge` and `pibbi-update` for a plain terminal; a session has them on its PATH already. Nothing that is there is replaced.
 say
-FORGE=$(dirname "$(readlink -f "$0")")/bin/forge
-LINK=$HOME/.local/bin/forge
-if [[ -L $LINK && $(readlink "$LINK") == "$FORGE" ]]; then
-	say "  forge: $LINK links here already."
-elif [[ -e $LINK || -L $LINK ]]; then
-	say "  forge: $LINK is not Pibbi's; left as it is. Pibbi's is $FORGE"
-elif ask "  Link $LINK to Pibbi's forge, for scripts run outside a session?"; then
-	if mkdir -p "$HOME/.local/bin" && ln -s "$FORGE" "$LINK"; then
-		say "  linked."
-		[[ :$PATH: == *":$HOME/.local/bin:"* ]] || say "  $HOME/.local/bin is not on your PATH: add it in your shell profile."
+for TOOL in forge pibbi-update; do
+	SOURCE=$(dirname "$(readlink -f "$0")")/bin/$TOOL
+	LINK=$HOME/.local/bin/$TOOL
+	if [[ -L $LINK && $(readlink "$LINK") == "$SOURCE" ]]; then
+		say "  $TOOL: $LINK links here already."
+	elif [[ -e $LINK || -L $LINK ]]; then
+		say "  $TOOL: $LINK is not Pibbi's; left as it is. Pibbi's is $SOURCE"
+	elif ask "  Link $LINK to Pibbi's $TOOL, to run it outside a session?"; then
+		if mkdir -p "$HOME/.local/bin" && ln -s "$SOURCE" "$LINK"; then
+			say "  linked."
+			[[ :$PATH: == *":$HOME/.local/bin:"* ]] || say "  $HOME/.local/bin is not on your PATH: add it in your shell profile."
+		fi
 	fi
-fi
+done
 
 say
 say "Next: /pibbi doctor — probes and installs the language servers and debuggers."

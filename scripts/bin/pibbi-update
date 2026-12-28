@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# `pibbi-update`: scripts/update.ts, found from this file, also through a link to it.
+exec node --experimental-strip-types "$(dirname "$(readlink -f "$0")")/../update.ts" "$@"

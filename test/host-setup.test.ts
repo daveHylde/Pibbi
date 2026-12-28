@@ -53,7 +53,7 @@ async function runWizard(dir: string, answers: string, home = tmpDir("pibbi-home
 const FORGE = fileURLToPath(new URL("../scripts/bin/forge", import.meta.url));
 
 test("pibbi-setup: offers the forge link for a plain terminal, and makes it only on a yes", async () => {
-	// Asks in order: host config, skill-commands opt-out, setup marker, forge link.
+	// Asks in order: host config, skill-commands opt-out, setup marker, forge link, pibbi-update link.
 	const no = tmpDir("pibbi-home-");
 	const refused = await runWizard(tmpDir("pibbi-wizard-"), "n\nn\nn\nn", no);
 	assert.equal(refused.status, 0, refused.stderr + refused.stdout);
@@ -65,6 +65,9 @@ test("pibbi-setup: offers the forge link for a plain terminal, and makes it only
 	assert.equal(made.status, 0, made.stderr + made.stdout);
 	assert.equal(await readlink(join(home, ".local/bin/forge")), FORGE);
 	assert.match(made.stdout, /\.local\/bin is not on your PATH/);
+	assert.equal(existsSync(join(home, ".local/bin/pibbi-update")), false);
+	await runWizard(dir, "n\nn\nn\ny", home); // forge is linked already, so the next ask is pibbi-update's
+	assert.equal(await readlink(join(home, ".local/bin/pibbi-update")), fileURLToPath(new URL("../scripts/bin/pibbi-update", import.meta.url)));
 	const again = await runWizard(dir, "n\nn\nn\nn", home);
 	assert.match(again.stdout, /forge: .* links here already/);
 });

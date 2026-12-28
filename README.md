@@ -12,7 +12,7 @@ context-budget compaction, handoff, rewind). Stable at v3.x.
 pi install npm:pibbi                       # add it: code, skills, agents, roles, themes
 scripts/pibbi-setup                        # once per machine: host config, LSP paths, provider notes
 pi config                                  # see and toggle each piece
-pi update --extensions                     # update to the latest 3.x
+pi update --extensions                     # update to the latest 3.x (a git install: pibbi-update)
 pi remove npm:pibbi                        # take it out again
 ```
 
@@ -22,7 +22,7 @@ Install is the code; the wizard is the machine. Pi runs no post-install script,
 so `scripts/pibbi-setup --check` reports what a host is still missing and the
 wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
 the local resources it vouches for), an optional `pi-lsp.json` for servers
-outside `PATH`, a [`forge`](#forge) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
+outside `PATH`, a [`forge`](#forge) and a [`pibbi-update`](#updates-and-the-changelog) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
@@ -198,7 +198,27 @@ start. A failed run removes its worktree and local branch. `/slim-sync` runs it 
 
 ## Updates and the changelog
 
-After `pi update --extensions`, the next fresh launch shows Pi's "Extension
+Nothing in Pibbi updates it: no timer, no session. `pibbi-update` brings a machine to
+the newest, for the git install:
+
+```
+$ pibbi-update
+Pibbi 3.9.0 (5a7aad7) -> 3.9.0 (948f049)
+Sessions that may still run old code (nothing was restarted):
+  ~/repos/app  pane w1:p2  "fix login"  pid 4941: loaded 5a7aad7
+  ~/repos/other  pid 6565: unknown
+```
+
+It runs `pi update --extensions --no-approve`, so your other Pi packages update too,
+says the version the install had and has, and lists the running sessions that did not
+load the new commit, by folder and herdr pane. A session that left no record of its
+commit is `unknown`. It restarts none. A failed update, or an install still behind its
+upstream afterwards, prints `UPDATE FAILED` and exits 1. `scripts/pibbi-setup` offers
+to link it into `~/.local/bin`; by hand:
+`ln -s ~/.pi/agent/git/github.com/daveHylde/Pibbi/scripts/bin/pibbi-update ~/.local/bin/`.
+Update hooks of your own (a system updater's, say) are yours to keep or remove.
+
+After an update, the next fresh launch shows Pi's "Extension
 Updates" block with the [changelog](CHANGELOG.md) entries newer than the version
 you ran before. Only the package's own files change: the update reconciles the
 checkout and leaves your settings, roles, profiles and rule toggles as they are.
@@ -219,7 +239,8 @@ or `!` command runs, which would die with pi; what a command left in the
 background survives. A check that fails counts as not safe. An idle session also
 notices an update within ten seconds and says to restart. A reader must match
 the file's `started` against the process's start time, so a crashed session's
-file is not taken for a live one. `/pibbi doctor` lists the sessions on old code.
+file is not taken for a live one. `/pibbi doctor` and [`pibbi-update`](#updates-and-the-changelog)
+list the sessions on old code.
 
 ## Core rules
 
