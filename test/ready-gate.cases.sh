@@ -774,10 +774,10 @@ test_merge_check_unreadable_labels_exit_2() {
   cat >"$T/label-test.sh" <<'EOF'
 set -u
 repo=o/r
-errors=$(mktemp)
 . "$1"
-hold_labels '{"labels": null}'; [ $? -eq 2 ] || exit 1
-hold_labels 'not json'; [ $? -eq 2 ] || exit 1
+# Expected jq diagnostics stay in the test temp dir; valid calls still expose unexpected stderr.
+hold_labels '{"labels": null}' 2>"$T/label-null.stderr"; [ $? -eq 2 ] || exit 1
+hold_labels 'not json' 2>"$T/label-malformed.stderr"; [ $? -eq 2 ] || exit 1
 out=$(hold_labels '{"labels": []}'); [ $? -eq 0 ] && [ -z "$out" ] || exit 1
 out=$(hold_labels '{"labels": [{"name": "on-hold"}]}'); [ $? -eq 0 ] && [ "$out" = "on-hold" ] || exit 1
 EOF
