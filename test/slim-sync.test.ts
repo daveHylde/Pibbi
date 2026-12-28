@@ -45,7 +45,9 @@ const PATH_WITHOUT_HEAVY = (process.env.PATH ?? "").split(delimiter).filter((dir
 // Everything scripts/slim-sync and its stubs run. A fixture without wt gets a PATH of symlinks to these,
 // wt left out: on this machine wt lives beside them in /usr/bin, so no directory filter can hide it.
 const RUN_TOOLS = ["bash", "sh", "readlink", "dirname", "mkdir", "flock", "date", "jq", "git", "awk", "tr", "head", "cat", "cp", "rm", "touch", "tail", "timeout", "grep", "node", "npm"];
-const RUN_TOOL_PATHS = execFileSync("sh", ["-c", `command -v ${RUN_TOOLS.join(" ")}`], { encoding: "utf8" }).trim().split("\n");
+function runToolPaths(tools: string[]): string[] {
+	return execFileSync("sh", ["-c", 'for tool in "$@"; do command -v "$tool" || { echo "slim-sync test: missing tool: $tool" >&2; exit 1; }; done', "sh", ...tools], { encoding: "utf8" }).trim().split("\n");
+}
 
 const GH_STUB = `#!/usr/bin/env bash
 echo "gh $*" >> "$T/calls.log"
@@ -108,7 +110,8 @@ function fixture(options: { git: boolean; heavy?: boolean; wt?: boolean }) {
 	if (options.wt === false) {
 		const tools = join(t, "tools");
 		mkdirSync(tools);
-		RUN_TOOLS.forEach((name, i) => symlinkSync(RUN_TOOL_PATHS[i], join(tools, name)));
+		const paths = runToolPaths(RUN_TOOLS);
+		RUN_TOOLS.forEach((name, i) => symlinkSync(paths[i], join(tools, name)));
 		path = `${bin}:${tools}`;
 	}
 	const env = {
@@ -285,6 +288,10 @@ const GIT_STUB = (subcommand: string, status: number) =>
 
 // npm ci only makes the worktree's node_modules, so a run does not wait on the network.
 const NPM_CI_STUB = `#!/bin/sh\nif [ "$1" = ci ]; then mkdir node_modules; exit; fi\nPATH="\${PATH#*:}" exec npm "$@"\n`;
+
+test("the no-wt fixture names a missing tool", () => {
+	expect(() => runToolPaths(["pibbi-tool-that-does-not-exist"])).toThrow(/slim-sync test: missing tool: pibbi-tool-that-does-not-exist/);
+});
 
 test("without wt, a failed run removes its worktree and branch with git", () => {
 	const fx = fixture({ git: true, wt: false });
