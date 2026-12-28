@@ -93,8 +93,10 @@ async function runSelfPromptSession(): Promise<RunResult> {
 	const agentDir = path.join(root, "agent");
 	const cwd = path.join(root, "cwd");
 	const captureFile = path.join(root, "captures.jsonl");
+	const childTmp = path.join(root, "tmp");
 	await fs.mkdir(agentDir, { recursive: true });
 	await fs.mkdir(cwd, { recursive: true });
+	await fs.mkdir(childTmp, { recursive: true });
 	await fs.mkdir(path.join(cwd, ".pi"), { recursive: true });
 	await fs.writeFile(
 		path.join(cwd, ".pi", "settings.json"),
@@ -117,6 +119,7 @@ async function runSelfPromptSession(): Promise<RunResult> {
 				PI_CODING_AGENT_DIR: agentDir,
 				PI_SKIP_VERSION_CHECK: "1",
 				PIBBI_SELF_PROMPT_CAPTURE: captureFile,
+				TMPDIR: childTmp,
 			},
 		},
 	);
@@ -222,7 +225,16 @@ async function runSelfPromptSession(): Promise<RunResult> {
 			advance();
 		});
 	} finally {
-		child.kill("SIGKILL");
+		if (child.exitCode === null && child.signalCode === null) {
+			await new Promise<void>((resolve) => {
+				const force = setTimeout(() => child.kill("SIGKILL"), 5000);
+				child.once("close", () => {
+					clearTimeout(force);
+					resolve();
+				});
+				child.kill("SIGTERM");
+			});
+		}
 	}
 
 	let captures: CaptureEntry[] = [];
