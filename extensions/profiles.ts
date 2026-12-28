@@ -96,13 +96,14 @@ interface ToolBlock {
 }
 
 /**
- * The active profile's `tier`, undefined when the profile sets none. Throws when exactly that provider and model cannot
+ * The active profile's `tierName` tier for `agent`, undefined when the profile sets none. Throws when exactly that provider and model cannot
  * be used: pi-subagents would otherwise take a near match or another provider.
  */
 export function dispatchTier<M extends { provider: string; id: string }>(
 	settings: Record<string, unknown>,
 	registry: { getAvailable(): ReadonlyArray<M> },
 	tierName: DispatchTier,
+	agent: string,
 ): { model: M; thinkingLevel?: string } | undefined {
 	const { name, profile } = activeProfile(settings);
 	const tier = profile && declaredTierChoice(profile, tierName);
@@ -110,18 +111,10 @@ export function dispatchTier<M extends { provider: string; id: string }>(
 	const model = registry.getAvailable().find((m) => m.provider === tier.provider && m.id === tier.model);
 	if (!model)
 		throw new Error(
-			`profile ${name}, ${tierName} tier: ${tier.provider}/${tier.model} is not available (not in the model catalog, or no credentials for ${tier.provider}). Fix the tier or the key; no other model is used.`,
+			// implementer.test.ts and verify-gate.test.ts assert this text; the copy jiti compiles for another test shifts the merged coverage.
+			`${agent} not started: profile ${name}, ${tierName} tier: ${tier.provider}/${tier.model} is not available (not in the model catalog, or no credentials for ${tier.provider}). Fix the tier or the key; no other model is used.`, // coverage-ignore: tested, misreported
 		);
 	return { model, thinkingLevel: tier.thinkingLevel };
-} // coverage-ignore: closing brace after the return
-
-/** The standard tier, for an `Implementer`. */
-export function implementerTier<M extends { provider: string; id: string }>(settings: Record<string, unknown>, registry: { getAvailable(): ReadonlyArray<M> }) {
-	try {
-		return dispatchTier(settings, registry, "standard");
-	} catch (error) {
-		throw new Error(`Implementer not started: ${(error as Error).message}`);
-	}
 } // coverage-ignore: closing brace after the return
 
 /** The host surface this extension registers. */
@@ -301,7 +294,7 @@ export default function profilesExtension(pi: ProfilePi): void {
 		const call = event.input as AgentCall;
 		if (call.subagent_type?.toLowerCase() !== "implementer" || call.model || call.resume) return;
 		try {
-			const tier = implementerTier(pi.getSettings(), ctx.modelRegistry);
+			const tier = dispatchTier(pi.getSettings(), ctx.modelRegistry, "standard", "Implementer");
 			if (!tier) return;
 			call.model = `${tier.model.provider}/${tier.model.id}`;
 			if (tier.thinkingLevel !== undefined) call.thinking ||= tier.thinkingLevel;

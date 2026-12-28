@@ -838,9 +838,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					const runReviewer = async (r: Reviewer) => {
 						let strong: ReturnType<typeof dispatchTier>;
 						try {
-							strong = dispatchTier(pi.getSettings() as unknown as Record<string, unknown>, ctx.modelRegistry, "strong");
+							strong = dispatchTier(pi.getSettings() as unknown as Record<string, unknown>, ctx.modelRegistry, "strong", r);
 						} catch (error) {
-							return `(${r} could not start: ${(error as Error).message})`;
+							return `(${(error as Error).message})`;
 						}
 						const run = () => runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines), strong);
 						const text = await run();
