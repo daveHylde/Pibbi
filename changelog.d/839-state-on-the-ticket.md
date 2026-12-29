@@ -1,0 +1,3 @@
+### Added
+
+- **A repo can keep the state of started work on the ticket (#839).** Set `pibbi.handoff.state` to `"ticket"` in `.pi/settings.json`, and `/implement`, `/implement-spec`, `/own` and `auto-handoff` keep a `## State` section in the issue current instead of writing a `RESUME.md`, so work goes on from the ticket after a crash. `handoff_session` then takes an `issue`, and `scripts/ticket-state.ts check <issue> -R <repo>` refuses a handoff or a ship while the section is missing or its branch is not pushed. Without the setting nothing changes. Verified by `test/ticket-state.test.ts` and `test/handoff.test.ts`.

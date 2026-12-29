@@ -1003,6 +1003,7 @@ to the full window.
 
 | Key | Meaning |
 | --- | --- |
+| `pibbi.handoff.state` | `"ticket"` keeps the state of started work in the `## State` section of its issue, not in a doc; `path` and `kickoff` then do nothing. Unset: the doc, as described here. |
 | `pibbi.handoff.path` | Repo-relative doc path. `<branch>` is the current branch with `/` → `-`. On the default branch the file name also gets the end of the session ID. |
 | `pibbi.handoff.kickoff` | Optional first message of the new session. `<doc>` is the doc's absolute path; the focus is appended. Default: "Read the handoff document at `<doc>` and continue the work it describes." |
 
@@ -1018,6 +1019,23 @@ plain path is neither read as the session's own, overwritten nor deleted. The
 doc is left untracked, and the kickoff tells the new session to move it to the
 configured path on its worktree's branch, merging it into a note already there. A detached HEAD with `<branch>` in the path, or a
 non-git directory, falls back to the temp doc.
+
+**State on the ticket.** With `"state": "ticket"`, `handoff_session` takes the
+number of the `issue` and copies or commits nothing: the new session is told to
+read the issue and continue from its `## State` section. `/implement`,
+`/implement-spec`, `/own` and `auto-handoff` keep that section current at every
+change and write no `RESUME.md`
+([what it holds](skills/pibbi/auto-handoff/TICKET-STATE.md)). The handoff is
+refused, and `/shippediduda` stops after its push, while this check fails:
+
+```bash
+scripts/ticket-state.ts check <issue> -R <repo>   # in the work's checkout
+```
+
+It fails, with the reason, when the issue has no text under `## State`, or when
+that names a branch (``**Branch:** `name` ``) that `origin` lacks or that has
+commits here which are not pushed. It reads the issue through `forge`, on GitHub
+and Gitea.
 
 ## Copy-last
 

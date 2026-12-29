@@ -103,6 +103,8 @@ On a blocker, do not create the PR; report the overlapping PR numbers, titles, f
 - **Existing PR**: `forge pr edit <n> --body-file …` if the body is now wrong. The default and auto mark a draft ready in step 9 (`forge pr ready <n>`); green and draft leave its state unchanged.
 - **Rollout issue** (step 5): open it now, link it under Follow-ups.
 
+**State on the ticket.** Only where `.pi/settings.json` sets `pibbi.handoff.state` to `"ticket"`: once the PR is open, update the `## State` section of each issue it closes ([`TICKET-STATE.md`](../auto-handoff/TICKET-STATE.md)), then run `<skill dir>/../../../scripts/ticket-state.ts check <issue> -R <repo>` for each, and again after every later push. It refuses → fix what it names and run it again; none goes on to step 8, or is marked ready, before it passes.
+
 **Draft mode ends here**: step 12.
 
 ### The PR body

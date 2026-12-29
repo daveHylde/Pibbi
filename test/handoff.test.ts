@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import handoff from "../extensions/handoff.ts";
 import { tmpDir } from "./sandbox.ts";
+import { fakeIssue, ticketRepo } from "./ticket-repo.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -42,7 +43,7 @@ function put(cwd: string, file: string, text: string) {
 }
 
 /** handoff_session alone: the result, with nothing settled or kicked off. */
-async function callTool(cwd: string, params: { path?: string }, id?: string) {
+async function callTool(cwd: string, params: { path?: string; issue?: number }, id?: string) {
 	const tools = new Map<string, any>();
 	handoff({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {}, on: () => {} } as any);
 	return tools.get("handoff_session").execute("id", params, undefined, undefined, { cwd, sessionManager: sessionManager(id) });
@@ -52,7 +53,7 @@ async function callTool(cwd: string, params: { path?: string }, id?: string) {
  * Loads the extension against a stub pi; `handOff` calls handoff_session in `cwd`, settles,
  * runs the queued /handoff-to and returns the new session's kickoff message.
  */
-async function handOff(cwd: string, params: { path?: string; focus?: string }, id?: string) {
+async function handOff(cwd: string, params: { path?: string; issue?: number; focus?: string }, id?: string) {
 	const tools = new Map<string, any>();
 	const commands = new Map<string, any>();
 	const handlers = new Map<string, () => void>();
@@ -240,3 +241,40 @@ test("a session folder that is gone by the time it is read hides none of the oth
 	handoff({ registerTool: () => {}, on: () => {}, registerCommand: (_name: string, c: any) => (complete = c.getArgumentCompletions) } as any, { env: { XDG_CACHE_HOME: cache }, systemTmp });
 	assert.deepEqual(complete("")!.map((i) => i.label).sort(), [...docs].sort());
 });
+
+/** Runs `body` with issue 7, holding `text`, on the forge. */
+async function withIssue(text: string, body: () => Promise<void>) {
+	const before = process.env.PATH;
+	process.env.PATH = fakeIssue(7, text).PATH;
+	try {
+		await body();
+	} finally {
+		process.env.PATH = before;
+	}
+}
+
+const TICKET = { pibbi: { handoff: { state: "ticket", path: "docs/wip/<branch>/RESUME.md" } } };
+
+test("with the state on the ticket the new session starts from the issue and no doc enters the repo", () =>
+	withIssue("## State\n\n- **Branch:** `main`\n- **Next:** test it.\n", async () => {
+		const cwd = ticketRepo(TICKET);
+		const { result, kickoff } = await handOff(cwd, { path: tempDoc("# notes\n"), issue: 7, focus: "the tests" });
+		assert.equal(result.terminate, true);
+		assert.equal(result.details.handedOff, true);
+		assert.match(kickoff, /forge issue view 7\b.*## State.* Focus: the tests$/);
+		assert.equal(git(cwd, "status", "--porcelain"), "");
+		assert.equal(git(cwd, "log", "--oneline").split("\n").length, 1);
+	}));
+
+test("with the state on the ticket a handoff without an issue, or with one that fails the check, is refused", () =>
+	withIssue("What to do.", async () => {
+		const cwd = ticketRepo(TICKET);
+		const without = await callTool(cwd, { path: tempDoc("# notes\n") });
+		assert.match(without.content[0].text, /issue is required/);
+		const stateless = await callTool(cwd, { issue: 7 });
+		assert.match(stateless.content[0].text, /#7 has no .*## State/);
+		for (const refused of [without, stateless]) {
+			assert.notEqual(refused.terminate, true);
+			assert.notEqual(refused.details?.handedOff, true);
+		}
+	}));
