@@ -385,7 +385,10 @@ with their models, and the footer shows the active one (status key
 `pibbi-profile`).
 
 Two thin defaults ship — model ids and thinking levels, no keys and no rotation
-machinery. Mistral runs through Vibe and maps its cheap dispatch tier to Nano:
+machinery. `mistral` runs through Vibe and puts its cheap dispatch tier on
+`mistral-5-0-nano`. It needs the `vibe` provider, which Pibbi does not install:
+the [pi-vibe-acp](https://github.com/daveHylde/pi-vibe-acp) package adds it. Research behind it:
+[pricing](docs/mistral-pricing-2026-12-26.md), [bridges](docs/mistral-vibe-pi-bridges-2026-12-26.md).
 
 | Profile | Provider | Model | Thinking |
 | --- | --- | --- | --- |

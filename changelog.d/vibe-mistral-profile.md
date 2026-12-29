@@ -1,5 +1,2 @@
 ### Added
-
-- **Mistral profiles run through Vibe.** The shipped `mistral` profile uses
-  `vibe/mistral-5-0-flash` at high thinking, with Nano on the cheap tier.
-  Verified by `test/profile.test.ts`.
+- **A `mistral` profile that runs through Vibe.** `/pibbi profile mistral` starts on `vibe/mistral-5-0-flash` at high thinking, with `mistral-5-0-nano` on the cheap tier. It needs the `vibe` provider from pi-vibe-acp, which Pibbi does not install. A `mistral` entry of your own in `pibbi.profiles` still wins field by field. Two research notes are in `docs/`: Mistral pricing, and the bridges between Pi and Vibe. Verified by `test/profile.test.ts`.

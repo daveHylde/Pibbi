@@ -595,6 +595,7 @@ test("a completed profile name holding a space switches to that profile", async 
 test("completions list every profile with its model and mark the active one", () => {
 	assert.deepEqual(profileCompletions(settings({ profile: "glm", profiles: { ...GLM, bare: {} } })), [
 		{ value: "profile openai", label: "profile openai", description: "openai/gpt-5.4 (thinking medium)" },
+		{ value: "profile mistral", label: "profile mistral", description: "vibe/mistral-5-0-flash (thinking high)" },
 		{ value: "profile bare", label: "profile bare", description: "not configured" },
 		{ value: "profile glm", label: "profile glm", description: "active, openrouter/glm-4.6 (thinking medium)" },
 	]);
