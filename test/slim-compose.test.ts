@@ -170,6 +170,25 @@ test("a mid-session system update is slimmed like the prompt, its added tools li
 	expect(agent.properties.subagent_type).toEqual({ type: "string" });
 });
 
+test("a mid-session update of only the tool list never leaves an empty system text", () => {
+	const { fire } = load();
+	const text = 'Updated system prompt section "tools":\n\n<tools>\n- bash: Execute bash\n</tools>';
+	const cache_control = { type: "ephemeral" };
+	const payload = {
+		messages: [
+			{ role: "system", content: [{ type: "text", text, cache_control }] },
+			{ role: "system", content: [] },
+			{ role: "developer", content: text },
+		],
+	};
+	fire("before_provider_request", { payload }, ctx("/w"));
+	expect(payload.messages).toEqual([
+		{ role: "system", content: [{ type: "text", text: "System prompt updated.", cache_control }] },
+		{ role: "system", content: [] },
+		{ role: "developer", content: "System prompt updated." },
+	]);
+});
+
 test("duplicate rule bullets give way to the core rules and the memory policy", () => {
 	const { fire } = load();
 	const names = ["ask_user_question", "memory_add", "memory_search", "Agent"];
