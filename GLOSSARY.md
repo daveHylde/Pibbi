@@ -48,7 +48,7 @@ _Avoid_: Reserve
 The numbers of one machine: its **heavy job** slots and its **room**.
 
 **Order**:
-The one calculated sequence of all waiting work, followed for every **slot**.
+The one calculated sequence of all waiting work. **Heavy jobs** do not follow it: they go in the order they arrived.
 _Avoid_: Plan, queue
 
 **Inherited Priority**:

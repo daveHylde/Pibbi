@@ -29,7 +29,7 @@
  * only in the fields it declares, so an unconfigured tier always runs the
  * profile's model. Subagents then follow the session, and nothing here touches
  * agent definitions; `profiles.ts` puts an `Implementer` dispatch on the
- * standard tier.
+ * standard tier, and the verify gate its reviewers on the strong one.
  *
  * Shipped defaults stay thin: model ids and thinking levels, with no keys or
  * rotation. `mistral` runs through Vibe and declares only a cheap-tier override.

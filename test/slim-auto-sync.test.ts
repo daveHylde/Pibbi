@@ -175,6 +175,23 @@ test("an exit 2 with the attempt file deleted or garbled throws nothing and leav
 	}
 });
 
+test("slimAutoSync false disables automatic start but not /slim-sync", async () => {
+	reset();
+	const host = process.env.PI_PIBBI_HOST!;
+	writeFileSync(host, JSON.stringify({ slimAutoSync: false }));
+	try {
+		session("Agent");
+		await noStarts();
+		expect(existsSync(attempts)).toBe(false);
+		writeFileSync(then, "exit 2\n");
+		const main = session("Agent");
+		await main.command("slim-sync");
+		await untilStarts(1);
+	} finally {
+		rmSync(host, { force: true });
+	}
+});
+
 test("/slim-sync says another run is active when its run met the held lock", async () => {
 	reset();
 	writeFileSync(then, "exit 2\n");

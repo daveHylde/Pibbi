@@ -393,7 +393,7 @@ test("given heavy jobs from before the structured log, when the report runs, the
 test("given a wait through forge or ci-watch.sh, when the report runs, then it counts as waiting for CI", () => {
 	const f = fixture();
 	const cwd = f.repo("app");
-	f.session("a", cwd, [...bash("forge pr checks 7 --watch", ago(1, 3), ago(1, 2)), ...bash("bash ~/skills/herr-nilsson/ci-watch.sh --wait 7", ago(1, 2), ago(1))]);
+	f.session("a", cwd, [...bash("forge pr checks 7 --watch", ago(1, 3), ago(1, 2)), ...bash("bash ~/skills/shippediduda/ci-watch.sh --wait 7", ago(1, 2), ago(1))]);
 
 	assert.equal(f.report().time.ci.sum.current, 3);
 });

@@ -647,8 +647,12 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 	sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
 	sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
 	const spawned: string[] = [];
+	const options: any[] = []; // the options of each spawn, in the order of `spawned`
+	let userSettings: object = {}; // what pi.getSettings() returns: the profile
+	let available = [{ provider: "relay", id: "big" }, { provider: "relay", id: "bigger" }];
 	const prompts: Record<string, string> = {}; // agent type -> its latest prompt
 	let reply: Reply = passReply;
+	let spawnError: string | undefined; // set: every spawn is refused with it
 	const refused = new Set<string>(); // agent types pi-subagents no longer knows, as after a package update
 	let gitFails = (_args: string[]) => false; // git calls that exit 128
 	const execs: { command: string; args: string[]; timeout?: number }[] = [];
@@ -684,17 +688,23 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 				live();
 				if (name === "subagents:rpc:spawn") {
 					spawned.push(d.type);
+					options.push(d.options);
 					order.push(d.type);
 					prompts[d.type] = d.prompt;
 					const id = `agent-${spawned.length}`;
 					const result = reply(d.type, d.prompt);
 					setImmediate(() => {
 						if (refused.has(d.type)) return emit(`subagents:rpc:spawn:reply:${d.requestId}`, { success: false, error: `Unknown or disabled agent type: "${d.type}".` });
+						if (spawnError) return emit(`subagents:rpc:spawn:reply:${d.requestId}`, { success: false, error: spawnError });
 						emit(`subagents:rpc:spawn:reply:${d.requestId}`, { success: true, data: { id } });
 						emit("subagents:completed", { id, result });
 					});
 				} else emit(name, d);
 			},
+		},
+		getSettings: () => {
+			live();
+			return userSettings;
 		},
 		registerTool: (t: any) => tools.set(t.name, t),
 		registerCommand: (name: string, c: any) => commands.set(name, c),
@@ -729,6 +739,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 	load();
 	const ctx = {
 		cwd: dir,
+		modelRegistry: { getAvailable: () => available },
 		hasUI: true,
 		isIdle: () => true,
 		hasPendingMessages: () => false,
@@ -747,11 +758,21 @@ async function gateHost(settings?: object, files: Record<string, string> = {}, h
 		session,
 		dir,
 		spawned,
+		options,
+		set userSettings(s: object) {
+			userSettings = s;
+		},
+		set available(models: typeof available) {
+			available = models;
+		},
 		prompts,
 		set reply(r: Reply) {
 			reply = r;
 		},
 		refused,
+		set spawnError(e: string) {
+			spawnError = e;
+		},
 		set fullDir(d: string) {
 			fullDir = d;
 		},
@@ -1547,7 +1568,7 @@ test("a later round of a ship still reviews when the branch turns the gate off, 
 	};
 	const unreadable = await ship();
 	unreadable.sh("chmod", ["000", "b.ts"]);
-	expect(await unreadable.verifyGate()).toContain("NOT VERIFIED");
+	expect(await unreadable.verifyGate()).toContain("not verified — git could not snapshot the working tree");
 	const off = await ship();
 	await off.settings({ ...passing, mode: "off" });
 	expect(await off.verifyGate()).toContain("re-reviewed");
@@ -1595,7 +1616,7 @@ test("a branch ahead of main never reads as \"no changes\": a lockfile-only diff
 	const unreadable = await gateHost(passing);
 	await unreadable.write("b.ts", "2\n");
 	unreadable.sh("chmod", ["000", "b.ts"]); // git cannot snapshot the working tree
-	expect(await unreadable.verifyGate()).toContain("NOT VERIFIED");
+	expect(await unreadable.verifyGate()).toContain("not verified — git could not snapshot the working tree");
 });
 
 // Lines sharing nothing with "2\n", so a rewrite of it counts every line.
@@ -3016,6 +3037,87 @@ test("a reviewer whose retry also fails leaves the round not verified; a refused
 	expect(stale.messages.at(-1)).toContain("restart pi");
 });
 
+const strongProfile = (strong?: object) => ({ pibbi: { profile: "t", profiles: { t: { provider: "relay", model: "big", thinkingLevel: "low", tiers: strong ? { strong } : {} } } } });
+
+test("reviewers run on the profile's strong tier, model and thinking, the retry too; without one they follow the session", async () => {
+	const h = await gateHost(passing);
+	h.userSettings = strongProfile({ model: "bigger", thinkingLevel: "max" });
+	h.reply = () => "(CombinedReviewer timed out after 10 minutes)";
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	for (const o of h.options) expect(o).toMatchObject({ model: { provider: "relay", id: "bigger" }, thinkingLevel: "max" });
+	const plain = await gateHost(passing);
+	plain.userSettings = strongProfile();
+	await plain.write("a.ts", "2\n");
+	await plain.verify("full");
+	expect(plain.spawned.length).toBe(2);
+	for (const o of plain.options) expect([o.model, o.thinkingLevel]).toEqual([undefined, undefined]);
+});
+
+test("a strong tier whose exact model is not available starts no reviewer: not verified, and the report says why", async () => {
+	const h = await gateHost(passing);
+	h.userSettings = strongProfile({ model: "bigger" });
+	h.available = [{ provider: "relay", id: "big" }];
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(h.spawned).toEqual([]);
+	for (const part of ["not verified", "strong tier", "relay/bigger"]) expect(h.messages.at(-1)).toContain(part);
+});
+
+// On a feature branch, where a strict mark would be kept, with a strong tier that is declared unless `strong` says not.
+async function tierBranch(strong: object | null = { model: "bigger" }, content = "2\n") {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	h.userSettings = strongProfile(strong ?? undefined);
+	await h.write("a.ts", content);
+	const run = async () => {
+		await h.verify("");
+		return h.messages.at(-1)!.split("\n")[0];
+	};
+	return { h, run, marked: () => existsSync(join(h.dir, ".git", "pibbi-strict")) };
+}
+
+test("a reviewer that never started on an unavailable strong tier leaves no strict mark, and the one-line reason says why", async () => {
+	const { h, run, marked } = await tierBranch({ model: "bigger" }, lines(200));
+	h.available = [{ provider: "relay", id: "big" }];
+	const header = await run();
+	expect(header).toContain("not verified");
+	expect(header).toContain("a reviewer not started: profile t, strong tier: relay/bigger is not available");
+	expect(header.split("relay/bigger").length).toBe(2); // two reviewers, one reason
+	expect(header).not.toContain("`FINDINGS:` verdict");
+	expect(marked()).toBe(false);
+});
+
+test("a refused start on the strong tier is not retried, leaves no strict mark, and gives the refusal's first line as the reason", async () => {
+	const { h, run, marked } = await tierBranch();
+	// pi-subagents' model scope refusal, as it words it
+	h.spawnError = 'Model not in scope: "relay/bigger".\n\nAllowed models (from enabledModels):\n  relay/big';
+	const header = await run();
+	expect(header).toContain('a reviewer could not start: Model not in scope: "relay/bigger", so this work is not verified');
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(marked()).toBe(false);
+});
+
+test("an unknown agent type under a strong tier asks for a restart, not reported as a tier refusal", async () => {
+	const { h, run, marked } = await tierBranch();
+	h.refused.add("CombinedReviewer");
+	const header = await run();
+	expect(header).toContain("restart pi");
+	expect(header).not.toContain("could not start");
+	expect(marked()).toBe(false);
+});
+
+test("without a strong tier a refused start is retried once and counts as a missing verdict", async () => {
+	const { h, run, marked } = await tierBranch(null);
+	h.spawnError = "spawn failed";
+	const header = await run();
+	expect(header).toContain("a reviewer gave no `FINDINGS:` verdict");
+	expect(header).not.toContain("could not start");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(marked()).toBe(false);
+});
+
 test("a report that is not a pass records the guard, content-free; a passed one does not", async () => {
 	const h = await gateHost(passing);
 	const guards = () => h.usage.filter((u) => u.kind === "guard");
@@ -3236,6 +3338,20 @@ test("task_done says a diff git cannot read is not verified, not \"no diff\"", a
 	h.gitFails = () => false;
 	await h.verify("");
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("task_done names the full temp directory when snapshot fails, not \"no diff\"", async () => {
+	const h = await gateHost(passing);
+	await h.write("a.ts", "2\n");
+	h.fullDir = tmpdir();
+	h.gitFails = (args) => args.includes("add");
+	await h.taskDone();
+	const message = h.messages.at(-1);
+	expect(message).toContain("not verified");
+	expect(message).toContain("the temp directory is full");
+	expect(message).toContain(tmpdir());
+	expect(message).not.toContain("no diff");
+	expect(h.usage.filter((u) => u.kind === "task_done").map((u) => u.name)).toEqual(["not verified"]);
 });
 
 test("after a round without a verdict, a diff git cannot read is not passed as nothing new", async () => {

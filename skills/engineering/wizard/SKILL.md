@@ -14,6 +14,7 @@ Start one for a procedure that needs the user's hands: a secret, a dashboard, a 
 A wizard always belongs to a running session in charge of it: the one that owns the work, which runs it itself. Never hand the user a bare script, and never start another session just to run a wizard.
 
 - **Before you offer it**, check every assumption you can without the user: the inputs exist, the commands run (a dry run or a read-only call), the access is there, each value has its place. What you could not check becomes a step.
+- **Every login client, secret name and permission a step uses must exist in the environment it runs in.** Check that before you offer the wizard, without signing in where you can: an authorization request with an unknown client is refused at once. If one is missing and this wizard does not create it, do not offer the wizard: mark the issue as blocked by the ticket that creates it.
 - **When a step fails**, act without being asked: the user reports nothing to you.
 - **Handing over**, name the wizard's slug to your successor: `wizard_start` with `resume: <slug>` goes on from the saved plan.
 

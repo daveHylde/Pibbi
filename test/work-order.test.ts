@@ -636,14 +636,3 @@ test("order --cached finds what it stored under the name asked for, though GitHu
 	}
 	assert.equal(calls(), 2, "one read: the issues and the branches");
 });
-
-test("a leftover standing orders file holds nothing, and pause and holds are no commands (#786)", () => {
-	const { dir, checkout, env, run } = fake([issuePage([node(1)])]);
-	const agent = path.join(dir, "agent", "herr-nilsson");
-	fs.mkdirSync(agent, { recursive: true });
-	fs.writeFileSync(path.join(agent, "O_R.orders.md"), "- hold-spec: #1 waits\n- pause: moving\n");
-	assert.match(run().out, /^Order of O\/R\n 1\. #1 /);
-	for (const command of ["pause", "holds"]) assert.equal(run(command).code, 2, command);
-	const slots = spawnSync("node", ["--experimental-strip-types", path.join(path.dirname(SCRIPT), "slots.ts"), "pause"], { cwd: checkout, env, encoding: "utf8" });
-	assert.equal(slots.status, 2);
-});

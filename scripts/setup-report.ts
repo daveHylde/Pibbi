@@ -300,7 +300,7 @@ function readLog(file: string, visit: (line: string) => void): boolean {
 }
 
 async function main(argv: string[]): Promise<void> {
-	const now = process.env.DISPATCH_NOW ? Number(process.env.DISPATCH_NOW) * 1000 : Date.now();
+	const now = process.env.PIBBI_NOW ? Number(process.env.PIBBI_NOW) * 1000 : Date.now();
 	const sort = argv.includes("--sort") ? argv[argv.indexOf("--sort") + 1] : "cost";
 	if (sort !== "cost" && sort !== "use") {
 		console.error("usage: setup-report.ts [--json] [--sort cost|use] [--days <n>] [--no-forge] [--repo <name|owner/name>]...");

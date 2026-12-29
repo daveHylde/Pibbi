@@ -21,7 +21,7 @@
  * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none. On Gitea
  * it is a label `priority:…`.
  * Exit 1: the forge or
- * a file could not be read whole, and no order is printed (a caller falls back to first come, first served); 2: usage.
+ * a file could not be read whole, and no order is printed; 2: usage.
  *
  * A parent is a spec when it is open and either labelled ready-for-agent (/to-spec labels every spec so) or started
  * (it has a spec/<n>-… branch, as /spec-branch names them). A ticket under a spec is never listed: the spec is, and its
@@ -38,7 +38,7 @@ import { runForge } from "./lib/forge-run.ts";
 import { readGiteaStarted, readGiteaWork } from "./lib/forge-work.ts";
 import { locked } from "./lock.ts";
 import { blockingHolds, heldLocks, holdText, type Lock, lockNames } from "./named-locks.ts";
-import { REFRESH, remember, storedWork } from "./slot-line.ts";
+import { storeDir } from "./slots.ts";
 
 export type Priority = "Urgent" | "High" | "Medium" | "Low";
 const PRIORITIES: readonly Priority[] = ["Urgent", "High", "Medium", "Low"];
@@ -419,11 +419,33 @@ function print(repo: string, { order, waiting, circles }: WorkOrder) {
 	console.log(out.join("\n"));
 }
 
+/** Work stored for less than this is what `order --cached` prints. */
+const REFRESH = 360_000;
+
+const cacheFile = (repo: string) => join(storeDir(process.env), "order", `${repo.toLowerCase().replaceAll("/", "_")}.json`);
+
+/** Keeps the work just read of a repo, for `order --cached`. */
+function remember(work: ReturnType<typeof readWork>, repo: string): void {
+	const file = cacheFile(repo);
+	mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+	writeFileSync(`${file}.${process.pid}.new`, JSON.stringify({ at: Date.now(), work }));
+	renameSync(`${file}.${process.pid}.new`, file);
+}
+
+/** The repo's work as last read, of any age; undefined when none is stored or it cannot be read. */
+function storedWork(repo: string): { at: number; work: ReturnType<typeof readWork> } | undefined {
+	try {
+		return JSON.parse(readFileSync(cacheFile(repo), "utf8"));
+	} catch {
+		return undefined;
+	}
+}
+
 /** Reads the repo's work from its forge, keeps it, and drops the marks of what has started. */
 function readFresh(repo: string) {
 	const work = readWork(repo);
 	try {
-		remember(work, process.env, repo); // under the name asked for: after a rename GitHub answers another
+		remember(work, repo); // under the name asked for: after a rename GitHub answers another
 	} catch (error) {
 		console.error(`work-order: the work is not cached: ${(error as Error).message}`);
 	}

@@ -4,7 +4,7 @@
 			"check": "bun run typecheck && bun run check:diff && bun run smoke",
 			"checkTimeoutMinutes": 20,
 			"ciChecks": ["pi 1.7.0", "load smoke (pi 1.7.0)"],
-			"targetedCheck": "bun run typecheck && node --experimental-strip-types scripts/targeted-check.ts \"$@\""
+			"targetedCheck": "node --experimental-strip-types scripts/conflict-markers.ts && bun run typecheck && node --experimental-strip-types scripts/targeted-check.ts \"$@\""
 		}
 	}
 }

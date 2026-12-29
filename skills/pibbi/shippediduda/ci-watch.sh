@@ -16,7 +16,8 @@
 # failures that print no table, such as "no checks reported" (checks register a little after their run), for about a
 # minute. Green also needs, 10 s later, every check passed and every run on the head completed; a head that moved starts
 # over. A cancelled check is red once no run is unfinished, unless the latest run of each workflow passed (ci-green.sh).
-# A failed check ends it at once. Every other forge call is cut off after 60 s. `forge` is `gh` in a GitHub repo and
+# A failed check ends it at once, except the expected `no docs/wip on main` failure on a draft, which is ignored while
+# the other checks finish. Every other forge call is cut off after 60 s. `forge` is `gh` in a GitHub repo and
 # answers in the same words for a Gitea one.
 #
 # The result is green (exit 0), red (1: a check failed or was cancelled) or unknown: 75 when a forge call failed (the head
@@ -60,10 +61,10 @@ forge() {
 # a push. gh writes a usage hint on stderr when an agent calls `gh pr view`: a failure leaves the error in $try.
 heads() {
   local view branch
-  view=$(forge pr view "$pr" --json headRefOid,headRefName,state,isCrossRepository \
-    --jq 'if .state == "OPEN" and (.isCrossRepository | not) then "\(.headRefOid) \(.headRefName)" else .headRefOid end' \
+  view=$(forge pr view "$pr" --json headRefOid,headRefName,state,isCrossRepository,isDraft \
+    --jq 'if .state == "OPEN" and (.isCrossRepository | not) then "\(.headRefOid) \(.headRefName) \(.isDraft)" else .headRefOid end' \
     2>"$try") || return 1
-  read -r seen branch <<<"$view"
+  read -r seen branch draft <<<"$view"
   tip=$seen
   [ -z "$branch" ] || tip=$(forge api "repos/{owner}/{repo}/git/ref/heads/$branch" --jq .object.sha 2>"$try")
 }
@@ -134,6 +135,18 @@ blame() { awk -F '\t' '$2 == "fail" || $2 == "cancel" {printf "%s%s: %s", sep, (
 # only_cancelled: exit 0 when that table has cancelled checks and no failed one. forge is red on them at once on Gitea, and
 # not at all on GitHub, but a later run may have replaced them.
 only_cancelled() { awk -F '\t' '$2 == "fail" {f = 1} $2 == "cancel" {c = 1} END {exit !(c && !f)}'; }
+# A draft keeps docs/wip/<branch>/RESUME.md until its finishing commit, so this one red check is expected.
+# Remove only it from the table; if it was the only red check, let the watch continue to the other checks.
+ignore_draft_wip() {
+  [ "${draft:-}" = true ] || return 0
+  local expected
+  expected=$(awk -F '\t' '$1 == "no docs/wip on main" && $2 == "fail" {n++} END {print n + 0}' <<<"$looked")
+  [ "$expected" -gt 0 ] || return 0
+  looked=$(awk -F '\t' '!($1 == "no docs/wip on main" && $2 == "fail")' <<<"$looked")
+  if [ "$rc" = 1 ] && ! awk -F '\t' '$2 == "fail" || $2 == "cancel" {red = 1} END {exit !red}' <<<"$looked"; then
+    rc=0
+  fi
+}
 
 # Each head gets 30 minutes of rounds: waiting for it to show up, or a look at checks still unfinished. It ends unknown
 # if the current head's checks neither settle nor fail: 75 if a failed call (failed) kept the last round from it, else 124.
@@ -159,6 +172,7 @@ watch() {
       [ "$left" -gt 0 ] || { rc=124 why=$late; break 2; }
       looked=$(timeout "$left" "$forge_bin" pr checks "$pr" --watch --fail-fast --interval 30 2>"$try")
       rc=$?
+      ignore_draft_wip
       # Without a table on stdout, a failure is the call's, not a check's.
       [ "$rc" != 0 ] && [ "$rc" != 124 ] && [ -z "$looked" ] && [ "$j" -lt 7 ] || break
       failed=$(cat "$try")
@@ -181,6 +195,7 @@ watch() {
       sleep 10
       looked=$(forge pr checks "$pr" 2>"$try")
       rc=$?
+      ignore_draft_wip
       why=""
       # Failed or cut off: round again.
       if [ "$rc" = 124 ] || { [ "$rc" != 0 ] && [ -z "$looked" ]; }; then

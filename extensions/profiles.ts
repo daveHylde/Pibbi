@@ -13,7 +13,8 @@
  * tier (model and thinking), read at each dispatch, so a fresh fix round follows
  * a `/pibbi profile` switch. A profile that sets no standard tier leaves it on
  * the session's model. An explicit `model` stays, and a resumed agent keeps the
- * model it ran with.
+ * model it ran with. The verify gate puts its reviewers on the strong tier the
+ * same way (`dispatchTier`).
  *
  * The profile applies on the process's first `session_start` with reason
  * `startup` (the CLI's own session) and on every new session, reload, resume and
@@ -28,7 +29,8 @@
  * `/pibbi profile` prints the active profile, its model, its tier resolution and
  * every known profile; `/pibbi profile <name>` switches for this session and
  * persists `pibbi.profile` in the agent directory's settings file, so the next
- * start comes up in that profile.
+ * start comes up in that profile. The footer shows the active profile's name
+ * (`pibbi-profile`, dim).
  *
  * Nothing here throws at the host: a profile whose model is not in the catalog,
  * or whose provider has no credentials, leaves the session's model alone and
@@ -43,6 +45,7 @@ import {
 	setSwitchedProfile,
 	tierChoices,
 	writeProfileSetting,
+	type DispatchTier,
 	type ModelChoice,
 	type ResolvedProfile,
 	type ThinkingLevel,
@@ -62,6 +65,8 @@ interface ModelRegistry {
 
 interface Ui {
 	notify(message: string, level?: "info" | "warning" | "error"): void;
+	setStatus?(key: string, text: string | undefined): void;
+	theme?: { fg?(color: "dim", text: string): string };
 }
 
 /** What the model layer needs from the host. */
@@ -94,20 +99,22 @@ interface ToolBlock {
 }
 
 /**
- * The active profile's standard tier for an `Implementer`, undefined when the profile sets none. Throws when exactly
- * that provider and model cannot be used: pi-subagents would otherwise take a near match or another provider.
+ * The active profile's `tierName` tier for `agent`, undefined when the profile sets none. Throws when exactly that provider and model cannot
+ * be used: pi-subagents would otherwise take a near match or another provider.
  */
-export function implementerTier<M extends { provider: string; id: string }>(
+export function dispatchTier<M extends { provider: string; id: string }>(
 	settings: Record<string, unknown>,
 	registry: { getAvailable(): ReadonlyArray<M> },
+	tierName: DispatchTier,
+	agent: string,
 ): { model: M; thinkingLevel?: string } | undefined {
 	const { name, profile } = activeProfile(settings);
-	const tier = profile && declaredTierChoice(profile, "standard");
+	const tier = profile && declaredTierChoice(profile, tierName);
 	if (!tier) return;
 	const model = registry.getAvailable().find((m) => m.provider === tier.provider && m.id === tier.model);
 	if (!model)
 		throw new Error(
-			`Implementer not started: profile ${name}, standard tier: ${tier.provider}/${tier.model} is not available (not in the model catalog, or no credentials for ${tier.provider}). Fix the tier or the key; no other model is used.`,
+			`${agent} not started: profile ${name}, ${tierName} tier: ${tier.provider}/${tier.model} is not available (not in the model catalog, or no credentials for ${tier.provider}). Fix the tier or the key; no other model is used.`,
 		);
 	return { model, thinkingLevel: tier.thinkingLevel };
 } // coverage-ignore: closing brace after the return
@@ -221,13 +228,36 @@ export function profileReport(
 	return lines.join("\n");
 }
 
+/**
+ * Publish the footer status: the active profile's name, dim; none clears it.
+ * Silent where the host has no theme: Pi's proxy throws on any read before
+ * `initTheme()`, and a label must not keep the profile from applying.
+ */
+function showProfileStatus(ui: Ui | undefined, { name }: ResolvedProfile): void {
+	try {
+		ui?.setStatus?.("pibbi-profile", name === "" ? undefined : (ui.theme?.fg?.("dim", name) ?? name));
+	} catch {} // an uninitialised theme, or a stale context whose session was replaced
+}
+
+/** `/pibbi` completions that switch profile: each known profile with the model it runs. */
+export function profileCompletions(
+	settings: Record<string, unknown> | undefined,
+): Array<{ value: string; label: string; description: string }> {
+	const active = activeProfile(settings).name;
+	return profileDefinitions(settings).map((profile) => {
+		const value = `profile ${profile.name}`;
+		const mark = profile.name === active ? "active, " : "";
+		return { value, label: value, description: `${mark}${describeChoice(profileChoice(profile))}` };
+	});
+}
+
 /** `/pibbi profile` message or `/pibbi profile <name>` switch. True when a switch was saved to settings. */
 export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: Ui }, pi: ProfileCommandApi): Promise<boolean> {
 	const settings = pi.getSettings();
-	const [name] = args.trim().split(/\s+/).filter((word) => word !== "");
+	const name = args.trim(); // whole: a settings key may hold a space
 	const send = (content: string): void => pi.sendMessage({ customType: "pibbi-profile", content, display: true });
 
-	if (name === undefined) {
+	if (name === "") {
 		send(profileReport(settings, activeProfile(settings), { model: ctx.model, thinkingLevel: ctx.thinkingLevel }));
 		return false;
 	}
@@ -242,6 +272,7 @@ export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: 
 	}
 
 	setSwitchedProfile(name);
+	showProfileStatus(ctx.ui, activeProfile(settings));
 	const result = await applyProfile(activeProfile(settings), ctx, pi);
 
 	// Report the model the session now runs, not the one it had before the switch.
@@ -289,7 +320,7 @@ export default function profilesExtension(pi: ProfilePi): void {
 		const call = event.input as AgentCall;
 		if (call.subagent_type?.toLowerCase() !== "implementer" || call.model || call.resume) return;
 		try {
-			const tier = implementerTier(pi.getSettings(), ctx.modelRegistry);
+			const tier = dispatchTier(pi.getSettings(), ctx.modelRegistry, "standard", "Implementer");
 			if (!tier) return;
 			call.model = `${tier.model.provider}/${tier.model.id}`;
 			if (tier.thinkingLevel !== undefined) call.thinking ||= tier.thinkingLevel;
@@ -305,7 +336,9 @@ export default function profilesExtension(pi: ProfilePi): void {
 			if (holder[STARTUP_SEEN_KEY]) return;
 			holder[STARTUP_SEEN_KEY] = true;
 		}
+		const active = activeProfile(pi.getSettings());
+		showProfileStatus(ctx.ui, active);
 		if (process.argv.some((arg) => arg === "--model" || arg.startsWith("--model="))) return;
-		await applyProfile(activeProfile(pi.getSettings()), ctx, pi);
+		await applyProfile(active, ctx, pi);
 	});
 }

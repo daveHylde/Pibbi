@@ -21,7 +21,7 @@ export function box() {
 	const bin = path.join(T, "bin");
 	const agent = path.join(T, "agent");
 	const home = path.join(T, "home");
-	const board = path.join(agent, "herr-nilsson");
+	const board = path.join(agent, "retro");
 	const replies = path.join(T, "replies");
 	for (const d of [bin, agent, board, replies, path.join(home, "repos")]) fs.mkdirSync(d, { recursive: true });
 	const checkout = (dir: string, origin: string) => {
@@ -108,7 +108,7 @@ esac
 	const spawn = (program: string, args: string[]) => {
 		const r = spawnSync(program, args, {
 			cwd: repo,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: path.join(T, "tmp"), PI_CODING_AGENT_DIR: agent, XDG_STATE_HOME: path.join(home, "state"), HERDR_PANE_ID: "w1:p2", DISPATCH_NOW: String(Date.parse(later(minute)) / 1000) },
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: path.join(T, "tmp"), PI_CODING_AGENT_DIR: agent, XDG_STATE_HOME: path.join(home, "state"), HERDR_PANE_ID: "w1:p2", PIBBI_NOW: String(Date.parse(later(minute)) / 1000) },
 			encoding: "utf8",
 		});
 		return { code: r.status, out: r.stdout.trim(), err: r.stderr };
@@ -281,16 +281,9 @@ export function ownBox() {
 	const b = box();
 	const state = path.join(b.T, "home", "state");
 	fs.writeFileSync(path.join(b.T, "view.json"), JSON.stringify({ state: "OPEN", labels: [], body: "" }));
-	// herr-nilsson's claimed inbox, and no real herdr
-	const inbox = path.join(state, "herr-nilsson", "mail", "herr-nilsson");
-	for (const dir of ["tmp", "new", "cur", "read"]) fs.mkdirSync(path.join(inbox, dir), { recursive: true });
-	fs.writeFileSync(path.join(inbox, "pane"), "w9:p9\n");
+	// no real herdr
 	fs.writeFileSync(path.join(b.bin, "herdr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 	const json = (file: string) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
-	const mail = () => {
-		const dir = path.join(inbox, "new");
-		return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n") : "";
-	};
 	const gh = () => (fs.existsSync(path.join(b.T, "gh.log")) ? fs.readFileSync(path.join(b.T, "gh.log"), "utf8") : "");
 	fs.mkdirSync(path.join(b.repo, "docs"), { recursive: true });
 	const write = (file: string, text: string) => fs.writeFileSync(path.join(b.repo, file), text);
@@ -301,7 +294,6 @@ export function ownBox() {
 	return {
 		...b,
 		marked: () => (json(path.join(state, "pibbi", "next.json"))?.marks ?? []).map((m: { issue: number }) => m.issue),
-		mail,
 		filed: () => (gh().match(/^issue create .*$/gm) ?? []).length,
 		body: () => fs.readFileSync(path.join(b.T, "issue-body"), "utf8"),
 	};

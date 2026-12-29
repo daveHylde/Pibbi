@@ -7,7 +7,7 @@
 #   0 queued #N      ready: `forge pr merge <N> --squash --auto` ran for the head whose CI is green, with a message that
 #                    skips no CI; in a repo with auto-merge off that merged it at once, and the line says so
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh), the unresolved thread count, a
-#                    conflict with the base branch, that it is a draft, and, with auto-merge off in the repo, any
+#                    conflict with the base branch, that it is a draft or labelled on-hold or merge-later, and, with auto-merge off in the repo, any
 #                    other merge state that keeps it from merging at once
 #                    (a branch rule's block is named only when nothing else is missing)
 #   4 verify #N      the PR, an issue it closes or its spec issue (branch spec/<n>-…) has needs-human, or just got it back:
@@ -30,15 +30,6 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$pr" ] || usage
 
-# change_of: a hash of the PR's diff without its line numbers: new work changes it; merging the base branch does so only
-# when that touched the lines around the PR's own.
-# A binary file, and on GitHub a very large one, comes with no patch: that file's blob counts instead.
-change_of() {
-  listable "$pr" "$(jq -r '.changedFiles // 0' <<<"$view")"
-  "$forge" api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | [.filename, .previous_filename, .status,
-    (if .patch then [.patch | split("\n")[] | select(startswith("@@") | not)] else .sha end)] | tojson' | sha256sum | cut -c1-12
-}
-
 repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
 key=$("$forge" repo key "$repo") && [ -n "$key" ] || { echo "cannot work out what $repo's files are named by" >&2; exit 2; }
 state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/$key"
@@ -51,23 +42,11 @@ read_view() {
 }
 read_view
 
-# An approval outlives this run, a red check and a pull from the train. The PR no longer being the approved change
-# puts needs-human back, before anything can queue it.
-approval=$state/approved-$pr
 flagged=""
-if [ -n "$approved" ] || [ -e "$approval" ]; then
-  change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
-  if [ "$change" = "${approved:-$(cat "$approval")}" ]; then
-    approved=$change
-    { mkdir -p "$state" && echo "$change" >"$approval"; } || { echo "cannot record #$pr's approval" >&2; exit 2; }
-  else
-    "$forge" pr edit "$pr" --add-label needs-human >/dev/null || { echo "cannot label #$pr needs-human" >&2; exit 2; }
-    flagged="the PR (it is not the change the user approved)"
-  fi
-fi
+keep_approval
 
-# Ready: CI green (ci-green.sh's rule), no unresolved review thread, no conflict, not a draft, and, with auto-merge off,
-# mergeable now.
+# Ready: CI green (ci-green.sh's rule), no unresolved review thread, no conflict, not a draft, no on-hold or
+# merge-later label, and, with auto-merge off, mergeable now.
 # GitHub works out mergeability only once asked: UNKNOWN is read again.
 for _ in 1 2 3; do
   [ "$(jq -r .mergeable <<<"$view")" = UNKNOWN ] || break
@@ -90,7 +69,9 @@ read -r draft mergeable merge_state base < <(jq -r '"\(.isDraft) \(.mergeable) \
 conflict=0
 [ "$mergeable" != CONFLICTING ] && [ "$merge_state" != DIRTY ] || conflict=1
 [ $conflict = 0 ] || missing+=("it conflicts with $base: merge $base in, resolve, wait for green CI")
-[ "$draft" != true ] || missing+=("it is a draft: run forge pr ready $pr")
+[ "$draft" != true ] || missing+=("it is a draft: once the user asked to ship it, run forge pr ready $pr")
+held=$(hold_labels "$view") || exit 2
+[ -z "$held" ] || missing+=("it is labelled $held: it does not merge until the label is removed")
 # `forge pr merge --auto` merges at once only in these states, and otherwise turns auto-merge on, which the repo refuses.
 if [ "$auto" = false ] && [ $conflict = 0 ] && [ "$draft" != true ]; then
   case $merge_state in
