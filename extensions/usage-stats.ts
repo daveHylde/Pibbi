@@ -52,7 +52,7 @@ export function blockCall(pi: object, name: string, reason: string): { block: tr
 }
 const DAY = 24 * 60 * 60 * 1000;
 const WRITE_TOOLS = new Set(["edit", "write"]);
-/** More general-purpose writes than this in one session breaks "main writes, subagents read". */
+/** More general-purpose writes than this in one session breaks the main-thread-writes rule. */
 const WRITE_LIMIT = 3;
 const DEFAULT_DAYS = 60;
 

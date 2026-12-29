@@ -144,7 +144,7 @@ test("applyDefaults: fills settings and every policy config, leaves edited value
 	await writeFile(join(dir, "subagents.json"), `${JSON.stringify({ maxConcurrent: 2 }, null, 2)}\n`);
 	const touched = await applyDefaults(dir);
 	const names = touched.map((f) => f.split("/").pop()).sort();
-	assert.deepEqual(names, ["hermes-memory-config.json", "mcp-adapter.json", "pi-vcc-config.json", "settings.json", "subagents.json"]);
+	assert.deepEqual(names, ["hermes-memory-config.json", "mcp-adapter.json", "settings.json", "subagents.json"]);
 	const settings = JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(join(dir, "settings.json"), "utf8")));
 	assert.equal(settings.theme, "solarized");
 	assert.deepEqual(settings.extensions, []);

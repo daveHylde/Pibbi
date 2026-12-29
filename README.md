@@ -259,7 +259,7 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these eleven rules ship. Ten are on by default and stay under 6300 B of
+Exactly these eleven rules ship. Ten are on by default and stay under 6800 B of
 always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
 one line. Your own `AGENTS.md` need hold only personal rules.
 
@@ -270,8 +270,8 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that. |
-| `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main holds spec overview and goal, directing each ticket to one fresh `Implementer` subagent — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that. |
+| `one-slice` | `pibbi_one_slice` | One spec or one ticket per session; plan and implement apart; hand off after three failed attempts at one bug. |
 | `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. Env files and process environments are never printed, even masked; no `rm -rf` on a path from a variable that may be empty, no test script on real paths, no privileged container on the host. A file that contains a heredoc is written with the write tool. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
@@ -964,9 +964,10 @@ retires the day upstream renders `runtime.model.name` itself.
 
 ## Context-nudge
 
-Long sessions compact at 150k with pi-vcc (`config/pi-vcc-config.json` makes it
-pi's compactor). The footer shows the context size the provider last reported
-against the compaction point, `Nk/<compaction point>k` (`~Nk` is Pi's estimate,
+Long sessions compact at 150k with transparent-compact-pi, which keeps conversation text
+verbatim while pruning thinking and most tool output. `context_lookup` and `context_expand`
+recover earlier details after compaction. The footer shows the context size the provider last
+reported against the compaction point, `Nk/<compaction point>k` (`~Nk` is Pi's estimate,
 shown only until the first report after a compaction).
 
 | Context | Footer |

@@ -449,7 +449,7 @@ entries. Each keeps its upstream licence; the copies in `node_modules` carry the
 
 | Package | Version | Licence |
 | --- | --- | --- |
-| `@sting8k/pi-vcc` | 0.12.1 | MIT |
+| `@foliox/transparent-compact-pi` | 0.16.5 | MIT |
 | `@tintinweb/pi-subagents` | 0.26.3 | MIT |
 | `@juicesharp/rpiv-todo` | 2.16.0 | MIT |
 | `@juicesharp/rpiv-config` | 2.16.0 | MIT |

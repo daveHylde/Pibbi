@@ -19,8 +19,8 @@ export const PROTECTED: Array<{ reason: string; parts: string[] }> = [
 	{
 		reason: "incident and recovery: it finds what went wrong or brings work back",
 		parts: [
-			"tool:dbg_*", "tool:vcc_recall", "tool:session_search", "tool:memory_*", "tool:mcp", "tool:mcp__*", "tool:handoff_session",
-			"extension:pi-dap", "extension:pi-mcp-adapter", "extension:pi-vcc", "extension:pi-hermes-memory", "extension:session-state", "extension:auto-continue",
+			"tool:dbg_*", "tool:context_lookup", "tool:context_expand", "tool:session_search", "tool:memory_*", "tool:mcp", "tool:mcp__*", "tool:handoff_session",
+			"extension:pi-dap", "extension:pi-mcp-adapter", "extension:transparent-compact-pi", "extension:pi-hermes-memory", "extension:session-state", "extension:auto-continue",
 			"extension:rewind", "extension:resume-picker", "extension:handoff", "extension:queued-messages", "extension:session-tmp",
 			"skill:diagnosing-bugs", "skill:handoff", "skill:auto-handoff", "skill:stop-local", "skill:omarchy-diagnose-crash",
 			"agent:Diagnoser",

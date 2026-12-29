@@ -56,7 +56,7 @@
       "./vendor/rpiv-ask-user-question/index.ts",
       "./extensions/subagents.ts",
       "./node_modules/@juicesharp/rpiv-todo/index.ts",
-      "./node_modules/@sting8k/pi-vcc/index.ts",
+      "./node_modules/@foliox/transparent-compact-pi/extensions/index.ts",
       "./node_modules/pi-hermes-memory/src/index.ts",
       "./node_modules/pi-mcp-adapter/index.ts",
       "./node_modules/pi-btw/extensions/btw.ts",
@@ -65,7 +65,8 @@
     ],
     "skills": [
       "./skills",
-      "./node_modules/pi-btw/skills"
+      "./node_modules/pi-btw/skills",
+      "./node_modules/@foliox/transparent-compact-pi/skills/context-retrieval"
     ],
     "subagents": {
       "agents": [
@@ -102,10 +103,10 @@
     "typebox": "*"
   },
   "dependencies": {
+    "@foliox/transparent-compact-pi": "0.16.5",
     "@juicesharp/rpiv-config": "^2.16.0",
     "@juicesharp/rpiv-todo": "2.16.0",
     "@narumitw/pi-tui-kit": "^0.80.1",
-    "@sting8k/pi-vcc": "0.12.1",
     "@tintinweb/pi-subagents": "0.26.3",
     "pi-btw": "0.8.1",
     "pi-chrome": "0.15.57",

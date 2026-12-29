@@ -46,7 +46,6 @@ export const SETTINGS_DEFAULTS: Record<string, unknown> = {
 /** The policy configs absorbed extensions keep in the agent directory, and the file each ships. */
 export const CONFIG_FILES: Array<{ name: string; file: string }> = [
 	{ name: "subagents.json", file: "subagents.json" },
-	{ name: "pi-vcc-config.json", file: "pi-vcc-config.json" },
 	{ name: "hermes-memory-config.json", file: "hermes-memory-config.json" },
 	{ name: "mcp-adapter.json", file: "mcp-adapter.json" },
 ];

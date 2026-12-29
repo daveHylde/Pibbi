@@ -117,7 +117,7 @@ export const SHIPPED_GROUPS: Record<string, Group> = {
 		about: "edit/remove memory entries, search past sessions, create or edit saved skills",
 	},
 	mcp: { match: (n) => n === "mcp", about: "mcp{servers}: the MCP servers' tools, and installing one from a URL the user gives" },
-	recall: { match: (n) => n === "vcc_recall", about: "vcc_recall: earlier parts of this session, incl. what compaction dropped" },
+	recall: { match: (n) => n === "context_lookup" || n === "context_expand", about: "context_lookup, context_expand: earlier session details hidden by compaction" },
 	agents: {
 		match: (n) => n === "get_subagent_result" || n === "steer_subagent",
 		about: "get_subagent_result, steer_subagent: wait for or message a background agent",
@@ -152,6 +152,10 @@ const DESCRIPTIONS: Record<string, string> = {
 	memory_remove: "Remove the durable memory entry that contains old_text.",
 	memory_search: "Search durable memory: user preferences, project conventions, past decisions, failures and tool quirks. Filters: target, project, category (failure lessons only).",
 	session_search: "Search past pi sessions' conversations for earlier discussions or work.",
+	context_lookup:
+		"Ask a specific question about earlier outputs, findings, decisions or reasoning hidden by compaction. A subagent searches this conversation's raw active branch and returns relevant findings. Use for this conversation's history, not project discovery, other sessions or abandoned branches; re-read project files for current contents.",
+	context_expand:
+		"Expand one visible compacted tool stub, custom-message excerpt or truncated passage by quoting its literal text. Ambiguous matches return candidates; large results are paginated. Use for focused recovery; prefer context_lookup for historical questions or broader recovery.",
 	skill_manage:
 		"Create, view, patch, update or delete saved procedural skills (reusable how-tos, never task state). create needs name, description (the only indexed field: put the trigger phrases a user would type there) and scope (global = portable, project = tied to this repo). Prefer structured fields: when_to_use, procedure_steps, pitfalls, verification_steps; patch = section + matching field; view before patch/update.",
 	ask_user_question:
@@ -163,8 +167,6 @@ const DESCRIPTIONS: Record<string, string> = {
 		"Rename a symbol across the workspace through the language server, following the language's semantics (imports, re-exports, overloads, every file); prefer it to find/replace for symbol renames. Positions are 1-based. Rewrites files: inspect with lsp_references first if unsure.",
 	dbg_start:
 		"Start a debug session under the language's debug adapter (go→dlv, python→debugpy, c/cpp/rust→lldb-dap): sets breakpoints, launches, reports the first stop. For a bug hard to reproduce by reading code: a breakpoint near the failure, then real state via dbg_vars/dbg_eval. Advance with dbg_continue/dbg_step; dbg_stack shows the frames.",
-	vcc_recall:
-		"Recall earlier parts of this session, including what compaction dropped. One per call: query (keywords or regex), range [from, to], expand [N, ...], mode 'touched' (files worked on), or query '#N:path' (file content at entry N). Optional page, scope ('lineage' | 'all').",
 };
 
 const GUIDELINES: Record<string, string[]> = {
@@ -286,7 +288,7 @@ export default function (pi: ExtensionAPI) {
 		recordGuard(pi, "tools-ready");
 		send(ctx, `The tools you enabled are ready: ${names.join(", ")}. Continue.`);
 	});
-	// Compaction drops history only vcc_recall can bring back.
+	// Compaction hides earlier details that context_lookup and context_expand recover.
 	pi.on("session_compact", () => autoEnable("recall"));
 
 	const enableText = `Declare a tool group for the rest of this session. If one of its tools is missing, call again for the same group, then end your turn; a prompt follows once the tools are ready. Groups: ${offered
