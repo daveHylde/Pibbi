@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { mdName } from "../scripts/setup-inventory.ts";
+import { inventory, mdName } from "../scripts/setup-inventory.ts";
 
 const SCRIPT = join(import.meta.dirname, "..", "scripts", "setup-report.ts");
 const HOUR = 3_600_000;
@@ -686,6 +686,10 @@ test("given a copy that cannot find Pi, when the report runs, then it does not s
 	const setting = part(f.report(), "setting:nobodyReadsThisEither");
 
 	assert.equal(setting.read, null);
+});
+
+test("inventory includes skills shipped through the package manifest", () => {
+	assert.ok(inventory([]).skills.has("context-retrieval"));
 });
 
 test("given a doc of a checkout outside ~/repos, when it is named, then it takes the name of the deepest repo holding it", () => {

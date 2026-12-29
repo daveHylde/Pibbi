@@ -2,7 +2,7 @@
  * Context budget — footer gauge and compaction at 150k.
  *
  * Long sessions compact at 150k whatever the window (or pi's own window − reserveTokens point when
- * that is lower), with pi-vcc as the compactor (config/pi-vcc-config.json overrides pi's default).
+ * that is lower), with transparent-compact-pi as the compactor.
  * Pi compacts natively only at window − reserveTokens, so this extension starts the 150k compaction
  * itself once a run settles (compacting aborts a running agent). Handing off is not nudged
  * at any context size: it is for the move from planning to implementation (auto-handoff skill).

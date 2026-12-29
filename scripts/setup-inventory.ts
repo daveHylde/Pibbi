@@ -34,8 +34,12 @@ const isDir = (path: string) => {
 /** A file's text without its frontmatter: what is sent when it is used. */
 export const body = (text: string) => text.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
 
-/** Skill directories below `dir`, symlinked ones included, by directory name. */
+/** Skill directories at or below `dir`, symlinked ones included, by directory name. */
 function skillsIn(dir: string, out: Map<string, string>, depth = 0): void {
+	if (existsSync(join(dir, "SKILL.md"))) {
+		out.set(basename(dir), join(dir, "SKILL.md"));
+		return;
+	}
 	for (const name of list(dir)) {
 		const path = join(dir, name);
 		if (name === "node_modules" || !isDir(path)) continue;
@@ -104,11 +108,12 @@ export type Inventory = {
 /** `repos` are the main checkouts whose own skills, prompts and agent types count too. */
 export function inventory(repos: string[]): Inventory {
 	const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
+	const manifest: { pi?: { extensions?: string[]; skills?: string[] } } = JSON.parse(read(join(ROOT, "package.json")));
 	const skills = new Map<string, string>();
-	for (const dir of [join(ROOT, "skills"), join(ROOT, "node_modules", "pi-btw", "skills"), join(homedir(), ".agents", "skills"), join(agentDir, "skills"), ...repos.flatMap((repo) => [join(repo, ".pi", "skills"), join(repo, ".agents", "skills")])]) skillsIn(dir, skills);
+	const roots = [join(ROOT, "skills"), join(ROOT, "node_modules", "pi-btw", "skills"), ...(manifest.pi?.skills ?? []).map((entry) => join(ROOT, entry))];
+	for (const dir of new Set([...roots, join(homedir(), ".agents", "skills"), join(agentDir, "skills"), ...repos.flatMap((repo) => [join(repo, ".pi", "skills"), join(repo, ".agents", "skills")])])) skillsIn(dir, skills);
 
 	const extensions = new Map<string, Extension>();
-	const manifest: { pi?: { extensions?: string[] } } = JSON.parse(read(join(ROOT, "package.json")));
 	const entries = (manifest.pi?.extensions ?? []).map((entry) => [extensionName(entry), join(ROOT, entry)]);
 	for (const file of list(join(agentDir, "extensions"))) {
 		const path = join(agentDir, "extensions", file);
