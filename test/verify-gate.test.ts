@@ -4571,6 +4571,11 @@ test("CI does not count on a branch that changes a workflow file, or whose diff 
 	await workflow.verifyGate();
 	expect(commands(workflow)).toEqual(["full"]);
 	expect(lookupsOf(workflow)).toEqual([]);
+	const gitea = await branchWith(".gitea/workflows/ci.yaml", ciOnly);
+	gitea.gh = ci();
+	await gitea.verifyGate();
+	expect(commands(gitea)).toEqual(["full"]);
+	expect(lookupsOf(gitea)).toEqual([]);
 	const unread = await branchWith("a.ts", ciOnly);
 	unread.gh = ci();
 	const head = headOf(unread);

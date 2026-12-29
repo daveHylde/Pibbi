@@ -91,6 +91,10 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 	const json = (...args: string[]) => JSON.parse(forge(...args));
 	const list = (...args: string[]) => json("run", "list", ...args, "--json", "databaseId,workflowName,status,conclusion");
 
+	/** What the verify gate's lookup says of the jobs with this name on a commit. */
+	const conclusions = (sha: string, name: string): (string | null)[] =>
+		json("api", `repos/{owner}/{repo}/commits/${sha}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`).check_runs.map((r: any) => r.conclusion);
+
 	/** A commit on `branch`, made from main when it is new; its SHA. */
 	async function file(name: string, content: string, branch: string): Promise<string> {
 		const to = branch === "main" ? { branch } : { branch: "main", new_branch: branch };
@@ -195,6 +199,16 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		const green = run("bash", [CI_GREEN, pr]);
 		assert.equal(green.status, 1);
 		assert.match(green.stderr, new RegExp(`Checks ${failed.databaseId} completed/failure`));
+		assert.deepEqual(conclusions(sha, "Checks / test (push)"), ["failure"]);
+	});
+
+	test("check-runs shows two jobs of one name both, so that a green one never hides a red one", async () => {
+		const twin = (exit: number) => `name: Twin\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit ${exit}\n`;
+		await file(".gitea/workflows/twin-red.yml", twin(1), "twins");
+		const green = { content: Buffer.from(twin(0)).toString("base64"), message: "add twin-green.yml", branch: "twins" };
+		const { sha } = (await gitea.api("POST", `${at}/contents/.gitea/workflows/twin-green.yml`, green)).commit;
+		const both = await until("both twins finish", () => conclusions(sha, "Twin / test (push)"), (found) => found.length === 2 && !found.includes(null));
+		assert.deepEqual(both.sort(), ["failure", "success"]);
 	});
 
 	test("a cancelled run is reported as such, and ci-green.sh reruns it", async () => {
@@ -209,6 +223,7 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		assert.equal((await result).status, 1);
 		const [cancelled] = await finished(sha);
 		assert.equal(cancelled.conclusion, "cancelled");
+		assert.ok(conclusions(sha, "Checks / test (push)").includes("cancelled"));
 		assert.equal(json("pr", "checks", pr, "--json", "bucket").some((c: any) => c.bucket === "cancel"), true);
 
 		assert.equal(run("bash", [CI_GREEN, pr]).status, 1);
@@ -358,6 +373,17 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		assert.match(fails("api", "--paginate", "--slurp", statuses, "--jq", "."), /--slurp does not go with --jq/);
 		assert.match(fails("api", `${statuses}?sort=oldest`), /not covered on Gitea/);
 
+		// The verify gate's lookup of a job's result.
+		const checkRuns = (query: string) => json("api", `repos/{owner}/{repo}/commits/${sha}/check-runs?${query}`);
+		const job = "Checks / test (push)";
+		const green = { name: job, status: "completed", conclusion: "success", head_sha: sha };
+		assert.deepEqual(checkRuns(`check_name=${encodeURIComponent(job)}&per_page=100`), { total_count: 1, check_runs: [green] });
+		assert.deepEqual(checkRuns("check_name=test&per_page=100"), { total_count: 0, check_runs: [] });
+		// A status that is no Actions job is no check run.
+		assert.deepEqual(checkRuns("check_name=kustomization%2Fjobbi%2Fx"), { total_count: 0, check_runs: [] });
+		assert.ok(checkRuns("per_page=100").check_runs.some((r: any) => r.name === job));
+		assert.match(fails("api", `repos/{owner}/{repo}/commits/${sha}/check-runs?filter=all`), /not covered on Gitea/);
+
 		const rollup = json("pr", "view", pr, "--json", "statusCheckRollup").statusCheckRollup;
 		const check = rollup.find((c: any) => c.name === "Checks / test (push)");
 		assert.deepEqual(
@@ -370,13 +396,15 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 
 	test("statusCheckRollup says a job that has not finished is queued or in progress", async () => {
 		await file(".gitea/workflows/waiting.yml", "on: pull_request\njobs:\n  idle:\n    runs-on: nobody\n    steps:\n      - run: exit 0\n", "main");
-		const { pr } = await feature("unfinished");
+		const { pr, sha } = await feature("unfinished");
 		const idle = await until(
 			"the job shows",
 			() => json("pr", "view", pr, "--json", "statusCheckRollup").statusCheckRollup.find((c: any) => c.name.includes("idle")),
 			(found) => !!found,
 		);
 		assert.deepEqual([idle.status, idle.conclusion, idle.completedAt], ["QUEUED", "", "0001-01-01T00:00:00Z"]);
+		const { check_runs } = json("api", `repos/{owner}/{repo}/commits/${sha}/check-runs?check_name=${encodeURIComponent(idle.name)}`);
+		assert.deepEqual(check_runs, [{ name: idle.name, status: "in_progress", conclusion: null, head_sha: sha }]);
 	});
 
 	test("what is not covered on Gitea is said", () => {

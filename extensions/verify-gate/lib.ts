@@ -59,7 +59,7 @@ export function diffStat(numstat: string): FileChange[] {
 // and SpecReviewer in parallel. Nothing reviewable (no diff, only lockfiles or .pi runtime state) → none.
 const SMALL = { lines: 50, files: 2 };
 // A few workflow lines carry secrets, permissions and failure modes the combined pass missed (Jobbi PR #2606).
-const WORKFLOW = /(^|\/)\.github\/workflows\//;
+const WORKFLOW = /(^|\/)\.(github|gitea)\/workflows\//;
 export const touchesWorkflow = (diff: FileChange[]): boolean => diff.some(({ file }) => WORKFLOW.test(file));
 export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 	if (!diff.some(({ file }) => isCode(file) || isDocs(file))) return [];
