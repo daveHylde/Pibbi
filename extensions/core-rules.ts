@@ -185,7 +185,7 @@ export const CORE_RULES: CoreRule[] = [
 		id: "main-thread-writes",
 		tag: "pibbi_main_thread_writes",
 		title: "Main thread orchestrates; Implementers write tickets",
-		markers: ["main holds spec overview and goal", "orientation before an edit (finding references and consumers"],
+		markers: ["main holds spec overview and goal", "main thread writes; subagents read", "orientation before an edit (finding references and consumers"],
 		body: [
 			"Main holds spec overview and goal, directing each ticket to one fresh `Implementer` subagent; delegate reading/waiting, inline one targeted check.",
 			"Codebase questions/pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief with breadth; web/long docs → Researcher; browser → Browser; hard bugs → Diagnoser. Independent readers in parallel.",
@@ -199,7 +199,7 @@ export const CORE_RULES: CoreRule[] = [
 		id: "one-slice",
 		tag: "pibbi_one_slice",
 		title: "One spec or ticket per session",
-		markers: ["scope a session to one spec or one ticket", "plan and implement apart"],
+		markers: ["scope a session to one spec or one ticket", "one slice per session", "plan and implement apart", "never plan and implement in the same session"],
 		body: [
 			"Scope a session to one spec or one ticket; plan and implement apart: save spec and tickets, implement each fresh.",
 			"Three failed fixes for a bug → hand off (auto-handoff skill): tried, next step.",
