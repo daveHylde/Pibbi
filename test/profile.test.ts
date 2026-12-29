@@ -99,6 +99,18 @@ test("shipped defaults include a Vibe-backed Mistral profile", () => {
 	assert.deepEqual(mistral?.tiers, { cheap: { model: "mistral-5-0-nano" } });
 });
 
+test("a mistral entry on another provider drops the shipped Vibe tier; one on Vibe keeps it", () => {
+	const resolved = (entry: Record<string, unknown>) =>
+		profileDefinitions(settings({ profiles: { mistral: entry } })).find((found) => found.name === "mistral")!;
+	const direct = resolved({ provider: "mistral", model: "mistral-5-flash" });
+	assert.deepEqual(direct.tiers, {});
+	assert.equal(tierChoice(direct, "cheap")?.model, "mistral-5-flash");
+	const own = resolved({ provider: "mistral", tiers: { cheap: { model: "mistral-5-nano" } } });
+	assert.deepEqual(own.tiers, { cheap: { model: "mistral-5-nano" } });
+	assert.deepEqual(resolved({ thinkingLevel: "low" }).tiers, { cheap: { model: "mistral-5-0-nano" } });
+	assert.deepEqual(resolved({ provider: "vibe" }).tiers, { cheap: { model: "mistral-5-0-nano" } });
+});
+
 test("no profile is active until settings name one", () => {
 	const resolved = resolveProfile(settings(undefined));
 	assert.equal(resolved.name, "");

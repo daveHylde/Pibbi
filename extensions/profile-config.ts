@@ -34,7 +34,8 @@
  * Shipped defaults stay thin: model ids and thinking levels, with no keys or
  * rotation. `mistral` runs through Vibe and declares only a cheap-tier override.
  * A user entry with a shipped name edits that profile field by field; a new name
- * is a new profile, and its omitted fields declare nothing.
+ * is a new profile, and its omitted fields declare nothing. An entry that moves a
+ * shipped profile to another provider drops the shipped tiers.
  *
  * Everything here is a pure function of the settings object (plus the shared
  * settings write), so the resolution rules are unit-tested without Pi.
@@ -153,11 +154,13 @@ export function profileDefinitions(settings: Record<string, unknown> | undefined
 
 	const profiles: ProfileDefinition[] = SHIPPED_PROFILES.map((preset) => {
 		const entry = configuredProfile(entries, preset.name);
+		const declared = declaredChoice(entry ?? {});
 		return {
 			...preset,
-			...declaredChoice(entry ?? {}),
+			...declared,
 			description: trimmed(entry?.description) ?? preset.description,
-			tiers: declaredTiers(entry, preset.tiers),
+			// A preset's tier names a model id of the preset's provider; on another provider it may not exist.
+			tiers: declaredTiers(entry, (declared.provider ?? preset.provider) === preset.provider ? preset.tiers : {}),
 			edited: entry !== undefined,
 		};
 	});
