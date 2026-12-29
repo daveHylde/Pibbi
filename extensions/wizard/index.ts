@@ -296,9 +296,7 @@ const TODO_STATUS = { pending: "pending", running: "in_progress", failed: "in_pr
 async function showTodos(pi: ExtensionAPI, ctx: ExtensionToolContext, slug: string, steps: Step[]): Promise<void> {
 	// Pi lets a tool call only active ones, and slim keeps todo from the model: it is on for this call only. The
 	// wizard's tools run one at a time, so no other call needs it meanwhile.
-	const active = pi.getActiveTools();
-	if (active.includes("todo")) return syncTodos(ctx, slug, steps);
-	pi.setActiveTools([...active, "todo"]);
+	pi.setActiveTools([...new Set([...pi.getActiveTools(), "todo"])]);
 	try {
 		await syncTodos(ctx, slug, steps);
 	} finally {
@@ -332,9 +330,11 @@ async function syncTodos(ctx: ExtensionToolContext, slug: string, steps: Step[])
  * the todo extension would show them again, and nobody could close them.
  */
 function dropAgentTodos(ctx: { sessionManager: { getBranch(): any[] } }): void {
-	for (const { message } of ctx.sessionManager.getBranch())
-		if (message?.role === "toolResult" && message.toolName === "todo" && Array.isArray(message.details?.tasks))
-			message.details.tasks = message.details.tasks.filter((t: Todo) => t.metadata?.wizard);
+	for (const { customType, data, message } of ctx.sessionManager.getBranch()) {
+		// The todo extension reads its state entries, and the tool results in sessions older than those.
+		const saved = customType === "rpiv-todo-state" ? data : message?.role === "toolResult" && message.toolName === "todo" ? message.details : undefined;
+		if (Array.isArray(saved?.tasks)) saved.tasks = saved.tasks.filter((t: Todo) => t.metadata?.wizard);
+	}
 }
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });

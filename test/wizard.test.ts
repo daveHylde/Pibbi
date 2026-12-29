@@ -303,17 +303,19 @@ test("the todos follow the plan, in its order, and leave other todos alone", asy
 	assert.deepEqual(s.todos(), ["mine: pending"]);
 });
 
-test("opening a session drops the todos agents left there and keeps a wizard's", async () => {
-	for (const event of ["session_start", "session_tree"]) {
-		const mine = { id: 1, subject: "mine", status: "pending" };
-		const step = { id: 2, subject: "1 Step 1", status: "pending", metadata: { wizard: "goal", step: "1" } };
-		const result = (toolName: string) => ({ type: "message", message: { role: "toolResult", toolName, details: { tasks: [mine, step], nextId: 3 } } });
-		const branch = [{ type: "compaction" }, result("todo"), result("other")];
-		const s = load({ branch });
-		await s.handlers.get(event)!({ reason: "resume" }, s.ctx());
-		const tasks = branch.slice(1).map((e: any) => e.message.details.tasks);
-		assert.deepEqual(tasks, [[step], [mine, step]], event);
-	}
+test("opening a session drops the todos agents left there and keeps a wizard's, in both forms the todo extension saves", async () => {
+	const { replayFromBranch } = await import("@juicesharp/rpiv-todo/state/replay.ts");
+	const { STATE_ENTRY_TYPE } = await import("@juicesharp/rpiv-todo/tool/types.ts");
+	const saved = () => ({ tasks: [{ id: 1, subject: "mine", status: "pending" }, { id: 2, subject: "1 Step 1", status: "pending", metadata: { wizard: "goal", step: "1" } }], nextId: 3 });
+	const result = () => ({ type: "message", message: { role: "toolResult", toolName: "todo", details: saved() } });
+	const entry = () => ({ type: "custom", customType: STATE_ENTRY_TYPE, data: saved() });
+	for (const event of ["session_start", "session_tree"])
+		for (const last of [[result()], [entry()], [result(), entry()]]) {
+			const branch = [{ type: "compaction" }, ...last];
+			const s = load({ branch });
+			await s.handlers.get(event)!({ reason: "resume" }, s.ctx());
+			assert.deepEqual(replayFromBranch({ sessionManager: { getBranch: () => branch } }).tasks.map((t) => t.subject), ["1 Step 1"], event);
+		}
 });
 
 test("without the todo tool the wizard goes on and says so", async () => {
