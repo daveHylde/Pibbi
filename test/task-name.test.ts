@@ -24,6 +24,7 @@ test("namingPrompt offers SAME only when the session already has a name", () => 
 function harness(opts: { reply: string; entries?: unknown[]; name?: string; agents?: unknown[] | "fail"; current?: unknown }) {
 	const handlers = new Map<string, (event: any, ctx: any) => Promise<void>>();
 	const execs: string[][] = [];
+	const levels: unknown[] = [];
 	const entries: unknown[] = opts.entries ?? [];
 	let name: string | undefined = opts.name;
 	let editor = "";
@@ -61,7 +62,10 @@ function harness(opts: { reply: string; entries?: unknown[]; name?: string; agen
 		model: { provider: "p", id: "m" },
 		sessionManager: { getEntries: () => entries },
 		modelRegistry: {
-			streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: opts.reply }] }) }),
+			streamSimple: (_model: unknown, _context: unknown, options: { reasoning?: string }) => {
+				levels.push(options.reasoning);
+				return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: opts.reply }] }) };
+			},
 		},
 	};
 	taskName(pi as never);
@@ -74,7 +78,7 @@ function harness(opts: { reply: string; entries?: unknown[]; name?: string; agen
 		editor = "";
 		pi.setSessionName(n);
 	};
-	return { fire, settle, execs, entries, ctx, getName: () => name, pi, typeName };
+	return { fire, settle, execs, levels, entries, ctx, getName: () => name, pi, typeName };
 }
 
 test("a new task names the session and labels the herdr pane and tab", async () => {
@@ -86,6 +90,7 @@ test("a new task names the session and labels the herdr pane and tab", async () 
 	await h.fire("input", { text: "rename herdr tabs, #7", source: "interactive" });
 	await h.settle();
 	assert.equal(h.getName(), "#7 Herdr naming");
+	assert.deepEqual(h.levels, ["low"], "minimal is a level Mistral Flash lacks");
 	assert.deepEqual(h.execs, [
 		["herdr", "pane", "rename", "w1:p1", "#7 Herdr naming"],
 		["herdr", "tab", "rename", "w1:t1", "#7 Herdr naming"],
