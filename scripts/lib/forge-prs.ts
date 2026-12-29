@@ -52,19 +52,21 @@ export const isJobStatus = (repo: string, status: any): boolean => status.target
 // Actions reports a cancelled job as failed; only its description tells.
 const CANCELLED = /^Cancell?ed/;
 
-export function latestStatuses(api: Api, repo: string, sha: string): any[] {
+export function latestStatuses(api: Api, repo: string, sha: string, key = (status: any): string => status.context): any[] {
 	const latest = new Map<string, any>();
 	for (const status of api.all(`/repos/${repo}/commits/${encodeURIComponent(sha)}/statuses`))
-		if (!(latest.get(status.context)?.id > status.id)) latest.set(status.context, status);
+		if (!(latest.get(key(status))?.id > status.id)) latest.set(key(status), status);
 	return [...latest.values()];
 }
 
 /**
- * A commit's Actions jobs as GitHub's check runs, the latest run of each. The name is the status' own, as `pr checks`
+ * A commit's Actions jobs as GitHub's check runs, the latest attempt of each in every run: two workflows may give a job
+ * the same name, and a green one must not hide a red one. The name is the status' own, as `pr checks`
  * shows it: `<workflow> / <job> (<event>)`. Other commit statuses are no check runs, as on GitHub.
  */
 export function checkRuns(api: Api, repo: string, sha: string): { name: string; status: string; conclusion: string | null; head_sha: string }[] {
-	return latestStatuses(api, repo, sha)
+	const jobInRun = (s: any) => `${/\/actions\/runs\/\d+/.exec(s.target_url)?.[0]} ${s.context}`;
+	return latestStatuses(api, repo, sha, jobInRun)
 		.filter((s) => isJobStatus(repo, s))
 		.map((s) => {
 			const conclusion = CANCELLED.test(s.description) ? "cancelled" : s.status;

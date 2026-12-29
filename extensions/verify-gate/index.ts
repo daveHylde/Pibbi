@@ -99,7 +99,7 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // shutdown the round posts nothing.
 // `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs); verify_gate reads it at the branch's fork point.
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
-// CombinedReviewer; anything larger or touching `.github/workflows/`, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
+// CombinedReviewer; anything larger or touching `.github/workflows/` or `.gitea/workflows/`, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
 // side, unmerged. Mode `full` (read as on) and `/verify full` force the two. A branch gets one review round per repo,
 // ship included: main fixes or dismisses the findings, and later rounds review only what changed since (below). The task keeps it in
 // `reviewed`; the branch keeps it in a `pibbi-reviewed` file in the worktree's git dir (one line per reviewed branch), so a later

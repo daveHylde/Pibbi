@@ -91,6 +91,10 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 	const json = (...args: string[]) => JSON.parse(forge(...args));
 	const list = (...args: string[]) => json("run", "list", ...args, "--json", "databaseId,workflowName,status,conclusion");
 
+	/** What the verify gate's lookup says of the jobs with this name on a commit. */
+	const conclusions = (sha: string, name: string): (string | null)[] =>
+		json("api", `repos/{owner}/{repo}/commits/${sha}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`).check_runs.map((r: any) => r.conclusion);
+
 	/** A commit on `branch`, made from main when it is new; its SHA. */
 	async function file(name: string, content: string, branch: string): Promise<string> {
 		const to = branch === "main" ? { branch } : { branch: "main", new_branch: branch };
@@ -195,6 +199,16 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		const green = run("bash", [CI_GREEN, pr]);
 		assert.equal(green.status, 1);
 		assert.match(green.stderr, new RegExp(`Checks ${failed.databaseId} completed/failure`));
+		assert.deepEqual(conclusions(sha, "Checks / test (push)"), ["failure"]);
+	});
+
+	test("check-runs shows two jobs of one name both, so that a green one never hides a red one", async () => {
+		const twin = (exit: number) => `name: Twin\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit ${exit}\n`;
+		await file(".gitea/workflows/twin-red.yml", twin(1), "twins");
+		const green = { content: Buffer.from(twin(0)).toString("base64"), message: "add twin-green.yml", branch: "twins" };
+		const { sha } = (await gitea.api("POST", `${at}/contents/.gitea/workflows/twin-green.yml`, green)).commit;
+		const both = await until("both twins finish", () => conclusions(sha, "Twin / test (push)"), (found) => found.length === 2 && !found.includes(null));
+		assert.deepEqual(both.sort(), ["failure", "success"]);
 	});
 
 	test("a cancelled run is reported as such, and ci-green.sh reruns it", async () => {
@@ -209,6 +223,7 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		assert.equal((await result).status, 1);
 		const [cancelled] = await finished(sha);
 		assert.equal(cancelled.conclusion, "cancelled");
+		assert.ok(conclusions(sha, "Checks / test (push)").includes("cancelled"));
 		assert.equal(json("pr", "checks", pr, "--json", "bucket").some((c: any) => c.bucket === "cancel"), true);
 
 		assert.equal(run("bash", [CI_GREEN, pr]).status, 1);
