@@ -6,7 +6,7 @@
 #   <shippediduda skill dir>/ci-watch.sh --wait <pr> [secs]
 #
 # `--wait` blocks until there is a result or secs pass (default 255: with its forge calls it stays under 270 s, for a
-# harness that cuts calls off at 5 minutes; Pi's does not), then prints the exit code and the errors and exits 0, or exits 3 when there is no
+# harness that cuts calls off at 5 minutes), then prints the exit code and the errors and exits 0, or exits 3 when there is no
 # result for the head the PR's branch now has. Exit 3 is silent while the watch runs. With a result it cannot use,
 # stderr says why: the result is for another head (both are named; start a watch if none is running) or the head could
 # not be looked up (forge's error). A green result that names no head is never used.

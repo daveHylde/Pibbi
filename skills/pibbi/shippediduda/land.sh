@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # land.sh: wait for a ready PR's CI and review, check it and squash-merge it, in one call, so no model turn polls.
 #   land.sh [--approved <change>] [--review <login>] [--read <time>] [--mine <comment url>]... <pr>
-# Run it in the foreground from the PR's worktree, at the PR's head. It keeps no state: a call that was cut off is run
+# Run it in the foreground from the PR's worktree, at the PR's head, with a long timeout on the call. It keeps no state: a call that was cut off is run
 # again. One outcome line on stdout, and an exit code:
 #   0 merged #N <commit>    merged now, or already
 #   1 held #N: ...          something to act on: red CI, a label, a conflict, open threads (printed below the line), ...
