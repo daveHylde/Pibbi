@@ -64,6 +64,20 @@ test("the smallest size that holds the highest cores and memory of the last 10 s
 	assert.equal(size([older, ...ten.slice(1)], job), "XL command");
 });
 
+test("the last 2 successful runs in the job's own folder decide before those elsewhere in the repo", () => {
+	const here = (over: object) => ({ cmd: job, cwd: dir, mem: 1, ...over });
+	const big = { cmd: job, mem: 15 };
+	assert.equal(size([here({}), big], job), "S command");
+	assert.equal(size([here({ mem: 15 }), here({}), here({ mem: 3 }), big], job), "M command");
+	assert.equal(size([here({ mem: 3 }), { cmd: job, mem: 1 }], job), "M command");
+	// a failed run there raises it while no 2 later ones succeeded; one that alone failed there leaves it to the others
+	assert.equal(size([here({}), here({ exit: 1, mem: 7 }), here({})], job), "L command");
+	assert.equal(size([here({ exit: 1, mem: 7 }), here({}), here({})], job), "S command");
+	assert.equal(size([big, here({ exit: 1, mem: 1 })], job), "XL command");
+	// the same kind of command there does not go before the same command elsewhere
+	assert.equal(size([here({ cmd: "bun test a.ts" }), { cmd: "bun test b.ts", mem: 7 }], "bun test b.ts"), "L command");
+});
+
 test("heavy and its options are no part of a command", () => {
 	for (const nested of ["heavy --size S bun run check", "heavy --max S bun run check", "heavy --max M --size S timeout 60 bun run check"])
 		assert.equal(size([{ cmd: job, mem: 3 }], ["bash", "-c", nested]), "M command", nested);

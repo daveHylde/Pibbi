@@ -4,8 +4,9 @@
  *
  *   slots.ts line size --repo <owner/name> [--min <size>] [--runs <file>] -- <cmd> <args…>
  *
- * prints `<size> <command|kind|stated|none>`: the runs of the same command in the repo decide, else those of the same
- * kind of command (runner plus subcommand or script), else the job is L. `--min` is the size the command states.
+ * prints `<size> <command|kind|stated|none>`: the last runs of the same command in the same folder decide, else those
+ * anywhere in the repo, else those of the same kind of command (runner plus subcommand or script), else the job is L.
+ * `--min` is the size the command states.
  * A largest size the command states (`heavy --max`) is not asked about here: `heavy` caps the answer itself.
  */
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
@@ -27,6 +28,8 @@ export type SizeFrom = "command" | "kind" | "stated" | "none";
 const NAMES = Object.keys(SIZES) as Size[];
 const at = (size: Size) => NAMES.indexOf(size);
 const LAST = 10; // successful runs that count
+// In the job's own folder (its worktree) fewer do: `nx affected` needs what that branch changed, not what others did.
+const LAST_HERE = 2;
 const HELD_BACK = 0.25; // share of a run held back by the core limit above which it goes one size up
 const TOO_SHORT_S = 1; // a shorter run's cores are noise: a 4 ms job was recorded with 3.5, the startup included
 const TAIL = 4 * 1024 * 1024; // bytes read from the end of the records, some thousand runs: this runs before every job
@@ -201,14 +204,15 @@ const highest = (runs: Run[]) => Math.max(-1, ...runs.map((r) => need(r) ?? -1))
  * The size the records give and which runs gave it; `good` when successful runs are among them, and -1 when they say
  * nothing. `runs`: oldest first, of this repo.
  */
-function fromRecords(runs: (Run & { key: ReturnType<typeof keys> })[], job: ReturnType<typeof keys>): { size: number; from: SizeFrom; good: boolean } {
-	const exact = { from: "command" as const, runs: runs.filter((r) => r.key.command === job.command) };
-	const kind = { from: "kind" as const, runs: runs.filter((r) => job.kind !== "" && r.key.kind === job.kind) };
-	for (const level of [exact, kind]) {
-		const good = level.runs.filter((r) => r.exit === 0 && need(r) !== undefined).slice(-LAST);
+function fromRecords(runs: (Run & { key: ReturnType<typeof keys> })[], job: ReturnType<typeof keys>, cwd: string): { size: number; from: SizeFrom; good: boolean } {
+	const exact = { from: "command" as const, runs: runs.filter((r) => r.key.command === job.command), last: LAST };
+	const here = { ...exact, runs: exact.runs.filter((r) => r.cwd === cwd), last: LAST_HERE };
+	const kind = { from: "kind" as const, runs: runs.filter((r) => job.kind !== "" && r.key.kind === job.kind), last: LAST };
+	for (const level of [here, exact, kind]) {
+		const good = level.runs.filter((r) => r.exit === 0 && need(r) !== undefined).slice(-level.last);
 		if (good.length === 0) continue;
 		// A failed run may raise the size, never lower it; one older than the runs that count no longer does.
-		const since = good.length < LAST ? 0 : level.runs.indexOf(good[0]!);
+		const since = good.length < level.last ? 0 : level.runs.indexOf(good[0]!);
 		const failed = level.runs.slice(since).filter((r) => r.exit !== 0);
 		return { size: Math.max(highest(good), highest(failed)), from: level.from, good: true };
 	}
@@ -221,7 +225,7 @@ export function chooseSize(argv: string[], { repo, cwd, file, min }: { repo: str
 	const runs = readRuns(file)
 		.filter((r) => (r.repo ?? "") === repo)
 		.map((r) => ({ ...r, key: keys(r.cmd, r.cwd, repo) }));
-	const found = fromRecords(runs, keys(argv, cwd, repo));
+	const found = fromRecords(runs, keys(argv, cwd, repo), cwd);
 	// What the records must pass to decide: the stated size, and without a successful run L.
 	const floor = min ? at(min) : found.good ? -1 : at("L");
 	if (found.size > floor) return { size: NAMES[found.size]!, from: found.from };
