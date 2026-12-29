@@ -212,9 +212,10 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["unnamed by ticket or instruction"],
 		body: [
 			"Right before a live change, recheck blockers and locks, preview deletes and replacements (plan, diff, dry run); unnamed by ticket or instruction → stop, report. No preview → say so first.",
-			"Never print an env file or a process environment, even masked: variable names only.",
-			"Never `rm -rf` a path from a variable that may be empty; no test script touches real paths.",
-			"Never start a privileged container on the host.",
+			"Never print an env file or process env, even masked: names only.",
+			"Never `rm -rf` a path from a possibly empty variable; no test script touches real paths.",
+			"No privileged containers on the host.",
+			"Files with heredocs: write tool only.",
 		].join("\n"),
 	},
 	{
