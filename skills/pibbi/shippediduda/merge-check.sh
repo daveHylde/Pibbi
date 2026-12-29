@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What bare /shippediduda does after green: merge here, or leave the merge to a running train.
+# What bare /shippediduda does after green (land.sh asks it): merge here, or leave the merge to a running train.
 #   merge-check.sh [--approved <change>] <pr>
 # Run from the repo's checkout. One stdout line, and an exit code:
 #   0 merge #N <sha> / merged #N       no train holds the merge (CI green on <sha>) / the PR already merged

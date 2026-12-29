@@ -100,7 +100,7 @@ On a blocker, do not create the PR; report the overlapping PR numbers, titles, f
 **Push.** Wherever a merge of `<default>` is due above, push only through the push gate, in one call: `ok=; for i in 1 2 3 4; do e=$(git fetch origin <default> 2>&1) && ok=1 && break; echo "$e" >&2; case $e in *"cannot lock ref"*) sleep $((i*2));; *) break;; esac; done; [ -n "$ok" ] && git merge-tree --write-tree HEAD origin/<default> >/dev/null && ! git diff --no-renames --name-only HEAD...origin/<default> | grep -xFf <(git diff --no-renames --name-only origin/<default>...HEAD) >/dev/null && git push -u origin HEAD`. When the fetch fails with `cannot lock ref` (parallel sessions racing on one repo's refs), the gate retries it up to four times, 2 s longer each wait. A `<default>` that moved without touching the branch's files and without a conflict needs no merge. Non-zero pushed nothing: `<default>` conflicts or touched the branch's files (merge again, pass step 4's gate again), the fetch failed (rerun), or the push was rejected (network → rerun; remote ahead → blocker); never push the branch another way. Only the user overrides it.
 
 - **New PR**: `forge pr create --draft` against `<default>`, in every mode. Add no labels.
-- **Existing PR**: `forge pr edit <n> --body-file …` if the body is now wrong. The default and auto mark a draft ready in step 9 (`forge pr ready <n>`); green and draft leave its state unchanged.
+- **Existing PR**: `forge pr edit <n> --body-file …` if the body is now wrong. The default and auto mark a draft ready in step 9, before CI (`forge pr ready <n>`); green and draft leave its state unchanged.
 - **Rollout issue** (step 5): open it now, link it under Follow-ups.
 
 **Draft mode ends here**: step 12.
@@ -117,10 +117,12 @@ No preamble, no "None", no verification section.
 
 ## 8. Bring the PR green
 
-**Done means: all checks green on the PR head, the review bot (8.1) is done, and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** Each wait is one bounded wait, never a polling loop of `sleep` or watch rounds. The harness may abort a call past 5 minutes, so long waits run detached and you check in, in calls of at most 5 minutes.
+**Done means: all checks green on the PR head, the review bot (8.1) is done, and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** Each wait is one call that blocks until there is a result, never a polling loop of `sleep` or watch rounds; Give the call itself a long timeout (the bash tool's `timeout`, in seconds): without one it can be cut off after 120 s.
 
-1. **CI.** Confirm the forge answers: `for i in 1 2 3 4 5 6; do forge api zen >/dev/null && break; [ $i -lt 6 ] && sleep 30; done` (non-zero after six misses: blocker). Then `ci-watch.sh` waits for CI in one background job: it watches the checks of the PR's current head (it waits for the PR to show a head just pushed, and starts over when the head moves), reports green only once every check and run on it has finished (a cancelled check that no later run replaced is red), and writes the exit code to `/tmp/ci-<n>.exit` (0 is green, 1 red: a check failed or was cancelled; anything else unknown: 75 a failed forge call, 124 checks unsettled after 30 minutes) and gh's errors to `/tmp/ci-<n>.err`. Start it with `setsid nohup <skill dir>/../shippediduda/ci-watch.sh <n> >/dev/null 2>&1 &`. Then check in with `<skill dir>/../shippediduda/ci-watch.sh --wait <n>` until it prints the exit code and gh's errors: each call returns within 270 s and exits 3 while there is no result for the current head. Silent means the watch is still running; a line on stderr says a result is for an older head (after a push, start a new watch if none is running) or the head could not be looked up. Anything but green → [`FAILURES.md`](FAILURES.md#ci).
-   **Review bot.** If the repo's docs describe a bot reviewing outside the required checks, wait (one bounded wait) for its review of the PR head SHA, requesting one the documented way if none exists. Still none: blocker. **A bot that skips drafts** cannot review this PR yet: on a draft, go on without it. The default and auto do its wait and 2–5 right after step 9 marks the PR ready; `green` leaves the draft and reports that the review comes once the PR is ready. The bot is done after its first review, whatever the bot does on later pushes: after a fix push, neither wait for nor request another review (no label, no reviewer request, no manual workflow dispatch, which forces a re-review). Comments it posts on its own later are still collected and settled in that pass.
+**Default and auto: go to step 9 now.** Its `land.sh` does the waits of item 1 and the proof of item 5, and sends you back to items 2–4 only when there is feedback. The rest of this step is `green` mode's.
+
+1. **CI.** Confirm the forge answers: `for i in 1 2 3 4 5 6; do forge api zen >/dev/null && break; [ $i -lt 6 ] && sleep 30; done` (non-zero after six misses: blocker). Then `ci-watch.sh` waits for CI in one background job: it watches the checks of the PR's current head (it waits for the PR to show a head just pushed, and starts over when the head moves), reports green only once every check and run on it has finished (a cancelled check that no later run replaced is red), and writes the exit code to `/tmp/ci-<n>.exit` (0 is green, 1 red: a check failed or was cancelled; anything else unknown: 75 a failed forge call, 124 checks unsettled after 30 minutes) and gh's errors to `/tmp/ci-<n>.err`. Start it with `setsid nohup <skill dir>/../shippediduda/ci-watch.sh <n> >/dev/null 2>&1 &`. Then wait with one `<skill dir>/../shippediduda/ci-watch.sh --wait <n> 2400` (`timeout` 2700), which prints the exit code and gh's errors; it exits 3 when the seconds pass without a result for the current head. Silent means the watch is still running; a line on stderr says a result is for an older head (after a push, start a new watch if none is running) or the head could not be looked up. Anything but green → [`FAILURES.md`](FAILURES.md#ci).
+   **Review bot.** If the repo's docs describe a bot reviewing outside the required checks, wait (one bounded wait) for its review of the PR head SHA, requesting one the documented way if none exists. Still none: blocker. **A bot that skips drafts** cannot review this PR yet: `green` leaves the draft and reports that the review comes once the PR is ready. The bot is done after its first review, whatever the bot does on later pushes: after a fix push, neither wait for nor request another review (no label, no reviewer request, no manual workflow dispatch, which forces a re-review). Comments it posts on its own later are still collected and settled in that pass.
 2. **Collect every comment.** Feedback lives in four places:
    - top-level: `forge pr view <n> --json comments`;
    - reviews: `forge pr view <n> --json reviews`;
@@ -142,7 +144,7 @@ No preamble, no "None", no verification section.
 
 Each pass through 1–5 is a round. **Green mode ends here**: step 12, without marking the PR ready or merging it.
 
-## 9. Mark ready and choose the merge path (default and auto)
+## 9. Mark ready and land (default and auto)
 
 1. **Risk and holds.** A repo lists its risky kinds of change as `pibbi.riskyChanges`, an array of strings, in `.pi/settings.json`. Read the list on `<default>`, so a branch cannot drop its own:
 
@@ -152,22 +154,27 @@ Each pass through 1–5 is a round. **Green mode ends here**: step 12, without m
    ```
 
    A failed command is a blocker, never an empty list; no output means the repo lists none. Compare the PR's whole diff with each kind. A match gets `needs-human` on the PR (`forge pr edit <n> --add-label needs-human`) and one line on what is risky, in the report and in a PR comment (`forge pr comment <n> --body "Needs human: <risk>"`). Skip both when an approval is recorded for this PR, the file `~/.local/state/merge-train/<key>/approved-<n>` (`<key>` from `forge repo key <owner/name>`; a set `XDG_STATE_HOME` replaces `~/.local/state`): the merge check and the ready gate put `needs-human` back themselves once the PR is no longer the approved change. `on-hold` or `merge-later` stops the run: say which label and why. `needs-human` stays until the human verification approves it; neither path merges while it is on.
-2. **Ready.** Only now, under the default or auto's explicit shipping request, mark a draft ready: `forge pr ready <n>`. `green` and `draft` never reach this step. A review bot that skipped the draft starts now: do its wait (8.1) and 8.2–8.5 before going on. Never merge before its review is in and handled.
-3. **Re-check one head** (`forge pr view <n> --json headRefOid,isDraft,state,reviewDecision`): open, not a draft; CI green (8.1, a network error follows [`FAILURES.md`](FAILURES.md#ci), never a state); zero unresolved threads and no named blocker; no unhandled feedback (8.2), `reviewDecision` isn't `CHANGES_REQUESTED`; the review bot is done. A failing line → [`FAILURES.md`](FAILURES.md#merge-gate), then check again. Each gate round counts.
-4. **Choose** train or direct. Run `<skill dir>/merge-check.sh [--approved <change>] <n>` from the repo's checkout, passing the verify round's `<change>` id after an approval. Exit 0, `merge #N <sha>` → direct: item 5; exit 0, `merged #N` → cleanup in step 10; exit 3, `train #N` → the train path in step 10, whatever the merge state (the train levels a `BEHIND` PR). Exit 1 names a hold: say why. A `needs-human` hold names the change id (`run your verify round on change <id>`): run the verify round on that id and return here only after its approval removed the label, passing `--approved <id>` so the approval is tied to the change David saw; other holds stop the run. Exit 2 is an error, not a merge verdict.
-5. **Direct only: it can merge.** `forge pr view <n> --json headRefOid,mergeable,mergeStateStatus` shows `headRefOid` equal to `<sha>`, `mergeable` `MERGEABLE` and `mergeStateStatus` `CLEAN` or `HAS_HOOKS` → the direct merge in step 10 of exactly that SHA. Else [`FAILURES.md`](FAILURES.md#merge-gate), then back to item 3.
+2. **Ready, before CI is green.** Under the default or auto's explicit shipping request, mark a draft ready as soon as item 1 is done and step 4's gate passed for this head: `forge pr ready <n>`. A review bot that skips drafts then runs beside CI, not after it. `green` and `draft` never reach this step.
+3. **Land.** One call, from the PR's worktree at the PR's head, in the foreground with the bash tool's `timeout` at 7200 (without one it can be cut off after 120 s; cut off, run it again):
+
+   ```bash
+   <skill dir>/land.sh [--review <login>] [--read <time>] [--mine <url>]... [--approved <change>] <n>
+   ```
+
+   It waits for CI and the review, checks labels, threads, reviews and mergeability for that one head, brings the PR level with `<default>` where that is needed, and squash-merges it. A PR that is behind merges as it is when the forge allows it and `<default>`'s new commits share no file with it. `--review` is the login of the bot the repo's docs describe (8.1); leave it out when there is none, or when it has posted no review of the PR and only comments. Act on its outcome:
+   - `merged` → cleanup in step 10.
+   - `feedback` → judge what it printed (8.2–8.4, all in this one pass), then run it again with the `--read` time it gave. Its `also:` line says what else holds the PR: settle that in the same turn. Never pass `--read` for feedback you have not handled.
+   - `--mine` names a comment you posted yourself (item 1's, a top-level reply), by the URL `forge pr comment` printed; repeat it for each, else it comes back as feedback.
+   - `train` → the train path in step 10.
+   - `held` → a `needs-human` hold names the change id (`run your verify round on change <id>`): run the verify round on that id, and after its approval removed the label run `land.sh` again with `--approved <id>`, so the approval is tied to the change David saw. Anything else → [`FAILURES.md`](FAILURES.md#merge-gate).
+   - exit 2 → an error, not a merge verdict: [`FAILURES.md`](FAILURES.md#merge-gate).
+
+   Each run that ends in `held` counts as a round.
 
 ## 10. Merge and clean up (default and auto)
 
-- **Direct (`merge #N <sha>`: no train holds its lock).** Merge exactly the SHA the check judged:
-
-  ```bash
-  message=$(forge pr squash-message <n>) && [ -n "$message" ] &&
-  forge pr merge <n> --squash --match-head-commit <sha> --subject "${message%%$'\n'*}" --body-file - <<<"${message#*$'\n\n'}"
-  ```
-
-  `<sha>` is the head `merge-check.sh` printed after `ci-green.sh` judged it green; never substitute a newer head. A message that cannot be read or is empty → stop and report it: the default quotes the commits, and a `[skip ci]` in one skips CI on `<default>`. Squash disallowed (`forge repo view --json squashMergeAllowed`) → the allowed method, without the message. A refusal means a push landed after the gate: back to step 9. No `--delete-branch`: cleanup checks out nothing in the main checkout. Done when `state` is `MERGED`.
-- **Train (`train #N`).** Run `<merge-train skill dir>/ready-gate.sh <n>`; it re-checks CI, threads, holds, conflict and mergeability for one head SHA, then queues the PR. Its exit 1 or 4 names why nothing queued: fix it or run the verify round, then return to step 9; exit 2 is an error. On exit 0 the train owns it, and tells nobody when it merges: wait on the PR once, in one call:
+- **Direct (`merged`).** `land.sh` merged exactly the head whose CI it judged green, with the message of `forge pr squash-message`. Never merge by hand past its `held`.
+- **Train (`train #N`).** Run `<merge-train skill dir>/ready-gate.sh <n>`; it re-checks CI, threads, holds, conflict and mergeability for one head SHA, then queues the PR. Its exit 1 or 4 names why nothing queued: fix it or run the verify round, then run `land.sh` again; exit 2 is an error. On exit 0 the train owns it, and tells nobody when it merges: wait on the PR once, in one call of at most 5 minutes:
 
   ```bash
   timeout 270 bash -c 'until s=$(forge pr view <n> --json state -q .state) && [ "$s" != OPEN ]; do sleep 30; done'; forge pr view <n> --json state,mergeCommit
