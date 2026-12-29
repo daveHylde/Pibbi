@@ -38,6 +38,7 @@ function detection(overrides: Partial<Detection> = {}): Detection {
 		profile: undefined,
 		declined: [],
 		authProviders: [],
+		vibeModels: false,
 		envKeys: [],
 		twins: [],
 		...overrides,
@@ -108,6 +109,24 @@ test("a provider key makes its profile the recommendation", () => {
 
 test("nothing detected recommends nothing", () => {
 	assert.equal(buildPlan(detection(), {}).model.recommended, undefined);
+});
+
+test("the mistral profile is ready once pi lists Vibe's models, and never asks for a pi login", async () => {
+	const option = (vibeModels: boolean) =>
+		buildPlan(detection({ vibeModels }), {}).model.options.find((found) => found.name === "mistral")!;
+	assert.equal(option(true).ready, true);
+	assert.equal(option(false).ready, false);
+	assert.match(option(false).todo ?? "", /pi-vibe-acp.*vibe --setup/);
+	assert.doesNotMatch(option(false).todo ?? "", /\/login/);
+
+	const agentDir = await tempDir();
+	const store = path.join(agentDir, "models-store.json");
+	const seen = () => detect({ env: {}, agentDir, settings: undefined }).vibeModels;
+	assert.equal(seen(), false, "no model store");
+	await fs.writeFile(store, JSON.stringify({ vibe: { models: [] } }));
+	assert.equal(seen(), false, "a store with no Vibe models");
+	await fs.writeFile(store, JSON.stringify({ vibe: { models: [{ id: "mistral-5-0-flash" }] } }));
+	assert.equal(seen(), true);
 });
 
 test("a set profile is reported as already set and not offered", () => {

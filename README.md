@@ -384,12 +384,16 @@ a profile is a starting point, not a lock. Typing `/pibbi pro` lists the profile
 with their models, and the footer shows the active one (status key
 `pibbi-profile`).
 
-One thin default ships — a model id and a thinking level only, no keys and no
-rotation machinery:
+Two thin defaults ship — model ids and thinking levels, no keys and no rotation
+machinery. `mistral` runs through Vibe and puts its cheap dispatch tier on
+`mistral-5-0-nano`. It needs the `vibe` provider, which Pibbi does not install:
+the [pi-vibe-acp](https://github.com/daveHylde/pi-vibe-acp) package adds it. Research behind it:
+[pricing](docs/mistral-pricing-2026-12-26.md), [bridges](docs/mistral-vibe-pi-bridges-2026-12-26.md).
 
 | Profile | Provider | Model | Thinking |
 | --- | --- | --- | --- |
 | `openai` | `openai` | `gpt-5.4` | `medium` |
+| `mistral` | `vibe` | `mistral-5-0-flash` | `high` |
 
 With no `pibbi.profile` set, Pibbi leaves Pi's own model and thinking level
 alone. A profile whose model is not in your catalog, or whose provider has no
