@@ -31,7 +31,7 @@ const DBG = ["dbg_start", "dbg_break", "dbg_clear", "dbg_continue", "dbg_step", 
 /** Every tool a full Pibbi session registers (the 2026-12-19 jobbi baseline, plus the groups that were already lazy). */
 const ALL = [
 	...ALWAYS_ON, ...DBG,
-	"mcp", "todo", "vcc_recall", "get_subagent_result", "steer_subagent", "role_session", "handoff_session",
+	"mcp", "todo", "context_lookup", "context_expand", "get_subagent_result", "steer_subagent", "role_session", "handoff_session",
 	"web_fetch", "web_search", "get_search_content",
 	"memory_replace", "memory_remove", "session_search", "skill_manage", "SubagentWorkflow", "chrome_tab",
 ];
@@ -119,11 +119,12 @@ test("a file that is not a skill, or a bare word outside backticks, enables noth
 
 test("a /skill:name the user runs enables the groups its body names", () => {
 	const { loadout } = load();
-	const prompt = '<skill name="debug" location="/p/skills/debug/SKILL.md">\nStart with dbg_start.\n</skill>\n\nvcc_recall the rest';
+	const prompt = '<skill name="debug" location="/p/skills/debug/SKILL.md">\nStart with dbg_start.\n</skill>\n\ncontext_lookup the rest';
 	const declared = loadout(prompt);
 	expect(declared).toContain("dbg_vars");
 	// Only the skill block counts, not the user's own words after it.
-	expect(declared).not.toContain("vcc_recall");
+	expect(declared).not.toContain("context_lookup");
+	expect(declared).not.toContain("context_expand");
 });
 
 test("an Agent started in the background enables the agents group", () => {
@@ -140,7 +141,8 @@ test("compaction enables recall", () => {
 	const { fire, loadout } = load();
 	loadout();
 	fire("session_compact", { reason: "threshold" });
-	expect(loadout()).toContain("vcc_recall");
+	expect(loadout()).toContain("context_lookup");
+	expect(loadout()).toContain("context_expand");
 });
 
 test("/resume and /reload restore auto-enabled and enable_tools groups", async () => {
@@ -157,7 +159,7 @@ test("/resume and /reload restore auto-enabled and enable_tools groups", async (
 		const next = load(branch);
 		next.fire(event, { reason: event === "session_start" ? "reload" : undefined });
 		const declared = next.loadout();
-		for (const name of ["vcc_recall", "dbg_start", "mcp"]) expect(declared).toContain(name);
+		for (const name of ["context_lookup", "context_expand", "dbg_start", "mcp"]) expect(declared).toContain(name);
 		expect(declared).not.toContain("todo");
 	}
 });
@@ -198,7 +200,7 @@ test("a host lazyGroups list still wins over the lean default", () => {
 	try {
 		const { fire, entries, loadout } = load();
 		const declared = loadout();
-		for (const name of ["lsp_hover", "dbg_start", "mcp", "vcc_recall", "handoff_session", "web_fetch"]) expect(declared).toContain(name);
+		for (const name of ["lsp_hover", "dbg_start", "mcp", "context_lookup", "context_expand", "handoff_session", "web_fetch"]) expect(declared).toContain(name);
 		expect(declared).not.toContain("chrome_tab");
 		// An eager group needs no enabling, so nothing is recorded for it.
 		fire("session_compact", { reason: "threshold" });
