@@ -152,6 +152,10 @@ const DESCRIPTIONS: Record<string, string> = {
 	memory_remove: "Remove the durable memory entry that contains old_text.",
 	memory_search: "Search durable memory: user preferences, project conventions, past decisions, failures and tool quirks. Filters: target, project, category (failure lessons only).",
 	session_search: "Search past pi sessions' conversations for earlier discussions or work.",
+	context_lookup:
+		"Ask a specific question about earlier outputs, findings, decisions or reasoning hidden by compaction. A subagent searches this conversation's raw active branch and returns relevant findings. Use for this conversation's history, not project discovery, other sessions or abandoned branches; re-read project files for current contents.",
+	context_expand:
+		"Expand one visible compacted tool stub, custom-message excerpt or truncated passage by quoting its literal text. Ambiguous matches return candidates; large results are paginated. Use for focused recovery; prefer context_lookup for historical questions or broader recovery.",
 	skill_manage:
 		"Create, view, patch, update or delete saved procedural skills (reusable how-tos, never task state). create needs name, description (the only indexed field: put the trigger phrases a user would type there) and scope (global = portable, project = tied to this repo). Prefer structured fields: when_to_use, procedure_steps, pitfalls, verification_steps; patch = section + matching field; view before patch/update.",
 	ask_user_question:

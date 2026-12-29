@@ -145,6 +145,13 @@ test("compaction enables recall", () => {
 	expect(loadout()).toContain("context_expand");
 });
 
+test("compaction recovery tools have slim loadout descriptions", () => {
+	const { tools } = load();
+	const enable = tools.find((t) => t.name === "enable_tools");
+	const { descriptions } = enable.prepareLoadout({ declared: [{ name: "context_lookup" }, { name: "context_expand" }] });
+	expect(Object.keys(descriptions).sort()).toEqual(["context_expand", "context_lookup"]);
+});
+
 test("/resume and /reload restore auto-enabled and enable_tools groups", async () => {
 	const first = load();
 	first.loadout();
