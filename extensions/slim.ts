@@ -558,15 +558,20 @@ export default function (pi: ExtensionAPI) {
 			);
 			return out;
 		};
+		// Anthropic rejects a blank system text, and the update stays in the history: every later request would fail too.
+		const slimUpdate = (text: string) => {
+			const out = slimText(text);
+			return out.trim() ? out : "System prompt updated.";
+		};
 		if (typeof payload.system === "string") payload.system = slimText(payload.system);
 		else for (const block of payload.system ?? []) if (typeof block.text === "string") block.text = slimText(block.text);
 		for (const msg of payload.messages ?? payload.input ?? []) {
 			if (msg.role !== "system" && msg.role !== "developer") continue;
-			if (typeof msg.content === "string") msg.content = slimText(msg.content);
+			if (typeof msg.content === "string") msg.content = slimUpdate(msg.content);
 			// A mid-session update (enable_tools, a reload): changed prompt sections as text, new tools as tool_addition.
 			else if (Array.isArray(msg.content))
 				for (const block of msg.content) {
-					if (block.type === "text" && typeof block.text === "string") block.text = slimText(block.text).trimEnd();
+					if (block.type === "text" && typeof block.text === "string") block.text = slimUpdate(block.text).trimEnd();
 					else if (block.type === "tool_addition") slimTool(block.tool?.definition);
 				}
 		}
