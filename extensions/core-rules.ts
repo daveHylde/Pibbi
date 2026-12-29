@@ -184,15 +184,15 @@ export const CORE_RULES: CoreRule[] = [
 	{
 		id: "main-thread-writes",
 		tag: "pibbi_main_thread_writes",
-		title: "Main thread writes; subagents read and review",
-		markers: ["main thread writes; subagents read", "orientation before an edit (finding references and consumers"],
+		title: "Main thread orchestrates; Implementers write tickets",
+		markers: ["main thread orchestrates; implementers write", "orientation before an edit (finding references and consumers"],
 		body: [
-			"Main decides and writes code; delegate reading, waiting, inlining one targeted check.",
-			"Codebase questions, pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web, long docs → Researcher; browser → Browser; hard bug → Diagnoser. Independent readers in parallel.",
-			"General-purpose subagents only make small, fully specified mechanical writes; one writer per change; open reading goes to Explore or Researcher.",
-			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
+			"Main decides and orchestrates; each ticket goes to one fresh `Implementer` subagent; delegate reading/waiting, inline one targeted check.",
+			"Codebase questions/pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief with breadth; web/long docs → Researcher; browser → Browser; hard bugs → Diagnoser. Independent readers in parallel.",
+			"General-purpose subagents: small, fully specified mechanical writes only; one writer per change; open reading → Explore or Researcher.",
+			"Finish shaping the design in main (one spec file) before building; one fresh, non-fork agent then gets only the spec path, never a resumed fork. Two repos: one agent builds the first, then ports it to the second. Mid-build requirements wait for the next batch unless they invalidate the current one.",
 			"Filter bulk output before reading; subagent reports ≤12 lines; verify claims by one targeted check.",
-			"Run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that.",
+			"Run the piece's tests while working; at ship and after each fix, the verify gate picks the check and reviews.",
 		].join("\n"),
 	},
 	{
