@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # land.sh: wait for a ready PR's CI and review, check it and squash-merge it, in one call, so no model turn polls.
-#   land.sh [--approved <change>] [--review <login>] [--read <time>] <pr>
+#   land.sh [--approved <change>] [--review <login>] [--read <time>] [--mine <comment url>]... <pr>
 # Run it in the foreground from the PR's worktree, at the PR's head. It keeps no state: a call that was cut off is run
 # again. One outcome line on stdout, and an exit code:
 #   0 merged #N <commit>    merged now, or already
@@ -10,9 +10,10 @@
 #   5 feedback #N: ...      reviews and comments nobody has read: printed below the line, with the --read time that
 #                           says they were, and what else merge-check.sh says of the PR
 # --review waits, up to 30 minutes after CI is green, for a review by that login: a bot that reviews once per PR.
+# --mine names a comment the caller posted, which is no feedback. Its login does not tell: agent and user may share one.
 # --approved is merge-check.sh's.
 #
-# A PR the forge calls behind merges as it is when the base's new commits share no file with it and nothing conflicts,
+# A PR behind its base merges as it is when the base's new commits share no file with it and nothing conflicts,
 # and the forge allows it. A PR with database migrations (a path naming them, or a .sql file), or one the forge refuses, is
 # brought level first (merge, push, CI again), at most 3 times. The branch is not touched when a file is shared: that
 # merge needs the verify gate.
@@ -22,12 +23,13 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/../merge-train/pr-lib.sh"
 : "${forge:?}"
 
-usage() { echo "usage: land.sh [--approved <change>] [--review <login>] [--read <time>] <pr>" >&2; exit 2; }
-approved=() bot="" read_until=0 pr=""
+usage() { echo "usage: land.sh [--approved <change>] [--review <login>] [--read <time>] [--mine <comment url>]... <pr>" >&2; exit 2; }
+approved=() bot="" read_until=0 mine="[]" pr=""
 while [ $# -gt 0 ]; do
   case $1 in
     --approved) [[ ${2:-} =~ ^[0-9a-f]{12}$ ]] || usage; approved=(--approved "$2"); shift ;;
     --review) [ -n "${2:-}" ] || usage; bot=$2; shift ;;
+    --mine) [[ ${2:-} =~ \#(issuecomment-[0-9]+)$ ]] || usage; mine=$(jq -c --arg id "${BASH_REMATCH[1]}" '. + [$id]' <<<"$mine"); shift ;;
     --read) [[ ${2:-} =~ ^[0-9]+$ ]] || usage; read_until=$2; shift ;;
     *) [[ $1 =~ ^[0-9]+$ ]] && [ -z "$pr" ] || usage; pr=$1 ;;
   esac
@@ -60,11 +62,11 @@ feedback() {
   local all
   all=$("$forge" pr view "$pr" --json reviews,comments 2>"$errors") || die "cannot read #$pr's reviews and comments"
   # A time may carry a fraction or, on Gitea, an offset.
-  jq -c --argjson read "$read_until" '
+  jq -c --argjson read "$read_until" --argjson mine "$mine" '
     def epoch: capture("^(?<t>[0-9T:-]{19})[.0-9]*(?<z>Z|(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2}))$")
       | (.t + "Z" | fromdateiso8601) - (if .z == "Z" then 0 else (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end);
-    [(.reviews[] | {at: (.submittedAt | epoch), who: "\(.author.login) (review, \(.state))", text: .body}),
-     (.comments[] | {at: (.createdAt | epoch), who: "\(.author.login) (comment)", text: .body})]
+    [(.reviews[] | select(.submittedAt) | {at: (.submittedAt | epoch), who: "\(.author.login) (review, \(.state))", text: .body}),
+     (.comments[] | select((.url // "" | split("#") | last) as $id | $mine | index($id) | not) | {at: (.createdAt | epoch), who: "\(.author.login) (comment)", text: .body})]
     | map(select(.at > $read and (.text // "" | test("\\S")))) | sort_by(.at)' <<<"$all" || die "cannot read the times of #$pr's feedback"
 }
 
@@ -110,12 +112,16 @@ compare() {
 
 # level: merges the base in and pushes. Only for a base that shares no file with the PR.
 level() {
+  local tree new
   rounds=$((rounds + 1))
   [ "$rounds" -le 3 ] || held "$base_name moved during CI 3 times; bringing it level again needs a pause in other merges"
   [ "$(field isCrossRepository)" != true ] || held "it is behind $base_name and its branch is in a fork: bring it level there"
-  git merge -q --no-edit "$base" >"$errors" 2>&1 || { git merge --abort 2>/dev/null; die "cannot merge $base_name in"; }
-  head=$(git rev-parse HEAD)
-  git push -q origin "HEAD:refs/heads/$(field headRefName)" 2>"$errors" || die "merged $base_name in, but the push failed"
+  # The checkout moves only once the push worked, so a run cut off or refused here can be repeated.
+  tree=$(git merge-tree --write-tree "$head" "$base" 2>"$errors") && new=$(git commit-tree "$tree" -p "$head" -p "$base" -m "Merge $base_name into $(field headRefName)" 2>"$errors") ||
+    die "cannot merge $base_name in"
+  git push -q origin "$new:refs/heads/$(field headRefName)" 2>"$errors" || die "cannot push the merge of $base_name"
+  git merge -q --ff-only "$new" >"$errors" 2>&1 || die "pushed the merge of $base_name, but this checkout cannot follow: git merge --ff-only $new"
+  head=$new
   echo "land: level with $base_name, waiting for CI on $head" >&2
 }
 
@@ -158,7 +164,7 @@ while :; do
   rc=$?
   if [ "$unread" != "[]" ]; then
     echo "feedback #$pr: judge it, then run again with --read $(jq 'last.at' <<<"$unread")"
-    [ "$rc" = 0 ] || echo "also: $check"
+    [ "$rc" = 0 ] || { echo "also: ${check:-the merge check failed}"; cat "$errors"; }
     jq -r '.[] | "\n--- \(.who)\n\(.text)"' <<<"$unread"
     [ "$(jq length <<<"$open")" = 0 ] || { echo; echo "--- unresolved threads"; jq . <<<"$open"; }
     exit 5
@@ -166,7 +172,7 @@ while :; do
   case $rc in
     0) ;;
     2) die "the merge check failed" ;;
-    *) echo "$check"; exit "$rc" ;;
+    *) echo "$check"; cat "$errors"; exit "$rc" ;;
   esac
   [[ $check == merge\ * ]] || { read_view; done_if_merged; die "the merge check says: $check"; }
   [ "${check##* }" = "$head" ] || held "someone pushed: its head is ${check##* }, this checkout is at $head"
@@ -192,25 +198,23 @@ while :; do
     *) held "the forge does not let it merge: $merge_state" ;;
   esac
 
-  # GitHub calls a PR BEHIND only where a rule wants it level; migrations are brought level either way.
+  # Not by the forge's word: GitHub calls a PR BEHIND only where a rule wants it level.
   compare
-  migrates=""
-  ! grep -qiE 'migration|\.sql$' <<<"$ours" || git merge-base --is-ancestor "$base" "$head" || migrates=1
-  if [ "$merge_state" = BEHIND ] || [ -n "$migrates" ]; then
-    [ -z "$shared" ] || held "$base_name changed files of this PR: merge it in, pass the verify gate, push and run again: ${shared//$'\n'/, }"
-    git merge-tree --write-tree "$head" "$base" >/dev/null 2>"$errors"
-    case $? in
-      0) ;;
-      1) held "it conflicts with $base_name" ;;
-      *) die "cannot try the merge with $base_name" ;;
-    esac
-  fi
-  if [ -n "$migrates" ]; then level; continue; fi
+  [ -z "$shared" ] || held "$base_name changed files of this PR: merge it in, pass the verify gate, push and run again: ${shared//$'\n'/, }"
+  git merge-tree --write-tree "$head" "$base" >/dev/null 2>"$errors"
+  case $? in
+    0) ;;
+    1) held "it conflicts with $base_name" ;;
+    *) die "cannot try the merge with $base_name" ;;
+  esac
+  behind=1
+  ! git merge-base --is-ancestor "$base" "$head" || behind=""
+  if [ -n "$behind" ] && grep -qiE 'migration|\.sql$' <<<"$ours"; then level; continue; fi
 
   merge
-  # Refused. Behind, the forge wants it level; else something changed since the look: look again.
+  # Refused: because it is behind, or something changed since the look, or the forge failed. Then look again.
   [ "$(field headRefOid)" = "$head" ] || held "someone pushed: its head is $(field headRefOid), this checkout is at $head"
   refused=$((refused + 1))
   [ "$refused" -lt 4 ] || die "the forge refused the merge of #$pr"
-  [ "$merge_state" != BEHIND ] || level
+  if [ -n "$behind" ] && grep -qiE 'up to date|out of date|outdated|behind|branch policy' "$errors"; then level; else sleep 10; fi
 done

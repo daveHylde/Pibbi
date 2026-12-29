@@ -158,12 +158,13 @@ Each pass through 1–5 is a round. **Green mode ends here**: step 12, without m
 3. **Land.** One call, from the PR's worktree at the PR's head, without a timeout:
 
    ```bash
-   <skill dir>/land.sh [--review <login>] [--read <time>] [--approved <change>] <n>
+   <skill dir>/land.sh [--review <login>] [--read <time>] [--mine <url>]... [--approved <change>] <n>
    ```
 
    It waits for CI and the review, checks labels, threads, reviews and mergeability for that one head, brings the PR level with `<default>` where that is needed, and squash-merges it. A PR that is behind merges as it is when the forge allows it and `<default>`'s new commits share no file with it. `--review` is the login of the bot the repo's docs describe (8.1); leave it out when there is none, or when it has posted no review of the PR and only comments. Act on its outcome:
    - `merged` → cleanup in step 10.
    - `feedback` → judge what it printed (8.2–8.4, all in this one pass), then run it again with the `--read` time it gave. Its `also:` line says what else holds the PR: settle that in the same turn. Never pass `--read` for feedback you have not handled.
+   - `--mine` names a comment you posted yourself (item 1's, a top-level reply), by the URL `forge pr comment` printed; repeat it for each, else it comes back as feedback.
    - `train` → the train path in step 10.
    - `held` → a `needs-human` hold names the change id (`run your verify round on change <id>`): run the verify round on that id, and after its approval removed the label run `land.sh` again with `--approved <id>`, so the approval is tied to the change David saw. Anything else → [`FAILURES.md`](FAILURES.md#merge-gate).
    - exit 2 → an error, not a merge verdict: [`FAILURES.md`](FAILURES.md#merge-gate).
