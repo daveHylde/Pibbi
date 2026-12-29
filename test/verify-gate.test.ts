@@ -4755,6 +4755,30 @@ test("fullCheckInCi still runs the full check locally where CI cannot stand for 
 	expect(proof.order).toContain("general-purpose");
 });
 
+test("fullCheckInCi keeps the full check local on a detached HEAD, where a failed one is not recorded", async () => {
+	const h = await targetedHost(inCi);
+	h.sh("git", ["checkout", "-q", "--detach"]);
+	expect(await h.verifyGate()).not.toContain("left to CI");
+	expect(commands(h)).toEqual(["targeted", "full"]);
+});
+
+test("fullCheckInCi with a prove-it-works stage leaves the full check to CI after a full pass, without a PR", async () => {
+	const h = await targetedHost({ ...inCi, proveItWorks: "prove-app" });
+	h.reply = (type) => (type === "general-purpose" ? "VERDICT: PASS" : "STRICT: no\nFINDINGS: NONE");
+	await h.verifyGate();
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	h.execs.length = 0;
+	expect(await h.verifyGate()).toContain("left to CI (fullCheckInCi)");
+	expect(commands(h)).toEqual(["targeted"]);
+});
+
+test("fullCheckInCi: false is the default, without a warning", async () => {
+	const h = await targetedHost({ ...both, fullCheckInCi: false });
+	expect(await h.verifyGate()).not.toContain("fullCheckInCi");
+	expect(commands(h)).toEqual(["targeted", "full"]);
+});
+
 test("fullCheckInCi does not let an open finding through", async () => {
 	const h = await targetedHost(inCi);
 	h.reply = finding;

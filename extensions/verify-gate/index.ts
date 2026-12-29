@@ -678,7 +678,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		name: "verify_gate",
 		label: "Verify gate",
 		description:
-			"Run the verify gate on everything the current branch of a repo changed since it forked from the default branch, and wait for the result: the repo's targeted check, reviewers sized by the diff, then, with no finding open, its full check (neither check is run when CI already passed the full one on HEAD, where pibbi.verifyGate.ciChecks names its checks; the full one is left to CI when the branch has passed it before and has an open PR that is not a draft; a repo with no targeted check, or a branch in the strict group: the full check, then the reviewers), and its prove-it-works skill if configured. Used by /shippediduda before pushing.",
+			"Run the verify gate on everything the current branch of a repo changed since it forked from the default branch, and wait for the result: the repo's targeted check, reviewers sized by the diff, then, with no finding open, its full check (neither check is run when CI already passed the full one on HEAD, where pibbi.verifyGate.ciChecks names its checks; the full one is left to CI when the branch has passed it before and has an open PR that is not a draft, or from the first push on where pibbi.verifyGate.fullCheckInCi is set; a repo with no targeted check, or a branch in the strict group: the full check, then the reviewers), and its prove-it-works skill if configured. Used by /shippediduda before pushing.",
 		promptSnippet: "Run the verify gate on a branch and wait for the result (/shippediduda calls it before pushing)",
 		parameters: Type.Object({ path: Type.String({ description: "Any path inside the repo/worktree being shipped" }) }),
 		// pi then runs the whole batch in order: the gate sees edits and commits sent before it, and later ones wait for it.
@@ -900,8 +900,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 							const passed = may && !!(await readLine(c.root, FULL_PASS));
 							const pr = passed ? await openPr(c.root) : undefined;
 							if (pr !== undefined) held = `left to CI on the open PR #${pr}`;
-							// CI does not prove it works, so a repo with that stage needs a full pass first.
-							else if (may && c.check.fullInCi && (!skill || passed) && (await workflowsUntouched(c, c.state))) held = "left to CI (fullCheckInCi)";
+							// CI does not prove it works, so a repo with that stage needs a full pass first. Without a branch marker
+							// (detached HEAD, default branch) no failed full check or strict answer is kept, so it runs here.
+							else if (may && c.check.fullInCi && (await marker(c.root)) && (!skill || passed) && (await workflowsUntouched(c, c.state))) held = "left to CI (fullCheckInCi)";
 						}
 						if (held === undefined) {
 							targeted = ran;
