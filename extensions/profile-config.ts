@@ -31,10 +31,10 @@
  * agent definitions; `profiles.ts` puts an `Implementer` dispatch on the
  * standard tier.
  *
- * The one shipped default (`openai`) is thin: a model id and a thinking level —
- * no keys, no rotation, no provider opinions beyond that starting point. A user entry with a
- * shipped name edits that profile field by field; a new name is a new profile,
- * and its omitted fields declare nothing.
+ * Shipped defaults stay thin: model ids and thinking levels, with no keys or
+ * rotation. `mistral` runs through Vibe and declares only a cheap-tier override.
+ * A user entry with a shipped name edits that profile field by field; a new name
+ * is a new profile, and its omitted fields declare nothing.
  *
  * Everything here is a pure function of the settings object (plus the shared
  * settings write), so the resolution rules are unit-tested without Pi.
@@ -78,7 +78,7 @@ export interface ResolvedProfile {
 	missing?: string;
 }
 
-/** The default Pibbi ships. Thin on purpose: a model id and a thinking level. */
+/** The defaults Pibbi ships. Thin on purpose: model ids and thinking levels. */
 export const SHIPPED_PROFILES: ProfileDefinition[] = [
 	{
 		name: "openai",
@@ -88,6 +88,15 @@ export const SHIPPED_PROFILES: ProfileDefinition[] = [
 		model: "gpt-5.4",
 		thinkingLevel: "medium",
 		tiers: {},
+	},
+	{
+		name: "mistral",
+		description: "Mistral through Vibe; thinking at a high level.",
+		edited: false,
+		provider: "vibe",
+		model: "mistral-5-0-flash",
+		thinkingLevel: "high",
+		tiers: { cheap: { model: "mistral-5-0-nano" } },
 	},
 ];
 

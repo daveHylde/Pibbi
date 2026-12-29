@@ -356,12 +356,13 @@ starts on its dispatch's tier, keeps that too; `/pibbi profile <name>`
 applies either way, and `/model` inside a session still wins for that session:
 a profile is a starting point, not a lock.
 
-One thin default ships — a model id and a thinking level only, no keys and no
-rotation machinery:
+Two thin defaults ship — model ids and thinking levels, no keys and no rotation
+machinery. Mistral runs through Vibe and maps its cheap dispatch tier to Nano:
 
 | Profile | Provider | Model | Thinking |
 | --- | --- | --- | --- |
 | `openai` | `openai` | `gpt-5.4` | `medium` |
+| `mistral` | `vibe` | `mistral-5-0-flash` | `high` |
 
 With no `pibbi.profile` set, Pibbi leaves Pi's own model and thinking level
 alone. A profile whose model is not in your catalog, or whose provider has no
