@@ -6,7 +6,7 @@
 import { type Api, type Call, type Command, HttpError, printJson } from "./forge-gitea.ts";
 import { label } from "./forge-issues.ts";
 import { linkFields } from "./forge-links.ts";
-import { pulls, timeline, tip } from "./forge-prs.ts";
+import { checkRuns, pulls, timeline, tip } from "./forge-prs.ts";
 import { newestRuns, paged } from "./forge-runs.ts";
 import { files } from "./forge-train.ts";
 
@@ -35,6 +35,13 @@ function statuses({ api, repo, options }: Call, sha: string, query: URLSearchPar
 	// As in gh: one page of them, without --paginate.
 	if (!options.paginate) return all.slice(0, Number(query.get("per_page") ?? 30));
 	return options.slurp ? [all] : all;
+}
+
+/** A commit's check runs, as the verify gate asks for them: `check_name=<name>`, all of that name when `per_page` holds them. */
+function commitCheckRuns({ api, repo }: Call, sha: string, query: URLSearchParams): unknown {
+	const name = query.get("check_name");
+	const found = checkRuns(api, repo, sha).filter((r) => name === null || r.name === name);
+	return { total_count: found.length, check_runs: found.slice(0, Number(query.get("per_page") ?? 30)) };
 }
 
 /** The branches under a prefix, as the work order asks for them. GitHub answers none as [], Gitea as 404. */
@@ -92,6 +99,7 @@ const ROUTES: Route[] = [
 	{ path: /^actions\/runs\/(\d+)$/, answer: ({ api, repo }, id) => run(api, repo, id) },
 	{ path: /^actions\/runs\/(\d+(?:\/attempts\/\d+)?)\/jobs$/, answer: jobs },
 	{ path: /^commits\/([^?]+)\/statuses$/, query: ["per_page"], options: ["paginate", "slurp"], answer: statuses },
+	{ path: /^commits\/([^?/]+)\/check-runs$/, query: ["check_name", "per_page"], answer: commitCheckRuns },
 ];
 
 function api(call: Call): void {

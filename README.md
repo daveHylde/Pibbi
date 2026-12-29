@@ -1427,8 +1427,8 @@ follows as after a local pass, and the report says `Full check pass (CI passed i
 on this commit, abc1234)`. CI counts only when all of this holds:
 
 - nothing is uncommitted: the working tree is HEAD's;
-- the branch changes no file under `.github/workflows/` since its fork point, so
-  it cannot weaken its own check;
+- the branch changes no file under `.github/workflows/` or `.gitea/workflows/`
+  since its fork point, so it cannot weaken its own check;
 - for every name, `gh api` (`commits/<HEAD>/check-runs?check_name=…`) lists at
   least one run, all of its runs are in the answer (100 at most), and each is
   completed with `success` on HEAD.
@@ -1437,8 +1437,11 @@ Anything else (no answer, red, still running, skipped, cancelled, missing) runs
 the check locally. A PR, draft or not, does not matter. A full check left to CI
 on an open PR (below) is left there first, without this lookup. A check the gate
 does not run again anyway (passed on this state, or only docs changed) is not
-asked about. `task_done` and `/verify` never ask. On Gitea, `forge api` does not cover check runs, so the
-check runs locally there.
+asked about. `task_done` and `/verify` never ask.
+
+On Gitea a check run is an Actions job, the latest run of it on that commit, and
+its name is the one `forge pr checks` shows: `<workflow> / <job> (<event>)`,
+e.g. `"Checks / test (pull_request)"`.
 
 ### On an open PR
 
@@ -1546,7 +1549,7 @@ Once the check that runs first passes, on
 - **Small diff** (under 50 changed lines in at most 2 code files; docs and
   lockfiles not counted): one `CombinedReviewer` covers standards and spec. It
   reads the code and runs nothing.
-- **Larger diff**, or any change under `.github/workflows/`: `StandardsReviewer` (bugs, callers, coding standards,
+- **Larger diff**, or any change under `.github/workflows/` or `.gitea/workflows/`: `StandardsReviewer` (bugs, callers, coding standards,
   skipping what tooling enforces) and `SpecReviewer` (the spec only, quoting
   the spec line behind each finding) in parallel, each with fresh context.
   Their reports are posted side by side, unmerged and unranked. `/verify full`
@@ -1628,7 +1631,7 @@ the reviewed state, the reviewer also reads what the resolution dropped of eithe
 side, so a hand-resolved conflict is reviewed, in tests or docs too. If git cannot show that (a file changed on one side and deleted on the
 other, a binary file), or has pruned the reviewed state, the whole branch is
 reviewed again, as it is for a marker written before it kept that state. A
-workflow change under `.github/workflows/` gets both reviewers, whatever its
+workflow change under `.github/workflows/` or `.gitea/workflows/` gets both reviewers, whatever its
 size. If git cannot read the follow-up, the round is not verified.
 
 A `verify_gate` round whose check did not fail also says **what the reviewers
@@ -1802,6 +1805,8 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
   `/attempts/<n>/jobs`.
 - `repos/{owner}/{repo}/commits/<sha>/statuses` (`--paginate`, `--slurp`,
   `per_page`).
+- `repos/{owner}/{repo}/commits/<sha>/check-runs` (`check_name`, `per_page`), the
+  latest run of each Actions job: `name`, `status`, `conclusion` and `head_sha`.
 
 A pull request is named by number, URL or branch, a fork's as `owner:branch`.
 

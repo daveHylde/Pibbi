@@ -49,11 +49,28 @@ const issue = (repo: string, pr: any) => `/repos/${repo}/issues/${pr.number}`;
 /** Whether a commit status is an Actions job's, which links to its run; any other is only a status. */
 export const isJobStatus = (repo: string, status: any): boolean => status.target_url.startsWith("/") && status.target_url.includes(`/${repo}/actions/runs/`);
 
+// Actions reports a cancelled job as failed; only its description tells.
+const CANCELLED = /^Cancell?ed/;
+
 export function latestStatuses(api: Api, repo: string, sha: string): any[] {
 	const latest = new Map<string, any>();
 	for (const status of api.all(`/repos/${repo}/commits/${encodeURIComponent(sha)}/statuses`))
 		if (!(latest.get(status.context)?.id > status.id)) latest.set(status.context, status);
 	return [...latest.values()];
+}
+
+/**
+ * A commit's Actions jobs as GitHub's check runs, the latest run of each. The name is the status' own, as `pr checks`
+ * shows it: `<workflow> / <job> (<event>)`. Other commit statuses are no check runs, as on GitHub.
+ */
+export function checkRuns(api: Api, repo: string, sha: string): { name: string; status: string; conclusion: string | null; head_sha: string }[] {
+	return latestStatuses(api, repo, sha)
+		.filter((s) => isJobStatus(repo, s))
+		.map((s) => {
+			const conclusion = CANCELLED.test(s.description) ? "cancelled" : s.status;
+			const done = s.status !== "pending";
+			return { name: s.context, status: done ? "completed" : "in_progress", conclusion: done ? conclusion : null, head_sha: sha };
+		});
 }
 
 function checks(api: Api, repo: string, pr: any): any[] {
@@ -66,8 +83,7 @@ function checks(api: Api, repo: string, pr: any): any[] {
 		warning: ["skipping", "NEUTRAL"],
 	};
 	return latestStatuses(api, repo, pr.head.sha).map((s) => {
-		// Actions reports a cancelled job as failed; only its description tells.
-		const [bucket, word] = /^Cancell?ed/.test(s.description) ? ["cancel", "CANCELLED"] : words[s.status];
+		const [bucket, word] = CANCELLED.test(s.description) ? ["cancel", "CANCELLED"] : words[s.status];
 		const link = s.target_url.startsWith("/") ? new URL(s.target_url, pr.html_url).href : s.target_url;
 		return { name: s.context, bucket, state: word, link, description: s.description, startedAt: s.created_at, completedAt: s.updated_at, job: isJobStatus(repo, s) };
 	});
