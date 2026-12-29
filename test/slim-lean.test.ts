@@ -79,15 +79,13 @@ test("the default loadout declares exactly the always-on tools", () => {
 	expect(load().loadout().sort()).toEqual([...ALWAYS_ON].sort());
 });
 
-test("the curl and todo rules stay in the default prompt though web and todo are lazy", () => {
+test("the curl rule stays in the default prompt though web is lazy", () => {
 	const { fire } = load();
-	const o = { toolGuidelines: { bash: ["upstream"], todo: ["upstream"], web_fetch: ["upstream"] }, selectedTools: [...ALL], skills: [] };
+	const o = { toolGuidelines: { bash: ["upstream"], web_fetch: ["upstream"] }, selectedTools: [...ALL], skills: [] };
 	fire("before_agent_start", { messageType: "user", prompt: "go", systemPromptOptions: o });
 	const bash = (o.toolGuidelines.bash as string[]).join("\n");
 	expect(bash).toContain("web_fetch (`enable_tools web`), not curl/wget; gh for GitHub");
-	expect(bash).toContain("Use todo (`enable_tools todo`) for work with 3+ steps");
-	expect(bash).toContain("never while tests fail or work is partial");
-	expect([o.toolGuidelines.todo, o.toolGuidelines.web_fetch]).toEqual([[], []]);
+	expect(o.toolGuidelines.web_fetch).toEqual([]);
 });
 
 test("every shipped group but lsp starts lazy, and enable_tools describes and accepts each lazy one", () => {
@@ -113,10 +111,10 @@ test("a file that is not a skill, or a bare word outside backticks, enables noth
 	const { fire, loadout } = load();
 	loadout();
 	fire("tool_result", skillRead("/p/src/notes.md", "Call handoff_session."));
-	fire("tool_result", skillRead("/p/skills/plan/SKILL.md", "Keep a todo list; ask an mcp question."));
+	fire("tool_result", skillRead("/p/skills/plan/SKILL.md", "Ask an mcp question."));
 	expect(loadout().sort()).toEqual([...ALWAYS_ON].sort());
-	fire("tool_result", skillRead("/p/skills/plan/SKILL.md", "Track it with `todo`."));
-	expect(loadout()).toContain("todo");
+	fire("tool_result", skillRead("/p/skills/plan/SKILL.md", "Look it up with `mcp`."));
+	expect(loadout()).toContain("mcp");
 });
 
 test("a /skill:name the user runs enables the groups its body names", () => {
@@ -181,12 +179,26 @@ test("enabling a group never brings back tools the active role turns off", async
 	}
 });
 
+test("the model never gets the todo tool: not from a skill, an old session that had it on, or a host list", () => {
+	const old = load([{ type: "custom", customType: "slim-auto-enabled", data: { group: "todo" } }]);
+	old.fire("session_start", { reason: "resume" });
+	old.fire("tool_result", skillRead("/p/skills/plan/SKILL.md", "Track it with `todo`."));
+	expect(old.loadout()).not.toContain("todo");
+	expect(Object.keys(SHIPPED_GROUPS)).not.toContain("todo");
+	host({ lazyGroups: ["todo", "chrome"] });
+	try {
+		expect(load().loadout()).not.toContain("todo");
+	} finally {
+		host({});
+	}
+});
+
 test("a host lazyGroups list still wins over the lean default", () => {
 	host({ lazyGroups: ["chrome"] });
 	try {
 		const { fire, entries, loadout } = load();
 		const declared = loadout();
-		for (const name of ["lsp_hover", "dbg_start", "todo", "mcp", "vcc_recall", "handoff_session", "web_fetch"]) expect(declared).toContain(name);
+		for (const name of ["lsp_hover", "dbg_start", "mcp", "vcc_recall", "handoff_session", "web_fetch"]) expect(declared).toContain(name);
 		expect(declared).not.toContain("chrome_tab");
 		// An eager group needs no enabling, so nothing is recorded for it.
 		fire("session_compact", { reason: "threshold" });
@@ -202,23 +214,23 @@ test("enable_tools says, in its description and its result, what to do when the 
 	const { description } = tools.find((t) => t.name === "enable_tools");
 	expect(description).toContain("call again for the same group, then end your turn");
 	expect(description).not.toContain("next request");
-	const first = await enable("todo");
-	expect(first.content[0].text).toContain("call enable_tools for todo again, then end your turn");
+	const first = await enable("mcp");
+	expect(first.content[0].text).toContain("call enable_tools for mcp again, then end your turn");
 	expect(first.terminate).toBeUndefined();
 });
 
 // Not `terminate`: a bridged provider's query then waits for the result, and the prompt joins it with the same tool list.
 test("a second enable_tools for an unused group asks the agent to end its turn, and one prompt follows", async () => {
 	const { enable, settle, sent, guards } = load();
-	await enable("todo");
+	await enable("mcp");
 	await enable("web");
-	for (const result of [await enable("todo"), await enable("web")]) {
+	for (const result of [await enable("mcp"), await enable("web")]) {
 		expect(result.content[0].text).toContain("End your turn now");
 		expect(result.terminate).toBeUndefined();
 	}
 	expect(sent).toEqual([]);
 	settle();
-	expect(sent).toEqual(["The tools you enabled are ready: todo, web_fetch, web_search, get_search_content. Continue."]);
+	expect(sent).toEqual(["The tools you enabled are ready: mcp, web_fetch, web_search, get_search_content. Continue."]);
 	settle();
 	expect(sent.length).toBe(1);
 	expect(guards.take()).toEqual(["tools-ready"]);
@@ -226,24 +238,24 @@ test("a second enable_tools for an unused group asks the agent to end its turn, 
 
 test("a group enabled once, or one whose tool was called since, sends nothing", async () => {
 	const { fire, enable, settle, sent } = load();
-	await enable("todo");
+	await enable("mcp");
 	settle();
 	// A new run starts the count again.
-	await enable("todo");
-	fire("tool_call", { toolName: "todo", input: {} });
-	await enable("todo");
+	await enable("mcp");
+	fire("tool_call", { toolName: "mcp", input: {} });
+	await enable("mcp");
 	settle();
 	expect(sent).toEqual([]);
 });
 
 test("a tool that turns out to work after the second call cancels the prompt, and so does Esc", async () => {
 	const { fire, enable, settle, sent } = load();
-	await enable("todo");
-	await enable("todo");
-	fire("tool_call", { toolName: "todo", input: {} });
+	await enable("mcp");
+	await enable("mcp");
+	fire("tool_call", { toolName: "mcp", input: {} });
 	settle();
-	await enable("todo");
-	await enable("todo");
+	await enable("mcp");
+	await enable("mcp");
 	settle(true);
 	settle();
 	expect(sent).toEqual([]);
@@ -251,7 +263,7 @@ test("a tool that turns out to work after the second call cancels the prompt, an
 
 test("without a UI no prompt follows, and the result says to go on without the tool", async () => {
 	const { enable, settle, sent } = load();
-	for (const result of [await enable("todo", false), await enable("todo", false)]) {
+	for (const result of [await enable("mcp", false), await enable("mcp", false)]) {
 		expect(result.content[0].text).toContain("do without it and say so");
 		expect(result.content[0].text).not.toContain("again");
 	}

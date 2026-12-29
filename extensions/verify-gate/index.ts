@@ -59,8 +59,8 @@ import { recordGuard, USAGE_EVENT } from "../usage-stats.ts";
 /** The bus event that says whether a gate round runs: `{ running }`. */
 export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 
-// Verify/review gate. It runs automatically when the agent calls `task_done` and the task left a diff, with or
-// without a todo plan; no diff skips it silently. A task_done round runs a check only: reviewers run when the
+// Verify/review gate. It runs automatically when the agent calls `task_done` and the task left a diff;
+// no diff skips it silently. A task_done round runs a check only: reviewers run when the
 // whole ticket or spec is done (`verify_gate` at ship) or on demand (`/verify`), and then on each fix.
 // The checks: the full check (`pibbi.verifyGate.check` in `.pi/settings.json`) and, optionally, the targeted check
 // (`pibbi.verifyGate.targetedCheck`), both captured from the working tree when the repo's base is taken, and by

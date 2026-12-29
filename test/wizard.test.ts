@@ -47,7 +47,7 @@ async function answerCard(user: User, { params }: AskUserOpenRequest) {
 	return { content: [], details: { answers, cancelled: !reply } } as never;
 }
 
-type Opts = { root?: string; session?: string; failOn?: string; noPage?: boolean; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean; mode?: "tui" | "rpc" };
+type Opts = { root?: string; session?: string; failOn?: string; noPage?: boolean; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean; mode?: "tui" | "rpc"; branch?: object[] };
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
@@ -123,7 +123,7 @@ function load(opts: Opts = {}) {
 		mode: opts.mode ?? "tui",
 		isIdle: () => !opts.busy?.(),
 		hasPendingMessages: () => false,
-		sessionManager: { getSessionId: () => opts.session ?? "s1" },
+		sessionManager: { getSessionId: () => opts.session ?? "s1", getBranch: () => opts.branch ?? [] },
 		executeTool,
 		ui: { notify: () => {}, setWidget, ...ui },
 	});
@@ -134,7 +134,7 @@ function load(opts: Opts = {}) {
 		return notes.join("\n");
 	};
 	const todos = () => state.tasks.filter((t: any) => t.status !== "deleted").map((t: any) => `${t.subject}: ${t.status}`);
-	return { guards, root, setWidget, screen, agentDir, repoAsked, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, drop: (name: string) => (active = active.filter((n) => n !== name)) };
+	return { guards, root, setWidget, screen, agentDir, repoAsked, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, seed: (subject: string) => (state = applyTaskMutation(state, "create", { subject }).state) };
 }
 
 const step = (id: string, more: { actor?: string; [key: string]: unknown } = {}) => ({ id, title: `Step ${id}`, actor: "agent", intro: `We need step ${id}.`, ...(more.actor === "you" ? { clicks: ["Do it"] } : {}), verify: "v", ...more });
@@ -262,10 +262,10 @@ test("adding, fixing and skipping steps asks nobody and keeps the reason", async
 	assert.deepEqual(skip.todos(), ["1 Step 1: pending"]);
 });
 
-test("the todo tool is switched on for the plan, once, with the active tools kept", async () => {
+test("the todo tool is on only while the plan is shown, with the active tools kept", async () => {
 	const s = await running();
 	await s.set("1", "running");
-	assert.deepEqual(s.active(), ["read", "todo"]);
+	assert.deepEqual([s.active(), s.todos()], [["read"], ["1 Step 1: in_progress", "2 Step 2: pending"]]);
 });
 
 test("herdr shows the session as blocked while the wizard waits for the user, and only then", async () => {
@@ -287,9 +287,9 @@ test("the wizard's tools run one after another, however many calls one turn make
 	assert.deepEqual([...s.tools.values()].map((t) => [t.name, t.executionMode]), ["wizard_start", "wizard_plan", "wizard_run", "wizard_done"].map((n) => [n, "sequential"]));
 });
 
-test("the todos follow the plan, in its order, and leave the session's own todos alone", async () => {
+test("the todos follow the plan, in its order, and leave other todos alone", async () => {
 	const s = await running();
-	await s.executeTool("todo", { action: "create", subject: "mine" });
+	s.seed("mine");
 	await s.set("1", "running");
 	assert.deepEqual(s.todos(), ["1 Step 1: in_progress", "2 Step 2: pending", "mine: pending"]);
 	await s.set("1", "done");
@@ -299,10 +299,21 @@ test("the todos follow the plan, in its order, and leave the session's own todos
 	await s.set("1a", "running");
 	await s.call("wizard_run", { id: "1a", command: "exit 3" });
 	assert.equal(s.todos()[2], "1a Step 1a (failed): in_progress");
-	// "stop" comes as a new message, at which slim has dropped the tool again
-	s.drop("todo");
 	await s.call("wizard_plan", { op: "stop" });
 	assert.deepEqual(s.todos(), ["mine: pending"]);
+});
+
+test("opening a session drops the todos agents left there and keeps a wizard's", async () => {
+	for (const event of ["session_start", "session_tree"]) {
+		const mine = { id: 1, subject: "mine", status: "pending" };
+		const step = { id: 2, subject: "1 Step 1", status: "pending", metadata: { wizard: "goal", step: "1" } };
+		const result = (toolName: string) => ({ type: "message", message: { role: "toolResult", toolName, details: { tasks: [mine, step], nextId: 3 } } });
+		const branch = [{ type: "compaction" }, result("todo"), result("other")];
+		const s = load({ branch });
+		await s.handlers.get(event)!({ reason: "resume" }, s.ctx());
+		const tasks = branch.slice(1).map((e: any) => e.message.details.tasks);
+		assert.deepEqual(tasks, [[step], [mine, step]], event);
+	}
 });
 
 test("without the todo tool the wizard goes on and says so", async () => {

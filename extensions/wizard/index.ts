@@ -290,13 +290,23 @@ interface Todo {
 const TODO_STATUS = { pending: "pending", running: "in_progress", failed: "in_progress", done: "completed" } as const;
 
 /**
- * Makes Pi's todos show `steps` (skipped ones left out) as the todos of wizard `slug`, leaving other todos alone. The
+ * Makes Pi's todos show `steps` (skipped ones left out) as the todos of wizard `slug`. The
  * todo tool cannot reorder, nor take a completed todo back: then the wizard's todos are made anew.
  */
 async function showTodos(pi: ExtensionAPI, ctx: ExtensionToolContext, slug: string, steps: Step[]): Promise<void> {
-	// Pi lets a tool call only active ones, and slim keeps todo off until it is asked for, dropping it again each turn
+	// Pi lets a tool call only active ones, and slim keeps todo from the model: it is on for this call only. The
+	// wizard's tools run one at a time, so no other call needs it meanwhile.
 	const active = pi.getActiveTools();
-	if (!active.includes("todo")) pi.setActiveTools([...active, "todo"]);
+	if (active.includes("todo")) return syncTodos(ctx, slug, steps);
+	pi.setActiveTools([...active, "todo"]);
+	try {
+		await syncTodos(ctx, slug, steps);
+	} finally {
+		pi.setActiveTools(pi.getActiveTools().filter((name) => name !== "todo"));
+	}
+}
+
+async function syncTodos(ctx: ExtensionToolContext, slug: string, steps: Step[]): Promise<void> {
 	const todo = async (args: object): Promise<Todo[]> => {
 		const { result, isError } = await ctx.executeTool("todo", args);
 		if (isError) throw new Error((result.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join("\n") || "the todo tool failed");
@@ -315,6 +325,16 @@ async function showTodos(pi: ExtensionAPI, ctx: ExtensionToolContext, slug: stri
 	}
 	for (const [i, { subject, status }] of want.entries())
 		if (have[i].subject !== subject || have[i].status !== status) await todo({ action: "update", id: have[i].id, subject, status });
+}
+
+/**
+ * Drops the todos agents made before they lost the todo tool from the branch in memory (the session file keeps them):
+ * the todo extension would show them again, and nobody could close them.
+ */
+function dropAgentTodos(ctx: { sessionManager: { getBranch(): any[] } }): void {
+	for (const { message } of ctx.sessionManager.getBranch())
+		if (message?.role === "toolResult" && message.toolName === "todo" && Array.isArray(message.details?.tasks))
+			message.details.tasks = message.details.tasks.filter((t: Todo) => t.metadata?.wizard);
 }
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
@@ -370,7 +390,10 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		return [`Wizard ${basename(dir)} is open in this session. State: ${dir}.`, KICKOFF, ...(plan ? [resumePrompt(dir, plan)] : [])].join(" ");
 	};
 
+	// This extension loads before the todo one, so its handlers run first.
+	pi.on("session_tree", (_e, ctx) => dropAgentTodos(ctx));
 	pi.on("session_start", async (_e, ctx) => {
+		dropAgentTodos(ctx);
 		// what a crash left signed in
 		for (const dir of allWizardDirs(env)) if (abandoned(dir)) await removeBrowser(exec, dir).catch(() => {});
 		if (!ctx.hasUI) return;
@@ -578,7 +601,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			executionMode: "sequential",
 			label: "Wizard Plan",
 			description:
-				"The open wizard's plan, shown as the session's todos. This is the only way to change it, never the todo tool; invalid writes are rejected. " +
+				"The open wizard's plan, shown as the session's todos. This is the only way to change it; invalid writes are rejected. " +
 				"set: draft the whole plan (steps), which starts it at once; refused once something has run. " +
 				"status: set a step's status (pending, running, done, failed, skipped); skipped needs a reason. " +
 				"add: insert a step after another, with an added reason. " +
