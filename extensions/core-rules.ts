@@ -185,9 +185,9 @@ export const CORE_RULES: CoreRule[] = [
 		id: "main-thread-writes",
 		tag: "pibbi_main_thread_writes",
 		title: "Main thread orchestrates; Implementers write tickets",
-		markers: ["main thread orchestrates; implementers write", "orientation before an edit (finding references and consumers"],
+		markers: ["main holds spec overview and goal", "orientation before an edit (finding references and consumers"],
 		body: [
-			"Main decides and orchestrates; each ticket goes to one fresh `Implementer` subagent; delegate reading/waiting, inline one targeted check.",
+			"Main holds spec overview and goal, directing each ticket to one fresh `Implementer` subagent; delegate reading/waiting, inline one targeted check.",
 			"Codebase questions/pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief with breadth; web/long docs → Researcher; browser → Browser; hard bugs → Diagnoser. Independent readers in parallel.",
 			"General-purpose subagents: small, fully specified mechanical writes only; one writer per change; open reading → Explore or Researcher.",
 			"Finish shaping the design in main (one spec file) before building; one fresh, non-fork agent then gets only the spec path, never a resumed fork. Two repos: one agent builds the first, then ports it to the second. Mid-build requirements wait for the next batch unless they invalidate the current one.",
@@ -198,10 +198,10 @@ export const CORE_RULES: CoreRule[] = [
 	{
 		id: "one-slice",
 		tag: "pibbi_one_slice",
-		title: "One slice per session",
-		markers: ["one slice per session", "never plan and implement in the same session"],
+		title: "One spec or ticket per session",
+		markers: ["scope a session to one spec or one ticket", "plan and implement apart"],
 		body: [
-			"Scope a session to one ticket or vertical slice; plan and implement apart: save spec and tickets, implement each fresh.",
+			"Scope a session to one spec or one ticket; plan and implement apart: save spec and tickets, implement each fresh.",
 			"Three failed fixes for a bug → hand off (auto-handoff skill): tried, next step.",
 		].join("\n"),
 	},
