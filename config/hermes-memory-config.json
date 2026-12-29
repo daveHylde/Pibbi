@@ -3,5 +3,6 @@
   "consolidationChunking": true,
   "consolidationChunkChars": 12000,
   "consolidationTimeoutMs": 600000,
-  "reviewEnabled": false
+  "reviewEnabled": false,
+  "flushOnShutdown": false
 }
