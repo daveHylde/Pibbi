@@ -290,7 +290,7 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 	},
 	...bundled({
 		"pi-subagents": "the Agent tool, the subagent fleet and /agents",
-		"rpiv-todo": "the todo tool",
+		"rpiv-todo": "the wizard's steps on screen",
 		"pi-vcc": "compaction and the vcc_recall tool",
 		"pi-hermes-memory": "the memory tools",
 		"pi-mcp-adapter": "the mcp tool",

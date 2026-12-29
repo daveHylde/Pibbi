@@ -212,7 +212,7 @@ function load(opts: Opts = {}) {
 		mode: "tui",
 		isIdle: () => true,
 		hasPendingMessages: () => false,
-		sessionManager: { getSessionId: () => opts.session ?? "s1" },
+		sessionManager: { getSessionId: () => opts.session ?? "s1", getBranch: () => [] },
 		executeTool: async () => ({ isError: true, result: { content: [] } }),
 		ui: { notify: () => {}, setWidget: () => {} },
 	});

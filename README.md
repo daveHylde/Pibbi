@@ -145,7 +145,7 @@ costs: short descriptions and rule bullets for the tools Pibbi ships, a lean
 default loadout (read, bash, edit, write, grep, find, ls, Agent,
 ask_user_question, task_done, verify_gate, enable_tools, memory_search,
 memory_add and the lsp tools) with every other tool in a lazy group (`chrome`, `dbg`,
-`workflow`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
+`workflow`, `memory`, `mcp`, `recall`, `agents`, `session`,
 `web`) that the model declares with `enable_tools` when it needs it (its
 description lists the lazy groups). claude-bridge fixes its tool list for a
 whole run, so an enabled tool can be missing until the next prompt: a second
@@ -154,10 +154,11 @@ one prompt then says they are ready (none after Esc; a session without a UI runs
 without the tool). A group also turns on by itself: when a
 loaded skill names one of its tools, `agents` when an Agent runs in the
 background, `recall` after compaction; /resume and /reload keep what is on.
-pi-lsp's diagnostics after an edit need no lsp tool. Then a
+pi-lsp's diagnostics after an edit need no lsp tool. The `todo` tool is never
+declared: only the wizard uses it, to show its steps. Then a
 300-line default for `read`, a skill index with every description whole followed by one line naming the slash-only skills
 (`disable-model-invocation`), so rules that cite `/shippediduda` resolve, bash
-output cut to head + tail with the full log on disk, rarely used todo/Agent
+output cut to head + tail with the full log on disk, rarely used Agent
 parameters dropped, pi's `<tools>` list and "Be concise" line dropped and its
 `<docs>` block cut to one line, and the long memory and Chrome blocks other
 extensions append shortened or dropped.
@@ -811,7 +812,7 @@ at a time. Every card says in at most three sentences what and why, lists at
 most four clicks and offers Go / Later; only a Go runs anything, opens a page in
 your browser or opens a pane, and only then may the focus move to it. A change
 of production or one that cannot be undone says so and shows the command.
-While it is open, one line above the todos shows its goal and, once
+While it is open, one line above its steps shows its goal and, once
 there is a plan, done steps of all steps not skipped
 (`Rotate the Brevo key  2/5`), until it is done or stopped; a long goal is cut
 in a narrow terminal. It is back after a reload and a resume. A client that

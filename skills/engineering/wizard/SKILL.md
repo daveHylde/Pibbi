@@ -55,7 +55,7 @@ A touch on a change you showed the user is their yes to applying it: touch and a
 
 Before op `set`, reread each `you` step as the user: could they do it without thinking? If not, rewrite or split it.
 
-Op `set` starts the wizard: put no plan before the user. A step needed afterwards goes in with op `add` and an `added` reason, one no longer needed is `skipped` with a `reason`, and you say so in the chat; once something has run, `set` replaces the plan no more. The todos follow the plan: change them only through `wizard_plan`, never with `todo`.
+Op `set` starts the wizard: put no plan before the user. A step needed afterwards goes in with op `add` and an `added` reason, one no longer needed is `skipped` with a `reason`, and you say so in the chat; once something has run, `set` replaces the plan no more. The todos follow the plan: change them only through `wizard_plan`.
 
 ### Each step
 

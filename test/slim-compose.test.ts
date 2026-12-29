@@ -68,35 +68,12 @@ test("slim trims tool-rows' composed bash but keeps its reasoning contract whole
 	expect(payload.tools[0].input_schema.required).toEqual(["reasoning", "command"]);
 });
 
-test("slim drops todo's rarely used parameters and Agent's routing text from the payload", () => {
+test("slim drops Agent's routing text from the payload", () => {
 	const { fire } = load();
 	const field = (description: string) => ({ type: "string", description });
-	const todo = {
-		type: "object",
-		properties: {
-			action: field("Op."),
-			owner: field("Owner."),
-			metadata: { type: "object" },
-			includeDeleted: { type: "boolean" },
-			tasks: {
-				type: "array",
-				items: {
-					type: "object",
-					properties: { subject: field("Task subject line."), owner: field("Owner."), metadata: { type: "object" }, blockedBy: field("Cannot name an item in this batch.") },
-					required: ["subject"],
-				},
-			},
-		},
-		required: ["action"],
-	};
 	const agent = { type: "object", properties: { subagent_type: field("Available types: a, b."), model: field("Optional model override."), schedule: field("Opt-in only.") } };
-	const payload = { tools: [{ name: "todo", input_schema: todo }, { name: "Agent", input_schema: agent }] };
+	const payload = { tools: [{ name: "Agent", input_schema: agent }] };
 	fire("before_provider_request", { payload }, ctx("/w"));
-	expect(Object.keys(todo.properties)).toEqual(["action", "tasks"]);
-	const item = todo.properties.tasks.items.properties as Record<string, { description?: string }>;
-	expect(Object.keys(item)).toEqual(["subject", "blockedBy"]);
-	expect(item.subject.description).toBeUndefined();
-	expect(item.blockedBy.description).toBe("Cannot name an item in this batch.");
 	expect((agent.properties.subagent_type as { description?: string }).description).toBeUndefined();
 	// It agrees with the subagent-dispatch rule: the tier line's model, none for Implementer (#460).
 	expect(agent.properties.model.description).toMatch(/tier line.*omit.*Implementer \(code picks it\)\.$/);
@@ -176,21 +153,21 @@ test("a mid-session system update is slimmed like the prompt, its added tools li
 		'Updated system prompt section "tools":\n\n<tools>\n- bash: Execute bash\n</tools>',
 		'Updated system prompt section "rules":\n\n<rules>\n- Keep it.\n- Be concise in your responses\n</rules>',
 	].join("\n\n");
-	const todo = { type: "object", properties: { action: { type: "string" }, owner: { type: "string" } } };
+	const agent = { type: "object", properties: { subagent_type: { type: "string", description: "Available types: a, b." } } };
 	const payload = {
 		messages: [
 			{
 				role: "system",
 				content: [
 					{ type: "text", text },
-					{ type: "tool_addition", tool: { type: "tool_definition", definition: { name: "todo", input_schema: todo } } },
+					{ type: "tool_addition", tool: { type: "tool_definition", definition: { name: "Agent", input_schema: agent } } },
 				],
 			},
 		],
 	};
 	fire("before_provider_request", { payload }, ctx("/w"));
 	expect(payload.messages[0].content[0].text).toBe('Updated system prompt section "rules":\n\n<rules>\n- Keep it.\n</rules>');
-	expect(Object.keys(todo.properties)).toEqual(["action"]);
+	expect(agent.properties.subagent_type).toEqual({ type: "string" });
 });
 
 test("duplicate rule bullets give way to the core rules and the memory policy", () => {

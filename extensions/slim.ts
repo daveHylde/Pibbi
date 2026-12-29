@@ -117,7 +117,6 @@ export const SHIPPED_GROUPS: Record<string, Group> = {
 		about: "edit/remove memory entries, search past sessions, create or edit saved skills",
 	},
 	mcp: { match: (n) => n === "mcp", about: "mcp{servers}: the MCP servers' tools, and installing one from a URL the user gives" },
-	todo: { match: (n) => n === "todo", about: "todo: task list for work with 3+ steps or a user-given task list" },
 	recall: { match: (n) => n === "vcc_recall", about: "vcc_recall: earlier parts of this session, incl. what compaction dropped" },
 	agents: {
 		match: (n) => n === "get_subagent_result" || n === "steer_subagent",
@@ -132,6 +131,9 @@ export const SHIPPED_GROUPS: Record<string, Group> = {
 		about: "web_fetch a URL (not curl/wget in bash; gh for GitHub), web_search and its stored results",
 	},
 };
+
+/** Tools for Pibbi's own code, never the model: the wizard shows its steps with todo, switching it on for each call. */
+const INTERNAL_TOOLS = ["todo"];
 
 /** Skills Pibbi ships that are reached only by explicit `/skill:name` or their command; kept out of the model's index. */
 const HIDDEN_SKILLS = ["btw"];
@@ -156,7 +158,6 @@ const DESCRIPTIONS: Record<string, string> = {
 		"Ask the user 1–12 structured questions (preferences, requirements, ambiguous instructions, implementation choices, direction), each with 2–4 options (a label plus a description). The card shows every description and preview in full. The preselected first row of every card is the free-text editor — the user can start typing to dictate a custom answer, or Esc to abandon: never author \"Other\" or \"Type something.\" (reserved labels are rejected; authored options are rows 2+). multiSelect when several answers are valid. A recommended option goes first, its label ending \"(Recommended)\". preview (single-select only): multi-line markdown in a monospace box, for concrete artifacts to compare (mockups, code, diagrams, configs), not simple preference questions.",
 	// {servers} is filled from the upstream description, which lists the host's configured servers.
 	mcp: "MCP gateway{servers}. {} status; {server} list its tools; {search}; {describe: tool}; {tool, args} call (object or JSON string); {connect: server}; {instructions: server}; {action:'install', url} when the user gives an MCP URL; {action:'ui-messages'}; {action:'save-script', args:{name, description, code, inputSchema}} (asks first); {action:'auth-start', server} (opens OAuth, watches for completion); {action:'auth-complete', server, args:{redirectUrl}} (manual OAuth). Precedence: action > tool > connect > describe > instructions > search > server. Call non-MCP tools directly.",
-	todo: "Task list for multi-step work: create (subject, or tasks[] for several independent ones), update (id + status/fields, addBlockedBy/removeBlockedBy), list, get, delete, clear. Status: pending → in_progress → completed, plus deleted.",
 	// Each folds in its upstream rule bullet, so the rules list does not repeat the tool.
 	lsp_rename:
 		"Rename a symbol across the workspace through the language server, following the language's semantics (imports, re-exports, overloads, every file); prefer it to find/replace for symbol renames. Positions are 1-based. Rewrites files: inspect with lsp_references first if unsure.",
@@ -170,14 +171,11 @@ const GUIDELINES: Record<string, string[]> = {
 	bash: [
 		"PI_* environment variables hold the current model and session details.",
 		"Read files with read (offset/limit), not cat/sed -n; bash output over 80 lines or 4KB is cut to head+tail.",
-		// web and todo are lazy, so their rules ride on always-on bash.
+		// web is lazy, so its rule rides on always-on bash.
 		"Read web pages, docs and URLs with web_fetch (`enable_tools web`), not curl/wget; gh for GitHub issues, PRs and API data when available.",
-		"Use todo (`enable_tools todo`) for work with 3+ steps or a user-given task list: mark a task in_progress before starting it and completed right after, never while tests fail or work is partial.",
 	],
 	// The user-input core rule says it.
 	ask_user_question: [],
-	// bash's bullets carry it while todo is lazy.
-	todo: [],
 	web_fetch: [],
 	skill_manage: [],
 	// MEMORY_POLICY says when to search and save.
@@ -205,13 +203,6 @@ const dropProps = (schema: Schema | undefined, names: string[]) => {
 };
 /** Payload-only schema edits: parameters the model never needs, and descriptions the tool description already carries. */
 const PARAM_DROPS: Record<string, (schema: Schema) => void> = {
-	todo: (schema) => {
-		dropProps(schema, ["owner", "metadata", "includeDeleted"]);
-		const item: Schema | undefined = schema.properties?.tasks?.items;
-		dropProps(item, ["owner", "metadata"]);
-		// Each tasks[] field repeats its top-level twin; blockedBy's batch constraint is the exception.
-		for (const [name, prop] of Object.entries(item?.properties ?? {})) if (name !== "blockedBy") delete prop.description;
-	},
 	Agent: (schema) => {
 		// The Agent description lists the types.
 		if (schema.properties?.subagent_type) delete schema.properties.subagent_type.description;
@@ -472,7 +463,7 @@ export default function (pi: ExtensionAPI) {
 		for (const group of enabled) activate(group);
 		const host = readHostConfig();
 		lazyGroups = resolveLazyGroups(host.config.lazyGroups, Object.keys(GROUPS), hostGroups);
-		const keep = o.selectedTools.filter((name: string) => !lazy(name));
+		const keep = o.selectedTools.filter((name: string) => !lazy(name) && !INTERNAL_TOOLS.includes(name));
 		o.selectedTools.splice(0, o.selectedTools.length, ...keep);
 		for (const [name, bullets] of Object.entries(guidelines)) if (name in o.toolGuidelines) o.toolGuidelines[name] = bullets;
 		const cwd: string = ctx.cwd ?? process.cwd();

@@ -58,14 +58,14 @@ export const clip = (text: string, max: number) => {
  * find, ls, Agent, ask_user_question, task_done, verify_gate, enable_tools, memory_add, memory_search,
  * and the lsp tools).
  */
-export const DEFAULT_LAZY_GROUPS = ["chrome", "dbg", "workflow", "memory", "mcp", "todo", "recall", "agents", "session", "web"];
+export const DEFAULT_LAZY_GROUPS = ["chrome", "dbg", "workflow", "memory", "mcp", "recall", "agents", "session", "web"];
 
 /** The custom entry slim appends when a trigger, not enable_tools, enables a group; /resume and /reload read it back. */
 export const AUTO_ENABLED = "slim-auto-enabled";
 
 /**
  * The names a text cites: a name with `_` or a capital (lsp_hover, SubagentWorkflow) anywhere as a word;
- * a plain lowercase word (todo, mcp) only in backticks, so prose like "a todo list" cites nothing.
+ * a plain lowercase word (mcp) only in backticks, so prose like "an mcp question" cites nothing.
  */
 export function mentionedTools(text: string, names: readonly string[]): string[] {
 	const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
