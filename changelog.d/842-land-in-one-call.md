@@ -1,0 +1,3 @@
+### Changed
+
+- **`/shippediduda` merges in one call, also when main has moved (#842).** A new `land.sh` waits for CI and the review, checks the pull request and merges it, so the session wakes for a result and not every few minutes. A pull request that is behind now merges as it is when the forge allows it, its CI is green, nothing conflicts and main's new commits share no file with it; before, each move of main cost another CI round. One with database migrations is still brought level first. A draft you asked to ship is marked ready before the CI wait, so a review bot that skips drafts runs beside CI. Reviews and comments nobody has read still stop the merge. Nothing to do. Verified by `test/land.test.ts`.
