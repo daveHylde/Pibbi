@@ -960,9 +960,10 @@ retires the day upstream renders `runtime.model.name` itself.
 
 ## Context-nudge
 
-Long sessions compact at 150k with pi-vcc (`config/pi-vcc-config.json` makes it
-pi's compactor). The footer shows the context size the provider last reported
-against the compaction point, `Nk/<compaction point>k` (`~Nk` is Pi's estimate,
+Long sessions compact at 150k with transparent-compact-pi, which keeps conversation text
+verbatim while pruning thinking and most tool output. `context_lookup` and `context_expand`
+recover earlier details after compaction. The footer shows the context size the provider last
+reported against the compaction point, `Nk/<compaction point>k` (`~Nk` is Pi's estimate,
 shown only until the first report after a compaction).
 
 | Context | Footer |
