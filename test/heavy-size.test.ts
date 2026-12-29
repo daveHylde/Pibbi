@@ -163,6 +163,7 @@ test("a new command gets the usual size of its kind, not that of the full suite 
 	assert.equal(size([...small, suite], "node --test test/new.test.ts"), "S kind");
 	assert.equal(size([...small, { ...suite, exit: 1 }], "node --test test/new.test.ts"), "S kind");
 	assert.equal(size([...small, suite], suite.cmd), "XL command");
+	assert.equal(size([...small, { ...suite, exit: 137 }], suite.cmd), "XL kind", "its own failed run still raises it");
 	assert.equal(size([small[0]!, suite], "node --test test/new.test.ts"), "XL kind", "of two, the higher");
 });
 
