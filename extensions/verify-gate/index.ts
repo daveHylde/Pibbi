@@ -85,7 +85,9 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // all of them green on HEAD, with nothing uncommitted and no workflow file changed on the branch, passes that check and
 // runs nothing. In place of the full check it counts as a full pass; in place of the targeted one it records none.
 // On an open PR verify_gate leaves that last full check to CI (`openPr`, looked up after the reviewers): only with a
-// recorded full pass on the branch, not on a strict one (this round's reviewers included), and not while its last full check or proof did not pass (`pibbi-full-owed`). A failing
+// recorded full pass on the branch, not on a strict one (this round's reviewers included), and not while its last full check or proof did not pass (`pibbi-full-owed`).
+// With `pibbi.verifyGate.fullCheckInCi` it does so without a full pass or a PR too, unless the branch changes a workflow
+// file or the repo has a prove-it-works stage and no full pass yet. A failing
 // check, targeted or full, goes straight back to the agent, nothing launched after it, and cannot be dismissed (an unchanged call runs it again, below); only its tail goes in the
 // report (CHECK_TAIL characters), the full output to a log file named there, and a passing check posts no output
 // at all, so checks do not fill the agent's context. A timed-out one or none
@@ -334,6 +336,12 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			return undefined;
 		}
 	};
+	// No workflow file changed since the fork point: a branch must not weaken its own check. false in doubt.
+	const workflowsUntouched = async (c: Change, to: string): Promise<boolean> => {
+		const fork = await forkPoint(c.root);
+		const numstat = fork ? await git(c.root, ["diff", "--numstat", "-z", "--no-renames", fork, to]) : undefined;
+		return numstat !== undefined && !touchesWorkflow(diffStat(numstat));
+	};
 	// The commit CI passed the full check on (`ciChecks`), when it stands for the tree as it is now: HEAD, with nothing
 	// uncommitted and no workflow file changed on the branch, and every run of every name completed with success there.
 	// undefined in doubt.
@@ -342,10 +350,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		if (!names) return undefined;
 		const head = await git(c.root, ["rev-parse", "HEAD"]);
 		if (!head || (await snap(c.root)) !== c.state || (await git(c.root, ["rev-parse", `${head}^{tree}`])) !== c.state) return undefined;
-		const fork = await forkPoint(c.root);
-		const numstat = fork ? await git(c.root, ["diff", "--numstat", "-z", "--no-renames", fork, head]) : undefined;
-		// a branch must not weaken its own check
-		if (numstat === undefined || touchesWorkflow(diffStat(numstat))) return undefined;
+		if (!(await workflowsUntouched(c, head))) return undefined;
 		for (const name of names) {
 			const out = await forge(c.root, ["api", `repos/{owner}/{repo}/commits/${head}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`]);
 			try {
@@ -673,7 +678,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		name: "verify_gate",
 		label: "Verify gate",
 		description:
-			"Run the verify gate on everything the current branch of a repo changed since it forked from the default branch, and wait for the result: the repo's targeted check, reviewers sized by the diff, then, with no finding open, its full check (neither check is run when CI already passed the full one on HEAD, where pibbi.verifyGate.ciChecks names its checks; the full one is left to CI when the branch has passed it before and has an open PR that is not a draft; a repo with no targeted check, or a branch in the strict group: the full check, then the reviewers), and its prove-it-works skill if configured. Used by /shippediduda before pushing.",
+			"Run the verify gate on everything the current branch of a repo changed since it forked from the default branch, and wait for the result: the repo's targeted check, reviewers sized by the diff, then, with no finding open, its full check (neither check is run when CI already passed the full one on HEAD, where pibbi.verifyGate.ciChecks names its checks; the full one is left to CI when the branch has passed it before and has an open PR that is not a draft, or from the first push on where pibbi.verifyGate.fullCheckInCi is set; a repo with no targeted check, or a branch in the strict group: the full check, then the reviewers), and its prove-it-works skill if configured. Used by /shippediduda before pushing.",
 		promptSnippet: "Run the verify gate on a branch and wait for the result (/shippediduda calls it before pushing)",
 		parameters: Type.Object({ path: Type.String({ description: "Any path inside the repo/worktree being shipped" }) }),
 		// pi then runs the whole batch in order: the gate sees edits and commits sent before it, and later ones wait for it.
@@ -891,8 +896,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 						else {
 							// Looked up now, after the reviewers: the PR may have changed during the round. A rewrite by the
 							// targeted check is a state no reviewer read, so it is not left to CI.
-							const pr = !strict && (await readLine(c.root, FULL_PASS)) && !(await readLine(c.root, FULL_OWED)) && (await snap(c.root)) === c.state ? await openPr(c.root) : undefined;
+							const may = !strict && !(await readLine(c.root, FULL_OWED)) && (await snap(c.root)) === c.state;
+							const passed = may && !!(await readLine(c.root, FULL_PASS));
+							const pr = passed ? await openPr(c.root) : undefined;
 							if (pr !== undefined) held = `left to CI on the open PR #${pr}`;
+							// CI does not prove it works, so a repo with that stage needs a full pass first. Without a branch marker
+							// (detached HEAD, default branch) no failed full check or strict answer is kept, so it runs here.
+							else if (may && c.check.fullInCi && (await marker(c.root)) && (!skill || passed) && (await workflowsUntouched(c, c.state))) held = "left to CI (fullCheckInCi)";
 						}
 						if (held === undefined) {
 							targeted = ran;

@@ -1388,7 +1388,8 @@ on a [strict branch](#strict-group):
   call, the full check, but only when the round would pass: no finding open, no
   verdict missing, nothing else unverified. A round with findings ends before
   it; a call that dismisses them unchanged goes on to it. A targeted pass alone
-  says "go ahead and push" only on an [open PR](#on-an-open-pr). A fix after a
+  says "go ahead and push" only on an [open PR](#on-an-open-pr) or, in a repo that
+  sets [`fullCheckInCi`](#full-check-in-ci), from the first push on. A fix after a
   failed full check gets a targeted check and a review of the fix before the
   full check runs again. A working tree changed after the snapshot the reviewers
   read (while they ran, or rewritten by the targeted check) is `NOT VERIFIED`,
@@ -1717,6 +1718,14 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   check, so name them only where they cover that one too
   ([above](#cis-result-for-head)). Read like `check`. Unset: CI is not asked. A
   value that is not a non-empty list of names is ignored and the report says so.
+- <a id="full-check-in-ci"></a>`fullCheckInCi`: `true` leaves `verify_gate`'s full check to CI from the first
+  push on, with no PR or earlier full pass needed; the targeted check and the
+  reviewers still run. A fault only the full check finds then shows in CI after
+  the push, so set it only where CI runs the full check and nothing merges until
+  it is green. The full check stays local on a strict branch, on one that
+  changes a workflow file, on a detached HEAD, after a failed full check or proof, and before the
+  first full pass where `proveItWorks` is set. It needs `targetedCheck`. Read
+  like `check`. A value that is not a boolean is ignored and the report says so.
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
   follows on `verify_gate` (see above), e.g. one that builds the app, starts
   it and screenshots the changed page. Read when the task starts, like
