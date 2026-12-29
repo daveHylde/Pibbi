@@ -1790,7 +1790,8 @@ ln -s <Pibbi>/scripts/bin/forge ~/.local/bin/forge
 ```
 
 The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
-else the git remote (`upstream`, then `github`, then `origin`):
+else the git remote: `origin` when its host has a tea login, else as in `gh`
+`upstream`, then `github`, then `origin`:
 
 - **GitHub**, or no remote with a host: `gh` gets the same arguments and input,
   and its output and exit code come back unchanged. The reads Pibbi repeats most
@@ -1823,7 +1824,7 @@ For pull requests it covers `pr create`, `view`, `list`, `edit`, `ready`,
 else, a command, an option or a `--json` field, fails and names itself.
 
 CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
-`--event`, `--status`), `run view` (`--log`, `--log-failed`, `--attempt`),
+`--event`, `--status`), `run view` (`--log`, `--log-failed`, `--attempt`, `--job`),
 `run download` (`--name`, `--dir`; it needs `unzip`), `run rerun` (`--failed`),
 `run cancel`, `workflow run` (`-f key=value`, `--ref`), `pr checks --watch`
 (`--fail-fast`, `--interval`) and `pr view --json statusCheckRollup`.
@@ -1878,6 +1879,8 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
   admin of the repository may read the last two rules: for any other login such
   a review or request reads `BLOCKED`. An outdated branch is `BEHIND`; Gitea's
   other protection rules do not show there.
+- `pr merge --delete-branch` deletes the branch on Gitea only; `gh` deletes the
+  local one too. With `--auto` it goes when the merge happens.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
 - A merge closes the issues the pull request closes, dependencies first. `pr

@@ -7,7 +7,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { type Address, hostnames, isGitHub, parseUrl } from "./lib/forge-address.ts";
-import { commandOf, giteaRepo, read, runGitea } from "./lib/forge-gitea.ts";
+import { commandOf, giteaRepo, hasLogin, read, runGitea } from "./lib/forge-gitea.ts";
 import { runGitHubRest } from "./lib/forge-rest.ts";
 import { spawnGh } from "./lib/forge-spawn.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
@@ -41,11 +41,18 @@ function explicitRepo(args: string[]): { repo?: string; address?: Address } {
 
 function remoteAddress(): Address | undefined {
 	const git = (...args: string[]) => spawnSync("git", args, { encoding: "utf8" }).stdout?.trim() ?? "";
+	const at = (remote: string) => parseUrl(git("remote", "get-url", remote));
 	const remotes = git("remote").split("\n").filter(Boolean);
 	// gh's order.
 	const rank = (name: string) => ["origin", "github", "upstream"].indexOf(name);
 	const [first] = remotes.sort((a, b) => rank(b) - rank(a));
-	return first ? parseUrl(git("remote", "get-url", first)) : undefined;
+	// A repository that moved to a Gitea may keep its old GitHub remote under a name gh puts first.
+	if (first !== "origin" && remotes.includes("origin")) {
+		const origin = at("origin");
+		const names = origin ? hostnames(origin) : [];
+		if (origin && !names.some(isGitHub) && hasLogin(origin, names)) return origin;
+	}
+	return first ? at(first) : undefined;
 }
 
 function gh(args: string[]): void {

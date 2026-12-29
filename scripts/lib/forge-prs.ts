@@ -350,6 +350,18 @@ function whenReady(post: () => void, check?: () => void): void {
 	}
 }
 
+/** Says that a merge deleted its branch: Gitea merges also when it cannot, and does not say so. */
+function deleted(api: Api, repo: string, name: string): void {
+	try {
+		tip(api, repo, name);
+	} catch (error) {
+		if (!(error instanceof HttpError && error.status === 404)) throw error;
+		console.error(`Deleted branch ${name} on Gitea; a local one stays`);
+		return;
+	}
+	throw new Error(`the pull request is merged, but Gitea kept its branch ${name}`);
+}
+
 function merge(call: Call): void {
 	const { api, repo, options } = call;
 	const methods = ["squash", "merge", "rebase"].filter((m) => options[m]);
@@ -362,7 +374,12 @@ function merge(call: Call): void {
 		return;
 	}
 	const head: string | undefined = options["match-head-commit"];
-	const payload = { Do: methods[0], head_commit_id: head, merge_title_field: options.subject, merge_message_field: body(call) };
+	const name = branch(pr);
+	// As in gh, a fork's branch is left alone.
+	const deletes = options["delete-branch"] && pr.head.repo?.full_name === repo;
+	// Not given, the repository's own setting decides.
+	const delete_branch_after_merge = options["delete-branch"] === undefined ? undefined : deletes;
+	const payload = { Do: methods[0], head_commit_id: head, merge_title_field: options.subject, merge_message_field: body(call), delete_branch_after_merge };
 	try {
 		let refs: any[] = [];
 		whenReady(() => {
@@ -371,6 +388,7 @@ function merge(call: Call): void {
 		});
 		closeIssues(api, refs);
 		console.error(`Merged pull request #${pr.number}`);
+		if (deletes) deleted(api, repo, name);
 		return;
 	} catch (error) {
 		if (!(error instanceof HttpError && error.status === 405)) throw error;
@@ -414,7 +432,7 @@ function merge(call: Call): void {
 		}
 		throw new Error(`${why}; it is off again`);
 	}
-	console.error(`Pull request #${pr.number} merges when its checks succeed`);
+	console.error(`Pull request #${pr.number} merges when its checks succeed${deletes ? `; branch ${name} is deleted then` : ""}`);
 }
 
 // The commands.
@@ -602,6 +620,7 @@ export const prCommands: Record<string, Command> = {
 			auto: { flag: true },
 			"disable-auto": { flag: true },
 			"match-head-commit": {},
+			"delete-branch": { short: "d", flag: true },
 			subject: { short: "t" },
 			...BODY,
 		},

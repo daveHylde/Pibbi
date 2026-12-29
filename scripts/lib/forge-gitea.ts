@@ -101,8 +101,8 @@ function logins(hostname: string): Login[] {
 	return JSON.parse(done.stdout.trim() || "[]") ?? [];
 }
 
-/** The login and `owner/repo` of an address, with the web address and its path that login is for. */
-function locate(address: Address, names: string[], repo: string | undefined): { login: string; repo: string; web: URL; prefix: string } {
+/** Every login, tea's default first, and those whose web or SSH host is the address's. */
+function loginsFor(address: Address, names: string[]) {
 	const known = logins(address.hostname).map((login) => {
 		const url = new URL(login.url);
 		return { ...login, web: url, prefix: url.pathname.replace(/^\/+|\/+$/g, "") };
@@ -110,7 +110,22 @@ function locate(address: Address, names: string[], repo: string | undefined): { 
 	// Several logins on one Gitea: tea's default, else the first.
 	known.sort((a, b) => Number(String(b.default) === "true") - Number(String(a.default) === "true"));
 	const sameHost = known.filter((l) => names.includes(l.web.hostname) || names.includes(l.ssh_host?.split(":")[0] ?? ""));
+	return { known, sameHost };
+}
 
+/** Whether a login is for the Gitea at `address`; without tea, none is. */
+export function hasLogin(address: Address, names: string[]): boolean {
+	try {
+		const { known, sameHost } = loginsFor(address, names);
+		return sameHost.some((l) => address.ssh || l.web.port === address.port) || (address.ssh && known.some((l) => hasSshAddress(l.name, address, names)));
+	} catch {
+		return false;
+	}
+}
+
+/** The login and `owner/repo` of an address, with the web address and its path that login is for. */
+function locate(address: Address, names: string[], repo: string | undefined): { login: string; repo: string; web: URL; prefix: string } {
+	const { known, sameHost } = loginsFor(address, names);
 	let found = sameHost.find((l) => address.ssh || l.web.port === address.port);
 	// An SSH host can differ from the web address: each Gitea says what its repository's SSH address is.
 	if (address.ssh && new Set(sameHost.map((l) => l.url)).size !== 1) found = known.find((l) => servesOverSsh(l.name, address, names, repo));

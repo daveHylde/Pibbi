@@ -146,6 +146,7 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 
 		assert.deepEqual(await result, { status: 0, err: "" });
 		assert.deepEqual(list("--commit", sha), [{ databaseId: 0, workflowName: "external", status: "completed", conclusion: "success" }]);
+		assert.equal(json("run", "list", "--commit", sha, "--json", "headSha")[0].headSha, sha);
 		assert.equal(run("bash", [CI_GREEN, String(pr.number)]).status, 0);
 		assert.match(fails("run", "rerun", "0"), /commit status/);
 	});
@@ -180,6 +181,20 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		const log = forge("run", "view", id, "--log-failed");
 		assert.match(log, /^test\t.*marker-flaky$/m);
 		assert.doesNotMatch(log, /^lint\t/m);
+
+		// One job, by its id, with or without its run.
+		const { headSha, jobs } = json("run", "view", id, "--json", "headSha,jobs");
+		assert.equal(headSha, sha);
+		assert.deepEqual(json("run", "list", "--commit", sha, "--json", "headSha"), [{ headSha: sha }]);
+		const job = (name: string) => String(jobs.find((j: any) => j.name === name).databaseId);
+		assert.equal(forge("run", "view", "--job", job("test"), "--log"), log);
+		assert.equal(forge("run", "view", id, "-j", job("test"), "--log-failed"), log);
+		assert.match(forge("run", "view", "--job", job("lint"), "--log"), /^lint\t/);
+		assert.equal(forge("run", "view", "--job", job("lint"), "--log-failed"), "");
+		assert.equal(forge("run", "view", "--job", job("lint")).split("\n").slice(1).join("\n"), `success\tlint\t${job("lint")}`);
+		assert.equal(json("run", "view", "--job", job("lint"), "--json", "databaseId").databaseId, failed.databaseId);
+		assert.match(fails("run", "view", "--job", "lint"), /needs the job's id/);
+		assert.match(fails("run", "view", "--job", job("lint"), "--attempt", "1"), /--job does not go with --attempt/);
 
 		forge("run", "rerun", id, "--failed");
 		const [again] = await until("the rerun succeeds", () => list("--commit", sha), (runs) => runs[0].conclusion === "success");
@@ -217,6 +232,8 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		const id = String(running.databaseId);
 		assert.match(fails("run", "rerun", id), /not done/);
 		assert.match(fails("run", "view", id, "--log-failed"), /still in progress/);
+		const job = String(json("run", "view", id, "--json", "jobs").jobs.find((j: any) => j.name === "test").databaseId);
+		for (const log of ["--log", "--log-failed"]) assert.match(fails("run", "view", "--job", job, log), /still in progress/);
 		const result = watch(pr);
 		forge("run", "cancel", id);
 

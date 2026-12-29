@@ -557,7 +557,7 @@ printf %s "$body" | ${real} "$@"
 		for (const off of ["--auto=false", "--auto=0"]) assert.match(p.fails("pr", "merge", "1", "--squash", off), /status checks/);
 		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
 		assert.match(p.fails("pr", "merge", "1", "--squash", "--auto=maybe"), /--auto=maybe: --auto is true or false/);
-		assert.match(p.fails("pr", "merge", "1", "-sd"), /-d is not covered/);
+		assert.match(p.fails("pr", "merge", "1", "-sx"), /-x is not covered/);
 		assert.match(p.fails("pr", "merge", "1", "-s=false"), /needs one of/);
 		p.forge("pr", "edit", "1", "-tshort");
 		p.forge("pr", "ready", "1", "--undo=true");
@@ -565,6 +565,31 @@ printf %s "$body" | ${real} "$@"
 		assert.deepEqual(p.view(1, "title,isDraft"), { title: "short", isDraft: false });
 		p.forge("pr", "merge", "1", "-s", "--auto=true");
 		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
+	});
+
+	test("pr merge --delete-branch deletes the branch on Gitea, at once and after an auto-merge", async () => {
+		const p = await project("deletes");
+		await p.protect();
+		const branches = () => gitea.api("GET", `${p.at}/branches`).then((all: any[]) => all.map((b) => b.name).sort());
+		const merge = (...args: string[]) => {
+			const done = run(p.dir, ["pr", "merge", ...args]);
+			assert.equal(done.status, 0, done.stderr);
+			return done.stderr;
+		};
+		for (const [i, branch] of ["now", "kept", "later"].entries()) {
+			const head = await p.commit(branch, branch, "main");
+			p.forge("pr", "create", "--head", branch, "--title", branch, "--body", "");
+			await p.status(head, branch === "later" ? "pending" : "success");
+			if (branch === "now") assert.match(merge("1", "-sd"), /Deleted branch now on Gitea; a local one stays/);
+			if (branch === "kept") assert.doesNotMatch(merge("2", "--squash", "--delete-branch=false"), /Deleted/);
+			if (branch !== "later") continue;
+			assert.match(merge(String(i + 1), "--squash", "--auto", "--delete-branch"), /branch later is deleted then/);
+			assert.deepEqual(await branches(), ["kept", "later", "main"]);
+			await p.status(head, "success");
+		}
+		assert.deepEqual(await until(() => p.view(3, "state").state, (state) => state === "MERGED"), "MERGED");
+		for (let i = 0; i < 20 && (await branches()).includes("later"); i++) await new Promise((r) => setTimeout(r, 500));
+		assert.deepEqual(await branches(), ["kept", "main"]);
 	});
 
 	test("after an auto-merge that waits for its check, a spec and the tickets it depends on are all closed", async () => {

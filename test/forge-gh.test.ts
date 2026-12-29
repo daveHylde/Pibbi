@@ -81,6 +81,21 @@ test("upstream goes before origin, as in gh", () => {
 	assertPassed(forge(repo({ origin: "https://git.example.test/o/r.git", upstream: "https://github.com/o/r.git" }), ["pr", "list"]), ["pr", "list"]);
 });
 
+test("origin goes first when its host has a tea login: a former GitHub remote beside it is an old copy", () => {
+	const tea = tmpDir("fake-tea-");
+	const login = { name: "own", url: "https://git.example.test", ssh_host: "git.example.test" };
+	// Any request fails: only the login list may be needed.
+	fs.writeFileSync(path.join(tea, "tea"), `#!/bin/sh\n[ "$1 $2" = "login list" ] || exit 1\necho '${JSON.stringify([login])}'\n`, { mode: 0o755 });
+	const PATH = `${fake}:${tea}:${bare}`;
+	const old = { upstream: "https://github.com/o/old.git", github: "https://github.com/o/old.git" };
+	for (const origin of ["https://git.example.test/o/r.git", "git@git.example.test:o/r.git"])
+		assert.equal(forge(repo({ origin, ...old }), ["repo", "gitea"], { PATH }).stdout, "git.example.test/o/r\n");
+	for (const origin of ["https://github.com/me/r.git", "https://git.example.test:3000/o/r.git", "https://git.nowhere.test/o/r.git", "git@git.nowhere.test:o/r.git", "/srv/git/r.git"])
+		assertPassed(forge(repo({ origin, ...old }), ["pr", "list"], { PATH }), ["pr", "list"]);
+	// Without an origin, the order is gh's.
+	assertPassed(forge(repo({ ...old, other: "https://git.example.test/o/r.git" }), ["pr", "list"], { PATH }), ["pr", "list"]);
+});
+
 test("an explicit repo argument with a host wins over the remote", () => {
 	const elsewhere = repo({ origin: "https://git.example.test/o/r.git" });
 	for (const args of [
