@@ -214,8 +214,8 @@ export const CORE_RULES: CoreRule[] = [
 			"Right before a live change, recheck blockers and locks, preview deletes and replacements (plan, diff, dry run); unnamed by ticket or instruction → stop, report. No preview → say so first.",
 			"Never print an env file or process env, even masked: names only.",
 			"Never `rm -rf` a path from a possibly empty variable; no test script touches real paths.",
-			"No privileged containers on the host.",
-			"Files with heredocs: write tool only.",
+			"No privileged host containers.",
+			"Files with heredoc: write tool only.",
 		].join("\n"),
 	},
 	{
