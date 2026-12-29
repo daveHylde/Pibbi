@@ -70,16 +70,14 @@ function profile(name: string, pibbi?: Record<string, unknown>): ProfileDefiniti
 
 // --- the shipped defaults --------------------------------------------------
 
-test("one thin default ships: provider, model and thinking level only", () => {
+test("shipped defaults include a Vibe-backed Mistral profile", () => {
 	assert.deepEqual(
 		SHIPPED_PROFILES.map((entry) => entry.name),
-		["openai"],
+		["openai", "mistral"],
 	);
 	for (const shipped of SHIPPED_PROFILES) {
-		assert.equal(shipped.provider, shipped.name, `${shipped.name} resolves its own provider`);
 		assert.equal(typeof shipped.model, "string");
 		assert.ok(THINKING_LEVELS.includes(shipped.thinkingLevel as never), `${shipped.name} declares a level`);
-		assert.deepEqual(shipped.tiers, {}, `${shipped.name} ships no tier override`);
 		// Nothing that would be a key, a rotation or a provider opinion rides along.
 		assert.deepEqual(Object.keys(shipped).sort(), [
 			"description",
@@ -91,6 +89,26 @@ test("one thin default ships: provider, model and thinking level only", () => {
 			"tiers",
 		]);
 	}
+	const openai = SHIPPED_PROFILES.find((entry) => entry.name === "openai");
+	assert.equal(openai?.provider, "openai");
+	assert.deepEqual(openai?.tiers, {});
+	const mistral = SHIPPED_PROFILES.find((entry) => entry.name === "mistral");
+	assert.equal(mistral?.provider, "vibe");
+	assert.equal(mistral?.model, "mistral-5-0-flash");
+	assert.equal(mistral?.thinkingLevel, "high");
+	assert.deepEqual(mistral?.tiers, { cheap: { model: "mistral-5-0-nano" } });
+});
+
+test("a mistral entry on another provider drops the shipped Vibe tier; one on Vibe keeps it", () => {
+	const resolved = (entry: Record<string, unknown>) =>
+		profileDefinitions(settings({ profiles: { mistral: entry } })).find((found) => found.name === "mistral")!;
+	const direct = resolved({ provider: "mistral", model: "mistral-5-flash" });
+	assert.deepEqual(direct.tiers, {});
+	assert.equal(tierChoice(direct, "cheap")?.model, "mistral-5-flash");
+	const own = resolved({ provider: "mistral", tiers: { cheap: { model: "mistral-5-nano" } } });
+	assert.deepEqual(own.tiers, { cheap: { model: "mistral-5-nano" } });
+	assert.deepEqual(resolved({ thinkingLevel: "low" }).tiers, { cheap: { model: "mistral-5-0-nano" } });
+	assert.deepEqual(resolved({ provider: "vibe" }).tiers, { cheap: { model: "mistral-5-0-nano" } });
 });
 
 test("no profile is active until settings name one", () => {
@@ -102,7 +120,7 @@ test("no profile is active until settings name one", () => {
 
 	assert.deepEqual(
 		profileDefinitions(settings({ profiles: { zebra: {}, alpha: {} } })).map((entry) => entry.name),
-		["openai", "alpha", "zebra"],
+		["openai", "mistral", "alpha", "zebra"],
 	);
 });
 
@@ -177,7 +195,7 @@ test("a malformed entry narrows nothing and never throws", () => {
 // --- dispatch tiers --------------------------------------------------------
 
 test("every unconfigured tier inherits the profile's model", () => {
-	for (const shipped of SHIPPED_PROFILES) {
+	for (const shipped of SHIPPED_PROFILES.filter((entry) => Object.keys(entry.tiers).length === 0)) {
 		const declared = profile(shipped.name);
 		for (const tier of DISPATCH_TIERS) {
 			assert.deepEqual(tierChoice(declared, tier), profileChoice(declared), `${shipped.name}/${tier}`);
@@ -526,7 +544,7 @@ test("/pibbi profile reports the active profile and refuses an unknown name", as
 	assert.equal(host.calls.model, undefined, "viewing a profile never changes the model");
 
 	await runProfileCommand("nope", host.ctx, host.pi);
-	assert.match(host.notified.at(-1) ?? "", /Unknown profile "nope"\. Available: openai, glm/);
+	assert.match(host.notified.at(-1) ?? "", /Unknown profile "nope"\. Available: openai, mistral, glm/);
 	assert.equal(activeProfile(host.pi.getSettings()).name, "glm", "a refused switch changes nothing");
 });
 
@@ -589,6 +607,7 @@ test("a completed profile name holding a space switches to that profile", async 
 test("completions list every profile with its model and mark the active one", () => {
 	assert.deepEqual(profileCompletions(settings({ profile: "glm", profiles: { ...GLM, bare: {} } })), [
 		{ value: "profile openai", label: "profile openai", description: "openai/gpt-5.4 (thinking medium)" },
+		{ value: "profile mistral", label: "profile mistral", description: "vibe/mistral-5-0-flash (thinking high)" },
 		{ value: "profile bare", label: "profile bare", description: "not configured" },
 		{ value: "profile glm", label: "profile glm", description: "active, openrouter/glm-4.6 (thinking medium)" },
 	]);

@@ -50,6 +50,8 @@ export interface Detection {
 	declined: string[];
 	/** Provider names pi holds credentials for in `auth.json` — names only. */
 	authProviders: string[];
+	/** Pi's model store lists models for `vibe`: pi-vibe-acp is installed and has reached Vibe. It has no static list. */
+	vibeModels: boolean;
 	/** Known key variables that are set — names only. */
 	envKeys: string[];
 	/** Installed packages that duplicate an extension Pibbi ships. */
@@ -108,6 +110,12 @@ function readAuthProviders(agentDir: string): string[] {
 	return Object.keys(readJsonObject(path.join(agentDir, "auth.json")) ?? {});
 }
 
+/** Vibe signs in outside Pi, so `auth.json` never names it; the models its bridge discovered do. */
+function hasVibeModels(agentDir: string): boolean {
+	const vibe = readJsonObject(path.join(agentDir, "models-store.json"))?.vibe;
+	return isRecord(vibe) && Array.isArray(vibe.models) && vibe.models.length > 0;
+}
+
 /** What the machine already has. Reads local files only; no network, no secret values. */
 export function detect(input: {
 	env: Env;
@@ -125,12 +133,22 @@ export function detect(input: {
 		profile: resolveProfile(input.settings).name || undefined,
 		declined,
 		authProviders: readAuthProviders(agentDirPath(input.agentDir)),
+		vibeModels: hasVibeModels(agentDirPath(input.agentDir)),
 		envKeys: Object.values(PROVIDER_ENV).filter((key) => (input.env[key] ?? "").trim() !== ""),
 		twins: findPackageTwins(input.settings),
 	};
 }
 
 function profileOption(name: string, provider: string | undefined, found: Detection): ProfileOption {
+	if (provider === "vibe") {
+		if (found.vibeModels) return { name, ready: true, why: "pi lists Vibe's models" };
+		return {
+			name,
+			ready: false,
+			why: "pi lists no Vibe models",
+			todo: "install pi-vibe-acp, sign in with `vibe --setup`, then restart pi",
+		};
+	}
 	const envKey = provider === undefined ? undefined : PROVIDER_ENV[provider];
 	if (provider !== undefined && found.authProviders.includes(provider)) {
 		return { name, ready: true, why: `pi has ${provider} credentials` };
