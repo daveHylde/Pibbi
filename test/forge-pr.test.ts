@@ -122,6 +122,9 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		assert.equal(merged.autoMergeRequest, null);
 		assert.equal(merged.mergedBy.login, "tester");
 		assert.equal((await gitea.api("GET", `${p.at}/branches/main`)).commit.id, merged.mergeCommit.oid);
+		// As `/pibbi prune` asks whether cited work is done.
+		const asIssue = JSON.parse(p.forge("api", "repos/{owner}/{repo}/issues/1"));
+		assert.equal(Date.parse(asIssue.pull_request.merged_at), Date.parse(merged.mergedAt));
 	});
 
 	test("given a PR whose head moved after it was read, when it is merged with the old head, then nothing merges", async () => {

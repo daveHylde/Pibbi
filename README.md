@@ -1222,6 +1222,20 @@ touches nothing; `/pibbi prune --apply` executes exactly that list:
   comment), merged into the first. A file that changed since the dry run is
   skipped.
 
+The dry run also shows two kinds of entries in `failures.md` that a plain
+`--apply` never touches. Each has an id; `/pibbi prune --apply <id>...` drops
+those you confirm, besides the list above:
+
+- near-identical entries of one project (at least half of their words are the
+  same), as a group with the newest one kept;
+- an entry that cites a closed issue or a merged pull request, by URL,
+  `owner/name#12` or `#12`, read through `forge`. The last two need a checkout of
+  the entry's project that sessions ran in. Whether the lesson still holds is for
+  you to judge.
+
+An id stands for exactly the entries shown: once one of them changes, it no longer
+works.
+
 Sessions in an existing git worktree (main checkout or linked worktree, or a
 folder inside one) and the current session are never planned. Every planned
 deletion is listed by path, grouped by rule. Run it from a scheduler with `--apply`

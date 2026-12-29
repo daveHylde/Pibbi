@@ -102,6 +102,7 @@ function issue({ api, repo }: Call, number: string): unknown {
 		number: found.number,
 		state: found.state,
 		labels: found.labels.map(label),
+		...(found.pull_request && { pull_request: { merged_at: found.pull_request.merged_at } }),
 		parent_issue_url: parent?.url,
 		issue_dependencies_summary: { blocked_by: blockers.filter((b) => b.state === "OPEN").length },
 	};
