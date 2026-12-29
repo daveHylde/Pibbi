@@ -198,6 +198,12 @@ function need(run: Run): number | undefined {
 	return Math.max(used, up);
 }
 
+/** The size that holds the typical one of `runs`: the middle of what they needed, the higher of two. */
+function typical(runs: Run[]): number {
+	const needs = runs.map((r) => need(r) ?? -1).sort((a, b) => a - b);
+	return needs[needs.length >> 1] ?? -1;
+}
+
 const highest = (runs: Run[]) => Math.max(-1, ...runs.map((r) => need(r) ?? -1));
 
 /**
@@ -211,6 +217,9 @@ function fromRecords(runs: (Run & { key: ReturnType<typeof keys> })[], job: Retu
 	for (const level of [here, exact, kind]) {
 		const good = level.runs.filter((r) => r.exit === 0 && need(r) !== undefined).slice(-level.last);
 		if (good.length === 0) continue;
+		// Other commands of the kind, a full suite among them, only say what is usual. Too small a guess costs the job
+		// cores, not its run, and its own record then corrects it; the highest one made every small test wait as XL.
+		if (level === kind) return { size: typical(good), from: level.from, good: true };
 		// A failed run may raise the size, never lower it; one older than the runs that count no longer does.
 		const since = good.length < level.last ? 0 : level.runs.indexOf(good[0]!);
 		const failed = level.runs.slice(since).filter((r) => r.exit !== 0);

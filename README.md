@@ -537,8 +537,9 @@ but room: cores and memory, by its size.
 | Memory (GB) | 2 | 4 | 8 | 16 | 32 |
 
 - **Size.** From the last 2 successful runs of the same command in the same
-  folder (its worktree), else the last 10 anywhere in the repo, else of the same
-  kind of command, else L. `heavy` says which and why.
+  folder (its worktree), else the last 10 anywhere in the repo, else what is usual
+  for the last 10 of the same kind of command, else L. `heavy` says which and
+  why.
 - **`--size`.** `heavy --size M <cmd>` states the smallest size the job may get,
   for work that cannot be measured (in a container, say). Its earlier runs may
   raise it, never lower it.
