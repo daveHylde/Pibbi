@@ -95,6 +95,14 @@ test("a rule whose marker is in AGENTS.md is not rendered twice", () => {
 	}
 });
 
+test("the one-slice rule dedup matches every marker phrase", () => {
+	const rule = CORE_RULES.find((r) => r.id === "one-slice")!;
+	for (const marker of rule.markers) {
+		const sections = runWith(undefined, `# My rules\n\n${marker.toUpperCase()}: my own wording.\n`);
+		expect(rule.tag in sections).toBe(false);
+	}
+});
+
 test("the main session carries every core rule but the opt-in ones", () => {
 	expect(run().sort()).toEqual(DEFAULT_RULES.map((rule) => rule.tag).sort());
 	expect(CORE_RULES.filter((rule) => rule.optIn).map((rule) => rule.id)).toEqual(["retro-notes"]);
