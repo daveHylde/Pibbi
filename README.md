@@ -1716,6 +1716,14 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   check, so name them only where they cover that one too
   ([above](#cis-result-for-head)). Read like `check`. Unset: CI is not asked. A
   value that is not a non-empty list of names is ignored and the report says so.
+- `fullCheckInCi`: `true` leaves `verify_gate`'s full check to CI from the first
+  push on, with no PR or earlier full pass needed; the targeted check and the
+  reviewers still run. A fault only the full check finds then shows in CI after
+  the push, so set it only where CI runs the full check and nothing merges until
+  it is green. The full check stays local on a strict branch, on one that
+  changes a workflow file, after a failed full check or proof, and before the
+  first full pass where `proveItWorks` is set. It needs `targetedCheck`. Read
+  like `check`. A value that is not a boolean is ignored and the report says so.
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
   follows on `verify_gate` (see above), e.g. one that builds the app, starts
   it and screenshots the changed page. Read when the task starts, like

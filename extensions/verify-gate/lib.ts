@@ -105,6 +105,7 @@ export const TARGETED_KEY = "pibbi.verifyGate.targetedCheck";
 export const TIMEOUT_KEY = "pibbi.verifyGate.checkTimeoutMinutes";
 export const REREVIEW_KEY = "pibbi.verifyGate.rereviewLines";
 export const CI_KEY = "pibbi.verifyGate.ciChecks";
+export const FULL_IN_CI_KEY = "pibbi.verifyGate.fullCheckInCi";
 // A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review
 // when it changed anything reviewable: one reviewer up to this many lines of non-test code (`followUpLines`), over it sized like a first review. Picked from pibbi-stats (session logs to
 // 2026-12-16): after 275 review rounds the main session's later edits to non-test code had median 0, p90 102, p95 177
@@ -150,7 +151,9 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 // gate uses REREVIEW_LINES. A value that is not a whole number of 0 or more keeps the default and adds a `warning`.
 // `ciChecks`: `pibbi.verifyGate.ciChecks`, the CI check-run names that together are the full check and cover the targeted
 // one; a value that is no non-empty list of names is ignored and adds a `warning`.
-export type CheckConfig = { command?: string; targeted?: string; strictPaths?: string[]; strictInvalid?: boolean; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; rereviewLines?: number; ciChecks?: string[]; warning?: string };
+// `fullInCi`: `pibbi.verifyGate.fullCheckInCi`, verify_gate leaves the full check to CI from the first push on; a value
+// that is not a boolean is ignored and adds a `warning`.
+export type CheckConfig = { command?: string; targeted?: string; strictPaths?: string[]; strictInvalid?: boolean; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; rereviewLines?: number; ciChecks?: string[]; fullInCi?: boolean; warning?: string };
 export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
 	const cfg = verifyGateConfig(settings);
 	const prove = nonEmpty(cfg?.proveItWorks)?.trim();
@@ -161,8 +164,9 @@ export function checkConfig(settings: string | undefined, gateFile: string | und
 	const invalid = cfg?.targetedCheck !== undefined && !targeted ? `${TARGETED_KEY} must be a command; running the full check in every round` : undefined;
 	const strict = strictPaths(cfg?.strictPaths);
 	const ci = ciChecks(cfg?.ciChecks);
-	const warning = [timeout.warning, rereview.warning, invalid, strict.warning, ci.warning].filter(Boolean).join("; ");
-	return { ...check, ...(targeted ? { targeted } : {}), ...(prove ? { prove } : {}), ...timeout, ...rereview, ...strict, ...ci, ...(warning ? { warning } : {}) };
+	const inCi = fullInCi(cfg?.fullCheckInCi);
+	const warning = [timeout.warning, rereview.warning, invalid, strict.warning, ci.warning, inCi.warning].filter(Boolean).join("; ");
+	return { ...check, ...(targeted ? { targeted } : {}), ...(prove ? { prove } : {}), ...timeout, ...rereview, ...strict, ...ci, ...inCi, ...(warning ? { warning } : {}) };
 }
 function strictPaths(globs: unknown): Pick<CheckConfig, "strictPaths" | "strictInvalid" | "warning"> {
 	if (globs === undefined) return {};
@@ -175,6 +179,11 @@ function ciChecks(names: unknown): Pick<CheckConfig, "ciChecks" | "warning"> {
 	if (names === undefined) return {};
 	if (Array.isArray(names) && names.length > 0 && names.every(nonEmpty)) return { ciChecks: names as string[] };
 	return { warning: `${CI_KEY} must be a list of CI check names; ignoring it` };
+}
+function fullInCi(value: unknown): Pick<CheckConfig, "fullInCi" | "warning"> {
+	if (value === undefined || value === false) return {};
+	if (value === true) return { fullInCi: true };
+	return { warning: `${FULL_IN_CI_KEY} must be true or false; ignoring it` };
 }
 function rereviewLines(lines: unknown): Pick<CheckConfig, "rereviewLines" | "warning"> {
 	if (lines === undefined) return {};

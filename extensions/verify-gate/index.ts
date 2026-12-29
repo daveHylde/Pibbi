@@ -85,7 +85,9 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // all of them green on HEAD, with nothing uncommitted and no workflow file changed on the branch, passes that check and
 // runs nothing. In place of the full check it counts as a full pass; in place of the targeted one it records none.
 // On an open PR verify_gate leaves that last full check to CI (`openPr`, looked up after the reviewers): only with a
-// recorded full pass on the branch, not on a strict one (this round's reviewers included), and not while its last full check or proof did not pass (`pibbi-full-owed`). A failing
+// recorded full pass on the branch, not on a strict one (this round's reviewers included), and not while its last full check or proof did not pass (`pibbi-full-owed`).
+// With `pibbi.verifyGate.fullCheckInCi` it does so without a full pass or a PR too, unless the branch changes a workflow
+// file or the repo has a prove-it-works stage and no full pass yet. A failing
 // check, targeted or full, goes straight back to the agent, nothing launched after it, and cannot be dismissed (an unchanged call runs it again, below); only its tail goes in the
 // report (CHECK_TAIL characters), the full output to a log file named there, and a passing check posts no output
 // at all, so checks do not fill the agent's context. A timed-out one or none
@@ -334,6 +336,12 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			return undefined;
 		}
 	};
+	// No workflow file changed since the fork point: a branch must not weaken its own check. false in doubt.
+	const workflowsUntouched = async (c: Change, to: string): Promise<boolean> => {
+		const fork = await forkPoint(c.root);
+		const numstat = fork ? await git(c.root, ["diff", "--numstat", "-z", "--no-renames", fork, to]) : undefined;
+		return numstat !== undefined && !touchesWorkflow(diffStat(numstat));
+	};
 	// The commit CI passed the full check on (`ciChecks`), when it stands for the tree as it is now: HEAD, with nothing
 	// uncommitted and no workflow file changed on the branch, and every run of every name completed with success there.
 	// undefined in doubt.
@@ -342,10 +350,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		if (!names) return undefined;
 		const head = await git(c.root, ["rev-parse", "HEAD"]);
 		if (!head || (await snap(c.root)) !== c.state || (await git(c.root, ["rev-parse", `${head}^{tree}`])) !== c.state) return undefined;
-		const fork = await forkPoint(c.root);
-		const numstat = fork ? await git(c.root, ["diff", "--numstat", "-z", "--no-renames", fork, head]) : undefined;
-		// a branch must not weaken its own check
-		if (numstat === undefined || touchesWorkflow(diffStat(numstat))) return undefined;
+		if (!(await workflowsUntouched(c, head))) return undefined;
 		for (const name of names) {
 			const out = await forge(c.root, ["api", `repos/{owner}/{repo}/commits/${head}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`]);
 			try {
@@ -891,8 +896,12 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 						else {
 							// Looked up now, after the reviewers: the PR may have changed during the round. A rewrite by the
 							// targeted check is a state no reviewer read, so it is not left to CI.
-							const pr = !strict && (await readLine(c.root, FULL_PASS)) && !(await readLine(c.root, FULL_OWED)) && (await snap(c.root)) === c.state ? await openPr(c.root) : undefined;
+							const may = !strict && !(await readLine(c.root, FULL_OWED)) && (await snap(c.root)) === c.state;
+							const passed = may && !!(await readLine(c.root, FULL_PASS));
+							const pr = passed ? await openPr(c.root) : undefined;
 							if (pr !== undefined) held = `left to CI on the open PR #${pr}`;
+							// CI does not prove it works, so a repo with that stage needs a full pass first.
+							else if (may && c.check.fullInCi && (!skill || passed) && (await workflowsUntouched(c, c.state))) held = "left to CI (fullCheckInCi)";
 						}
 						if (held === undefined) {
 							targeted = ran;

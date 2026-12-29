@@ -4722,6 +4722,53 @@ test("ciChecks is read at the branch's fork point: the branch cannot name or dro
 	expect(commands(dropped)).toEqual([]);
 });
 
+const inCi = { ...both, fullCheckInCi: true };
+test("fullCheckInCi leaves the full check to CI from the first ship, with no PR or full pass", async () => {
+	const h = await targetedHost(inCi);
+	const text = await h.verifyGate();
+	expect(text).toContain("Full check not run: left to CI (fullCheckInCi)");
+	expect(text).toContain("Passed: go ahead and push.");
+	expect(commands(h)).toEqual(["targeted"]);
+	expect(gitDirLines(h, "pibbi-full-pass")).toEqual([]);
+});
+
+test("fullCheckInCi still runs the full check locally where CI cannot stand for it", async () => {
+	const strict = await targetedHost({ ...inCi, strictPaths: ["a.ts"] });
+	await strict.verifyGate();
+	expect(commands(strict)).toEqual(["full"]);
+
+	const byReviewer = await targetedHost(inCi);
+	byReviewer.reply = () => "STRICT: YES\nFINDINGS: NONE";
+	await byReviewer.verifyGate();
+	expect(commands(byReviewer)).toEqual(["targeted", "full"]);
+
+	const workflow = await targetedHost(inCi);
+	await workflow.write(".gitea/workflows/ci.yaml", "on: push\n");
+	workflow.commit("change CI");
+	expect(await workflow.verifyGate()).not.toContain("left to CI");
+	expect(commands(workflow)).toContain("full");
+
+	const proof = await targetedHost({ ...inCi, proveItWorks: "prove-app" });
+	proof.reply = (type) => (type === "general-purpose" ? "VERDICT: PASS" : "STRICT: no\nFINDINGS: NONE");
+	await proof.verifyGate();
+	expect(commands(proof)).toEqual(["targeted", "full"]);
+	expect(proof.order).toContain("general-purpose");
+});
+
+test("fullCheckInCi does not let an open finding through", async () => {
+	const h = await targetedHost(inCi);
+	h.reply = finding;
+	const text = await h.verifyGate();
+	expect(text).not.toContain("go ahead");
+	expect(text).not.toContain("left to CI");
+});
+
+test("a fullCheckInCi that is not a boolean is ignored with a warning", async () => {
+	const h = await targetedHost({ ...both, fullCheckInCi: "yes" });
+	expect(await h.verifyGate()).toContain("pibbi.verifyGate.fullCheckInCi must be true or false");
+	expect(commands(h)).toEqual(["targeted", "full"]);
+});
+
 test("a check over its command cap is stopped, reported as that and not recorded as a failed test", scoped, async () => {
 	const pids = join(await tempDir("vg-cap-"), "pids");
 	await smallCaps(async () => {
