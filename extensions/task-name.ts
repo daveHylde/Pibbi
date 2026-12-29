@@ -124,7 +124,7 @@ export default function (pi: ExtensionAPI) {
 							{ role: "user", content: [{ type: "text", text: namingPrompt(current, prompt) }], timestamp: Date.now() },
 						],
 					},
-					{ reasoning: "minimal" },
+					{ reasoning: "low" }, // not every model has "minimal"; Mistral Flash starts at low
 				)
 				.result();
 			if (reply.stopReason === "error" || manual) return;
