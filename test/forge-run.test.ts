@@ -254,6 +254,20 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		const rows = await until("both runs show", () => forge("run", "list", "--branch", "proposed").split("\n"), (found) => found.length === 2);
 		assert.deepEqual(rows.map((row) => row.split("\t").slice(3, 6)).sort(), [["Checks", "proposed", "push"], ["pr.yml", "proposed", "pull_request"]]);
 		await finished(sha);
+
+		// As the setup report asks: the runs pull requests started in a span of time, and the pull requests last updated.
+		const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString();
+		const started = (from: string, to: string) => json("api", `repos/{owner}/{repo}/actions/runs?event=pull_request&created=${from}..${to}&per_page=100&page=1`);
+		const { total_count, workflow_runs } = started(day(-1), day(1));
+		assert.deepEqual([total_count, workflow_runs.map((r: any) => [r.name, r.head_branch, r.conclusion])], [1, [["pr.yml", "proposed", "success"]]]);
+		assert.ok(Date.parse(workflow_runs[0].updated_at) >= Date.parse(workflow_runs[0].run_started_at));
+		assert.equal(started(day(-3), day(-2)).total_count, 0);
+		assert.match(fails("api", "repos/{owner}/{repo}/actions/runs?created=soon"), /<from>\.\.<to>/);
+		const updated = (page: number) => json("api", `repos/{owner}/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=2&page=${page}`);
+		const [first, second] = updated(1);
+		assert.equal(updated(1).length, 2);
+		assert.ok(Date.parse(first.updated_at) >= Date.parse(second.updated_at));
+		assert.ok(!updated(2).some((pr: any) => [first.number, second.number].includes(pr.number)));
 	});
 
 	test("a workflow file Gitea cannot read fails its run without a job, which the log says", async () => {

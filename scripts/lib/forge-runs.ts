@@ -11,7 +11,7 @@ import path from "node:path";
 import type { Api, Call, Command } from "./forge-gitea.ts";
 import { json } from "./forge-gitea.ts";
 import { JSON_OPTIONS, LIMIT, take } from "./forge-issues.ts";
-import { isJobStatus, latestStatuses } from "./forge-prs.ts";
+import { isJobStatus, latestStatuses, updatedPulls } from "./forge-prs.ts";
 
 const workflows = (api: Api, repo: string): any[] => api.request("GET", `/repos/${repo}/actions/workflows`).workflows;
 
@@ -44,41 +44,66 @@ export function* paged(api: Api, path: string, key: string): Generator<any> {
 	}
 }
 
-/** The branch a run is for. One a pull request started says only the pull request's number. */
-function headBranches(api: Api, repo: string): (run: any) => string {
-	const pulls = new Map<string, string>();
+const headOf = (pr: any): string => pr.head.label.replace(/^[^:]*:/, "");
+
+/** The branch a run is for. One a pull request started says only the pull request's number, looked up in `pulls` first. */
+function headBranches(api: Api, repo: string, pulls = new Map<string, string>()): (run: any) => string {
 	return (run) => {
 		const number = /@refs\/pull\/(\d+)\//.exec(run.path)?.[1];
 		if (run.head_branch || !number) return run.head_branch ?? "";
 		let branch = pulls.get(number);
-		if (branch === undefined) pulls.set(number, (branch = api.request("GET", `/repos/${repo}/pulls/${number}`).head.label.replace(/^[^:]*:/, "")));
+		if (branch === undefined) pulls.set(number, (branch = headOf(api.request("GET", `/repos/${repo}/pulls/${number}`))));
 		return branch!;
 	};
 }
 
+const createdAt = (run: any): string => run.created_at ?? run.started_at;
+
+/** Runs as GitHub's `actions/runs` has them. */
+function gitHubRuns(api: Api, repo: string, runs: any[], branch = headBranches(api, repo)): unknown[] {
+	const workflow = workflowNames(api, repo);
+	return runs.map((run) => {
+		const pull = /@refs\/pull\/(\d+)\//.exec(run.path)?.[1];
+		return {
+			id: run.id,
+			name: workflow(run),
+			head_branch: branch(run),
+			status: run.status,
+			conclusion: run.conclusion ?? "",
+			html_url: run.html_url,
+			created_at: createdAt(run),
+			run_started_at: run.started_at,
+			updated_at: run.completed_at ?? run.started_at,
+			pull_requests: pull ? [{ number: Number(pull) }] : [],
+		};
+	});
+}
+
 /** The newest runs as GitHub's `actions/runs` lists them; one page. */
 export function newestRuns(api: Api, repo: string, count: number): unknown {
-	const workflow = workflowNames(api, repo);
-	const branch = headBranches(api, repo);
 	const { workflow_runs: found, total_count } = api.request("GET", `/repos/${repo}/actions/runs?limit=${count}&page=1`);
-	return {
-		total_count,
-		workflow_runs: (found ?? []).map((run: any) => {
-			const pull = /@refs\/pull\/(\d+)\//.exec(run.path)?.[1];
-			return {
-				id: run.id,
-				name: workflow(run),
-				head_branch: branch(run),
-				status: run.status,
-				conclusion: run.conclusion ?? "",
-				html_url: run.html_url,
-				created_at: run.created_at ?? run.started_at,
-				run_started_at: run.started_at,
-				updated_at: run.completed_at ?? run.started_at,
-				pull_requests: pull ? [{ number: Number(pull) }] : [],
-			};
-		}),
-	};
+	return { total_count, workflow_runs: gitHubRuns(api, repo, found ?? []) };
+}
+
+/** A page of the runs created in a span of time, as GitHub lists them. Gitea has no such filter, but lists the newest first. */
+export function runsWithin(api: Api, repo: string, query: URLSearchParams, page: (all: any[]) => any[]): unknown {
+	const [from, to] = query.get("created")!.split("..").map((day) => Date.parse(day));
+	if (Number.isNaN(from) || Number.isNaN(to ?? NaN)) throw new Error("`forge api …/actions/runs` on Gitea takes `created=<from>..<to>`");
+	const event = query.get("event");
+	const all: any[] = [];
+	for (const run of paged(api, `/repos/${repo}/actions/runs?${event ? `event=${encodeURIComponent(event)}&` : ""}`, "workflow_runs")) {
+		const at = Date.parse(createdAt(run));
+		if (at < from) break;
+		if (at <= to) all.push(run);
+	}
+	// The branches from the list, which takes far fewer requests than one per pull request.
+	const pulls = new Map<string, string>();
+	if (all.length)
+		for (const pr of updatedPulls(api, repo, "all")) {
+			if (Date.parse(pr.updated_at) < from) break;
+			pulls.set(String(pr.number), headOf(pr));
+		}
+	return { total_count: all.length, workflow_runs: gitHubRuns(api, repo, page(all), headBranches(api, repo, pulls)) };
 }
 
 function shape(api: Api, repo: string): (run: any) => any {

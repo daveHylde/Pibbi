@@ -1532,7 +1532,7 @@ async function main(argv: string[]): Promise<number> {
 	}
 	if (verb === "accept") {
 		if (!flags.repo || !/^\d+$/.test(flags.issue ?? "")) return usage();
-		await accept(file, flags.repo, Number(flags.issue), flags.remove, flags.metric, now);
+		await accept(file, flags.repo.replace(/^([\w-]+\.)?github\.com\//i, ""), Number(flags.issue), flags.remove, flags.metric, now);
 		return 0;
 	}
 	if (verb === "review") {

@@ -20,6 +20,8 @@ const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(
 const branchOf = (api: Api, repo: string, name: string): any => api.request("GET", `/repos/${repo}/branches/${name.split("/").map(encodeURIComponent).join("/")}`);
 export const tip = (api: Api, repo: string, name: string): string => branchOf(api, repo, name).commit.id;
 export const pulls = (api: Api, repo: string, query = "state=all"): Iterable<any> => api.all(`/repos/${repo}/pulls?${query}`);
+/** The last updated first. */
+export const updatedPulls = (api: Api, repo: string, state: string): Iterable<any> => pulls(api, repo, `state=${encodeURIComponent(state)}&sort=recentupdate`);
 
 function currentBranch(): string {
 	const name = spawnSync("git", ["symbolic-ref", "--short", "-q", "HEAD"], { encoding: "utf8" }).stdout.trim();

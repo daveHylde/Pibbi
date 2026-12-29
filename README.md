@@ -1299,10 +1299,10 @@ with session logs.
 [usage statistics](#usage-stats); `heavy`'s job logs (`runs.jsonl`, and `jobs.log`
 for older jobs, in `$XDG_STATE_HOME/heavy`, default `~/.local/state/heavy`); and, through `forge api`
 (REST only), the merged pull requests and finished CI runs of each repo whose
-`origin` is on GitHub. A torn or unknown line is left out. A number whose source
+`origin` is on GitHub, or on a Gitea with a tea login. A torn or unknown line is left out. A number whose source
 has nothing for the week is `n/a` (`null`), never 0, and a note says when a log
-begins too late to cover both weeks. When GitHub cannot be read, only the pull
-request and CI numbers are left out, and the report says so.
+begins too late to cover both weeks. When GitHub or Gitea cannot be read, only its
+pull request and CI numbers are left out, and the report says so.
 
 **Repos.** A session belongs to the repo of the directory it started in, a heavy
 job to the repo `heavy` logged. A removed worktree is named by its folder name up
@@ -1335,7 +1335,7 @@ only mentions: `bun|npm|pnpm|yarn` scripts starting `test`, `check`, `lint`,
 `playwright test` and `prettier --check`. A script that queues its own jobs in
 `heavy` under another name counts as the checks those jobs run. Besides them:
 `gate`, one run per gate verdict, and `CI <workflow>`, the finished
-`pull_request` workflow runs on GitHub (cancelled and skipped ones left out).
+`pull_request` workflow runs on GitHub or Gitea (cancelled and skipped ones left out).
 
 - **runs**, **hours**: a call that runs several checks shares its time between
   them evenly (an estimate).
@@ -1836,7 +1836,11 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
   Gitea, and `repos/{owner}/{repo}/pulls/<n>/files` (`--paginate`,
   `per_page`). For these two the repository may be named, `repos/<owner>/<repo>`.
 - `repos/{owner}/{repo}/pulls?head=<owner>:<branch>` (`state`), the pull
-  requests of one of the repository's own branches.
+  requests of one of the repository's own branches; or
+  `?sort=updated&direction=desc` (`state`, `per_page`, `page`), all of them, the
+  last updated first.
+- `repos/{owner}/{repo}/actions/runs?created=<from>..<to>` (`event`, `per_page`,
+  `page`), the runs created in that time.
 - `repos/{owner}/{repo}/git/ref/heads/<branch>`, a branch's tip.
 - `repos/{owner}/{repo}/git/matching-refs/heads/<prefix>`, the branches under a
   prefix.

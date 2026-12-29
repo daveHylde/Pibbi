@@ -6,8 +6,8 @@
 import { type Api, type Call, type Command, HttpError, printJson } from "./forge-gitea.ts";
 import { label } from "./forge-issues.ts";
 import { linkFields } from "./forge-links.ts";
-import { checkRuns, pulls, timeline, tip } from "./forge-prs.ts";
-import { newestRuns, paged } from "./forge-runs.ts";
+import { checkRuns, pulls, timeline, tip, updatedPulls } from "./forge-prs.ts";
+import { newestRuns, paged, runsWithin } from "./forge-runs.ts";
 import { files } from "./forge-train.ts";
 
 interface Route {
@@ -61,8 +61,30 @@ function pullFiles({ api, repo, options }: Call, number: string, query: URLSearc
 	return options.paginate ? all : all.slice(0, Number(query.get("per_page") ?? 30));
 }
 
-/** The pull requests of one of the repository's own branches, as the verify gate asks for them: `head=<owner>:<branch>`. */
-function branchPulls({ api, repo }: Call, _: string, query: URLSearchParams): unknown {
+/** The part of a list that `per_page` and `page` name. */
+function pageOf(all: Iterable<any>, query: URLSearchParams): any[] {
+	const size = Number(query.get("per_page") ?? 30);
+	const end = size * Number(query.get("page") ?? 1);
+	const found: any[] = [];
+	if (end > 0) for (const item of all) if (found.push(item) === end) break;
+	return found.slice(end - size);
+}
+
+/** The runs of a repository: the newest, or those created in a span of time, as the setup report asks for them. */
+function runs({ api, repo }: Call, _: string, query: URLSearchParams): unknown {
+	if (query.has("created")) return runsWithin(api, repo, query, (all) => pageOf(all, query));
+	if (query.has("event") || query.has("page")) throw new Error("`forge api …/actions/runs` on Gitea takes `event` and `page` only with `created=<from>..<to>`");
+	return newestRuns(api, repo, Number(query.get("per_page") ?? 30));
+}
+
+/**
+ * The pull requests of one of the repository's own branches, as the verify gate asks for them: `head=<owner>:<branch>`; or
+ * a page of all, the last updated first, as the setup report does.
+ */
+function pullList({ api, repo }: Call, _: string, query: URLSearchParams): unknown {
+	if (query.get("sort") === "updated" && query.get("direction") === "desc" && !query.has("head")) return pageOf(updatedPulls(api, repo, query.get("state") ?? "open"), query);
+	const extra = ["sort", "direction", "per_page", "page"].find((name) => query.has(name));
+	if (extra) throw new Error(`\`forge api …/pulls\` on Gitea takes \`${extra}\` only for \`sort=updated&direction=desc\`, without \`head\``);
 	const [owner, ...branch] = (query.get("head") ?? "").split(":");
 	if (!branch.length) throw new Error("`forge api …/pulls` on Gitea needs `head=<owner>:<branch>`");
 	if (owner !== "{owner}" && owner.toLowerCase() !== repo.split("/")[0].toLowerCase()) return [];
@@ -89,10 +111,10 @@ const ROUTES: Route[] = [
 	// Every Gitea repository can merge once the checks succeed; the ready gate asks no more about it.
 	{ path: /^$/, answer: () => ({ allow_auto_merge: true }) },
 	{ path: /^pulls\/(\d+)\/files$/, query: ["per_page"], options: ["paginate"], answer: pullFiles },
-	{ path: /^pulls$/, query: ["state", "head"], answer: branchPulls },
+	{ path: /^pulls$/, query: ["state", "head", "sort", "direction", "per_page", "page"], answer: pullList },
 	{ path: /^issues\/(\d+)$/, answer: issue },
 	{ path: /^issues\/(\d+)\/timeline$/, options: ["paginate"], answer: ({ api, repo }, number) => timeline(api, repo, number) },
-	{ path: /^actions\/runs$/, query: ["per_page"], answer: ({ api, repo }, _, query) => newestRuns(api, repo, Number(query.get("per_page") ?? 30)) },
+	{ path: /^actions\/runs$/, query: ["event", "created", "per_page", "page"], answer: runs },
 	// A branch's tip, as ci-watch.sh asks for it.
 	{ path: /^git\/ref\/heads\/(.+)$/, answer: ({ api, repo }, name) => ({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }) },
 	{ path: /^git\/matching-refs\/heads\/(.+)$/, answer: branches },
