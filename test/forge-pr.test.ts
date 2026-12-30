@@ -595,6 +595,29 @@ printf %s "$body" | ${real} "$@"
 		assert.deepEqual(await branches(), ["kept", "main"]);
 	});
 
+	test("pr merge --delete-branch finds the branch however -R is cased, leaves a fork's alone, and says when Gitea kept it", async () => {
+		const p = await project("spares");
+		const branches = (repo: string) => gitea.api("GET", `/repos/${repo}/branches`).then((all: any[]) => all.map((b) => b.name).sort());
+		await p.feature();
+		assert.match(run(p.dir, ["pr", "merge", "1", "-sd", "-R", `${gitea.url.replace(/^https?:\/\//, "")}/Tester/Spares`]).stderr, /Deleted branch feat/);
+
+		await gitea.api("PUT", `${p.at}/collaborators/reviewer`, { permission: "read" });
+		await gitea.api("POST", `${p.at}/forks`, {}, "reviewer");
+		await gitea.api("POST", "/repos/reviewer/spares/contents/b", { content: "YQ==", message: "b", branch: "main", new_branch: "theirs" }, "reviewer");
+		await gitea.api("POST", `${p.at}/pulls`, { head: "reviewer:theirs", base: "main", title: "theirs" }, "reviewer");
+		const fork = run(p.dir, ["pr", "merge", "2", "-sd"]);
+		assert.equal(fork.status, 0, fork.stderr);
+		assert.doesNotMatch(fork.stderr, /Deleted/);
+		assert.deepEqual(await branches("reviewer/spares"), ["main", "theirs"]);
+
+		// Gitea keeps a branch that another open pull request still needs.
+		await p.commit("base", "c", "main");
+		await p.commit("twice", "d", "main");
+		for (const base of ["main", "base"]) p.forge("pr", "create", "--head", "twice", "--base", base, "--title", base, "--body", "");
+		assert.match(p.fails("pr", "merge", "3", "-sd"), /#?.*is merged, but Gitea kept its branch twice/);
+		assert.equal(p.view(3, "state").state, "MERGED");
+	});
+
 	test("after an auto-merge that waits for its check, a spec and the tickets it depends on are all closed", async () => {
 		const p = await project("autocloses");
 		await p.protect();

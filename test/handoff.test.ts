@@ -266,6 +266,22 @@ test("with the state on the ticket the new session starts from the issue and no 
 		assert.equal(git(cwd, "log", "--oneline").split("\n").length, 1);
 	}));
 
+test("with the state on the ticket /handoff-to by hand is refused as the tool is", () =>
+	withIssue("What to do.", async () => {
+		const cwd = ticketRepo(TICKET);
+		const commands = new Map<string, any>();
+		handoff({ registerTool: () => {}, registerCommand: (n: string, c: any) => commands.set(n, c), on: () => {} } as any);
+		const said: string[] = [];
+		for (const args of ["#7 the tests", tempDoc("# notes\n")])
+			await commands.get("handoff-to").handler(args, {
+				cwd,
+				ui: { notify: (text: string) => said.push(text) },
+				newSession: async () => assert.fail("no session may start"),
+			});
+		assert.match(said[0], /#7 has no .*## State/);
+		assert.match(said[1], /issue is required/);
+	}));
+
 test("with the state on the ticket a handoff without an issue, or with one that fails the check, is refused", () =>
 	withIssue("What to do.", async () => {
 		const cwd = ticketRepo(TICKET);

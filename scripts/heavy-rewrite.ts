@@ -330,7 +330,7 @@ export function strayMarker(text: string): string | undefined {
 		if (!tag) continue;
 		const marker = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 		// One in quotes, or after a part the parser cannot read, is found by its text.
-		const opens = new RegExp(`<<-?[ \\t]*\\\\?["']?${marker}(?!\\w)`);
+		const opens = new RegExp(`<<-?[ \\t]*["'\\\\]*${marker}(?!\\w)`);
 		let last = to;
 		for (const line of text.matchAll(new RegExp(`^${tabs ? "\\t*" : ""}${marker}$`, "gm"))) {
 			const at = line.index;

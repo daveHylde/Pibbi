@@ -32,6 +32,7 @@ const ALLOWED: Record<string, string[]> = {
 	"two heredocs one after another with the same marker": ["cat > a <<'EOF'", "a", "EOF", "cat > b <<'EOF'", "b", "EOF", "cat > c <<EOF && echo ok", "c", "EOF"],
 	"the second after something the parser cannot read": ["cat > a <<EOF", "a", "EOF", "case $x in", "a) cat > b <<EOF ;;", "b", "EOF", "esac"],
 	"the second inside quotes": ["cat > a <<EOF", "a", "EOF", "ssh host 'cat > b <<EOF", "b", "EOF", "'"],
+	"the second in single quotes, its marker quoted there": ["cat > a <<'EOF'", "a", "EOF", "ssh host 'cat > b <<'\\''EOF'\\''", "b", "EOF", "'"],
 	"the marker inside another heredoc": ["cat > a <<EOF", "a", "EOF", "cat > b <<'END'", "EOF", "END"],
 	"another marker outside": ["cat > a.sh <<'END'", "cat <<'EOF'", "hi", "EOF", "END"],
 	"a heredoc that is only text": ["echo '<<EOF'", "EOF", "EOF"],

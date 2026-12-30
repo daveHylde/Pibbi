@@ -269,7 +269,7 @@ const at = (text: string, created: string, project?: string) =>
 	`${text} <!-- created=${created}, last=${created}${project ? `, project64=${Buffer.from(project).toString("base64url")}` : ""} -->`;
 
 /** An agent dir with one failures file, a checkout of `o/tool` its sessions ran in, and a forge that knows `issues`. */
-function failureMachine(entries: string[], issues: Record<string, object> = {}) {
+function failureMachine(entries: string[], issues: Record<string, object | string> = {}, onAsk = () => {}) {
 	const root = mkdtempSync(join(tmpdir(), "pibbi-prune-"));
 	roots.push(root);
 	const checkout = join(root, "tool");
@@ -287,7 +287,9 @@ function failureMachine(entries: string[], issues: Record<string, object> = {}) 
 				if (command === "git") return { code: 0, stdout: `${checkout}\n` };
 				const name = `${argv[0].replace("GH_REPO=", "")} ${argv.at(-1)}`;
 				asked.push(name);
-				return issues[name] ? { code: 0, stdout: JSON.stringify(issues[name]) } : { code: 1, stdout: "" };
+				onAsk();
+				const issue = issues[name];
+				return issue ? { code: 0, stdout: typeof issue === "string" ? issue : JSON.stringify(issue) } : { code: 1, stdout: "" };
 			},
 		});
 	return { run, asked, entries: () => readFileSync(file, "utf8").split("\n§\n"), file };
@@ -367,6 +369,26 @@ test("entries citing a closed issue or a merged pull request are shown, and remo
 
 	assert.match(await m.run(`--apply ${id}`), /Dropped 1 entry/);
 	assert.deepEqual(m.entries(), [merged, ...kept]);
+});
+
+test("a failures file another session writes while the forge is asked is left alone", async () => {
+	const closed = at("[failure] Until #12 is fixed", "2026-11-01", "tool");
+	const added = at(OTHER, "2026-11-02");
+	let write = false;
+	const m = failureMachine([closed], { "github.com/o/tool repos/{owner}/{repo}/issues/12": { state: "closed" } }, () => {
+		if (write) writeFileSync(m.file, [closed, added].join("\n§\n"));
+	});
+	const id = idOf(await m.run(""), /cites closed issue/);
+	write = true;
+	const report = await m.run(`--apply ${id}`);
+	assert.match(report, /Dropped 0 entries/);
+	assert.match(report, /Skipped: .*failures\.md \(changed since the scan\)/);
+	assert.deepEqual(m.entries(), [closed, added]);
+});
+
+test("an answer of the forge that is no JSON leaves the entry unlisted", async () => {
+	const m = failureMachine([at("[failure] Until #12 is fixed", "2026-11-01", "tool")], { "github.com/o/tool repos/{owner}/{repo}/issues/12": "<html>" });
+	assert.match(await m.run(""), /o\/tool#12 could not be read/);
 });
 
 test("a project's own failures file says whose issue a bare number is", async () => {

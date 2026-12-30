@@ -378,7 +378,7 @@ function merge(call: Call): void {
 	const head: string | undefined = options["match-head-commit"];
 	const name = branch(pr);
 	// As in gh, a fork's branch is left alone.
-	const deletes = options["delete-branch"] && pr.head.repo?.full_name === repo;
+	const deletes = options["delete-branch"] && pr.head.repo?.full_name === pr.base.repo.full_name;
 	// Not given, the repository's own setting decides.
 	const delete_branch_after_merge = options["delete-branch"] === undefined ? undefined : deletes;
 	const payload = { Do: methods[0], head_commit_id: head, merge_title_field: options.subject, merge_message_field: body(call), delete_branch_after_merge };

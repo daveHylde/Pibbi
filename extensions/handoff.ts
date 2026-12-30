@@ -43,6 +43,10 @@ function stateOnTicket(cwd: string): boolean {
 	}
 }
 
+/** Why the work cannot go on from the ticket `issue`, undefined when it can. */
+const ticketProblem = async (issue: number | undefined, cwd: string) =>
+	issue ? await ticketStateProblem(issue, { cwd }) : "issue is required: this repo keeps the state of started work in the ticket's `## State` section.";
+
 /** The repo's handoff config with `path` resolved to an absolute file, or undefined when unset or unresolvable. */
 function repoHandoff(cwd: string): { path: string; kickoff?: string; template: string; root: string; branch: string } | undefined {
 	try {
@@ -135,6 +139,10 @@ export default function (pi: ExtensionAPI, { env = process.env, systemTmp = "/tm
 		handler: async (args, ctx) => {
 			const [doc, ...rest] = args.trim().split(/\s+/);
 			if (!doc) return ctx.ui.notify("Usage: /handoff-to <doc|#issue> [focus]", "error");
+			if (stateOnTicket(ctx.cwd)) {
+				const problem = await ticketProblem(Number(/^#(\d+)$/.exec(doc)?.[1]), ctx.cwd);
+				if (problem) return ctx.ui.notify(`No handoff. ${problem}`, "error");
+			}
 			const text = kickoff(doc, rest.join(" "), repoHandoff(ctx.cwd)?.kickoff, untrackedNote(ctx.cwd, doc));
 			await ctx.waitForIdle();
 			await ctx.newSession({
@@ -164,7 +172,7 @@ export default function (pi: ExtensionAPI, { env = process.env, systemTmp = "/tm
 			let doc = params.path;
 			let note = "";
 			if (onTicket) {
-				const problem = params.issue ? await ticketStateProblem(params.issue, { cwd: ctx.cwd }) : "issue is required: this repo keeps the state of started work in the ticket's `## State` section.";
+				const problem = await ticketProblem(params.issue, ctx.cwd);
 				if (problem) return { content: [{ type: "text", text: `No handoff queued. ${problem}` }], details: {} };
 				doc = `#${params.issue}`;
 			}

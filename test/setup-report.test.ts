@@ -331,6 +331,7 @@ test("given pull requests and CI runs on GitHub, when the report runs, then it c
 	// A covered repo on Gitea is named with its host: GitHub is never asked about it, and without a login the report says so.
 	const { pullRequests, checks, notes } = f.report("--repo", "app", "--repo", "me/app", "--repo", "git.example.com/me/tool");
 
+	assert.deepEqual(f.report("--repo", "github.com/me/app").pullRequests, pullRequests, "a repo named with its host counts once");
 	assert.deepEqual(pullRequests, { merged: { current: 1, previous: 1 }, hoursToMerge: { current: 48, previous: 24 } });
 	assert.deepEqual(checks["CI smoke"], {
 		runs: { current: 2, previous: 1 },

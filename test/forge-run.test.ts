@@ -263,6 +263,8 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		assert.ok(Date.parse(workflow_runs[0].updated_at) >= Date.parse(workflow_runs[0].run_started_at));
 		assert.equal(started(day(-3), day(-2)).total_count, 0);
 		assert.match(fails("api", "repos/{owner}/{repo}/actions/runs?created=soon"), /<from>\.\.<to>/);
+		assert.match(fails("api", "repos/{owner}/{repo}/actions/runs?event=push"), /only with `created=/);
+		assert.match(fails("api", "repos/{owner}/{repo}/pulls?head=tester:proposed&sort=updated"), /takes `sort` only for/);
 		const updated = (page: number) => json("api", `repos/{owner}/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=2&page=${page}`);
 		const [first, second] = updated(1);
 		assert.equal(updated(1).length, 2);
