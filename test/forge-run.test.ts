@@ -146,6 +146,7 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 
 		assert.deepEqual(await result, { status: 0, err: "" });
 		assert.deepEqual(list("--commit", sha), [{ databaseId: 0, workflowName: "external", status: "completed", conclusion: "success" }]);
+		assert.equal(json("run", "list", "--commit", sha, "--json", "headSha")[0].headSha, sha);
 		assert.equal(run("bash", [CI_GREEN, String(pr.number)]).status, 0);
 		assert.match(fails("run", "rerun", "0"), /commit status/);
 	});
@@ -180,6 +181,20 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		const log = forge("run", "view", id, "--log-failed");
 		assert.match(log, /^test\t.*marker-flaky$/m);
 		assert.doesNotMatch(log, /^lint\t/m);
+
+		// One job, by its id, with or without its run.
+		const { headSha, jobs } = json("run", "view", id, "--json", "headSha,jobs");
+		assert.equal(headSha, sha);
+		assert.deepEqual(json("run", "list", "--commit", sha, "--json", "headSha"), [{ headSha: sha }]);
+		const job = (name: string) => String(jobs.find((j: any) => j.name === name).databaseId);
+		assert.equal(forge("run", "view", "--job", job("test"), "--log"), log);
+		assert.equal(forge("run", "view", id, "-j", job("test"), "--log-failed"), log);
+		assert.match(forge("run", "view", "--job", job("lint"), "--log"), /^lint\t/);
+		assert.equal(forge("run", "view", "--job", job("lint"), "--log-failed"), "");
+		assert.equal(forge("run", "view", "--job", job("lint")).split("\n").slice(1).join("\n"), `success\tlint\t${job("lint")}`);
+		assert.equal(json("run", "view", "--job", job("lint"), "--json", "databaseId").databaseId, failed.databaseId);
+		assert.match(fails("run", "view", "--job", "lint"), /needs the job's id/);
+		assert.match(fails("run", "view", "--job", job("lint"), "--attempt", "1"), /--job does not go with --attempt/);
 
 		forge("run", "rerun", id, "--failed");
 		const [again] = await until("the rerun succeeds", () => list("--commit", sha), (runs) => runs[0].conclusion === "success");
@@ -217,6 +232,8 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		const id = String(running.databaseId);
 		assert.match(fails("run", "rerun", id), /not done/);
 		assert.match(fails("run", "view", id, "--log-failed"), /still in progress/);
+		const job = String(json("run", "view", id, "--json", "jobs").jobs.find((j: any) => j.name === "test").databaseId);
+		for (const log of ["--log", "--log-failed"]) assert.match(fails("run", "view", "--job", job, log), /still in progress/);
 		const result = watch(pr);
 		forge("run", "cancel", id);
 
@@ -237,6 +254,22 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		const rows = await until("both runs show", () => forge("run", "list", "--branch", "proposed").split("\n"), (found) => found.length === 2);
 		assert.deepEqual(rows.map((row) => row.split("\t").slice(3, 6)).sort(), [["Checks", "proposed", "push"], ["pr.yml", "proposed", "pull_request"]]);
 		await finished(sha);
+
+		// As the setup report asks: the runs pull requests started in a span of time, and the pull requests last updated.
+		const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString();
+		const started = (from: string, to: string) => json("api", `repos/{owner}/{repo}/actions/runs?event=pull_request&created=${from}..${to}&per_page=100&page=1`);
+		const { total_count, workflow_runs } = started(day(-1), day(1));
+		assert.deepEqual([total_count, workflow_runs.map((r: any) => [r.name, r.head_branch, r.conclusion])], [1, [["pr.yml", "proposed", "success"]]]);
+		assert.ok(Date.parse(workflow_runs[0].updated_at) >= Date.parse(workflow_runs[0].run_started_at));
+		assert.equal(started(day(-3), day(-2)).total_count, 0);
+		assert.match(fails("api", "repos/{owner}/{repo}/actions/runs?created=soon"), /<from>\.\.<to>/);
+		assert.match(fails("api", "repos/{owner}/{repo}/actions/runs?event=push"), /only with `created=/);
+		assert.match(fails("api", "repos/{owner}/{repo}/pulls?head=tester:proposed&sort=updated"), /takes `sort` only for/);
+		const updated = (page: number) => json("api", `repos/{owner}/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=2&page=${page}`);
+		const [first, second] = updated(1);
+		assert.equal(updated(1).length, 2);
+		assert.ok(Date.parse(first.updated_at) >= Date.parse(second.updated_at));
+		assert.ok(!updated(2).some((pr: any) => [first.number, second.number].includes(pr.number)));
 	});
 
 	test("a workflow file Gitea cannot read fails its run without a job, which the log says", async () => {

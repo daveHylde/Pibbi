@@ -11,7 +11,7 @@ import path from "node:path";
 import type { Api, Call, Command } from "./forge-gitea.ts";
 import { json } from "./forge-gitea.ts";
 import { JSON_OPTIONS, LIMIT, take } from "./forge-issues.ts";
-import { isJobStatus, latestStatuses } from "./forge-prs.ts";
+import { isJobStatus, latestStatuses, updatedPulls } from "./forge-prs.ts";
 
 const workflows = (api: Api, repo: string): any[] => api.request("GET", `/repos/${repo}/actions/workflows`).workflows;
 
@@ -44,41 +44,66 @@ export function* paged(api: Api, path: string, key: string): Generator<any> {
 	}
 }
 
-/** The branch a run is for. One a pull request started says only the pull request's number. */
-function headBranches(api: Api, repo: string): (run: any) => string {
-	const pulls = new Map<string, string>();
+const headOf = (pr: any): string => pr.head.label.replace(/^[^:]*:/, "");
+
+/** The branch a run is for. One a pull request started says only the pull request's number, looked up in `pulls` first. */
+function headBranches(api: Api, repo: string, pulls = new Map<string, string>()): (run: any) => string {
 	return (run) => {
 		const number = /@refs\/pull\/(\d+)\//.exec(run.path)?.[1];
 		if (run.head_branch || !number) return run.head_branch ?? "";
 		let branch = pulls.get(number);
-		if (branch === undefined) pulls.set(number, (branch = api.request("GET", `/repos/${repo}/pulls/${number}`).head.label.replace(/^[^:]*:/, "")));
+		if (branch === undefined) pulls.set(number, (branch = headOf(api.request("GET", `/repos/${repo}/pulls/${number}`))));
 		return branch!;
 	};
 }
 
+const createdAt = (run: any): string => run.created_at ?? run.started_at;
+
+/** Runs as GitHub's `actions/runs` has them. */
+function gitHubRuns(api: Api, repo: string, runs: any[], branch = headBranches(api, repo)): unknown[] {
+	const workflow = workflowNames(api, repo);
+	return runs.map((run) => {
+		const pull = /@refs\/pull\/(\d+)\//.exec(run.path)?.[1];
+		return {
+			id: run.id,
+			name: workflow(run),
+			head_branch: branch(run),
+			status: run.status,
+			conclusion: run.conclusion ?? "",
+			html_url: run.html_url,
+			created_at: createdAt(run),
+			run_started_at: run.started_at,
+			updated_at: run.completed_at ?? run.started_at,
+			pull_requests: pull ? [{ number: Number(pull) }] : [],
+		};
+	});
+}
+
 /** The newest runs as GitHub's `actions/runs` lists them; one page. */
 export function newestRuns(api: Api, repo: string, count: number): unknown {
-	const workflow = workflowNames(api, repo);
-	const branch = headBranches(api, repo);
 	const { workflow_runs: found, total_count } = api.request("GET", `/repos/${repo}/actions/runs?limit=${count}&page=1`);
-	return {
-		total_count,
-		workflow_runs: (found ?? []).map((run: any) => {
-			const pull = /@refs\/pull\/(\d+)\//.exec(run.path)?.[1];
-			return {
-				id: run.id,
-				name: workflow(run),
-				head_branch: branch(run),
-				status: run.status,
-				conclusion: run.conclusion ?? "",
-				html_url: run.html_url,
-				created_at: run.created_at ?? run.started_at,
-				run_started_at: run.started_at,
-				updated_at: run.completed_at ?? run.started_at,
-				pull_requests: pull ? [{ number: Number(pull) }] : [],
-			};
-		}),
-	};
+	return { total_count, workflow_runs: gitHubRuns(api, repo, found ?? []) };
+}
+
+/** A page of the runs created in a span of time, as GitHub lists them. Gitea has no such filter, but lists the newest first. */
+export function runsWithin(api: Api, repo: string, query: URLSearchParams, page: (all: any[]) => any[]): unknown {
+	const [from, to] = query.get("created")!.split("..").map((day) => Date.parse(day));
+	if (Number.isNaN(from) || Number.isNaN(to ?? NaN)) throw new Error("`forge api …/actions/runs` on Gitea takes `created=<from>..<to>`");
+	const event = query.get("event");
+	const all: any[] = [];
+	for (const run of paged(api, `/repos/${repo}/actions/runs?${event ? `event=${encodeURIComponent(event)}&` : ""}`, "workflow_runs")) {
+		const at = Date.parse(createdAt(run));
+		if (at < from) break;
+		if (at <= to) all.push(run);
+	}
+	// The branches from the list, which takes far fewer requests than one per pull request.
+	const pulls = new Map<string, string>();
+	if (all.length)
+		for (const pr of updatedPulls(api, repo, "all")) {
+			if (Date.parse(pr.updated_at) < from) break;
+			pulls.set(String(pr.number), headOf(pr));
+		}
+	return { total_count: all.length, workflow_runs: gitHubRuns(api, repo, page(all), headBranches(api, repo, pulls)) };
 }
 
 function shape(api: Api, repo: string): (run: any) => any {
@@ -92,6 +117,7 @@ function shape(api: Api, repo: string): (run: any) => any {
 		createdAt: run.created_at,
 		title: run.display_title,
 		headBranch: branch(run),
+		headSha: run.head_sha,
 		event: run.event,
 	});
 }
@@ -110,11 +136,12 @@ function statusOnly(api: Api, repo: string, sha: string): any[] {
 			createdAt: s.created_at,
 			title: s.description,
 			headBranch: "",
+			headSha: sha,
 			event: "status",
 		}));
 }
 
-const FIELDS = ["databaseId", "workflowName", "status", "conclusion", "createdAt", "headBranch"];
+const FIELDS = ["databaseId", "workflowName", "status", "conclusion", "createdAt", "headBranch", "headSha"];
 const fields = (names: string[]) => Object.fromEntries(names.map((name) => [name, (run: any) => run[name]]));
 
 // What `gh run list --status` takes: a status or a result.
@@ -159,17 +186,23 @@ function printLogs({ api, repo }: Call, found: any[]): void {
 	if (lines.length) console.log(lines.join("\n"));
 }
 
-function failedLog(call: Call, run: any): void {
-	const failed = jobs(call.api, call.repo, run, call.options.attempt).filter((job) => job.conclusion === "failure");
+/** The one job `--job` names, else a run's jobs. */
+const jobsOf = ({ api, repo, options }: Call, run: any, job: any): any[] => (job ? [job] : jobs(api, repo, run, options.attempt));
+
+function failedLog(call: Call, run: any, job: any): void {
+	const failed = jobsOf(call, run, job).filter((job) => job.conclusion === "failure");
+	if (job && job.status !== "completed") throw new Error(`job ${job.id} is still in progress`);
+	if (job) return printLogs(call, failed);
 	if (!failed.length && run.status !== "completed") throw new Error(`run ${run.id} is still in progress, with no failed job yet`);
 	if (!failed.length && run.conclusion === "failure") throw new Error(`run ${run.id} failed with no job: Gitea could not read its workflow file (${run.path})`);
 	printLogs(call, failed);
 }
 
-function fullLog(call: Call, run: any): void {
-	if (run.status !== "completed") throw new Error(`run ${run.id} is still in progress; its logs will be available when it is complete`);
+function fullLog(call: Call, run: any, job: any): void {
+	const [what, { id, status }] = job ? ["job", job] : ["run", run];
+	if (status !== "completed") throw new Error(`${what} ${id} is still in progress; its logs will be available when it is complete`);
 	// A job that was skipped, or cancelled before it started, has none.
-	printLogs(call, jobs(call.api, call.repo, run, call.options.attempt).filter((job) => job.conclusion !== "skipped" && Date.parse(job.started_at) > 0));
+	printLogs(call, jobsOf(call, run, job).filter((j) => j.conclusion !== "skipped" && Date.parse(j.started_at) > 0));
 }
 
 function view(call: Call): void {
@@ -178,16 +211,20 @@ function view(call: Call): void {
 	if (options.log && options["log-failed"]) throw new Error("run view: only one of --log and --log-failed");
 	if ((options.log || options["log-failed"]) && options.json !== undefined) throw new Error("run view: --json does not go with a log");
 	if (attempt !== undefined && !/^[1-9]\d*$/.test(attempt)) throw new Error(`--attempt ${attempt}: not a positive number`);
-	let run = find(call, "view");
+	if (options.job !== undefined && attempt !== undefined) throw new Error("run view: --job does not go with --attempt");
+	if (options.job !== undefined && !/^\d+$/.test(options.job)) throw new Error("run view --job needs the job's id (forge run view <run>)");
+	const only = options.job === undefined ? undefined : api.request("GET", `/repos/${repo}/actions/jobs/${options.job}`);
+	// As in gh, a job names its run; one given beside it is not looked at.
+	let run = find(only ? { ...call, args: [String(only.run_id)] } : call, "view");
 	if (attempt !== undefined) run = api.request("GET", `/repos/${repo}/actions/runs/${run.id}/attempts/${attempt}`);
-	if (options["log-failed"]) return failedLog(call, run);
-	if (options.log) return fullLog(call, run);
+	if (options["log-failed"]) return failedLog(call, run, only);
+	if (options.log) return fullLog(call, run, only);
 	const found = shape(api, repo)(run);
 	const job = (j: any) => ({ databaseId: j.id, name: j.name, status: j.status, conclusion: j.conclusion ?? "" });
 	const all = () => jobs(api, repo, run, attempt).map(job);
 	if (json(found, { ...fields(FIELDS), jobs: all }, options)) return;
 	console.log([found.workflowName, found.title, found.status, found.conclusion].join("\t"));
-	for (const j of all()) console.log([j.conclusion || j.status, j.name, j.databaseId].join("\t"));
+	for (const j of only ? [job(only)] : all()) console.log([j.conclusion || j.status, j.name, j.databaseId].join("\t"));
 }
 
 function unzip(args: string[]): string {
@@ -272,7 +309,7 @@ export const runCommands: Record<string, Command> = {
 		options: { ...JSON_OPTIONS, ...LIMIT, commit: { short: "c" }, branch: { short: "b" }, workflow: { short: "w" }, event: { short: "e" }, status: { short: "s" } },
 		run: list,
 	},
-	"run view": { args: 1, options: { ...JSON_OPTIONS, log: { flag: true }, "log-failed": { flag: true }, attempt: { short: "a" } }, run: view },
+	"run view": { args: 1, options: { ...JSON_OPTIONS, log: { flag: true }, "log-failed": { flag: true }, attempt: { short: "a" }, job: { short: "j" } }, run: view },
 	"run download": { args: 1, options: { name: { short: "n", many: true }, dir: { short: "D" } }, run: download },
 	"workflow run": { args: 1, options: { "raw-field": { short: "f", many: true }, ref: { short: "r" } }, run: dispatch },
 	"run rerun": {

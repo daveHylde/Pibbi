@@ -19,7 +19,7 @@ Find the open issue or spec that covers the goal, or write one. One change is on
 
 ## 3. Build and review
 
-Follow `prompts/implement-spec.md`, for a spec and for a single issue, until the draft PR's CI is green. Do not mark it ready, run its ready gate or turn on auto-merge yet: the gate merges or queues, and step 4 comes first. Write in `RESUME.md` that this goal runs under `/own` and that the merge waits for the user's yes, so a session that resumes it knows. That file is deleted in the finishing commit, so put the same line in the PR body.
+Follow `prompts/implement-spec.md`, for a spec and for a single issue, until the draft PR's CI is green. Do not mark it ready, run its ready gate or turn on auto-merge yet: the gate merges or queues, and step 4 comes first. Write in `RESUME.md` that this goal runs under `/own` and that the merge waits for the user's yes, so a session that resumes it knows. That file is deleted in the finishing commit, so put the same line in the PR body. Where the repo's `.pi/settings.json` sets `pibbi.handoff.state` to `"ticket"`, write the line in the issue's `## State` section instead ([`TICKET-STATE.md`](../auto-handoff/TICKET-STATE.md)).
 
 These skills ask questions of their own. Take your own recommendation, unless the question is in the list under "When to stop".
 

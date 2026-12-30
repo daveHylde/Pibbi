@@ -14,7 +14,7 @@ export const PROTECTED: Array<{ reason: string; parts: string[] }> = [
 	{ reason: "a guard: it blocks or corrects a call that does harm", parts: ["guard:*"] },
 	{
 		reason: "a safety guard",
-		parts: ["extension:verify-gate", "extension:review-push-guard", "skill:git-guardrails-claude-code", "skill:omarchy"],
+		parts: ["extension:verify-gate", "extension:review-push-guard", "extension:heredoc-guard", "skill:git-guardrails-claude-code", "skill:omarchy"],
 	},
 	{
 		reason: "incident and recovery: it finds what went wrong or brings work back",

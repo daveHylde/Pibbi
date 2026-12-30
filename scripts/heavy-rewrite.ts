@@ -32,8 +32,19 @@ const ASSIGNMENT = /^([A-Za-z_]\w*)(\[[^\]]*\])?\+?=/;
 const LEADS = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{"]);
 const CLOSES = new Set(["fi", "done", "}"]);
 
-/** Every simple command in `text`, as the words that are not redirections, in the order they stand. */
-function parse(text: string): Word[][] {
+/** A heredoc's text, its closing line included, as places in the command. */
+interface Heredoc {
+	tag: string;
+	tabs: boolean;
+	from: number;
+	to: number;
+}
+
+/**
+ * Every simple command in `text`, as the words that are not redirections, in the order they stand. Given `closed`, it
+ * gets each heredoc that ended, those before a part this cannot read included.
+ */
+function parse(text: string, closed?: Heredoc[]): Word[][] {
 	const commands: Word[][] = [];
 	const functions: string[] = [];
 	let pos = 0;
@@ -164,15 +175,19 @@ function parse(text: string): Word[][] {
 	/** After a newline: past the bodies of the heredocs its line opened. */
 	function bodies(): void {
 		for (const { tag, tabs, expands } of heredocs) {
-			for (;;) {
+			const from = pos;
+			for (let joined = false; ; ) {
 				if (pos >= text.length) fail();
 				const end = text.indexOf("\n", pos);
 				const line = text.slice(pos, end < 0 ? text.length : end);
 				pos = end < 0 ? text.length : end + 1;
 				// Bash joins such a line with the next one, which then does not end the heredoc.
-				if (expands && line.endsWith("\\")) fail();
-				if ((tabs ? line.replace(/^\t+/, "") : line) === tag) break;
+				const joins = expands && line.endsWith("\\");
+				if (joins && !closed) fail();
+				if (!joined && (tabs ? line.replace(/^\t+/, "") : line) === tag) break;
+				joined = joins;
 			}
+			closed?.push({ tag, tabs, from, to: pos });
 		}
 		heredocs = [];
 	}
@@ -298,6 +313,33 @@ function parse(text: string): Word[][] {
 	const own = new Set(functions);
 	if (commands.some((words) => words.some((w) => own.has(w.value) && RUNNERS.has(w.value)))) fail();
 	return commands;
+}
+
+/**
+ * The marker of a heredoc that stands alone on a line again after the heredoc has closed, with no other heredoc for that
+ * line to end: the text held its own marker, and bash runs the rest of it as commands. Undefined without one.
+ */
+export function strayMarker(text: string): string | undefined {
+	const closed: Heredoc[] = [];
+	try {
+		parse(text, closed);
+	} catch (error) {
+		if (!(error instanceof Unsure)) throw error;
+	}
+	for (const { tag, tabs, to } of closed) {
+		if (!tag) continue;
+		const marker = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		// One in quotes, or after a part the parser cannot read, is found by its text.
+		const opens = new RegExp(`<<-?[ \\t]*["'\\\\]*${marker}(?!\\w)`);
+		let last = to;
+		for (const line of text.matchAll(new RegExp(`^${tabs ? "\\t*" : ""}${marker}$`, "gm"))) {
+			const at = line.index;
+			if (at < to || closed.some((h) => h.from <= at && at < h.to)) continue;
+			if (!opens.test(text.slice(last, at))) return tag;
+			last = at + line[0].length;
+		}
+	}
+	return undefined;
 }
 
 const RUNNERS = new Set(

@@ -1,7 +1,7 @@
 /**
  * Auto-handoff — continue in a clean session in the current window.
  *
- * `/handoff-to <doc> [focus]` starts a new session (parent recorded) and kicks it off
+ * `/handoff-to <doc|#issue> [focus]` starts a new session (parent recorded) and kicks it off
  * with "read <doc> and continue". The `handoff_session` tool lets the handoff skill
  * trigger it: tools cannot call ctx.newSession(), so the tool ends the run and
  * agent_settled dispatches the command (pattern from examples/reload-runtime.ts).
@@ -15,6 +15,10 @@
  * On the default branch sessions share one checkout, so each gets a file of its own: `path` plus
  * the end of the session ID (`RESUME-<id>.md`). It is never committed (a commit there breaks every
  * checkout's `git pull --ff-only`): it stays untracked and the kickoff tells the new session to move it.
+ *
+ * With `state: "ticket"` there is no doc: the work's state is the `## State` section of its issue. The tool takes the
+ * issue's number, refuses while scripts/ticket-state.ts finds the section missing or its branch not pushed, and kicks off
+ * with `/handoff-to #<issue>`: read the issue and continue from that section.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
@@ -22,16 +26,32 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSyn
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { Type } from "typebox";
 
+import { ticketStateProblem } from "../scripts/ticket-state.ts";
 import { sessionFolders } from "./session-tmp.ts";
 
 const git = (cwd: string, ...args: string[]) =>
 	execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
+const handoffConfig = (root: string) => JSON.parse(readFileSync(join(root, ".pi", "settings.json"), "utf8"))?.pibbi?.handoff;
+
+/** Whether the repo keeps the state of started work on the ticket. */
+function stateOnTicket(cwd: string): boolean {
+	try {
+		return handoffConfig(git(cwd, "rev-parse", "--show-toplevel"))?.state === "ticket";
+	} catch {
+		return false; // not a git repo, no or unreadable settings
+	}
+}
+
+/** Why the work cannot go on from the ticket `issue`, undefined when it can. */
+const ticketProblem = async (issue: number | undefined, cwd: string) =>
+	issue ? await ticketStateProblem(issue, { cwd }) : "issue is required: this repo keeps the state of started work in the ticket's `## State` section.";
+
 /** The repo's handoff config with `path` resolved to an absolute file, or undefined when unset or unresolvable. */
 function repoHandoff(cwd: string): { path: string; kickoff?: string; template: string; root: string; branch: string } | undefined {
 	try {
 		const root = git(cwd, "rev-parse", "--show-toplevel");
-		const cfg = JSON.parse(readFileSync(join(root, ".pi", "settings.json"), "utf8"))?.pibbi?.handoff;
+		const cfg = handoffConfig(root);
 		if (typeof cfg?.path !== "string" || !cfg.path.trim()) return undefined;
 		const branch = git(cwd, "branch", "--show-current");
 		if (!branch && cfg.path.includes("<branch>")) return undefined; // detached HEAD
@@ -100,11 +120,11 @@ function handoffDocs(env: Record<string, string | undefined>, systemTmp: string)
 }
 
 const kickoff = (doc: string, focus: string, template?: string, note = "") =>
-	`${template ? template.replaceAll("<doc>", doc) : `Read the handoff document at ${doc} and continue the work it describes.`}${note}${focus ? ` Focus: ${focus}` : ""}`;
+	`${/^#\d+$/.test(doc) ? `Read issue ${doc} (\`forge issue view ${doc.slice(1)}\`) and continue the work from its \`## State\` section.` : template ? template.replaceAll("<doc>", doc) : `Read the handoff document at ${doc} and continue the work it describes.`}${note}${focus ? ` Focus: ${focus}` : ""}`;
 
 export default function (pi: ExtensionAPI, { env = process.env, systemTmp = "/tmp" }: { env?: Record<string, string | undefined>; systemTmp?: string } = {}) {
 	pi.registerCommand("handoff-to", {
-		description: "Continue in a clean session from a handoff doc: /handoff-to <doc> [focus]",
+		description: "Continue in a clean session from a handoff doc or an issue's State section: /handoff-to <doc|#issue> [focus]",
 		getArgumentCompletions: (prefix) => {
 			if (/\s/.test(prefix.trim())) return null; // past the doc: free-text focus
 			const items = handoffDocs(env, systemTmp)
@@ -118,7 +138,11 @@ export default function (pi: ExtensionAPI, { env = process.env, systemTmp = "/tm
 		},
 		handler: async (args, ctx) => {
 			const [doc, ...rest] = args.trim().split(/\s+/);
-			if (!doc) return ctx.ui.notify("Usage: /handoff-to <doc> [focus]", "error");
+			if (!doc) return ctx.ui.notify("Usage: /handoff-to <doc|#issue> [focus]", "error");
+			if (stateOnTicket(ctx.cwd)) {
+				const problem = await ticketProblem(Number(/^#(\d+)$/.exec(doc)?.[1]), ctx.cwd);
+				if (problem) return ctx.ui.notify(`No handoff. ${problem}`, "error");
+			}
 			const text = kickoff(doc, rest.join(" "), repoHandoff(ctx.cwd)?.kickoff, untrackedNote(ctx.cwd, doc));
 			await ctx.waitForIdle();
 			await ctx.newSession({
@@ -136,15 +160,22 @@ export default function (pi: ExtensionAPI, { env = process.env, systemTmp = "/tm
 		name: "handoff_session",
 		label: "Handoff Session",
 		description:
-			"Replace this session with a clean one in the same window, kicked off with the handoff document (auto-handoff). Where the repo configures a handoff doc path, the doc is copied there and committed; on the default branch it goes to this session's own file beside that path and stays untracked. path may then be omitted if it was written there (a refusal for a missing doc names the file).",
+			"Replace this session with a clean one in the same window, kicked off with the handoff document (auto-handoff). Where the repo configures a handoff doc path, the doc is copied there and committed; on the default branch it goes to this session's own file beside that path and stays untracked. path may then be omitted if it was written there (a refusal for a missing doc names the file). Where the repo keeps the state on the ticket (pibbi.handoff.state), pass issue instead: its State section is the document, and the call is refused while that is missing or names a branch that is not pushed.",
 		parameters: Type.Object({
 			path: Type.Optional(Type.String({ description: "Absolute path of the handoff document" })),
+			issue: Type.Optional(Type.Integer({ minimum: 1, description: "Number of the issue whose State section the next session continues from (repos with the state on the ticket)" })),
 			focus: Type.Optional(Type.String({ description: "What the next session should focus on" })),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
-			const repo = repoHandoff(ctx.cwd);
+			const onTicket = stateOnTicket(ctx.cwd);
+			const repo = onTicket ? undefined : repoHandoff(ctx.cwd);
 			let doc = params.path;
 			let note = "";
+			if (onTicket) {
+				const problem = await ticketProblem(params.issue, ctx.cwd);
+				if (problem) return { content: [{ type: "text", text: `No handoff queued. ${problem}` }], details: {} };
+				doc = `#${params.issue}`;
+			}
 			if (repo) {
 				const shared = isDefaultBranch(repo.root, repo.branch);
 				const target = shared ? sessionPath(repo.path, ctx.sessionManager.getSessionId()) : repo.path;
