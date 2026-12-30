@@ -4,13 +4,14 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { after, test } from "node:test";
 
 import pibbiExtension from "../extensions/pibbi.ts";
-import { applyPrune, describePlan, liveWorktrees, planPrune, scanPrune, type PrunePlan } from "../extensions/prune.ts";
+import { applyPrune, describePlan, liveWorktrees, planPrune, runPrune, scanPrune, type PrunePlan } from "../extensions/prune.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** The fixed clock the planner gets; fixture mtimes are relative to it, so the command (real clock) agrees. */
@@ -259,4 +260,139 @@ test("liveWorktrees protects main checkouts and linked worktrees alike, not plai
 	};
 	const live = await liveWorktrees(Object.keys(answers), async (_command, argv) => answers[argv[1]]);
 	assert.deepEqual(live.sort(), ["/repo", "/repo.feature"]);
+});
+
+const LOCK = "[failure] The install fails when the lock file is stale: delete the lock file and run the install again";
+const LOCK_AGAIN = "[tool-quirk] When the lock file is stale the install fails; delete that lock file, then run install again";
+const OTHER = "[insight] Screenshots of the settings page need the dark theme switched on before the browser starts";
+const at = (text: string, created: string, project?: string) =>
+	`${text} <!-- created=${created}, last=${created}${project ? `, project64=${Buffer.from(project).toString("base64url")}` : ""} -->`;
+
+/** An agent dir with one failures file, a checkout of `o/tool` its sessions ran in, and a forge that knows `issues`. */
+function failureMachine(entries: string[], issues: Record<string, object | string> = {}, onAsk = () => {}) {
+	const root = mkdtempSync(join(tmpdir(), "pibbi-prune-"));
+	roots.push(root);
+	const checkout = join(root, "tool");
+	mkdirSync(checkout);
+	for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/tool.git"]]) assert.equal(spawnSync("git", args, { cwd: checkout }).status, 0);
+	session(root, "tool", "now", checkout, 0);
+	const file = touch(join(root, "pi-hermes-memory", "failures.md"), entries.join("\n§\n"), 0);
+	const asked: string[] = [];
+	const run = (args: string) =>
+		runPrune({
+			args,
+			agentDir: root,
+			now: NOW,
+			exec: async (command, argv) => {
+				if (command === "git") return { code: 0, stdout: `${checkout}\n` };
+				const name = `${argv[0].replace("GH_REPO=", "")} ${argv.at(-1)}`;
+				asked.push(name);
+				onAsk();
+				const issue = issues[name];
+				return issue ? { code: 0, stdout: typeof issue === "string" ? issue : JSON.stringify(issue) } : { code: 1, stdout: "" };
+			},
+		});
+	return { run, asked, entries: () => readFileSync(file, "utf8").split("\n§\n"), file };
+}
+const idOf = (report: string, heading: RegExp) => new RegExp(`${heading.source}.*\\[([0-9a-f]{8})\\]`).exec(report)?.[1] ?? assert.fail(`no ${heading} in ${report}`);
+
+test("near-identical failure entries are shown as a group, and merged only once their id is confirmed", async () => {
+	const all = [at(LOCK, "2026-11-01"), at(OTHER, "2026-11-02"), at(LOCK_AGAIN, "2026-11-03")];
+	const m = failureMachine(all);
+	const dry = await m.run("");
+	const id = idOf(dry, /near-identical/);
+	assert.ok(dry.includes(`  keep: ${LOCK_AGAIN}`), dry);
+	assert.ok(dry.includes(`  drop: ${LOCK}`), dry);
+	assert.ok(!dry.includes(OTHER));
+	assert.deepEqual(m.entries(), all);
+
+	assert.doesNotMatch(await m.run("--apply"), /Dropped/);
+	assert.deepEqual(m.entries(), all, "a plain --apply merges nothing by similarity");
+
+	assert.match(await m.run("--apply 00000000"), /00000000.*nothing/i);
+	assert.match(await m.run(id), /^Usage/);
+	assert.deepEqual(m.entries(), all);
+
+	assert.match(await m.run(`--apply ${id}`), /Dropped 1 entry/);
+	assert.deepEqual(m.entries(), all.slice(1));
+});
+
+test("an id is of the entries shown: once one of them changed it confirms nothing", async () => {
+	const m = failureMachine([at(LOCK, "2026-11-01"), at(LOCK_AGAIN, "2026-11-03")]);
+	const id = idOf(await m.run(""), /near-identical/);
+	const changed = [at(`${LOCK} twice`, "2026-11-01"), at(LOCK_AGAIN, "2026-11-03")];
+	writeFileSync(m.file, changed.join("\n§\n"));
+	assert.match(await m.run(`--apply ${id}`), /nothing/i);
+	assert.deepEqual(m.entries(), changed);
+});
+
+test("entries of two projects, short ones and a chain of small differences are not one group", async () => {
+	const words = (from: number) => `[failure] ${Array.from({ length: 12 }, (_, i) => `word${from + i}`).join(" ")}`;
+	const m = failureMachine([
+		at(LOCK, "2026-11-01", "one"), at(LOCK_AGAIN, "2026-11-02", "two"),
+		at("[failure] run it again", "2026-11-01"), at("[failure] run it again now", "2026-11-01"),
+		at(words(0), "2026-11-01"), at(words(3), "2026-11-01"), at(words(6), "2026-11-01"),
+	]);
+	const dry = await m.run("");
+	assert.equal(dry.match(/near-identical/g)?.length, 1, dry);
+	assert.ok(!dry.includes(words(6)) && !dry.includes(LOCK) && !dry.includes("run it again"), dry);
+});
+
+test("entries citing a closed issue or a merged pull request are shown, and removed only once confirmed", async () => {
+	const url = "https://git.example.com/me/app/pulls/9";
+	const closed = at("[tool-quirk] Pass --force until #12 is fixed", "2026-11-01", "tool");
+	const merged = at(`[failure] The upload needs two tries, see ${url}`, "2026-11-02");
+	const kept = [
+		at("[failure] The cache is cold after a restart (#13)", "2026-11-03", "tool"),
+		at("[failure] Closed without a merge: o/tool#14", "2026-11-04", "tool"),
+		at("[failure] No project says whose #12 this is", "2026-11-05"),
+		at("[failure] Could not be read: #15", "2026-11-06", "tool"),
+	];
+	const m = failureMachine([closed, merged, ...kept], {
+		"github.com/o/tool repos/{owner}/{repo}/issues/12": { state: "closed" },
+		"github.com/o/tool repos/{owner}/{repo}/issues/13": { state: "open" },
+		"github.com/o/tool repos/{owner}/{repo}/issues/14": { state: "closed", pull_request: { merged_at: null } },
+		"git.example.com/me/app repos/{owner}/{repo}/issues/9": { state: "closed", pull_request: { merged_at: "2026-11-09T00:00:00Z" } },
+	});
+	const dry = await m.run("");
+	const id = idOf(dry, /cites closed issue o\/tool#12/);
+	assert.match(dry, /cites merged pull request git\.example\.com\/me\/app#9/);
+	assert.ok(dry.includes("  drop: [tool-quirk] Pass --force until #12 is fixed"), dry);
+	assert.equal(dry.match(/^cites/gm)?.length, 2, dry);
+	assert.match(dry, /o\/tool#15 could not be read/);
+	assert.equal(new Set(m.asked).size, m.asked.length, "each is asked once");
+
+	m.asked.length = 0;
+	await m.run("--apply");
+	assert.deepEqual(m.asked, []);
+	assert.equal(m.entries().length, 6);
+
+	assert.match(await m.run(`--apply ${id}`), /Dropped 1 entry/);
+	assert.deepEqual(m.entries(), [merged, ...kept]);
+});
+
+test("a failures file another session writes while the forge is asked is left alone", async () => {
+	const closed = at("[failure] Until #12 is fixed", "2026-11-01", "tool");
+	const added = at(OTHER, "2026-11-02");
+	let write = false;
+	const m = failureMachine([closed], { "github.com/o/tool repos/{owner}/{repo}/issues/12": { state: "closed" } }, () => {
+		if (write) writeFileSync(m.file, [closed, added].join("\n§\n"));
+	});
+	const id = idOf(await m.run(""), /cites closed issue/);
+	write = true;
+	const report = await m.run(`--apply ${id}`);
+	assert.match(report, /Dropped 0 entries/);
+	assert.match(report, /Skipped: .*failures\.md \(changed since the scan\)/);
+	assert.deepEqual(m.entries(), [closed, added]);
+});
+
+test("an answer of the forge that is no JSON leaves the entry unlisted", async () => {
+	const m = failureMachine([at("[failure] Until #12 is fixed", "2026-11-01", "tool")], { "github.com/o/tool repos/{owner}/{repo}/issues/12": "<html>" });
+	assert.match(await m.run(""), /o\/tool#12 could not be read/);
+});
+
+test("a project's own failures file says whose issue a bare number is", async () => {
+	const m = failureMachine([], { "github.com/o/tool repos/{owner}/{repo}/issues/12": { state: "closed" } });
+	touch(join(m.file, "../../projects-memory/tool/failures.md"), at("[failure] Until #12 is fixed", "2026-11-01"), 0);
+	assert.match(await m.run(""), /cites closed issue o\/tool#12/);
 });

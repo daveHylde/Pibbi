@@ -15,7 +15,8 @@ import { promisify } from "node:util";
 
 import { agentDirPath } from "../extensions/settings-file.ts";
 import { statsFilePath } from "../extensions/usage-stats.ts";
-import { onGitea } from "./lib/forge-address.ts";
+import { hostnames, isGitHub, onGitea, parseUrl } from "./lib/forge-address.ts";
+import { giteaRepo } from "./lib/forge-gitea.ts";
 import { createParts, type Entry, type Part, type Tokens, type Weeks } from "./setup-parts.ts";
 import { retroPart } from "./setup-retro.ts";
 
@@ -28,7 +29,7 @@ const CATEGORIES = ["model", "checks", "gate", "ci", "mergeTrain", "heavyQueue",
 type Category = (typeof CATEGORIES)[number];
 /** The commands a session asks its forge with, as its log has them. */
 const ASKS_FORGE = ["gh", "forge"];
-/** `forge` calls `gh` in a GitHub repository, which is the only kind the report reads. */
+/** Reads a GitHub repository through `gh` and a Gitea one through `tea`. */
 const FORGE = fileURLToPath(new URL("forge.mjs", import.meta.url));
 
 type Span = [from: number, to: number];
@@ -224,23 +225,44 @@ function eachLine(file: string, visit: (line: string) => void): void {
 	}
 }
 
-/** GitHub answers a full page of CI runs in about 2 seconds, so the calls run beside each other. */
+/** A forge answers a full page of CI runs in about 2 seconds, so the calls run beside each other. */
 const GH_AT_ONCE = 8;
 const execAsync = promisify(execFile);
 let ghRunning = 0;
 const ghWaiting: Array<() => void> = [];
-/** One `forge api` call, at most `GH_AT_ONCE` at a time. */
-async function ghApi<T>(path: string): Promise<T> {
+/** One `forge api` call on `slug`, a repo as the stores name it; at most `GH_AT_ONCE` at a time. */
+async function ghApi<T>(slug: string, path: string): Promise<T> {
 	while (ghRunning >= GH_AT_ONCE) await new Promise<void>((free) => ghWaiting.push(free));
 	ghRunning++;
 	try {
-		return JSON.parse((await execAsync(process.execPath, ["--no-warnings", FORGE, "api", path], { env: { ...process.env, GH_REPO: `github.com/${path.split("/").slice(1, 3).join("/")}` }, maxBuffer: 256 * 1024 * 1024, timeout: 30_000 })).stdout) as T;
+		return JSON.parse((await execAsync(process.execPath, ["--no-warnings", FORGE, "api", `repos/${onGitea(slug) ? "{owner}/{repo}" : slug}/${path}`], {
+			env: { ...process.env, GH_REPO: onGitea(slug) ? slug : `github.com/${slug}` },
+			maxBuffer: 256 * 1024 * 1024,
+			// On a Gitea one call reads many pages.
+			timeout: onGitea(slug) ? 120_000 : 30_000,
+		})).stdout) as T;
 	} finally {
 		ghRunning--;
 		ghWaiting.shift()?.();
 	}
 }
 
+const giteaSlugs = new Map<string, string | undefined>();
+/** The name in the stores of a repo on a Gitea this machine has a login for. */
+function giteaSlug(url: string): string | undefined {
+	if (!giteaSlugs.has(url)) {
+		let slug: string | undefined;
+		try {
+			const address = parseUrl(url);
+			const names = address ? hostnames(address) : [];
+			if (address && !names.some(isGitHub)) slug = giteaRepo(address, names);
+		} catch {
+			// no tea, or no login for its host
+		}
+		giteaSlugs.set(url, slug);
+	}
+	return giteaSlugs.get(url);
+}
 
 const repos = new Map<string, Repo>();
 /** The repo a directory belongs to, as the verify gate names it. A removed worktree is named by its folder, `<repo>.<branch>`. */
@@ -256,7 +278,7 @@ function repoOf(cwd: string): Repo {
 	};
 	const common = existsSync(cwd) ? git("rev-parse", "--path-format=absolute", "--git-common-dir") : "";
 	const url = common ? git("remote", "get-url", "origin").replace(/\/$/, "").replace(/\.git$/, "") : "";
-	const slug = /github\.com[:/](?:\d+\/)?([^/]+\/[^/]+)$/.exec(url)?.[1];
+	const slug = /github\.com[:/](?:\d+\/)?([^/]+\/[^/]+)$/.exec(url)?.[1] ?? (url ? giteaSlug(url) : undefined);
 	const folder = /\/repos\/([^/]+)/.exec(cwd)?.[1] ?? basename(cwd);
 	const name = url ? basename(url) : common ? basename(dirname(common)) : folder.replace(/(?!^)\..*/, "");
 	repos.set(cwd, (repo = { name, slug, root: common ? dirname(common) : undefined }));
@@ -264,8 +286,8 @@ function repoOf(cwd: string): Repo {
 }
 
 /** The merged pull requests and finished CI runs of one repo since `since`, over REST. */
-async function fromGitHub(slug: string, since: number, now: number): Promise<{ pulls: Pull[]; runs: CiRun[] }> {
-	const api = <T>(path: string) => ghApi<T>(`repos/${slug}/${path}`);
+async function fromForge(slug: string, since: number, now: number): Promise<{ pulls: Pull[]; runs: CiRun[] }> {
+	const api = <T>(path: string) => ghApi<T>(slug, path);
 	const listPulls = async () => {
 		const pulls: Pull[] = [];
 		for (let page = 1; ; page++) {
@@ -276,15 +298,17 @@ async function fromGitHub(slug: string, since: number, now: number): Promise<{ p
 	};
 	const second = (ms: number) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
 	type Page = { total_count: number; workflow_runs: CiRun[] };
-	// GitHub lists at most 1000 runs for one query, so halve the time until the runs in it fit.
+	// GitHub lists at most 1000 runs for one query, so halve the time until the runs in it fit. It caps a page at 100; on
+	// a Gitea each page reads them all again, so there one page holds the 1000.
+	const size = onGitea(slug) ? 1000 : 100;
 	const listRuns = async (from: number, to: number): Promise<CiRun[]> => {
-		const path = `actions/runs?event=pull_request&created=${second(from)}..${second(to)}&per_page=100`;
+		const path = `actions/runs?event=pull_request&created=${second(from)}..${second(to)}&per_page=${size}`;
 		const first = await api<Page>(`${path}&page=1`);
 		if (first.total_count > 1000 && to - from > HOUR) {
 			const half = Math.floor((from + to) / 2000) * 1000;
 			return (await Promise.all([listRuns(from, half), listRuns(half + 1000, to)])).flat();
 		}
-		const pages = Math.ceil(Math.min(first.total_count, 1000) / 100);
+		const pages = Math.ceil(Math.min(first.total_count, 1000) / size);
 		const rest = await Promise.all(Array.from({ length: Math.max(pages - 1, 0) }, (_, i) => api<Page>(`${path}&page=${i + 2}`)));
 		return [first, ...rest].flatMap((page) => page.workflow_runs);
 	};
@@ -309,7 +333,7 @@ async function main(argv: string[]): Promise<void> {
 	const named = argv.flatMap((arg, i) => (argv[i - 1] === "--repo" ? [arg] : []));
 	const limit = new Set(named.map((repo) => basename(repo).toLowerCase()));
 	const inScope = (name: string) => !limit.size || limit.has(name.toLowerCase());
-	const slugs = new Set(named.filter((repo) => repo.includes("/") && !onGitea(repo)));
+	const slugs = new Set(named.map((repo) => repo.replace(/^github\.com\//, "")).filter((repo) => repo.includes("/")));
 	const gateRuns = new Map<string, Run[]>();
 	const width = argv.includes("--days") ? Number(argv[argv.indexOf("--days") + 1]) * 24 * HOUR : WEEK;
 	const periods: Weeks<Span> = { current: [now - width, now], previous: [now - 2 * width, now - width] };
@@ -518,7 +542,7 @@ async function main(argv: string[]): Promise<void> {
 	let read = 0;
 	const answers = await Promise.all(
 		(argv.includes("--no-forge") ? [] : [...slugs].sort()).map((slug) =>
-			fromGitHub(slug, since, now).then(
+			fromForge(slug, since, now).then(
 				(found) => ({ slug, found, error: undefined }),
 				(error: { stderr?: string; message: string }) => ({ slug, found: undefined, error: (error.stderr || error.message).trim().split("\n")[0].slice(0, 200) }),
 			),
@@ -636,9 +660,9 @@ async function main(argv: string[]): Promise<void> {
 			notes.push(`The ${logs[source]} begins ${new Date(start).toISOString().slice(0, 10)}: the week before ${before}${now}.`);
 		}
 	}
-	if (!slugs.size) notes.push("No repo on GitHub: no pull request or CI numbers.");
-	else if (!read) notes.push(`GitHub could not be read, so pull request and CI numbers are left out: ${unread.join("; ")}`);
-	else if (unread.length) notes.push(`GitHub could not be read for ${unread.join("; ")}: pull request and CI numbers leave it out.`);
+	if (!slugs.size) notes.push("No repo on GitHub, or on a Gitea with a tea login: no pull request or CI numbers.");
+	else if (!read) notes.push(`GitHub or Gitea could not be read, so pull request and CI numbers are left out: ${unread.join("; ")}`);
+	else if (unread.length) notes.push(`Pull requests and CI could not be read for ${unread.join("; ")}: their numbers leave it out.`);
 
 	const retro = retroPart(periods, (both) => sideBySide("sessions", both, (count) => count));
 	const report = {

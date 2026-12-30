@@ -328,9 +328,10 @@ test("given pull requests and CI runs on GitHub, when the report runs, then it c
 	});
 	f.gh(answering([pull(ago(3), ago(1)), pull(ago(2), null), pull(ago(10), ago(9))], [ci(ago(3), "success"), ci(ago(2), "failure"), ci(ago(2), "cancelled"), ci(ago(10), "success", "other")]));
 
-	// A covered repo on Gitea is named with its host, which GitHub is never asked about.
+	// A covered repo on Gitea is named with its host: GitHub is never asked about it, and without a login the report says so.
 	const { pullRequests, checks, notes } = f.report("--repo", "app", "--repo", "me/app", "--repo", "git.example.com/me/tool");
 
+	assert.deepEqual(f.report("--repo", "github.com/me/app").pullRequests, pullRequests, "a repo named with its host counts once");
 	assert.deepEqual(pullRequests, { merged: { current: 1, previous: 1 }, hoursToMerge: { current: 48, previous: 24 } });
 	assert.deepEqual(checks["CI smoke"], {
 		runs: { current: 2, previous: 1 },
@@ -340,7 +341,69 @@ test("given pull requests and CI runs on GitHub, when the report runs, then it c
 		caught: { current: 1, previous: 0 },
 	});
 	for (const line of readFileSync(join(f.home, "gh.log"), "utf8").trim().split("\n")) assert.match(line, /^api repos\/me\/app\//);
-	assert.doesNotMatch(notes.join("\n"), /git\.example\.com/);
+	assert.match(notes.join("\n"), /could not be read for git\.example\.com\/me\/tool/);
+});
+
+/** A `tea` signed in to git.example.com, whose Gitea lists `pulls` and `runs` in pages of 50, and notes each request in `tea.log`. */
+const signedIn = (pulls: unknown[], runs: unknown[]) => `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "login") {
+	console.log(JSON.stringify([{ name: "example", url: "https://git.example.com", ssh_host: "git.example.com", default: "true" }]));
+	process.exit(0);
+}
+const url = new URL(args.at(-1), "https://git.example.com");
+require("node:fs").appendFileSync(process.env.HOME + "/tea.log", url.pathname + url.search + "\\n");
+const at = (Number(url.searchParams.get("page")) - 1) * 50;
+const answers = {
+	"/repos/me/tool/pulls": () => ${JSON.stringify(pulls)}.slice(at, at + 50),
+	"/repos/me/tool/actions/runs": () => ({ total_count: ${runs.length}, workflow_runs: ${JSON.stringify(runs)}.slice(at, at + 50) }),
+	"/repos/me/tool/actions/workflows": () => ({ workflows: [{ id: "smoke.yml", name: "smoke" }] }),
+};
+const answer = answers[url.pathname];
+console.error("HTTP/1.1 " + (answer ? "200 OK" : "404 Not Found"));
+console.log(JSON.stringify(answer ? answer() : {}));
+`;
+
+test("given pull requests and CI runs on a Gitea with a login, when the report runs, then it counts them too", () => {
+	const f = fixture();
+	const cwd = f.repo("tool", "ssh://git@git.example.com/me/tool.git");
+	f.session("a", cwd, [model(ago(1, 1), ago(1))]);
+	const pull = (number: number, created: number, merged: number | null) => ({
+		number, created_at: iso(created), merged_at: merged && iso(merged), updated_at: iso(merged ?? created), head: { label: `feat-${number}` },
+	});
+	const ci = (id: number, at: number, conclusion: string, number: number) => ({
+		id, path: `smoke.yml@refs/pull/${number}/head`, event: "pull_request", status: "completed", conclusion, created_at: iso(at), started_at: iso(at), completed_at: iso(at + HOUR / 2),
+	});
+	// 60 runs of the week before: more than one of Gitea's pages.
+	const before = Array.from({ length: 60 }, (_, i) => ci(100 - i, ago(9, i / 60), "success", 200 + i));
+	const pulls = [pull(3, ago(3), ago(1)), pull(2, ago(2), null), ...before.map((_, i) => pull(200 + i, ago(10), ago(9))), pull(1, ago(90), ago(80))];
+	writeFileSync(join(f.home, "bin", "tea"), signedIn(pulls, [ci(203, ago(2), "failure", 3), ci(202, ago(2, 1), "cancelled", 3), ci(201, ago(3), "success", 3), ...before, ci(1, ago(80), "success", 1)]));
+	chmodSync(join(f.home, "bin", "tea"), 0o755);
+
+	const { pullRequests, checks, notes } = f.report();
+
+	assert.deepEqual(pullRequests, { merged: { current: 1, previous: 60 }, hoursToMerge: { current: 48, previous: 24 } });
+	assert.deepEqual(checks["CI smoke"], {
+		runs: { current: 2, previous: 60 },
+		hours: { current: 1, previous: 30 },
+		failures: { current: 1, previous: 0 },
+		repeats: { current: 1, previous: 0 },
+		caught: { current: 1, previous: 0 },
+	});
+	assert.doesNotMatch(notes.join("\n"), /pull request/);
+	// The branches come with the list of pull requests, not one by one.
+	assert.doesNotMatch(readFileSync(join(f.home, "tea.log"), "utf8"), /pulls\/\d/);
+
+	// The store's name for the same repo is not a second one.
+	assert.deepEqual(f.report("--repo", "git.example.com/me/tool").pullRequests, pullRequests);
+});
+
+test("given a repo on a Gitea and a tea that fails, when the report runs, then it leaves that repo out and still answers", () => {
+	const f = fixture();
+	f.session("a", f.repo("tool", "ssh://git@git.example.com/me/tool.git"), [model(ago(1, 1), ago(1))]);
+	writeFileSync(join(f.home, "bin", "tea"), "#!/bin/sh\nexit 1\n");
+	chmodSync(join(f.home, "bin", "tea"), 0o755);
+	assert.match(f.report().notes.join("\n"), /No repo on GitHub, or on a Gitea with a tea login/);
 });
 
 test("given GitHub down, when the report runs, then only its numbers are left out, and it says so", () => {

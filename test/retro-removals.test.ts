@@ -391,6 +391,10 @@ test("accept by hand refuses what it cannot follow, and records a number to meas
 	assert.deepEqual([changes[0].issue, changes[0].metric.path, typeof changes[0].metric.value], [430, "part.skill:wait-what", "number"]);
 	assert.equal(history.length, 1);
 	assert.equal(byHand(b, 430, number).code, 0);
+	// With its host the repo is the same one, for the coverage and for the repeat.
+	const again = byHand(b, 430, number, { repo: "github.com/o/x" });
+	assert.equal(again.code, 0, again.err);
+	assert.match(again.out, /recorded already/);
 	assert.equal(b.read().history.length, 1);
 });
 

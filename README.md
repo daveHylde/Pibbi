@@ -75,6 +75,10 @@ and Pibbi leaves it alone.
 - **No review reply ahead of the push**: a bash call that replies to a PR
   review comment or resolves a review thread is blocked while its branch has
   unpushed commits or was never pushed (`extensions/review-push-guard.ts`).
+- **No file text run as commands**: a bash call is refused when a heredoc's
+  marker stands alone on a line again after the heredoc has closed, because the
+  shell would run the rest of the text (`extensions/heredoc-guard.ts`). Two
+  heredocs one after another may share a marker.
 - **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
   installs only what you approve, reports dependency pins that drifted from the
   versions Pibbi ships, and names any local extension no package ships (the ones
@@ -268,7 +272,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
 | `main-thread-writes` | `pibbi_main_thread_writes` | Main holds spec overview and goal, directing each ticket to one fresh `Implementer` subagent — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that. |
 | `one-slice` | `pibbi_one_slice` | One spec or one ticket per session; plan and implement apart; hand off after three failed attempts at one bug. |
-| `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. Env files and process environments are never printed, even masked; no `rm -rf` on a path from a variable that may be empty, no test script on real paths, no privileged container on the host. |
+| `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. Env files and process environments are never printed, even masked; no `rm -rf` on a path from a variable that may be empty, no test script on real paths, no privileged container on the host. A file that contains a heredoc is written with the write tool. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
 | `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `needs-triage` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
@@ -1004,6 +1008,7 @@ to the full window.
 
 | Key | Meaning |
 | --- | --- |
+| `pibbi.handoff.state` | `"ticket"` keeps the state of started work in the `## State` section of its issue, not in a doc; `path` and `kickoff` then do nothing. Unset: the doc, as described here. |
 | `pibbi.handoff.path` | Repo-relative doc path. `<branch>` is the current branch with `/` → `-`. On the default branch the file name also gets the end of the session ID. |
 | `pibbi.handoff.kickoff` | Optional first message of the new session. `<doc>` is the doc's absolute path; the focus is appended. Default: "Read the handoff document at `<doc>` and continue the work it describes." |
 
@@ -1019,6 +1024,23 @@ plain path is neither read as the session's own, overwritten nor deleted. The
 doc is left untracked, and the kickoff tells the new session to move it to the
 configured path on its worktree's branch, merging it into a note already there. A detached HEAD with `<branch>` in the path, or a
 non-git directory, falls back to the temp doc.
+
+**State on the ticket.** With `"state": "ticket"`, `handoff_session` takes the
+number of the `issue` and copies or commits nothing: the new session is told to
+read the issue and continue from its `## State` section. `/implement`,
+`/implement-spec`, `/own` and `auto-handoff` keep that section current at every
+change and write no `RESUME.md`
+([what it holds](skills/pibbi/auto-handoff/TICKET-STATE.md)). The handoff is
+refused, and `/shippediduda` stops after its push, while this check fails:
+
+```bash
+scripts/ticket-state.ts check <issue> -R <repo>   # in the work's checkout
+```
+
+It fails, with the reason, when the issue has no text under `## State`, or when
+that names a branch (``**Branch:** `name` ``) that `origin` lacks or that has
+commits here which are not pushed. It reads the issue through `forge`, on GitHub
+and Gitea.
 
 ## Copy-last
 
@@ -1201,6 +1223,20 @@ touches nothing; `/pibbi prune --apply` executes exactly that list:
   comment), merged into the first. A file that changed since the dry run is
   skipped.
 
+The dry run also shows two kinds of entries in `failures.md` that a plain
+`--apply` never touches. Each has an id; `/pibbi prune --apply <id>...` drops
+those you confirm, besides the list above:
+
+- near-identical entries of one project (at least half of their words are the
+  same), as a group with the newest one kept;
+- an entry that cites a closed issue or a merged pull request, by URL,
+  `owner/name#12` or `#12`, read through `forge`. The last two need a checkout of
+  the entry's project that sessions ran in. Whether the lesson still holds is for
+  you to judge.
+
+An id stands for exactly the entries shown: once one of them changes, it no longer
+works.
+
 Sessions in an existing git worktree (main checkout or linked worktree, or a
 folder inside one) and the current session are never planned. Every planned
 deletion is listed by path, grouped by rule. Run it from a scheduler with `--apply`
@@ -1278,10 +1314,10 @@ with session logs.
 [usage statistics](#usage-stats); `heavy`'s job logs (`runs.jsonl`, and `jobs.log`
 for older jobs, in `$XDG_STATE_HOME/heavy`, default `~/.local/state/heavy`); and, through `forge api`
 (REST only), the merged pull requests and finished CI runs of each repo whose
-`origin` is on GitHub. A torn or unknown line is left out. A number whose source
+`origin` is on GitHub, or on a Gitea with a tea login. A torn or unknown line is left out. A number whose source
 has nothing for the week is `n/a` (`null`), never 0, and a note says when a log
-begins too late to cover both weeks. When GitHub cannot be read, only the pull
-request and CI numbers are left out, and the report says so.
+begins too late to cover both weeks. When GitHub or Gitea cannot be read, only its
+pull request and CI numbers are left out, and the report says so.
 
 **Repos.** A session belongs to the repo of the directory it started in, a heavy
 job to the repo `heavy` logged. A removed worktree is named by its folder name up
@@ -1314,7 +1350,7 @@ only mentions: `bun|npm|pnpm|yarn` scripts starting `test`, `check`, `lint`,
 `playwright test` and `prettier --check`. A script that queues its own jobs in
 `heavy` under another name counts as the checks those jobs run. Besides them:
 `gate`, one run per gate verdict, and `CI <workflow>`, the finished
-`pull_request` workflow runs on GitHub (cancelled and skipped ones left out).
+`pull_request` workflow runs on GitHub or Gitea (cancelled and skipped ones left out).
 
 - **runs**, **hours**: a call that runs several checks shares its time between
   them evenly (an estimate).
@@ -1769,7 +1805,8 @@ ln -s <Pibbi>/scripts/bin/forge ~/.local/bin/forge
 ```
 
 The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
-else the git remote (`upstream`, then `github`, then `origin`):
+else the git remote: `origin` when its host has a tea login, else as in `gh`
+`upstream`, then `github`, then `origin`:
 
 - **GitHub**, or no remote with a host: `gh` gets the same arguments and input,
   and its output and exit code come back unchanged. The reads Pibbi repeats most
@@ -1802,7 +1839,7 @@ For pull requests it covers `pr create`, `view`, `list`, `edit`, `ready`,
 else, a command, an option or a `--json` field, fails and names itself.
 
 CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
-`--event`, `--status`), `run view` (`--log`, `--log-failed`, `--attempt`),
+`--event`, `--status`), `run view` (`--log`, `--log-failed`, `--attempt`, `--job`),
 `run download` (`--name`, `--dir`; it needs `unzip`), `run rerun` (`--failed`),
 `run cancel`, `workflow run` (`-f key=value`, `--ref`), `pr checks --watch`
 (`--fail-fast`, `--interval`) and `pr view --json statusCheckRollup`.
@@ -1814,7 +1851,11 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
   Gitea, and `repos/{owner}/{repo}/pulls/<n>/files` (`--paginate`,
   `per_page`). For these two the repository may be named, `repos/<owner>/<repo>`.
 - `repos/{owner}/{repo}/pulls?head=<owner>:<branch>` (`state`), the pull
-  requests of one of the repository's own branches.
+  requests of one of the repository's own branches; or
+  `?sort=updated&direction=desc` (`state`, `per_page`, `page`), all of them, the
+  last updated first.
+- `repos/{owner}/{repo}/actions/runs?created=<from>..<to>` (`event`, `per_page`,
+  `page`), the runs created in that time.
 - `repos/{owner}/{repo}/git/ref/heads/<branch>`, a branch's tip.
 - `repos/{owner}/{repo}/git/matching-refs/heads/<prefix>`, the branches under a
   prefix.
@@ -1857,6 +1898,8 @@ and the commits' messages without what skips CI. It differs from `gh` where Gite
   admin of the repository may read the last two rules: for any other login such
   a review or request reads `BLOCKED`. An outdated branch is `BEHIND`; Gitea's
   other protection rules do not show there.
+- `pr merge --delete-branch` deletes the branch on Gitea only; `gh` deletes the
+  local one too. With `--auto` it goes when the merge happens.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
 - A merge closes the issues the pull request closes, dependencies first. `pr

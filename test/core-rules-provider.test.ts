@@ -120,6 +120,8 @@ async function runSelfPromptSession(): Promise<RunResult> {
 				NODE_V8_COVERAGE: undefined,
 				PI_CODING_AGENT_DIR: agentDir,
 				PI_SKIP_VERSION_CHECK: "1",
+				// No slim drift run may start from a test: it outlives this pi and can open a PR.
+				SLIM_SYNC_RUN: "1",
 				PIBBI_SELF_PROMPT_CAPTURE: captureFile,
 				TMPDIR: childTmp,
 			},
