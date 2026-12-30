@@ -398,6 +398,14 @@ test("given pull requests and CI runs on a Gitea with a login, when the report r
 	assert.deepEqual(f.report("--repo", "git.example.com/me/tool").pullRequests, pullRequests);
 });
 
+test("given a repo on a Gitea and a tea that fails, when the report runs, then it leaves that repo out and still answers", () => {
+	const f = fixture();
+	f.session("a", f.repo("tool", "ssh://git@git.example.com/me/tool.git"), [model(ago(1, 1), ago(1))]);
+	writeFileSync(join(f.home, "bin", "tea"), "#!/bin/sh\nexit 1\n");
+	chmodSync(join(f.home, "bin", "tea"), 0o755);
+	assert.match(f.report().notes.join("\n"), /No repo on GitHub, or on a Gitea with a tea login/);
+});
+
 test("given GitHub down, when the report runs, then only its numbers are left out, and it says so", () => {
 	const f = fixture();
 	const cwd = f.repo("app");
