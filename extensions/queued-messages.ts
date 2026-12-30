@@ -76,9 +76,13 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui.onTerminalInput((data) => {
 			if (isKeyRelease(data)) return undefined;
 			if (matchesKey(data, "up") && (sending || hasQueued()) && !ctx.ui.getEditorText().trim()) {
-				if (sending) mode.editor.setText(sending.join("\n\n"));
-				sending = undefined;
-				mode.handleDequeue();
+				if (sending) {
+					const texts = [...sending, ...take()];
+					sending = undefined;
+					mode.editor.setText(texts.join("\n\n"));
+					mode.updatePendingMessagesDisplay();
+					mode.ui.requestRender();
+				} else mode.handleDequeue();
 				return { consume: true };
 			}
 			if (!mode || !matchesKey(data, "ctrl+enter")) return undefined;

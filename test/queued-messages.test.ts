@@ -8,12 +8,12 @@ const UP = "\x1b[A";
 const tick = (ms = 0) => new Promise((done) => setTimeout(done, ms));
 
 /** A running turn with `queued` waiting; `stop()` ends it, as an abort does once the tools have stopped. */
-function session(queued: string[], typed = "") {
+function session(queued: string[], typed = "", isStreaming = true) {
 	let steering = queued;
 	let text = typed;
 	let stop = () => {};
 	const idle = new Promise<void>((done) => (stop = done));
-	const seen = { aborts: 0, sent: [] as string[], editor: () => text, box: [] as any[], queue: (m: string) => steering.push(m) };
+	const seen = { aborts: 0, dequeues: 0, sent: [] as string[], editor: () => text, type: (t: string) => (text = t), box: [] as any[], queue: (m: string) => steering.push(m) };
 	const mode: any = {
 		updatePendingMessagesDisplay: (InteractiveMode.prototype as any).updatePendingMessagesDisplay,
 		pendingMessagesContainer: { clear: () => (seen.box = []), addChild: (c: any) => seen.box.push(c) },
@@ -24,10 +24,10 @@ function session(queued: string[], typed = "") {
 			steering = [];
 			return { steering: taken, followUp: [] };
 		},
-		handleDequeue() {},
+		handleDequeue: () => void seen.dequeues++,
 		ui: { requestRender() {} },
 		editor: { getText: () => text, setText: (t: string) => (text = t), onSubmit: (t: string) => seen.sent.push(t) },
-		session: { isStreaming: true, abort: async () => void seen.aborts++, waitForIdle: () => idle },
+		session: { isStreaming, abort: async () => void seen.aborts++, waitForIdle: () => idle },
 	};
 	let press = (_key: string): unknown => undefined;
 	const ui = { theme: undefined, getEditorText: () => text, onTerminalInput: (h: typeof press) => (press = h) };
@@ -59,6 +59,26 @@ test("a second press while the turn stops sends once", async () => {
 	assert.deepEqual(s.seen.sent, ["queued"]);
 });
 
+test("a press with new text while the turn stops adds it to the one message", async () => {
+	const s = session(["queued"]);
+	s.press(CTRL_ENTER);
+	s.seen.type("more");
+	s.press(CTRL_ENTER);
+	await s.stop();
+	assert.equal(s.seen.aborts, 1);
+	assert.deepEqual(s.seen.sent, ["queued\n\nmore"]);
+});
+
+test("with no turn running ctrl+enter submits without an abort, and does nothing when empty", async () => {
+	const s = session([], "typed", false);
+	s.press(CTRL_ENTER);
+	await s.stop();
+	s.press(CTRL_ENTER);
+	await tick();
+	assert.equal(s.seen.aborts, 0);
+	assert.deepEqual(s.seen.sent, ["typed"]);
+});
+
 test("a press with nothing to send leaves the turn running", async () => {
 	const s = session([]);
 	s.press(CTRL_ENTER);
@@ -79,8 +99,16 @@ test("a message Enter is still putting in the queue is sent", async () => {
 test("up while the turn stops takes the message back for editing", async () => {
 	const s = session(["queued"]);
 	s.press(CTRL_ENTER);
+	s.seen.queue("later");
 	s.press(UP);
-	assert.equal(s.seen.editor(), "queued");
+	assert.equal(s.seen.editor(), "queued\n\nlater");
+	assert.equal(s.shown(), "");
 	await s.stop();
 	assert.deepEqual(s.seen.sent, []);
+});
+
+test("up with no send under way leaves the queue to Pi", () => {
+	const s = session(["queued"]);
+	s.press(UP);
+	assert.equal(s.seen.dequeues, 1);
 });
