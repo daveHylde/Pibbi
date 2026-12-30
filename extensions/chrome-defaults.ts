@@ -43,7 +43,7 @@ export default function (_pi: ExtensionAPI) {
 
   try {
     const source = readFileSync(PI_CHROME, 'utf8');
-    const patched = patchChrome(source);
+    const patched = patchChrome(source); // coverage-ignore: rewrites node_modules; Pi runs it at load
     if (patched !== source) writeFileSync(PI_CHROME, patched);
   } catch {
     // pi-chrome not installed (or moved): nothing to patch.
