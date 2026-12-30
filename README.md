@@ -1331,7 +1331,7 @@ to the first `.` (`<repo>.<branch>`), an estimate.
 | model | each model request, from its start until its answer was logged |
 | tests and checks | a `bash` call that runs a check (below), less its wait in the `heavy` line; and a heavy job that runs a check outside any call and the gate (a background run) |
 | gate | each `verify_gate` call; and, an estimate, the gate at a turn's end, from the last thing the session logged to its verdict |
-| waiting for CI | `gh run watch`, `gh pr checks --watch` (or the same through `forge`), `ci-watch.sh --wait`, `ci-green.sh`, or a loop or `sleep` with a `gh` or `forge` command that asks for check runs |
+| waiting for CI | `gh run watch`, `gh pr checks --watch` (or the same through `forge`), `ci-watch.sh --wait`, `land.sh`, `ci-green.sh`, or a loop or `sleep` with a `gh` or `forge` command that asks for check runs |
 | merge train | a call that runs `merge-train.sh`, or waits in a loop for `gh` or `forge` to report a pull request merged. The train itself runs in the background, so a session that ends its turn to wait is not counted |
 | heavy queue | the `waited` time of every heavy job |
 | other commands | every other `bash` call, waits for one's own background jobs included |
@@ -1868,7 +1868,7 @@ CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
 
 A pull request is named by number, URL or branch, a fork's as `owner:branch`.
 
-`ci-watch.sh`, the merge train (its ready gate and train), the
+`ci-watch.sh`, `land.sh`, the merge train (its ready gate and train), the
 verify gate, the wizard, the prompt's pull request segment and `/implement-spec`
 call `forge`, so they work there.
 

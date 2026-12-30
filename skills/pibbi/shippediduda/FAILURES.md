@@ -16,15 +16,21 @@ Keep both sides' intent. No refactors, formatting sweeps or renames. Regenerate 
 
 ## Merge gate
 
-| Gate state                                           | Action                                                                                     |
+What `land.sh` says, and what to do before running it again:
+
+| It says                                              | Action                                                                                     |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| CI pending                                           | one bounded wait (8.1)                                                                     |
-| CI failing, or `UNSTABLE`                            | 8.1                                                                                        |
-| New comments, unresolved threads                     | 8.2–8.5                                                                                    |
-| The review bot (8.1) is not done                     | 8.1; it skips drafts → its wait comes after step 9 marks the PR ready                      |
-| `BEHIND` or `DIRTY` (direct path)                    | step 7's merge, step 4's gate if it touched PR files, gated push, one CI wait               |
-| `UNKNOWN` (the forge still computing)                | re-query after a minute; still unknown after 5 is a blocker                                |
-| `BLOCKED` (required approval or rule you can't meet) | blocker                                                                                    |
+| `CI is red`                                          | **Failure** under [CI](#ci)                                                                |
+| unresolved threads, `a review requests changes`      | 8.2–8.4                                                                                    |
+| no review by the bot                                 | the bot did not run: blocker                                                               |
+| `<default>` changed files of this PR                 | step 7's merge, step 4's gate, gated push                                                  |
+| it conflicts                                         | step 7's merge and [Conflicts](#conflicts), step 4's gate, gated push                      |
+| `<default>` moved during CI 3 times                  | blocker: ask the user to pause other merges                                                |
+| someone pushed                                       | read the new commits; not this task's → blocker, else pull them                            |
+| a branch rule blocks it                              | blocker                                                                                    |
 | `on-hold` or `merge-later`                           | blocker naming the label; no merge until it is removed                                     |
-| `needs-human`                                        | the verify round (the ready gate) or a hold for it (the merge check); no merge until approval removes the label |
+| `needs-human`                                        | the verify round; no merge until approval removes the label                                |
+| the forge does not let it merge: `UNKNOWN`           | it waited 5 minutes for the forge: blocker. Another state: 8.1                             |
+| exit 2, a forge or network error                     | **Network error** or **Any other failed call** under [CI](#ci), then run it again          |
+| exit 2, the forge refused the merge                  | squash disallowed (`forge repo view --json squashMergeAllowed`) → the allowed method with `--match-head-commit <head>`; else blocker |
 | A decision only the user can make                    | blocker: leave the thread unresolved                                                       |

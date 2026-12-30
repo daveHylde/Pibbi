@@ -180,7 +180,7 @@ function readCommand(text: string, cwd: string): Command {
 			if (tool === "cd") dir = resolve(dir, second.replace(/^~(?=\/|$)/, homedir()));
 			else if (tool === "sleep") waits = true;
 			else if (tool === "merge-train.sh") train = true;
-			else if (tool === "ci-green.sh" || (tool === "ci-watch.sh" && rest.includes("--wait")) || (ASKS_FORGE.includes(tool) && ((second === "run" && third === "watch") || (second === "pr" && third === "checks" && rest.includes("--watch"))))) ciWait = true;
+			else if (tool === "ci-green.sh" || tool === "land.sh" || (tool === "ci-watch.sh" && rest.includes("--wait")) || (ASKS_FORGE.includes(tool) && ((second === "run" && third === "watch") || (second === "pr" && third === "checks" && rest.includes("--watch"))))) ciWait = true;
 			else if (ASKS_FORGE.includes(tool) && rest.some((word) => /\bmerged(_at|At)?\b/.test(word))) asksMerged = true;
 			else if (ASKS_FORGE.includes(tool) && rest.some((word) => /check-runs|check-suites|actions\/runs|^checks$|statusCheckRollup/.test(word))) asksCi = true;
 			else {
