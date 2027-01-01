@@ -315,6 +315,15 @@ function parse(text: string, closed?: Heredoc[]): Word[][] {
 	return commands;
 }
 
+/** The words of every simple command in `text`, undefined for one that holds an expansion; none when it cannot be read. */
+export function commandWords(text: string): (string | undefined)[][] {
+	try {
+		return parse(text).map((words) => words.map((w) => (w.dynamic ? undefined : w.value)));
+	} catch {
+		return [];
+	}
+}
+
 /**
  * The marker of a heredoc that stands alone on a line again after the heredoc has closed, with no other heredoc for that
  * line to end: the text held its own marker, and bash runs the rest of it as commands. Undefined without one.

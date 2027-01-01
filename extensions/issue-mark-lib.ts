@@ -1,7 +1,8 @@
 /**
  * Everything issue-mark reads from and writes to the forge, through `forge`: the issue, its `on:<machine>` label, and on
- * GitHub the board's Status. No field is ever created.
+ * GitHub the board's Status. No field is ever created. Also which issue a text or a shell command names.
  */
+import { commandWords } from "../scripts/heavy-rewrite.ts";
 import { isGitHub } from "../scripts/lib/forge-address.ts";
 
 /** Runs `forge`; rejects with its own first line when it fails. */
@@ -13,6 +14,11 @@ export interface Issue {
 	title: string;
 	open: boolean;
 	labels: string[];
+}
+export interface Ref {
+	issue: number;
+	/** Set where a URL or `--repo` named it: it may be another repo's than the checkout's. */
+	repo?: string;
 }
 export const MARK = "on:";
 /** What the Status of an issue someone works on is called, by the board. */
@@ -39,6 +45,40 @@ export async function readIssue(forge: Forge, n: number, repo?: string): Promise
 export function repoOf(url: URL): string {
 	const name = url.pathname.split("/").slice(1, -2).join("/");
 	return isGitHub(url.hostname) ? name : `${url.host}/${name}`;
+}
+
+/** The issue `text` is, and nothing else: `123`, `#123` or an issue's URL. */
+export function onlyIssue(text: string): Ref | undefined {
+	const [, bare, url, ofUrl] = /^\s*(?:#?(\d+)|(https?:\/\/[^\s<>()]+?\/issues\/(\d+))(?:[/?#]\S*)?)\s*$/.exec(text) ?? [];
+	if (url) return { issue: Number(ofUrl), repo: repoOf(new URL(url)) };
+	return bare ? { issue: Number(bare) } : undefined;
+}
+
+/** The options of `gh issue edit` without a value; `forge` has none on Gitea. */
+const FLAGS = ["--remove-milestone", "--remove-parent", "--remove-type", "--help"];
+
+/** The issues that `forge issue edit` (or `gh`) in this shell command puts `label` on, where its words say so literally. */
+export function labelledIn(command: string, label: string): Ref[] {
+	const found = new Map<string, Ref>();
+	for (const words of commandWords(command)) {
+		const at = words.findIndex((w, i) => /(^|\/)(forge|gh)$/.test(w ?? "") && words[i + 1] === "issue" && words[i + 2] === "edit");
+		if (at < 0) continue;
+		const args = words.slice(at + 3);
+		const values: Record<string, (string | undefined)[]> = {};
+		const refs: Ref[] = [];
+		for (let i = 0; i < args.length; i++) {
+			const [, long, ofLong, short, ofShort] = /^(?:(--[^=]+)(?:=([\s\S]*))?|(-\w)=?([\s\S]*))$/.exec(args[i] ?? "") ?? [];
+			if (FLAGS.includes(long)) continue;
+			const ref = onlyIssue(args[i] ?? "");
+			if (long ?? short) (values[long ?? short] ??= []).push(ofLong ?? (ofShort || args[++i]));
+			else if (ref) refs.push(ref);
+		}
+		const repos = [...(values["--repo"] ?? []), ...(values["-R"] ?? [])];
+		if (repos.includes(undefined)) continue;
+		if (!values["--add-label"]?.some((v) => v?.split(",").some((l) => l.trim() === label))) continue;
+		for (const { issue, repo = repos.at(-1) } of refs) found.set(`${repo} ${issue}`, { issue, repo });
+	}
+	return [...found.values()];
 }
 
 const edit = (forge: Forge, repo: string, n: number, how: "add" | "remove", label: string) =>

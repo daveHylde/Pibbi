@@ -58,7 +58,7 @@ function forge(
 		hang: undefined as Promise<void> | undefined,
 		repoLabels: new Set(opts.labels ?? []),
 		writes: [] as string[],
-		async answer(args: string[]) {
+		async answer(args: string[], _cwd?: string) {
 			await fake.hang;
 			const line = args.join(" ");
 			if (fake.down || fake.broken?.test(line)) return fail("error connecting to api.github.com");
@@ -132,6 +132,7 @@ interface Opts {
 	mode?: string;
 	hasUI?: boolean;
 	pid?: number;
+	cwd?: string;
 	host?: string;
 	agent?: string;
 	/** herdr's agent name of this pane. */
@@ -162,7 +163,7 @@ function session(opts: Opts) {
 			on: (event: string, h: (data: unknown) => void) => (listeners[event] ??= []).push(h),
 			emit: (event: string, data: unknown) => listeners[event]?.forEach((l) => l(data)),
 		},
-		exec: async (cmd: string, args: string[]) => {
+		exec: async (cmd: string, args: string[], options?: { cwd?: string }) => {
 			live();
 			const out = (stdout: string) => ({ code: 0, stdout, stderr: "" });
 			if (cmd === "herdr") {
@@ -174,7 +175,7 @@ function session(opts: Opts) {
 				return out("");
 			}
 			assert.equal(cmd, FORGE);
-			return opts.gh.answer(args);
+			return opts.gh.answer(args, options?.cwd);
 		},
 		getSessionName: () => name,
 		setSessionName: (n: string) => {
@@ -189,7 +190,7 @@ function session(opts: Opts) {
 	const ctx = {
 		hasUI: opts.hasUI ?? true,
 		mode: opts.mode ?? "tui",
-		cwd: os.tmpdir(),
+		cwd: opts.cwd ?? os.tmpdir(),
 		model: undefined,
 		ui: {
 			notify: (message: string) => {
@@ -238,6 +239,12 @@ function session(opts: Opts) {
 		/** `/implement <args>`, expanded as Pi expands a skill. */
 		async implement(args: string, skill = "implement") {
 			await this.say(expanded(skill, args));
+		},
+		/** A bash call of the agent's own, run on the forge first unless it failed, as Pi announces its result. */
+		async bash(command: string, edit?: string[], more: Record<string, unknown> = {}) {
+			if (edit) assert.equal((await opts.gh.answer(["issue", "edit", ...edit])).code, 0);
+			await emit("tool_result", { toolName: "bash", input: { command }, content: [], isError: false, ...more });
+			await settle();
 		},
 		async stop(reason = "quit") {
 			await emit("session_shutdown", { reason });
@@ -786,7 +793,366 @@ test("a closed, unknown or pull request number is not marked, and is said", asyn
 	}
 });
 
-/** A real Pi session with the two skills, skill-commands and issue-mark loaded; its model answers at once. */
+test("/own links at the start only when its argument is nothing but an issue", async () => {
+	const url = "https://github.com/o/r/issues/5";
+	for (const text of ["/own 5", "/own #5 ", "/skill:own 5", `/own ${url}`, `/own ${url}#issuecomment-1`, expanded("own", "#5"), expanded("own", url)]) {
+		const gh = forge(tiles());
+		const s = session({ gh });
+		await s.start();
+		await s.say(text);
+		assert.deepEqual(gh.writes, [`label ${ON}`, `add ${ON} #5`, "board #5", "status #5"], text);
+		assert.equal(s.tab.label, "#5 Map tiles", text);
+		assert.deepEqual(s.notes, [], text);
+		await s.stop();
+		assert.deepEqual(gh.issues[5].labels, [], text);
+	}
+	const gh = forge(tiles());
+	gh.answer = async () => assert.fail("the forge was called");
+	const s = session({ gh });
+	await s.start();
+	for (const goal of ["", "something", "something nice for the tab bar", "issue 5 and #6", "#5 is done, now the zoom", "5 tabs at most", "finish " + url, "https://github.com/o/r/pull/5"])
+		for (const text of [`/own ${goal}`, `/skill:own ${goal}`, expanded("own", goal)]) await s.say(text);
+	assert.deepEqual(s.notes, []);
+	assert.equal(s.getName(), undefined);
+});
+
+test("a session that puts this machine's label on an issue itself is linked to it, and its close takes the label off", async () => {
+	for (const command of [
+		`forge issue edit 5 --add-label ${ON}`,
+		`forge issue edit --add-label="${ON}" '#5'`,
+		`cd /tmp && /p/scripts/bin/forge issue edit 5 --add-label bug,${ON} --remove-label x > /dev/null; forge issue view 5`,
+		`gh issue edit https://github.com/o/r/issues/5 --add-label bug --add-label ${ON}`,
+	]) {
+		const gh = forge(tiles(), { labels: [ON] });
+		const s = session({ gh });
+		await s.start();
+		await s.say("/own something");
+		await s.bash(command, ["5", "--repo", "o/r", "--add-label", ON], { parentToolCallId: "codemode-1" });
+		assert.equal(s.tab.label, "#5 Map tiles", command);
+		assert.deepEqual(gh.issues[5].item, { status: "In Progress" }, command);
+		assert.equal(s.records().length, 1, command);
+		const writes = gh.writes.length;
+		await s.bash(command);
+		assert.equal(gh.writes.length, writes, "linked once");
+		await s.stop();
+		assert.deepEqual(gh.issues[5].labels, [], command);
+	}
+});
+
+test("the label put on an issue /own has linked already changes nothing", async () => {
+	const gh = forge(tiles());
+	const s = session({ gh });
+	await s.start();
+	await s.say("/own 5");
+	const writes = gh.writes.length;
+	await s.bash(`forge issue edit 5 --repo o/r --add-label ${ON}`);
+	assert.equal(gh.writes.length, writes);
+	assert.equal(s.records().length, 1);
+	await s.stop("reload");
+	const reloaded = session({ gh, state: s.state, entries: s.entries });
+	await reloaded.start();
+	assert.equal(reloaded.tab.label, "#5");
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+});
+
+test("a later label moves the link, in the repo the command names", async () => {
+	const theirs = { 7: { title: "Zoom" } as FakeIssue };
+	const gh = forge(tiles(), { others: { "a/b": theirs } });
+	const s = session({ gh });
+	await s.start();
+	await s.say("/own 5");
+	for (const flag of ["--repo a/b", "-R a/b", "--repo=a/b"]) {
+		await s.bash(`forge issue edit 7 ${flag} --add-label ${ON}`, ["7", "--repo", "a/b", "--add-label", ON]);
+		assert.deepEqual(gh.issues[5].labels, [], flag);
+		assert.deepEqual(theirs[7].labels, [ON], flag);
+		assert.equal(s.tab.label, "#7 Zoom", flag);
+		await s.bash(`forge issue edit 5 --add-label ${ON}`, ["5", "--repo", "o/r", "--add-label", ON]);
+		assert.deepEqual(theirs[7].labels, [], flag);
+	}
+});
+
+test("only a label of this machine that is really put on links, and only in the interactive session", async () => {
+	const add = `forge issue edit 5 --add-label ${ON}`;
+	const quiet = async (command: string, more: Record<string, unknown> = {}, opts: Partial<Opts> = {}, labels: string[] = []) => {
+		const gh = forge(tiles({ labels }), { labels: [ON, "on:laptop"] });
+		const s = session({ gh, ...opts });
+		await s.start();
+		await s.bash(command, undefined, more);
+		assert.deepEqual(gh.writes, [], command);
+		assert.deepEqual(s.notes, [], command);
+		assert.deepEqual(s.records(), [], command);
+		assert.equal(s.tab.label, "shell", command);
+	};
+	await quiet(add, { isError: true }, {}, [ON]);
+	await quiet(add, { toolName: "read" }, {}, [ON]);
+	await quiet(`${add} || true`); // the edit failed, the command did not
+	for (const command of [
+		"forge issue edit 5 --add-label on:laptop",
+		"forge issue edit 5 --add-label ready-for-agent",
+		`forge issue edit 5 --remove-label ${ON}`,
+		`forge issue list --label ${ON}`,
+		`forge pr edit 5 --add-label ${ON}`,
+		`echo '${add}'`,
+		`forge issue edit $n --add-label ${ON}`,
+		`forge issue edit 5 --repo "$repo" --add-label ${ON}`,
+		`forge issue edit 5 --add-label ${ON} "`,
+	])
+		await quiet(command, {}, {}, [ON]);
+	for (const opts of [{ hasUI: false }, { mode: "print" }, { mode: "json" }, { mode: "rpc" }]) await quiet(add, {}, opts, [ON]);
+});
+
+test("a label put on while the forge then goes away is linked at the next start", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	gh.broken = /issue view/;
+	await s.bash(`forge issue edit 5 --add-label ${ON}`, ["5", "--repo", "o/r", "--add-label", ON]);
+	assert.equal(s.notes.length, 1);
+	await s.stop();
+	gh.broken = undefined;
+	const resumed = session({ gh, state: s.state, entries: s.entries });
+	await resumed.start();
+	assert.equal(resumed.tab.label, "#5 Map tiles");
+	await resumed.stop();
+	assert.deepEqual(gh.issues[5].labels, []);
+});
+
+/** The bash call that claims `n`, which has really put the label on. */
+const claim = (s: ReturnType<typeof session>, n: number, repo = "") =>
+	s.bash(`forge issue edit ${n}${repo && ` --repo ${repo}`} --add-label ${ON}`, [String(n), "--repo", repo || "o/r", "--add-label", ON]);
+
+/** Makes every record look like one of a process that is gone. */
+function crash(s: ReturnType<typeof session>) {
+	for (const name of s.records()) {
+		const file = path.join(s.state, "pibbi", "issue-mark", name);
+		fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), started: "1" }));
+	}
+}
+
+test("the label of a claim that could not be checked goes when the session closes", async () => {
+	for (const repo of ["", "o/r"]) {
+		const gh = forge(tiles(), { labels: [ON] });
+		const s = session({ gh });
+		await s.start();
+		gh.broken = /issue view/;
+		await claim(s, 5, repo);
+		assert.equal(s.records().length, 1);
+		gh.broken = undefined;
+		await s.stop();
+		assert.deepEqual(gh.issues[5].labels, [], repo);
+		assert.deepEqual(s.records(), [], repo);
+	}
+});
+
+test("a claim on an issue the repo lacks is dropped once the forge says so, at once or at the close", async () => {
+	for (const atClose of [false, true]) {
+		const gh = forge(tiles(), { labels: [ON] });
+		const calls: string[][] = [];
+		const answer = gh.answer;
+		gh.answer = (args, cwd) => {
+			calls.push(args);
+			return answer(args, cwd);
+		};
+		const s = session({ gh });
+		await s.start();
+		if (atClose) gh.broken = /issue view/;
+		await s.bash(`forge issue edit 6 --add-label ${ON}`);
+		assert.equal(s.notes.length, 1);
+		assert.equal(s.records().length, atClose ? 1 : 0);
+		gh.broken = undefined;
+		await s.stop();
+		assert.deepEqual(s.records(), []);
+		assert.ok(calls.length > 0);
+		assert.ok(calls.every((args) => args[1] === "view" && !args.includes(undefined as never)), JSON.stringify(calls));
+	}
+});
+
+test("a claim on a closed issue is not linked, and its label goes when the session closes", async () => {
+	const gh = forge(tiles({ state: "CLOSED" }), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	await claim(s, 5);
+	assert.match(s.notes[0], /not an open issue/);
+	assert.equal(s.tab.label, "shell");
+	assert.equal(s.records().length, 1);
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+	await s.stop();
+	assert.deepEqual(gh.issues[5].labels, []);
+	assert.deepEqual(s.records(), []);
+});
+
+test("the label of a claim goes when the session closes while it is checked", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	const release = hold(gh, /issue view/);
+	await claim(s, 5);
+	await s.stop();
+	release();
+	await s.settle();
+	assert.deepEqual(gh.issues[5].labels, []);
+	assert.equal(gh.issues[5].item, undefined);
+	assert.deepEqual(s.records(), []);
+});
+
+test("the next start takes off the label of a claim whose session crashed while it was checked, in that session's checkout", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh, cwd: "/first" });
+	await s.start();
+	hold(gh, /issue view/);
+	await claim(s, 5);
+	crash(s);
+	const after = forge(gh.issues, { labels: [ON] });
+	const views: (string | undefined)[] = [];
+	const answer = after.answer;
+	after.answer = (args, cwd) => {
+		if (args[1] === "view") views.push(cwd);
+		return answer(args);
+	};
+	const next = session({ gh: after, state: s.state, pid: process.ppid, cwd: "/second" });
+	await next.start();
+	assert.deepEqual(after.issues[5].labels, []);
+	assert.deepEqual(next.records(), []);
+	assert.deepEqual(views, ["/first"]);
+});
+
+test("a crashed session's claim is linked when that session is resumed", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	gh.broken = /issue view/;
+	await claim(s, 5);
+	crash(s);
+	gh.broken = undefined;
+	const resumed = session({ gh, state: s.state, entries: s.entries, pid: process.ppid });
+	await resumed.start();
+	assert.equal(resumed.tab.label, "#5 Map tiles");
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+	assert.equal(resumed.records().length, 1);
+});
+
+test("a claim on an issue another live session has is not linked, and leaves that session's label", async () => {
+	for (const unchecked of [false, true]) {
+		const gh = forge(tiles());
+		const state = stateDir();
+		const other = session({ gh, state, pid: process.ppid });
+		await other.start();
+		await other.implement("5");
+		const s = session({ gh, state });
+		await s.start();
+		if (unchecked) gh.broken = /issue view/;
+		await claim(s, 5);
+		gh.broken = undefined;
+		assert.equal(s.tab.label, "shell");
+		assert.equal(s.notes.length, 1);
+		if (!unchecked) assert.match(s.notes[0], /another session/);
+		if (!unchecked) assert.equal(s.records().length, 1);
+		await s.stop();
+		assert.deepEqual(gh.issues[5].labels, [ON]);
+		assert.equal(s.records().length, 1);
+	}
+});
+
+test("a closing session leaves the label another live session has claimed but not checked yet", async () => {
+	const gh = forge(tiles());
+	const state = stateDir();
+	const s = session({ gh, state });
+	await s.start();
+	await s.implement("5");
+	const other = session({ gh, state, pid: process.ppid });
+	await other.start();
+	gh.broken = /issue view/;
+	await claim(other, 5);
+	gh.broken = undefined;
+	await s.stop();
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+	await other.stop();
+	assert.deepEqual(gh.issues[5].labels, []);
+});
+
+test("a resumed claim whose label went at the close does not take a label someone has put on since", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	gh.broken = /issue view/;
+	await claim(s, 5);
+	gh.broken = undefined;
+	await s.stop();
+	gh.issues[5].labels = [ON]; // a headless run's: it has no record
+	const resumed = session({ gh, state: s.state, entries: s.entries });
+	await resumed.start();
+	await resumed.stop();
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+});
+
+test("a claim not checked yet hides neither the link nor the start before it", async () => {
+	for (const [n, labelled] of [[5, true], [6, false]] as const)
+		for (const reason of ["reload", "quit"]) {
+			const gh = forge({ ...tiles(), 6: { title: "Zoom" } });
+			const s = session({ gh });
+			await s.start();
+			await s.say("/own 5");
+			const release = hold(gh, /issue view/);
+			if (labelled) await claim(s, n);
+			else await s.bash(`forge issue edit ${n} --add-label ${ON} || true`);
+			await s.stop(reason);
+			release();
+			await s.settle();
+			const next = session({ gh, state: s.state, entries: s.entries });
+			await next.start();
+			assert.match(next.tab.label, /^#5/, `${n} ${reason}`);
+			assert.deepEqual(gh.issues[5].labels, [ON], `${n} ${reason}`);
+			assert.equal(next.records().length, 1, `${n} ${reason}`);
+			await next.stop();
+			assert.deepEqual(gh.issues[5].labels, []);
+		}
+	// The start itself had not been answered either.
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	const release = hold(gh, /issue view/);
+	await s.say("/own 5");
+	await claim(s, 5);
+	await s.stop();
+	release();
+	await s.settle();
+	const next = session({ gh, state: s.state, entries: s.entries });
+	await next.start();
+	assert.equal(next.tab.label, "#5 Map tiles");
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+});
+
+test("an option without a value, or with an empty one, does not swallow the number after it", async () => {
+	for (const option of ["--remove-milestone", "--remove-parent", "--remove-type", "--remove-parent=true", "--body=", "--parent 6", "-m v1"]) {
+		const gh = forge({ ...tiles(), 6: { title: "Zoom" } }, { labels: [ON] });
+		const s = session({ gh });
+		await s.start();
+		await s.bash(`gh issue edit ${option} 5 --add-label ${ON}`, ["5", "--repo", "o/r", "--add-label", ON]);
+		assert.equal(s.tab.label, "#5 Map tiles", option);
+	}
+});
+
+test("a command that labels several issues links none and says so once", async () => {
+	const one = (n: number) => `forge issue edit ${n} --add-label ${ON}`;
+	for (const command of [`gh issue edit 5 6 --add-label ${ON}`, `${one(5)} && ${one(6)}`, `${one(5)}; ${one(5)} --repo a/b`]) {
+		const gh = forge({ ...tiles(), 6: { title: "Zoom" }, 7: { title: "Pan" } }, { labels: [ON] });
+		const s = session({ gh });
+		await s.start();
+		await s.implement("7");
+		await s.bash(command, ["5", "--repo", "o/r", "--add-label", ON]);
+		assert.equal(s.notes.length, 1, command);
+		assert.match(s.notes[0], /several issues/);
+		assert.equal(s.tab.label, "#7 Pan", command);
+		assert.equal(s.records().length, 1, command);
+	}
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	await s.bash(`${one(5)} || ${one(5)}`, ["5", "--repo", "o/r", "--add-label", ON]);
+	assert.equal(s.tab.label, "#5 Map tiles", "the same issue twice is one");
+});
+
+/** A real Pi session with the three skills, skill-commands and issue-mark loaded; its model answers at once. */
 async function piSession(gh: ReturnType<typeof forge>, commands: boolean, templates: string[] = []) {
 	const dir = temp("issue-mark-pi-");
 	STATES.push(dir);
@@ -799,7 +1165,7 @@ async function piSession(gh: ReturnType<typeof forge>, commands: boolean, templa
 		noContextFiles: true,
 		noPromptTemplates: true,
 		additionalPromptTemplatePaths: templates.map((file) => path.resolve(file)),
-		additionalSkillPaths: ["implement", "implement-spec"].map((name) => path.join(import.meta.dirname, "..", "skills", "engineering", name)),
+		additionalSkillPaths: ["engineering/implement", "engineering/implement-spec", "pibbi/own"].map((name) => path.join(import.meta.dirname, "..", "skills", name)),
 		extensionFactories: [
 			(pi) => {
 				const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -845,6 +1211,9 @@ test("in a real Pi session each way of starting the skills links once, with the 
 		[true, "typed", "/skill:implement-spec 5"],
 		[true, "sent", "/implement 5"], // another extension's literal text, which Pi does not expand
 		[true, "sent", expanded("implement", "5")],
+		[true, "typed", "/own 5"],
+		[false, "typed", "/own #5"],
+		[true, "sent", "/own 5"],
 	] as const) {
 		const gh = forge(tiles());
 		const session = await piSession(gh, commands);
@@ -853,7 +1222,7 @@ test("in a real Pi session each way of starting the skills links once, with the 
 		await new Promise((r) => setTimeout(r, 200));
 		const prompts = session.messages.flatMap((m: any) => (m.role === "user" ? [m.content.map((c: any) => c.text).join("")] : []));
 		assert.equal(prompts.length, 1, text);
-		if (how === "typed") assert.match(prompts[0], /^<skill name="implement(-spec)?" [\s\S]*<\/skill>\n\n#?5$/, text);
+		if (how === "typed") assert.match(prompts[0], /^<skill name="(implement(-spec)?|own)" [\s\S]*<\/skill>\n\n#?5$/, text);
 		else assert.equal(prompts[0], text);
 		assert.deepEqual(gh.writes, [`label ${ON}`, `add ${ON} #5`, "board #5", "status #5"], `${commands} ${text}`);
 		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
