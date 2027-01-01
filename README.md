@@ -1160,8 +1160,8 @@ Subagents, workflows and `pi -p` runs are left alone.
 
 ### Issue mark
 
-Starting `/implement` or `/implement-spec` on an issue links the session to it,
-on GitHub and on Gitea:
+Starting `/implement`, `/implement-spec` or `/own` on an issue links the session
+to it, on GitHub and on Gitea:
 
 - The issue gets the label `on:<machine>`; the label is created when the repo
   lacks it.
@@ -1178,7 +1178,14 @@ issue), or as a plain `123` that comes first or after "issue", "spec" or
 "ticket". Arguments that name none give one notice; a message that only
 mentions the skills does nothing. The prompt reaches the agent unchanged.
 
-Starting one on another issue moves the link. You are warned when the issue
+`/own` links at the start only when its argument is the issue and nothing else.
+`/own something` and `/own <goal>` link later: a session is also linked when a
+bash call of its own, also one from a codemode script, puts this machine's label
+on an open issue, with the number and the label written out:
+`forge issue edit 123 --add-label on:<machine>` (`--repo` is respected). The
+issue must really have the label afterwards.
+
+Linking to another issue moves the link. You are warned when the issue
 already carries another machine's label, or another session on this machine has
 it; a closed or unknown number is not marked.
 

@@ -1,11 +1,16 @@
 /**
- * Starting `/implement` or `/implement-spec` on an issue links this session to it: the issue gets the label
+ * Starting `/implement`, `/implement-spec` or `/own` on an issue links this session to it: the issue gets the label
  * `on:<machine>` and the working Status, and the herdr tab the issue's number (task-name keeps it there).
+ *
+ * A session that picks or writes its issue later (`/own something`, `/own <goal>`) is linked when a bash call of its own,
+ * also one from a codemode script, puts this machine's label on the issue with `forge issue edit <n> --add-label`. The
+ * issue must then have the label: the command may have succeeded without that edit.
  *
  * A start is recognised where its user message reaches the agent, so it is handled once however it was typed or sent:
  * the text of Pibbi's prompt templates (`prompts/implement*.md`), which is what a typed `/implement…` becomes, a
- * `<skill name="implement…">` block, or an unexpanded `/implement…` or `/skill:implement…` at the message's start. The
- * first issue its arguments name (`123`, `#123` or an issue's URL; see ISSUE) is the one.
+ * `<skill name="implement…">` block, or an unexpanded `/implement…` or `/skill:implement…` at the message's start; `/own`,
+ * which has no template, in the last two ways. The first issue the arguments name (`123`, `#123` or an issue's URL; see
+ * ISSUE) is the one. `/own` links only when its argument is nothing but the issue: anything else is a goal.
  *
  * `<machine>` is `pibbi.machines["<hostname>"]` in the agent settings, else the hostname up to its first dot.
  *
@@ -22,23 +27,20 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { agentDirPath, isRecord, pibbiSettings } from "./settings-file.ts";
 import { startedAt } from "./wizard/plan.ts";
-import { addMark, type Forge, type Issue, MARK, readIssue, removeMark, repoOf, setWorking } from "./issue-mark-lib.ts";
+import { addMark, type Forge, type Issue, labelledIn, MARK, onlyIssue, readIssue, type Ref, removeMark, repoOf, setWorking } from "./issue-mark-lib.ts";
 
 const FORGE = join(fileURLToPath(import.meta.url), "../../scripts/bin/forge");
 const ENTRY = "pibbi-issue-mark";
 /** task-name listens: it names the session and keeps the number on the herdr tab. */
 const LINK_EVENT = "pibbi:issue-mark";
 
-interface Ref {
-	issue: number;
-	/** Set where a URL named it: it may be another repo's than the checkout's. */
-	repo?: string;
-}
 interface Link extends Ref {
 	/** The working Status has been set. */
 	status: boolean;
 	/** Asked for, but the forge has not answered yet: a session reloaded or closed before then starts it over. */
 	pending?: boolean;
+	/** Pending because the session's own command put the label on, not because a skill was started on it. */
+	labelled?: boolean;
 }
 interface Mark {
 	pid: number;
@@ -52,18 +54,22 @@ interface Mark {
 }
 
 // Anchored: a message that only mentions a skill starts none. A skill's own text never holds `\n</skill>`.
-const START = /^\s*(?:<skill name="(implement(?:-spec)?)"[^>]*>[\s\S]*?\n<\/skill>|\/(?:skill:)?(implement(?:-spec)?)(?=\s|$))([\s\S]*)$/;
+const START = /^\s*(?:<skill name="(implement(?:-spec)?|own)"[^>]*>[\s\S]*?\n<\/skill>|\/(?:skill:)?(implement(?:-spec)?|own)(?=\s|$))([\s\S]*)$/;
 /** The templates' first line; what follows its paragraph is the template's own text, whose numbers name no issue. */
 const TEMPLATE = /^\s*Use the `(implement(?:-spec)?)` skill: read its `SKILL\.md` and follow it\. Context:((?:(?!\n\s*\n)[\s\S])*)/;
 /** An issue's URL or `#123` anywhere, a plain number only first or after issue, spec or ticket: "the 2 tickets" names none. */
 const ISSUE = /(https?:\/\/[^\s<>()]+?\/issues\/(\d+))(?!\w)|https?:\/\/\S+|(?:(?<![\w./-])#|^\s*|\b(?:issue|spec|ticket)\s+)(\d+)(?![\w/-]|\.\d)/gi;
 
-/** The skill this message starts and the first issue its arguments name; undefined when it starts neither skill. */
+/** The skill this message starts and the issue its arguments name; undefined for no such skill, and for `/own` on a goal. */
 function started(text: string): { skill: string; ref?: Ref } | undefined {
 	const [, block, name, args] = START.exec(text) ?? [];
 	const [, template, context] = TEMPLATE.exec(text) ?? [];
 	const skill = block ?? name ?? template;
 	if (!skill) return undefined;
+	if (skill === "own") {
+		const ref = onlyIssue(args);
+		return ref && { skill, ref };
+	}
 	for (const [, url, ofUrl, bare] of (args ?? context).matchAll(ISSUE)) {
 		if (url) return { skill, ref: { issue: Number(ofUrl), repo: repoOf(new URL(url)) } };
 		if (bare) return { skill, ref: { issue: Number(bare) } };
@@ -154,8 +160,11 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		pi.appendEntry(ENTRY, link);
 	}
 
-	/** `again`: the link was made before a reload or resume, else a skill has been started on it. */
-	async function link(ctx: ExtensionContext, { issue: n, repo }: Ref, again: boolean, status: boolean) {
+	/**
+	 * `again`: the link was made before a reload or resume. `labelled`: a command of the session put the label on. Else a
+	 * skill has been started on it.
+	 */
+	async function link(ctx: ExtensionContext, { issue: n, repo }: Ref, again: boolean, status: boolean, labelled = false) {
 		const forge = forgeIn(ctx);
 		const announce = (title: string) => pi.events.emit(LINK_EVENT, { issue: n, title });
 		let found: Issue | undefined;
@@ -164,7 +173,8 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		} catch (error) {
 			if (closed) return;
 			// Unreachable: the session is linked and its tab named all the same; the forge hears of it at the next start.
-			if (!again) {
+			// One whose label is still to be checked stays pending until then.
+			if (!again && !labelled) {
 				announce("");
 				record({ issue: n, repo, status: false });
 			}
@@ -178,6 +188,7 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 			return;
 		}
 		const mine: Mark = { pid, started: startedAt(pid), host, repo: found.repo, issue: n, label: label() };
+		if (labelled && (!found.labels.includes(mine.label) || marks().some((m) => fileOf(m) === fileOf(mine) && alive(m)))) return record(linked);
 		if (held && fileOf(held) !== fileOf(mine)) {
 			const left = held;
 			held = undefined;
@@ -209,8 +220,8 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		linked = links.filter((l) => !l?.pending).at(-1);
 		const last = links.at(-1);
 		if (!last) return;
-		const { status, pending, ...ref } = last;
-		if (pending) return enqueue(ctx, ref.issue, () => link(ctx, ref, false, false));
+		const { status, pending, labelled, ...ref } = last;
+		if (pending) return enqueue(ctx, ref.issue, () => link(ctx, ref, false, false, labelled));
 		pi.events.emit(LINK_EVENT, { issue: ref.issue }); // at once: the tab keeps its number without the forge
 		enqueue(ctx, ref.issue, () => link(ctx, ref, true, status));
 	});
@@ -226,6 +237,17 @@ export default function (pi: ExtensionAPI, { env = process.env, host = hostname(
 		if (!ref) return ctx.ui.notify(`issue-mark: /${skill} names no issue: none marked`, "info");
 		record({ ...ref, status: false, pending: true });
 		enqueue(ctx, ref.issue, () => link(ctx, ref, false, false));
+	});
+
+	// Also fires for the calls a codemode script makes.
+	pi.on("tool_result", (event, ctx) => {
+		if (event.toolName !== "bash" || event.isError || !interactive(ctx)) return;
+		const { command } = event.input;
+		if (typeof command !== "string" || !command.includes("--add-label")) return;
+		const ref = labelledIn(command, label());
+		if (!ref) return;
+		record({ ...ref, status: false, pending: true, labelled: true });
+		enqueue(ctx, ref.issue, () => link(ctx, ref, false, false, true));
 	});
 
 	pi.on("session_shutdown", async (event, ctx) => {

@@ -1,0 +1,4 @@
+### Added
+
+- **`/own something` and `/own <issue>` (#853).** With the word `something` alone, the session picks a spec or ticket nobody has, prioritized work first, and takes it to merged, installed and closed; with an issue's number or URL alone it does the same for that issue. In both, typing the command is your yes to the merge, so no merge card comes. Production, deleting data, spending money, `needs-human` checks and choices only you can make still stop with a card. Any other text is a goal, as before, and keeps its merge card. Verified by `test/issue-mark.test.ts`.
+- **A session that labels its issue itself is linked to it (#853).** When the interactive session puts this machine's `on:<machine>` label on an issue with `forge issue edit`, the issue is marked as with `/implement`: its tab gets the number, and closing the session takes the label off. So `/own` leaves no label behind, whatever form it was started in. Verified by `test/issue-mark.test.ts`.

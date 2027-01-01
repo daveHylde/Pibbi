@@ -7,7 +7,7 @@ Pibbi's own skills, kept apart from Matt Pocock's vendored suites so refreshing 
 Reachable only when you type them (`disable-model-invocation: true`).
 
 - **[shippediduda](./shippediduda/SKILL.md)**: Ship it: draft PR, green checks, feedback handled, merge or train queue — or a named blocker. Bare or auto ships; green and draft stop earlier; cleanup finishes a merge.
-- **[own](./own/SKILL.md)**: Give me a goal: I do every step myself, from issue to merged and installed, and stop only when I need you.
+- **[own](./own/SKILL.md)**: Give me a goal, an issue, or `something` to pick one: I do every step myself, from issue to merged and installed, and stop only when I need you.
 - **[catch](./catch/SKILL.md)**: Throw loose ideas, bugs and wishes at me; on your word we cluster them, grill each theme, and publish specs and tickets.
 
 ## Model-invoked
