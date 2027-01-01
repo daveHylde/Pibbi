@@ -1482,7 +1482,7 @@ async function withKey(keys = "") {
 	const home = tmpDir("wizard-home-");
 	mkdirSync(join(home, ".config/sops/age"), { recursive: true });
 	writeFileSync(join(home, ".config/sops/age/keys.txt"), keys);
-	const key = { serials: "123\n", tries: "3/3", ykman: undefined as object | undefined };
+	const key = { serials: "123\n", listed: "", tries: "3/3", ykman: undefined as object | undefined };
 	const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
 	const panes: string[] = [];
 	const s = await running({
@@ -1492,8 +1492,10 @@ async function withKey(keys = "") {
 			pty(command);
 		},
 		ykman: (args) => {
+			if (key.ykman instanceof Error) throw key.ykman;
 			if (key.ykman) return key.ykman;
 			if (args === "list --serials") return ok(key.serials);
+			if (args === "list") return ok(key.listed);
 			assert.equal(args, "piv info", "nothing else of ykman runs, and no PIN is given");
 			return ok(`PIV version:              5.4.3\nPIN tries remaining:      ${key.tries}\nPUK tries remaining:      3/3\n`);
 		},
@@ -1501,15 +1503,16 @@ async function withKey(keys = "") {
 	await s.set("1", "running");
 	const cards: string[] = [];
 	/** Runs `script`, each card answered by the next reply, Go after the last. */
-	const run = async (script: string, ...replies: (() => Reply)[]): Promise<string> => {
+	const run = async (script: string | object, ...replies: (() => Reply)[]): Promise<string> => {
 		cards.splice(0);
 		const user = (card: Card) => {
 			assert.equal(panes.length, 0, "no pane before the last card");
 			cards.push(card.question);
+			assert.ok(cards.length < 9, "the card comes back for ever");
 			return (replies.shift() ?? (() => "Go"))();
 		};
 		panes.splice(0);
-		return (await s.call("wizard_run", { id: "1", interactive: script, tell: "Touch it" }, s.ctx(user))).content[0].text;
+		return (await s.call("wizard_run", { id: "1", ...(typeof script === "string" ? { interactive: script } : script), tell: "Touch it" }, s.ctx(user))).content[0].text;
 	};
 	const asked = () => s.calls.filter(([cmd]) => cmd === "ykman").length;
 	return { ...s, key, home, panes, cards, run, asked };
@@ -1556,6 +1559,29 @@ test("a key is asked for only by what uses one: ykman, age's plugin, or sops wit
 	assert.equal(t.asked(), before);
 });
 
+test("a key without a serial is there", async () => {
+	const t = await withKey();
+	Object.assign(t.key, { serials: "", listed: "Security Key by Yubico (5.4.3) [FIDO]\n" });
+	assert.doesNotMatch(await t.run("true || ykman fido credentials list"), /not checked/);
+	assert.equal(t.cards.length, 1);
+	t.key.tries = "?";
+	assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);
+});
+
+test("a secret's sink that needs the key has it checked before the pane opens", async () => {
+	const t = await withKey();
+	t.key.serials = "";
+	assert.match(await t.run({ secret: "T", to: "ykman piv keys import 9a -" }, () => ({ said: "no" })), /No pane was opened/);
+	assert.match(t.cards[0], /plug/i);
+	assert.equal(t.panes.length, 0);
+});
+
+test("a key used on another machine is not looked for here", async () => {
+	const t = await withKey();
+	assert.match(await t.run("true || ssh host ykman piv keys list"), /^exit 0/);
+	assert.equal(t.asked(), 0);
+});
+
 test("a blocked PIN does not stop the command that unblocks it, nor one that needs no PIV PIN", async () => {
 	const t = await withKey();
 	t.key.tries = "0/3";
@@ -1571,6 +1597,8 @@ test("where ykman is missing or cannot be read, the step goes on and says the ke
 		t.key.ykman = answer;
 		assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);
 	}
+	t.key.ykman = new Error("spawn ykman ENOENT");
+	assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);
 	t.key.ykman = undefined;
 	t.key.tries = "?";
 	assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);

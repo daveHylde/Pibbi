@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import panePromptGuard from "../extensions/pane-prompt-guard.ts";
@@ -45,6 +45,12 @@ const SCRIPTS: Record<string, [text: string, asks: boolean]> = {
 	"quiet.sh": ["#!/bin/bash\n# sudo is not needed\necho 'run sudo yourself'\ncat <<EOF\nsudo x\nEOF\nwhile read -r line; do echo \"$line\"; done <f\nsudo -n true\n", false],
 	"loop.sh": ["./loop.sh\n", false],
 	"quiet.py": ['# input("x")\nprint("sudo is needed")\nsubprocess.run(["ykman", "list"])\nsubprocess.run("ls -l", shell=True)\n', false],
+	"select.sh": ["select x in a b; do break; done\n", true],
+	"fed-select.sh": ["echo 1 | select x in a b; do break; done\n", false],
+	"lib.sh": ["f() { read -r x; }\n", false],
+	"ask-lib.sh": ["f() { read -rp 'ok? ' x; }\n", true],
+	"uses-lib.sh": [". ./lib.sh\nf\n", true],
+	"feeds-lib.sh": [". ./lib.sh\nf <in\n", false],
 	"broken.sh": ["echo 'unclosed\nsudo x\n", false],
 };
 mkdirSync(join(cwd, "sub"));
@@ -84,6 +90,15 @@ test("a command that can ask for a password, PIN, touch or yes is refused in a b
 		"export T=$(sops -d x.yaml)",
 		'echo "$(sops -d x.yaml)"',
 		"read -rsp 'PIN: ' pin",
+		"age-plugin-yubikey",
+		"age-plugin-yubikey --generate",
+		"gh auth login",
+		"gh auth login --web",
+		"gh auth refresh -s repo",
+		"ssh-add",
+		"ssh-add ~/.ssh/id_ed25519",
+		"passwd",
+		"su - postgres",
 	])
 		refused(inPane(command));
 });
@@ -118,6 +133,18 @@ test("a command that asks nothing stays allowed, a word inside an argument being
 		"ssh host uptime",
 		"ssh -V",
 		"bash -c",
+		"age-plugin-yubikey --list",
+		"age-plugin-yubikey --list-all",
+		"age-plugin-yubikey --version",
+		"age-plugin-yubikey --help",
+		"gh auth login --with-token <f",
+		"gh auth status",
+		"gh pr list",
+		"ssh-add -l",
+		"ssh-add -L",
+		"ssh-add -D",
+		"ssh-add -d key",
+		"passwd -S",
 	])
 		allowed(`herdr pane run w1:p2 ${shellQuote(command)}`);
 });
@@ -134,6 +161,116 @@ test("a script the pane runs is judged by its own text, not one it only names", 
 	refused(inPane(`cd ${cwd}/sub; ./inner.sh`));
 	refused(`cd sub && ${inPane("bash -x inner.sh")}`);
 	for (const command of ["cat sudo.sh", "vim ./sudo.sh", "./missing.sh", "ssh host ./sudo.sh", "python3 -m json.tool run.py", "bash -n"]) allowed(inPane(command));
+});
+
+test("a script this session cannot read passes", () => {
+	writeFileSync(join(cwd, "locked.sh"), "sudo x\n");
+	chmodSync(join(cwd, "locked.sh"), 0);
+	allowed(inPane("bash locked.sh"));
+});
+
+test("a read that waits on the terminal is refused, one fed by anything else is not", () => {
+	for (const command of [
+		'printf "Continue? [y/N] "; read -r yn',
+		"read",
+		"read x </dev/tty",
+		"read x 3<f",
+		"read x >f",
+		"yes || read x",
+		"cat f | sort; read x",
+		"cat f | while read -r l; do read -r yn </dev/tty; done",
+		"while read -r l; do echo $l; done <f; read yn",
+		"while true; do read x; done",
+		"(read x)",
+		"x=$(read y; echo $y)",
+		"cat <(read x) <f",
+		"f() { read x; }; f",
+		"f() { read x; }; f <g; f",
+		"function f { read x; }\ng() { f; }\ng",
+		"case $1 in a) cat f | cat ;; b | c) read x ;; esac",
+		"bash -c 'read x'",
+		"python3 pass.py <f",
+	])
+		refused(inPane(command));
+	for (const command of [
+		"read x <f",
+		"read x 0<f",
+		"<f read x",
+		"read x <<<word",
+		"read x <<EOF\nword\nEOF",
+		"read x < <(date)",
+		"read x <&3",
+		"read -p 'ok? ' x <f",
+		"read -u 3 x",
+		"read -ru3 x",
+		"cat f | read x",
+		"cat f |& read x",
+		"cat f |\n\tread x",
+		"cat f | while read -r l; do echo $l; done",
+		"cat f | sort | while read -r a; do while true; do read -r b; done; done",
+		"while read -r l; do if true; then read -r m; fi; done <f",
+		"while read -r l; do echo $l; done < <(date)",
+		"for i in 1 2; do read x; done <f",
+		"{ read x; read y; } <f",
+		"(read x) <f",
+		"cat f | (read x)",
+		"if read x; then true; fi <f",
+		"case $1 in a) read x ;; esac <f",
+		"tee >(read x)",
+		"x=$(cat f | { read y; echo $y; })",
+		"f() { read x; }; cat g | f",
+		"f() { read x; } <g; f",
+		"f() { read x; }; g() { f; }; g <h",
+		"f() { read x; f; }; f <g",
+		"f() { read x; }",
+		"exec <f; read x",
+		"bash -c 'read x' <f",
+		"cat f | bash -c 'while true; do read x; done'",
+		"cat f | python3 input.py",
+	])
+		allowed(inPane(command));
+});
+
+test("a cd in a subshell ends with it", () => {
+	for (const command of ["(cd sub && ls); bash sudo.sh", 'D="$(cd "$(dirname "$0")" && pwd)"; bash sudo.sh', "D=$(cd sub; pwd); bash sudo.sh", "cat f | while read -r d; do cd $d; done; bash sudo.sh", "((cd sub); bash sudo.sh)", "(cd sub; bash inner.sh)", "cd sub; (bash inner.sh)", "cd sub; (cd ..); bash inner.sh"])
+		refused(inPane(command));
+	for (const command of ["(cd sub; bash sudo.sh)", "(cd sub); bash inner.sh"]) allowed(inPane(command));
+});
+
+test("the patterns of a case are no commands, whatever they hold", () => {
+	for (const branch of ["(sudo | su) ;;", "'a)' | \"b)\" | c\\)) ;;", "[sudo]*) ;;", "a) ;& sudo) ;;& su) ;;", "$x) cat <<EOF ;;\nsudo x\nEOF\nb) ;;", "a) true"]) {
+		allowed(inPane(`case "$1" in\n${branch}\nesac`));
+		refused(inPane(`case "$1" in\n${branch}\nesac; sudo x`));
+	}
+	allowed(inPane("case x; sudo"));
+	allowed(inPane("case x in a;b) sudo x;; esac"));
+	allowed(inPane("case x in a"));
+});
+
+test("no text takes the guard long to read", () => {
+	const nested = (open: string, n: number) => Array.from({ length: n }).reduce<string>((inner) => `${open} "$(${inner})"`, "true");
+	const texts: Record<string, string> = {
+		banner: `case $1 in\na) x ;;\n${"#".repeat(90)}\n# b\n${"#".repeat(90)}\nb) y ;;\nesac\nsudo x\n`,
+		"banner, no pattern": `case $1 in a) x ;;\n${"#".repeat(5000)}`,
+		pipes: `case $1 in a) x ;; b${" |".repeat(5000)} x`,
+		"case comments": `case $1 in a) x ;;\n${"#;;\n".repeat(10_000)}`,
+		eval: nested("eval", 40),
+		"bash -c": nested("bash -c", 40),
+		"eval eval": "eval ".repeat(5000),
+		functions: `${Array.from({ length: 2000 }, (_, i) => `f${i}() { f${i + 1}; f${i + 1}; }`).join("\n")}\nf2000() { read x; }\n`,
+	};
+	const code = { spaces: `run(${" ".repeat(50_000)}`, calls: 'run("'.repeat(10_000), escapes: `run(${'\\"'.repeat(20_000)}` };
+	for (const [name, text] of Object.entries(texts)) writeFileSync(join(cwd, "slow.sh"), text), timed(name, "bash slow.sh");
+	for (const [name, text] of Object.entries(code)) writeFileSync(join(cwd, "slow.py"), text), timed(name, "python3 slow.py");
+	writeFileSync(join(cwd, "slow.sh"), texts.banner!);
+	refused(inPane("bash slow.sh"));
+	function timed(name: string, command: string) {
+		const from = performance.now();
+		guard(inPane(command));
+		guards.take();
+		const took = performance.now() - from;
+		assert.ok(took < 1000, `${name}: ${Math.round(took)} ms`);
+	}
 });
 
 test("every form of sending a command to a pane is seen, and nothing else of herdr or of the call", () => {
