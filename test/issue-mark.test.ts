@@ -239,6 +239,12 @@ function session(opts: Opts) {
 		async implement(args: string, skill = "implement") {
 			await this.say(expanded(skill, args));
 		},
+		/** A bash call of the agent's own, run on the forge first unless it failed, as Pi announces its result. */
+		async bash(command: string, edit?: string[], more: Record<string, unknown> = {}) {
+			if (edit) assert.equal((await opts.gh.answer(["issue", "edit", ...edit])).code, 0);
+			await emit("tool_result", { toolName: "bash", input: { command }, content: [], isError: false, ...more });
+			await settle();
+		},
 		async stop(reason = "quit") {
 			await emit("session_shutdown", { reason });
 			stale = reason === "reload";
@@ -786,7 +792,131 @@ test("a closed, unknown or pull request number is not marked, and is said", asyn
 	}
 });
 
-/** A real Pi session with the two skills, skill-commands and issue-mark loaded; its model answers at once. */
+test("/own links at the start only when its argument is nothing but an issue", async () => {
+	const url = "https://github.com/o/r/issues/5";
+	for (const text of ["/own 5", "/own #5 ", "/skill:own 5", `/own ${url}`, `/own ${url}#issuecomment-1`, expanded("own", "#5"), expanded("own", url)]) {
+		const gh = forge(tiles());
+		const s = session({ gh });
+		await s.start();
+		await s.say(text);
+		assert.deepEqual(gh.writes, [`label ${ON}`, `add ${ON} #5`, "board #5", "status #5"], text);
+		assert.equal(s.tab.label, "#5 Map tiles", text);
+		assert.deepEqual(s.notes, [], text);
+		await s.stop();
+		assert.deepEqual(gh.issues[5].labels, [], text);
+	}
+	const gh = forge(tiles());
+	gh.answer = async () => assert.fail("the forge was called");
+	const s = session({ gh });
+	await s.start();
+	for (const goal of ["", "something", "something nice for the tab bar", "issue 5 and #6", "#5 is done, now the zoom", "5 tabs at most", "finish " + url, "https://github.com/o/r/pull/5"])
+		for (const text of [`/own ${goal}`, `/skill:own ${goal}`, expanded("own", goal)]) await s.say(text);
+	assert.deepEqual(s.notes, []);
+	assert.equal(s.getName(), undefined);
+});
+
+test("a session that puts this machine's label on an issue itself is linked to it, and its close takes the label off", async () => {
+	for (const command of [
+		`forge issue edit 5 --add-label ${ON}`,
+		`forge issue edit --add-label="${ON}" '#5'`,
+		`cd /tmp && /p/scripts/bin/forge issue edit 5 --add-label bug,${ON} --remove-label x > /dev/null; forge issue view 5`,
+		`gh issue edit https://github.com/o/r/issues/5 --add-label bug --add-label ${ON}`,
+	]) {
+		const gh = forge(tiles(), { labels: [ON] });
+		const s = session({ gh });
+		await s.start();
+		await s.say("/own something");
+		await s.bash(command, ["5", "--repo", "o/r", "--add-label", ON], { parentToolCallId: "codemode-1" });
+		assert.equal(s.tab.label, "#5 Map tiles", command);
+		assert.deepEqual(gh.issues[5].item, { status: "In Progress" }, command);
+		assert.equal(s.records().length, 1, command);
+		const writes = gh.writes.length;
+		await s.bash(command);
+		assert.equal(gh.writes.length, writes, "linked once");
+		await s.stop();
+		assert.deepEqual(gh.issues[5].labels, [], command);
+	}
+});
+
+test("the label put on an issue /own has linked already changes nothing", async () => {
+	const gh = forge(tiles());
+	const s = session({ gh });
+	await s.start();
+	await s.say("/own 5");
+	const writes = gh.writes.length;
+	await s.bash(`forge issue edit 5 --repo o/r --add-label ${ON}`);
+	assert.equal(gh.writes.length, writes);
+	assert.equal(s.records().length, 1);
+	await s.stop("reload");
+	const reloaded = session({ gh, state: s.state, entries: s.entries });
+	await reloaded.start();
+	assert.equal(reloaded.tab.label, "#5");
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+});
+
+test("a later label moves the link, in the repo the command names", async () => {
+	const theirs = { 7: { title: "Zoom" } as FakeIssue };
+	const gh = forge(tiles(), { others: { "a/b": theirs } });
+	const s = session({ gh });
+	await s.start();
+	await s.say("/own 5");
+	for (const flag of ["--repo a/b", "-R a/b", "--repo=a/b"]) {
+		await s.bash(`forge issue edit 7 ${flag} --add-label ${ON}`, ["7", "--repo", "a/b", "--add-label", ON]);
+		assert.deepEqual(gh.issues[5].labels, [], flag);
+		assert.deepEqual(theirs[7].labels, [ON], flag);
+		assert.equal(s.tab.label, "#7 Zoom", flag);
+		await s.bash(`forge issue edit 5 --add-label ${ON}`, ["5", "--repo", "o/r", "--add-label", ON]);
+		assert.deepEqual(theirs[7].labels, [], flag);
+	}
+});
+
+test("only a label of this machine that is really put on links, and only in the interactive session", async () => {
+	const add = `forge issue edit 5 --add-label ${ON}`;
+	const quiet = async (command: string, more: Record<string, unknown> = {}, opts: Partial<Opts> = {}, labels: string[] = []) => {
+		const gh = forge(tiles({ labels }), { labels: [ON, "on:laptop"] });
+		const s = session({ gh, ...opts });
+		await s.start();
+		await s.bash(command, undefined, more);
+		assert.deepEqual(gh.writes, [], command);
+		assert.deepEqual(s.notes, [], command);
+		assert.deepEqual(s.records(), [], command);
+		assert.equal(s.tab.label, "shell", command);
+	};
+	await quiet(add, { isError: true }, {}, [ON]);
+	await quiet(add, { toolName: "read" }, {}, [ON]);
+	await quiet(`${add} || true`); // the edit failed, the command did not
+	for (const command of [
+		"forge issue edit 5 --add-label on:laptop",
+		"forge issue edit 5 --add-label ready-for-agent",
+		`forge issue edit 5 --remove-label ${ON}`,
+		`forge issue list --label ${ON}`,
+		`forge pr edit 5 --add-label ${ON}`,
+		`echo '${add}'`,
+		`forge issue edit $n --add-label ${ON}`,
+		`forge issue edit 5 --repo "$repo" --add-label ${ON}`,
+		`forge issue edit 5 --add-label ${ON} "`,
+	])
+		await quiet(command, {}, {}, [ON]);
+	for (const opts of [{ hasUI: false }, { mode: "print" }, { mode: "json" }, { mode: "rpc" }]) await quiet(add, {}, opts, [ON]);
+});
+
+test("a label put on while the forge then goes away is linked at the next start", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	gh.broken = /issue view/;
+	await s.bash(`forge issue edit 5 --add-label ${ON}`, ["5", "--repo", "o/r", "--add-label", ON]);
+	assert.equal(s.notes.length, 1);
+	await s.stop();
+	gh.broken = undefined;
+	const resumed = session({ gh, state: s.state, entries: s.entries });
+	await resumed.start();
+	assert.equal(resumed.tab.label, "#5 Map tiles");
+	await resumed.stop();
+	assert.deepEqual(gh.issues[5].labels, []);
+});
+
+/** A real Pi session with the three skills, skill-commands and issue-mark loaded; its model answers at once. */
 async function piSession(gh: ReturnType<typeof forge>, commands: boolean, templates: string[] = []) {
 	const dir = temp("issue-mark-pi-");
 	STATES.push(dir);
@@ -799,7 +929,7 @@ async function piSession(gh: ReturnType<typeof forge>, commands: boolean, templa
 		noContextFiles: true,
 		noPromptTemplates: true,
 		additionalPromptTemplatePaths: templates.map((file) => path.resolve(file)),
-		additionalSkillPaths: ["implement", "implement-spec"].map((name) => path.join(import.meta.dirname, "..", "skills", "engineering", name)),
+		additionalSkillPaths: ["engineering/implement", "engineering/implement-spec", "pibbi/own"].map((name) => path.join(import.meta.dirname, "..", "skills", name)),
 		extensionFactories: [
 			(pi) => {
 				const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -845,6 +975,9 @@ test("in a real Pi session each way of starting the skills links once, with the 
 		[true, "typed", "/skill:implement-spec 5"],
 		[true, "sent", "/implement 5"], // another extension's literal text, which Pi does not expand
 		[true, "sent", expanded("implement", "5")],
+		[true, "typed", "/own 5"],
+		[false, "typed", "/own #5"],
+		[true, "sent", "/own 5"],
 	] as const) {
 		const gh = forge(tiles());
 		const session = await piSession(gh, commands);
@@ -853,7 +986,7 @@ test("in a real Pi session each way of starting the skills links once, with the 
 		await new Promise((r) => setTimeout(r, 200));
 		const prompts = session.messages.flatMap((m: any) => (m.role === "user" ? [m.content.map((c: any) => c.text).join("")] : []));
 		assert.equal(prompts.length, 1, text);
-		if (how === "typed") assert.match(prompts[0], /^<skill name="implement(-spec)?" [\s\S]*<\/skill>\n\n#?5$/, text);
+		if (how === "typed") assert.match(prompts[0], /^<skill name="(implement(-spec)?|own)" [\s\S]*<\/skill>\n\n#?5$/, text);
 		else assert.equal(prompts[0], text);
 		assert.deepEqual(gh.writes, [`label ${ON}`, `add ${ON} #5`, "board #5", "status #5"], `${commands} ${text}`);
 		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
