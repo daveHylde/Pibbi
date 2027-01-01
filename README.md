@@ -1183,11 +1183,15 @@ mentions the skills does nothing. The prompt reaches the agent unchanged.
 bash call of its own, also one from a codemode script, puts this machine's label
 on an open issue, with the number and the label written out:
 `forge issue edit 123 --add-label on:<machine>` (`--repo` is respected). The
-issue must really have the label afterwards.
+issue must really have the label afterwards, and no other live session on this
+machine may be linked to it. A session holds one issue: a command that puts the
+label on several links none of them and gives one notice, and their labels are
+yours to take off. Until the forge has confirmed a label, an earlier link stands.
 
 Linking to another issue moves the link. You are warned when the issue
 already carries another machine's label, or another session on this machine has
-it; a closed or unknown number is not marked.
+it; a closed or unknown number is not marked. A label the session put on by its
+own command goes when the session closes, also when the forge never confirmed it.
 
 Closing the session removes its local record and the label, leaving the label
 while another session on this machine has the issue; Status stays. The shipping
@@ -1212,7 +1216,11 @@ pane) label is `#<issue>`, alone or followed by a space and at most two words:
 `^#(\d+)( |$)`. The local record of each link is
 `${XDG_STATE_HOME:-~/.local/state}/pibbi/issue-mark/<pid>-<repo, _ for />-<issue>.json`
 with `pid`, `started` (the process's start time), `host`, `repo`, `issue`,
-`label`, and `released` once only the removal of the label is left.
+`label`, and `released` once only the removal of the label is left. A label the
+session put on itself has a record from the moment its command succeeds; until
+the forge has confirmed it, its name is `<pid>-unchecked-<repo>-<issue>.json`,
+`repo` is as the command named it (empty where it named none) and `cwd` is the
+checkout it belongs to.
 
 ### Pruning sessions and memory debris
 

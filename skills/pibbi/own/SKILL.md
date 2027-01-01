@@ -25,25 +25,25 @@ Look first: the code, the issues, what is running. Then say in two or three line
 
 ## 2. Get an issue
 
-**Someone has** an issue when one of these holds for it or, for a spec, for any of its open tickets:
+**Someone has** the issue of a pick or a named issue when one of these holds for it or, for a spec, for any of its open tickets:
 
 - it has an `on:<machine>` label, this machine's included. `/own <issue>` has put this machine's on by itself: that one counts only when another live session has a record for the issue ([`CLEANUP.md`](../shippediduda/CLEANUP.md) step 2 says where records are)
 - `slots.ts order` says `started`
 - a local or remote branch, or a worktree, is named `<n>-…` or `spec/<n>-…`
 - an open PR closes it or has such a head branch
-- a named lock it needs is held (`slots.ts locks`)
+- a pick only: a named lock it needs is held (`slots.ts locks`)
 
 **Pick.** Run `slots.ts order --json` (Pibbi's `scripts/slots.ts`). Go through `order`, then the `waiting` items whose whole `reason` is `no Priority`, in the order given, and take the first that nobody has. None free → say what you passed over and why, and stop: work outside that list is not yours to start.
 
 **Named issue.** Closed → say so and stop. It has an open parent spec → own the spec, and say so. Someone has it → ask before you touch it. Without `ready-for-agent` it is still yours: fill in what the issue lacks first.
 
-**Goal.** Find the open issue or spec that covers the goal, or write one. One change is one issue. A goal that needs several PRs is a spec with tickets: `to-spec`, then `to-tickets`. Someone has it → ask before you touch it.
+**Goal.** Find the open issue or spec that covers the goal, or write one. One change is one issue. A goal that needs several PRs is a spec with tickets: `to-spec`, then `to-tickets`. Another session is working on it (an `on:<machine>` label, a branch, an open PR) → ask before you touch it.
 
-**Claim it before you build**, in every form:
+**Claim it before you build.** A goal: step 1 only. A pick or a named issue: all three.
 
 1. Put this machine's label on: `forge issue edit <n> --add-label on:<machine>`, with number and label written out (and `--repo` for another repo's issue). That links this session to the issue, so closing the session takes the label off; a headless run is not linked and takes it off itself when it ends. `<machine>` is `pibbi.machines["<hostname>"]` in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json`, else the hostname up to its first dot, in lower case. Create the label where the repo lacks it.
 2. Create its branch (`spec/<n>-<slug>`, as `prompts/implement-spec.md` names it) and worktree at once, and push the branch. A branch that was there already, here or on the remote, is the other session's: you came second.
-3. Read labels, records, branches and PRs again. Another session got there first (two claims at the same moment: the branch name that sorts first stays) → undo only your own claim: the worktree and branch you created, and the label as `CLEANUP.md` step 2 does. Then pick the next, or ask when the issue was named or is the goal's.
+3. Read labels, records, branches and PRs again. Another session got there first (two claims at the same moment: the branch name that sorts first stays) → undo only your own claim: the worktree and branch you created, and the label as `CLEANUP.md` step 2 does. Then pick the next, or ask when the issue was named.
 
 ## 3. Build and review
 
@@ -73,7 +73,7 @@ Stop for the user in these cases only, in every form unless the line says otherw
 
 - a merge, for a goal (step 4)
 - an issue someone already has (step 2), except in a pick, which passes it over
-- a `needs-human` verify round
+- a `needs-human` verify round, for a pick or a named issue (a goal has the merge card)
 - production, deleting data, spending money, or writing to people outside the repo; your own temp files and merged worktrees are not data
 - a choice only the user can make: what they want, or a cost they have to accept
 - a login, a secret or a dashboard: start a wizard

@@ -54,26 +54,31 @@ export function onlyIssue(text: string): Ref | undefined {
 	return bare ? { issue: Number(bare) } : undefined;
 }
 
-/** The issue that a `forge issue edit` (or `gh`) in this shell command puts `label` on, where its words say so literally. */
-export function labelledIn(command: string, label: string): Ref | undefined {
+/** The options of `gh issue edit` without a value; `forge` has none on Gitea. */
+const FLAGS = ["--remove-milestone", "--remove-parent", "--remove-type", "--help"];
+
+/** The issues that `forge issue edit` (or `gh`) in this shell command puts `label` on, where its words say so literally. */
+export function labelledIn(command: string, label: string): Ref[] {
+	const found = new Map<string, Ref>();
 	for (const words of commandWords(command)) {
 		const at = words.findIndex((w, i) => /(^|\/)(forge|gh)$/.test(w ?? "") && words[i + 1] === "issue" && words[i + 2] === "edit");
 		if (at < 0) continue;
 		const args = words.slice(at + 3);
 		const values: Record<string, (string | undefined)[]> = {};
-		let ref: Ref | undefined;
+		const refs: Ref[] = [];
 		for (let i = 0; i < args.length; i++) {
 			const [, long, ofLong, short, ofShort] = /^(?:(--[^=]+)(?:=([\s\S]*))?|(-\w)=?([\s\S]*))$/.exec(args[i] ?? "") ?? [];
-			if (long === "--remove-milestone") continue; // its one option without a value
-			if (long ?? short) (values[long ?? short] ??= []).push((ofLong ?? ofShort) || args[++i]);
-			else ref ??= onlyIssue(args[i] ?? "");
+			if (FLAGS.includes(long)) continue;
+			const ref = onlyIssue(args[i] ?? "");
+			if (long ?? short) (values[long ?? short] ??= []).push(ofLong ?? (ofShort || args[++i]));
+			else if (ref) refs.push(ref);
 		}
 		const repos = [...(values["--repo"] ?? []), ...(values["-R"] ?? [])];
-		if (!ref || repos.includes(undefined)) continue;
+		if (repos.includes(undefined)) continue;
 		if (!values["--add-label"]?.some((v) => v?.split(",").some((l) => l.trim() === label))) continue;
-		return { issue: ref.issue, repo: ref.repo ?? repos.at(-1) };
+		for (const { issue, repo = repos.at(-1) } of refs) found.set(`${repo} ${issue}`, { issue, repo });
 	}
-	return undefined;
+	return [...found.values()];
 }
 
 const edit = (forge: Forge, repo: string, n: number, how: "add" | "remove", label: string) =>
