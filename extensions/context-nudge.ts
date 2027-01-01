@@ -1,26 +1,29 @@
 /**
- * Context budget — footer gauge and compaction at 150k.
+ * Context budget — footer gauge, compaction at 150k, and a handoff when that no longer helps.
  *
  * Long sessions compact at 150k whatever the window (or pi's own window − reserveTokens point when
  * that is lower), with transparent-compact-pi as the compactor.
  * Pi compacts natively only at window − reserveTokens, so this extension starts the 150k compaction
- * itself once a run settles (compacting aborts a running agent). Handing off is not nudged
- * at any context size: it is for the move from planning to implementation (auto-handoff skill).
+ * itself once a run settles (compacting aborts a running agent).
+ *
+ * The summary is cumulative: it grows at each compaction. Whenever one leaves a summary over 65,000 chars, whoever
+ * started it, the agent is told to hand off to a clean session (auto-handoff skill). Context size alone never does that.
  *
  * Footer shows `Nk/<compaction point>k` (yellow ≥100k, red ≥125k), N being the context size the
  * provider (e.g. Anthropic) last reported; `~Nk` is pi's estimate, shown only until the
- * first report after a compaction. Headless sessions (subagents, workflows) get neither footer nor this threshold
- * compaction, only pi's own.
+ * first report after a compaction. Headless sessions (subagents, workflows) get neither footer, this threshold
+ * compaction (only pi's own) nor the handoff message.
  *
  * `/marathon` (user only — commands are not callable by the model) skips the threshold compaction
- * for this session, so context runs to the full window (overflow compaction still happens). Footer
- * shows `Nk/<window>k marathon`.
+ * for this session, so context runs to the full window (overflow compaction still happens), and the
+ * handoff message. Footer shows `Nk/<window>k marathon`.
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { ALERT, compactionPoint, piCompactionPoint, reportedTokens, type Settings, STEP, WARN } from "./context-nudge-lib.ts";
+import { ALERT, compactionPoint, piCompactionPoint, reportedTokens, type Settings, STEP, summaryTooLarge, WARN } from "./context-nudge-lib.ts";
+import { idleSender } from "./send-when-idle.ts";
 
 const readSettings = (): Settings => {
 	const settingsFile = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
@@ -31,11 +34,19 @@ const readSettings = (): Settings => {
 	}
 };
 
+const handoffText = (chars: number) =>
+	`[Pibbi, automatic] This session's compaction summary is now ${chars.toLocaleString("en-US")} characters and grows with each compaction, which leaves too little room to work. ` +
+	"Follow the `auto-handoff` skill now: finish the step in progress with its check, wait for running subagents, write the state, then switch. Do not ask the user.";
+
 export default function (pi: ExtensionAPI) {
+	const sendWhenIdle = idleSender(pi);
 	let settings = readSettings();
 	let marathon = false;
 	let compacting = false;
-	let failedAt = 0; // context size of the last failed compaction; no retry until it grows a step
+	// Context size a compaction failed at, or left with too large a summary: no new one until it grows a step. Without
+	// this an agent that stays here, over 150k right after compacting, would compact and be told again forever.
+	let heldAt = 0;
+	let awaitingReport = false; // told to hand off; the next reported size becomes heldAt
 
 	const measure = (ctx: ExtensionContext) => {
 		const usage = ctx.getContextUsage();
@@ -54,19 +65,18 @@ export default function (pi: ExtensionAPI) {
 	const maybeCompact = (ctx: ExtensionContext) => {
 		if (!ctx.hasUI || marathon || compacting) return;
 		const { tokens, window, model } = measure(ctx);
-		if (!model || !window || tokens < failedAt + STEP) return;
+		if (!model || !window || tokens < heldAt + STEP) return;
 		const point = compactionPoint(settings, model, window);
 		if (tokens < point || point >= piCompactionPoint(settings, model, window)) return;
 		compacting = true;
 		ctx.compact({
 			onComplete: () => {
 				compacting = false;
-				failedAt = 0;
 			},
 			onError: (error) => {
 				compacting = false;
 				if (/cancel|abort/i.test(error.message)) return; // e.g. a handoff replaced the session
-				failedAt = tokens;
+				heldAt = tokens;
 				try {
 					ctx.ui.notify(`Compaction failed: ${error.message}`, "error");
 				} catch {} // ctx gone stale with its session
@@ -99,11 +109,30 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", (_e, ctx) => {
 		compacting = false;
-		failedAt = 0;
+		heldAt = 0;
+		awaitingReport = false;
 		showFooter(ctx);
 	});
-	pi.on("turn_end", (_e, ctx) => showFooter(ctx));
-	pi.on("session_compact", (_e, ctx) => showFooter(ctx));
+	pi.on("turn_end", (_e, ctx) => {
+		const reported = awaitingReport && reportedTokens(ctx.sessionManager.getBranch() as any);
+		if (reported) {
+			heldAt = reported;
+			awaitingReport = false;
+		}
+		showFooter(ctx);
+	});
+	pi.on("session_compact", (event, ctx) => {
+		showFooter(ctx);
+		heldAt = 0;
+		const { summary } = event.compactionEntry;
+		if (!ctx.hasUI || marathon || !summaryTooLarge(summary)) return;
+		awaitingReport = true;
+		const content = handoffText(summary.length);
+		// "manual" (/compact, ctx.compact()) runs outside a run, and a turn started before it ends would be lost.
+		// Pi's own compactions are part of a run, which goes on with what is steered into it.
+		if (event.reason === "manual") sendWhenIdle(ctx, content);
+		else pi.sendMessage({ customType: "context-nudge", content, display: true }, { triggerTurn: true, deliverAs: "steer" });
+	});
 	// Deferred past the other settle handlers: a run they request (handoff, a queued prompt) wins,
 	// since compacting would abort it or reject its prompt. Not after Esc: the user is about to type.
 	pi.on("agent_settled", (event, ctx) => {

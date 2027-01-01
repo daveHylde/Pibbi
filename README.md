@@ -978,19 +978,30 @@ shown only until the first report after a compaction).
 
 The extension starts the compaction once a run settles, never mid-run.
 Pi's own `window − compaction.reserveTokens` point still applies when it is
-lower. Headless sessions (subagents, workflows) get neither footer nor this
-extension's compaction, only Pi's own. To compact them at 150k too, set
+lower. Headless sessions (subagents, workflows) get neither footer, handoff
+message nor this extension's compaction, only Pi's own. To compact them at 150k too, set
 `reserveTokens` 850000 for each 1M model under `compaction.modelOverrides`,
 keyed by `provider/modelId`, never globally: on a 200k model the context would
 always be past the point.
 
-This extension never nudges the agent to hand off. Handing off is for the move
-from planning to implementation: the `auto-handoff` skill does it once
-`/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
-ticket too). A long session compacts instead.
+The `auto-handoff` skill hands off at the move from planning to implementation:
+once `/to-tickets` has published tickets, kicked off with `/implement-spec` (a
+lone ticket too). Context size alone never triggers a handoff: a long session
+compacts instead.
 
-`/marathon` toggles threshold compaction off for this session, so context runs
-to the full window.
+**Handoff when the summary is too large.** The summary grows with each
+compaction. When one leaves it over 65,000 characters (about 30k tokens), by
+`/compact`, this extension or Pi itself, the agent is told to follow
+`auto-handoff`: finish the step in progress, wait for subagents, write the state
+and switch to a clean session, without asking you. Each later compaction still
+over the limit tells it again. If you told the session to keep going here, the
+agent stays, and this extension compacts again only once the context has grown
+25k past its size after the compaction. A `transparentCompact.maxSummaryChars`
+must stay above 65,000, or the summary never gets large enough and the handoff
+never fires.
+
+`/marathon` toggles threshold compaction and the handoff message off for this
+session, so context runs to the full window.
 
 **Repo handoff doc path.** The handoff doc goes to temp unless the repo's
 `.pi/settings.json` says otherwise:
