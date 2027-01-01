@@ -32,6 +32,7 @@ async function harness() {
 	let compacted = false;
 	let idle = true;
 	let pending = false;
+	let failure: Error | undefined;
 	const context = (tokens: number, hasUI = true, stopReason = "stop"): any => {
 		return {
 			hasUI,
@@ -45,7 +46,8 @@ async function harness() {
 			hasPendingMessages: () => pending,
 			compact: (options: any) => {
 				compacted = true;
-				options.onComplete();
+				if (failure) options.onError(failure);
+				else options.onComplete();
 			},
 		};
 	};
@@ -67,6 +69,8 @@ async function harness() {
 			pending = hasPending;
 		},
 		turnEnd: (tokens: number, stopReason?: string) => handlers.get("turn_end")!({}, context(tokens, true, stopReason)),
+		failWith: (error?: Error) => (failure = error),
+		sessionStart: () => handlers.get("session_start")!({}, context(0)),
 		marathon: () => commands.get("marathon")!("", context(0)),
 	};
 }
@@ -153,6 +157,29 @@ test("an agent that stays after a handoff prompt is not compacted again until th
 	assert.equal(await h.settle(187_000), true);
 	h.compact(70_000);
 	h.turnEnd(95_000);
+	assert.equal(await h.settle(150_000), true);
+});
+
+test("a failed compaction is not retried until the context grows 25k, a cancelled one is; a new session starts afresh", async () => {
+	const h = await harness();
+	h.failWith(new Error("Compaction cancelled"));
+	assert.equal(await h.settle(150_000), true);
+	h.failWith(new Error("provider down"));
+	assert.equal(await h.settle(150_000), true);
+	h.failWith();
+	assert.equal(await h.settle(174_999), false);
+	h.sessionStart();
+	assert.equal(await h.settle(150_000), true);
+	h.failWith(new Error("provider down"));
+	assert.equal(await h.settle(150_000), true);
+	assert.equal(await h.settle(175_000), true);
+});
+
+test("a handoff prompt from the previous session does not hold back compaction in a new one", async () => {
+	const h = await harness();
+	h.compact(70_000);
+	h.sessionStart();
+	h.turnEnd(150_000);
 	assert.equal(await h.settle(150_000), true);
 });
 
