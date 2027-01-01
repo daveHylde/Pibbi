@@ -58,7 +58,7 @@ function forge(
 		hang: undefined as Promise<void> | undefined,
 		repoLabels: new Set(opts.labels ?? []),
 		writes: [] as string[],
-		async answer(args: string[]) {
+		async answer(args: string[], _cwd?: string) {
 			await fake.hang;
 			const line = args.join(" ");
 			if (fake.down || fake.broken?.test(line)) return fail("error connecting to api.github.com");
@@ -132,6 +132,7 @@ interface Opts {
 	mode?: string;
 	hasUI?: boolean;
 	pid?: number;
+	cwd?: string;
 	host?: string;
 	agent?: string;
 	/** herdr's agent name of this pane. */
@@ -162,7 +163,7 @@ function session(opts: Opts) {
 			on: (event: string, h: (data: unknown) => void) => (listeners[event] ??= []).push(h),
 			emit: (event: string, data: unknown) => listeners[event]?.forEach((l) => l(data)),
 		},
-		exec: async (cmd: string, args: string[]) => {
+		exec: async (cmd: string, args: string[], options?: { cwd?: string }) => {
 			live();
 			const out = (stdout: string) => ({ code: 0, stdout, stderr: "" });
 			if (cmd === "herdr") {
@@ -174,7 +175,7 @@ function session(opts: Opts) {
 				return out("");
 			}
 			assert.equal(cmd, FORGE);
-			return opts.gh.answer(args);
+			return opts.gh.answer(args, options?.cwd);
 		},
 		getSessionName: () => name,
 		setSessionName: (n: string) => {
@@ -189,7 +190,7 @@ function session(opts: Opts) {
 	const ctx = {
 		hasUI: opts.hasUI ?? true,
 		mode: opts.mode ?? "tui",
-		cwd: os.tmpdir(),
+		cwd: opts.cwd ?? os.tmpdir(),
 		model: undefined,
 		ui: {
 			notify: (message: string) => {
@@ -914,6 +915,204 @@ test("a label put on while the forge then goes away is linked at the next start"
 	assert.equal(resumed.tab.label, "#5 Map tiles");
 	await resumed.stop();
 	assert.deepEqual(gh.issues[5].labels, []);
+});
+
+/** The bash call that claims `n`, which has really put the label on. */
+const claim = (s: ReturnType<typeof session>, n: number, repo = "") =>
+	s.bash(`forge issue edit ${n}${repo && ` --repo ${repo}`} --add-label ${ON}`, [String(n), "--repo", repo || "o/r", "--add-label", ON]);
+
+/** Makes every record look like one of a process that is gone. */
+function crash(s: ReturnType<typeof session>) {
+	for (const name of s.records()) {
+		const file = path.join(s.state, "pibbi", "issue-mark", name);
+		fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), started: "1" }));
+	}
+}
+
+test("the label of a claim that could not be checked goes when the session closes", async () => {
+	for (const repo of ["", "o/r"]) {
+		const gh = forge(tiles(), { labels: [ON] });
+		const s = session({ gh });
+		await s.start();
+		gh.broken = /issue view/;
+		await claim(s, 5, repo);
+		assert.equal(s.records().length, 1);
+		gh.broken = undefined;
+		await s.stop();
+		assert.deepEqual(gh.issues[5].labels, [], repo);
+		assert.deepEqual(s.records(), [], repo);
+	}
+});
+
+test("the label of a claim goes when the session closes while it is checked", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	const release = hold(gh, /issue view/);
+	await claim(s, 5);
+	await s.stop();
+	release();
+	await s.settle();
+	assert.deepEqual(gh.issues[5].labels, []);
+	assert.equal(gh.issues[5].item, undefined);
+	assert.deepEqual(s.records(), []);
+});
+
+test("the next start takes off the label of a claim whose session crashed while it was checked, in that session's checkout", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh, cwd: "/first" });
+	await s.start();
+	hold(gh, /issue view/);
+	await claim(s, 5);
+	crash(s);
+	const after = forge(gh.issues, { labels: [ON] });
+	const views: (string | undefined)[] = [];
+	const answer = after.answer;
+	after.answer = (args, cwd) => {
+		if (args[1] === "view") views.push(cwd);
+		return answer(args);
+	};
+	const next = session({ gh: after, state: s.state, pid: process.ppid, cwd: "/second" });
+	await next.start();
+	assert.deepEqual(after.issues[5].labels, []);
+	assert.deepEqual(next.records(), []);
+	assert.deepEqual(views, ["/first"]);
+});
+
+test("a crashed session's claim is linked when that session is resumed", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	gh.broken = /issue view/;
+	await claim(s, 5);
+	crash(s);
+	gh.broken = undefined;
+	const resumed = session({ gh, state: s.state, entries: s.entries, pid: process.ppid });
+	await resumed.start();
+	assert.equal(resumed.tab.label, "#5 Map tiles");
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+	assert.equal(resumed.records().length, 1);
+});
+
+test("a claim on an issue another live session has is not linked, and leaves that session's label", async () => {
+	for (const unchecked of [false, true]) {
+		const gh = forge(tiles());
+		const state = stateDir();
+		const other = session({ gh, state, pid: process.ppid });
+		await other.start();
+		await other.implement("5");
+		const s = session({ gh, state });
+		await s.start();
+		if (unchecked) gh.broken = /issue view/;
+		await claim(s, 5);
+		gh.broken = undefined;
+		assert.equal(s.tab.label, "shell");
+		assert.equal(s.notes.length, 1);
+		if (!unchecked) assert.match(s.notes[0], /another session/);
+		if (!unchecked) assert.equal(s.records().length, 1);
+		await s.stop();
+		assert.deepEqual(gh.issues[5].labels, [ON]);
+		assert.equal(s.records().length, 1);
+	}
+});
+
+test("a closing session leaves the label another live session has claimed but not checked yet", async () => {
+	const gh = forge(tiles());
+	const state = stateDir();
+	const s = session({ gh, state });
+	await s.start();
+	await s.implement("5");
+	const other = session({ gh, state, pid: process.ppid });
+	await other.start();
+	gh.broken = /issue view/;
+	await claim(other, 5);
+	gh.broken = undefined;
+	await s.stop();
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+	await other.stop();
+	assert.deepEqual(gh.issues[5].labels, []);
+});
+
+test("a resumed claim whose label went at the close does not take a label someone has put on since", async () => {
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	gh.broken = /issue view/;
+	await claim(s, 5);
+	gh.broken = undefined;
+	await s.stop();
+	gh.issues[5].labels = [ON]; // a headless run's: it has no record
+	const resumed = session({ gh, state: s.state, entries: s.entries });
+	await resumed.start();
+	await resumed.stop();
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+});
+
+test("a claim not checked yet hides neither the link nor the start before it", async () => {
+	for (const [n, labelled] of [[5, true], [6, false]] as const)
+		for (const reason of ["reload", "quit"]) {
+			const gh = forge({ ...tiles(), 6: { title: "Zoom" } });
+			const s = session({ gh });
+			await s.start();
+			await s.say("/own 5");
+			const release = hold(gh, /issue view/);
+			if (labelled) await claim(s, n);
+			else await s.bash(`forge issue edit ${n} --add-label ${ON} || true`);
+			await s.stop(reason);
+			release();
+			await s.settle();
+			const next = session({ gh, state: s.state, entries: s.entries });
+			await next.start();
+			assert.match(next.tab.label, /^#5/, `${n} ${reason}`);
+			assert.deepEqual(gh.issues[5].labels, [ON], `${n} ${reason}`);
+			assert.equal(next.records().length, 1, `${n} ${reason}`);
+			await next.stop();
+			assert.deepEqual(gh.issues[5].labels, []);
+		}
+	// The start itself had not been answered either.
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	const release = hold(gh, /issue view/);
+	await s.say("/own 5");
+	await claim(s, 5);
+	await s.stop();
+	release();
+	await s.settle();
+	const next = session({ gh, state: s.state, entries: s.entries });
+	await next.start();
+	assert.equal(next.tab.label, "#5 Map tiles");
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+});
+
+test("an option without a value, or with an empty one, does not swallow the number after it", async () => {
+	for (const option of ["--remove-milestone", "--remove-parent", "--remove-type", "--remove-parent=true", "--body=", "--parent 6", "-m v1"]) {
+		const gh = forge({ ...tiles(), 6: { title: "Zoom" } }, { labels: [ON] });
+		const s = session({ gh });
+		await s.start();
+		await s.bash(`gh issue edit ${option} 5 --add-label ${ON}`, ["5", "--repo", "o/r", "--add-label", ON]);
+		assert.equal(s.tab.label, "#5 Map tiles", option);
+	}
+});
+
+test("a command that labels several issues links none and says so once", async () => {
+	const one = (n: number) => `forge issue edit ${n} --add-label ${ON}`;
+	for (const command of [`gh issue edit 5 6 --add-label ${ON}`, `${one(5)} && ${one(6)}`, `${one(5)}; ${one(5)} --repo a/b`]) {
+		const gh = forge({ ...tiles(), 6: { title: "Zoom" }, 7: { title: "Pan" } }, { labels: [ON] });
+		const s = session({ gh });
+		await s.start();
+		await s.implement("7");
+		await s.bash(command, ["5", "--repo", "o/r", "--add-label", ON]);
+		assert.equal(s.notes.length, 1, command);
+		assert.match(s.notes[0], /several issues/);
+		assert.equal(s.tab.label, "#7 Pan", command);
+		assert.equal(s.records().length, 1, command);
+	}
+	const gh = forge(tiles(), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	await s.bash(`${one(5)} || ${one(5)}`, ["5", "--repo", "o/r", "--add-label", ON]);
+	assert.equal(s.tab.label, "#5 Map tiles", "the same issue twice is one");
 });
 
 /** A real Pi session with the three skills, skill-commands and issue-mark loaded; its model answers at once. */
