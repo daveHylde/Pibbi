@@ -73,7 +73,7 @@ Stop for the user in these cases only, in every form unless the line says otherw
 
 - a merge, for a goal (step 4)
 - an issue someone already has (step 2), except in a pick, which passes it over
-- a `needs-human` verify round, for a pick or a named issue (a goal has the merge card)
+- a `needs-human` verify round
 - production, deleting data, spending money, or writing to people outside the repo; your own temp files and merged worktrees are not data
 - a choice only the user can make: what they want, or a cost they have to accept
 - a login, a secret or a dashboard: start a wizard

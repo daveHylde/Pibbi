@@ -944,6 +944,43 @@ test("the label of a claim that could not be checked goes when the session close
 	}
 });
 
+test("a claim on an issue the repo lacks is dropped once the forge says so, at once or at the close", async () => {
+	for (const atClose of [false, true]) {
+		const gh = forge(tiles(), { labels: [ON] });
+		const calls: string[][] = [];
+		const answer = gh.answer;
+		gh.answer = (args, cwd) => {
+			calls.push(args);
+			return answer(args, cwd);
+		};
+		const s = session({ gh });
+		await s.start();
+		if (atClose) gh.broken = /issue view/;
+		await s.bash(`forge issue edit 6 --add-label ${ON}`);
+		assert.equal(s.notes.length, 1);
+		assert.equal(s.records().length, atClose ? 1 : 0);
+		gh.broken = undefined;
+		await s.stop();
+		assert.deepEqual(s.records(), []);
+		assert.ok(calls.length > 0);
+		assert.ok(calls.every((args) => args[1] === "view" && !args.includes(undefined as never)), JSON.stringify(calls));
+	}
+});
+
+test("a claim on a closed issue is not linked, and its label goes when the session closes", async () => {
+	const gh = forge(tiles({ state: "CLOSED" }), { labels: [ON] });
+	const s = session({ gh });
+	await s.start();
+	await claim(s, 5);
+	assert.match(s.notes[0], /not an open issue/);
+	assert.equal(s.tab.label, "shell");
+	assert.equal(s.records().length, 1);
+	assert.deepEqual(gh.issues[5].labels, [ON]);
+	await s.stop();
+	assert.deepEqual(gh.issues[5].labels, []);
+	assert.deepEqual(s.records(), []);
+});
+
 test("the label of a claim goes when the session closes while it is checked", async () => {
 	const gh = forge(tiles(), { labels: [ON] });
 	const s = session({ gh });
