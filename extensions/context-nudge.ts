@@ -99,6 +99,7 @@ export default function (pi: ExtensionAPI) {
 		description: "Toggle marathon for this session: no compaction until the window is full",
 		handler: async (_args, ctx) => {
 			marathon = !marathon;
+			if (marathon) sendWhenIdle.clear();
 			ctx.ui.notify(marathon ? "Marathon on: no compaction until the window is full" : "Marathon off", "info");
 			showFooter(ctx);
 		},

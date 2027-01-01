@@ -32,13 +32,13 @@ async function harness() {
 	let compacted = false;
 	let idle = true;
 	let pending = false;
-	const context = (tokens: number, hasUI = true): any => {
+	const context = (tokens: number, hasUI = true, stopReason = "stop"): any => {
 		return {
 			hasUI,
 			model: { provider: "anthropic", id: "model-x", contextWindow: 1_000_000 },
 			getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
 			sessionManager: {
-				getBranch: () => [{ type: "message", message: { role: "assistant", stopReason: "stop", usage: { totalTokens: tokens } } }],
+				getBranch: () => [{ type: "message", message: { role: "assistant", stopReason, usage: { totalTokens: tokens } } }],
 			},
 			ui: { setStatus: () => {}, notify: () => {}, theme: { fg: (_c: string, t: string) => t } },
 			isIdle: () => idle,
@@ -66,7 +66,7 @@ async function harness() {
 			idle = !isBusy;
 			pending = hasPending;
 		},
-		turnEnd: (tokens: number) => handlers.get("turn_end")!({}, context(tokens)),
+		turnEnd: (tokens: number, stopReason?: string) => handlers.get("turn_end")!({}, context(tokens, true, stopReason)),
 		marathon: () => commands.get("marathon")!("", context(0)),
 	};
 }
@@ -127,9 +127,25 @@ test("no handoff on marathon or in a headless session", async () => {
 	assert.equal(h.prompts.length, 1);
 });
 
+test("turning marathon on drops a handoff prompt still waiting for the session to be idle", async () => {
+	const h = await harness();
+	h.busy(true);
+	h.compact(70_000);
+	await h.marathon();
+	h.busy(false);
+	await new Promise((r) => setTimeout(r, 300));
+	assert.deepEqual(h.prompts, []);
+	await h.marathon();
+	h.compact(80_000);
+	await until(() => h.prompts.length > 0);
+	assert.equal(h.prompts.length, 1);
+	assert.match(h.prompts[0], /80,000/);
+});
+
 test("an agent that stays after a handoff prompt is not compacted again until the context grows 25k", async () => {
 	const h = await harness();
 	h.compact(220_000);
+	h.turnEnd(0, "aborted"); // reports no size, so the next turn's counts
 	h.turnEnd(162_000);
 	h.turnEnd(165_000);
 	assert.equal(await h.settle(165_000), false);
