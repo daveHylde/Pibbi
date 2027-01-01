@@ -38,6 +38,7 @@ const EXCEPTIONS: Exception[] = [
 	{ file: "vendor/pi-starship/src/runtime/github-pr.ts", only: '"gh.exe"', why: "Windows cannot run forge, a shell script" },
 	{ file: "vendor/pi-starship/dist/chunks/github-pr-7ACDA6O4.ts", only: '"gh.exe"', why: "Windows cannot run forge, a shell script" },
 	{ file: "scripts/setup-report.ts", only: "const ASKS_FORGE", why: "recognises the calls in session logs; runs none" },
+	{ file: "scripts/shell-commands.ts", why: "recognises the logins that ask the user; runs none" },
 	{ file: "scripts/slim-sync", why: "opens PRs on Pibbi's own repo" },
 ];
 
