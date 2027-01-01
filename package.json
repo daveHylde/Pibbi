@@ -49,6 +49,7 @@
       "./extensions/chrome-defaults.ts",
       "./extensions/review-push-guard.ts",
       "./extensions/heredoc-guard.ts",
+      "./extensions/pane-prompt-guard.ts",
       "./extensions/wizard/index.ts",
       "./vendor/pi-lsp/index.ts",
       "./vendor/pi-dap/index.ts",

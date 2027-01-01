@@ -7,6 +7,7 @@
  * quotes, backticks, `$( )`, heredoc bodies, comments and `[[ ]]` nothing is ever changed.
  */
 import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, delimiter, resolve } from "node:path";
 import { WRAPPERS } from "./heavy-size.ts";
 
@@ -42,9 +43,10 @@ interface Heredoc {
 
 /**
  * Every simple command in `text`, as the words that are not redirections, in the order they stand. Given `closed`, it
- * gets each heredoc that ended, those before a part this cannot read included.
+ * gets each heredoc that ended, those before a part this cannot read included. With `all`, the commands of a `$( )`
+ * inside double quotes are among them.
  */
-function parse(text: string, closed?: Heredoc[]): Word[][] {
+function parse(text: string, closed?: Heredoc[], all = false): Word[][] {
 	const commands: Word[][] = [];
 	const functions: string[] = [];
 	let pos = 0;
@@ -108,7 +110,7 @@ function parse(text: string, closed?: Heredoc[]): Word[][] {
 			pos += 2;
 			const kept = commands.length;
 			list(")");
-			if (inQuotes) commands.length = kept;
+			if (inQuotes && !all) commands.length = kept;
 			else for (const words of commands.slice(kept)) captured.add(words);
 		} else if (text.startsWith("${", pos)) {
 			pos++;
@@ -322,6 +324,30 @@ export function commandWords(text: string): (string | undefined)[][] {
 	} catch {
 		return [];
 	}
+}
+
+/**
+ * What each simple command in `text` runs, as its words from the program on: past assignments, `timeout`, `env`, `heavy`
+ * and the like, those of a `$( )` in double quotes included. What expands stays as written, but for a leading `$HOME`
+ * or `~`; a command whose program is not known is left out, and there is none when the text cannot be read.
+ */
+export function programWords(text: string): string[][] {
+	let commands: Word[][];
+	try {
+		commands = parse(text, undefined, true);
+	} catch {
+		return [];
+	}
+	return commands.flatMap((command) => {
+		let job = unwrap(
+			command.map((w) => {
+				const value = w.value.replace(w.dynamic ? /^(\$HOME|\$\{HOME\})(?=\/|$)/ : /^~(?=\/|$)/, homedir());
+				return { ...w, value, dynamic: w.dynamic && /[$`]/.test(value) };
+			}),
+		);
+		while (job?.heavy) job = unwrap(job.words.slice(1 + operand(job.words.slice(1).map((w) => w.value), WRAPPERS.heavy!.values)));
+		return job ? [job.words.map((w) => w.value)] : [];
+	});
 }
 
 /**

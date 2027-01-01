@@ -30,11 +30,11 @@
  */
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
+import { scriptsIn } from "../../scripts/shell-commands.ts";
 import { idleSender } from "../send-when-idle.ts";
 import { recordGuard } from "../usage-stats.ts";
 import { browserEnv, checkSignin, hasBrowserCli, removeBrowser, signIn, UNPROVEN, withoutBrowserSettings, type Signin } from "./browser.ts";
@@ -59,86 +59,6 @@ const KICKOFF =
 	`You run it, here: read ${SKILL} first unless you have. Draft the whole plan with wizard_plan (op set), which starts it at once: put no plan before the user. ` +
 	"Then one step at a time: set it running, do it, run its verify with wizard_run, and set it done only once the verify passes. " +
 	"A step of the user's shows its card with wizard_run and only the id. Never ask for a secret here: use wizard_run's secret and to. After the last verify, call wizard_done.";
-
-const SCRIPT = /\.(ba|z|fi)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
-
-/** A command that runs the file it is given, whatever that file looks like. */
-const RUNNER = /^(.*\/)?((ba|z|fi|da|k)?sh|source|\.|python[\d.]*|node|bun|ruby|perl)$/;
-
-/** Words that may stand before the command itself: assignments, options, shell keywords and commands that run another. */
-const PREFIX = /^(\w+=.*|-.*|\d+[smhd]?|!|\{|if|then|elif|else|while|until|do|sudo|env|exec|command|time|timeout|nice|nohup|xargs)$/s;
-
-/** The option with which `runner` runs inline code or a module (`bash -c`, `python3 -m`, `node -e`), not a file. */
-const inlineOption = (runner: string) => (/(sh|source|\.)$/.test(runner) ? /^-\w*c$/ : /^-(\w*[cemp]|-eval|-print)$/);
-
-/** Whether the regular file `file` is a script: by its name, or by a `#!` line, read alone so a large data file stays unread. */
-function isScript(file: string): boolean {
-	if (SCRIPT.test(file)) return true;
-	const fd = openSync(file, "r");
-	try {
-		const head = Buffer.alloc(2);
-		readSync(fd, head);
-		return head.toString() === "#!";
-	} finally {
-		closeSync(fd);
-	}
-}
-
-/** The words of each simple command in `command`, quotes resolved; a quoted string is read as commands too (`bash -c "…"`). */
-function commandsIn(command: string): string[][] {
-	let words: string[] = [];
-	let redirect = false; // the next word is a redirect's file, not the command's
-	const commands = [words];
-	for (const [token] of command.matchAll(/(\\.|'[^']*'|"(\\.|[^"\\])*"|[^\s'"\\`;|&()<>])+|[;|&()`\n<>]/gs)) {
-		if (/^[;|&()`\n<>]$/.test(token)) {
-			redirect = /[<>]/.test(token);
-			if (!redirect) commands.push((words = []));
-			continue;
-		}
-		const word = token.replace(/\\(.)|'([^']*)'|"((\\.|[^"\\])*)"/gs, (_, escaped, single, double) => escaped ?? single ?? double.replace(/\\(.)/gs, "$1"));
-		if (!redirect) words.push(word);
-		redirect = false;
-		if (/[\s;|&()`]/.test(word)) commands.push(...commandsIn(word));
-	}
-	return commands;
-}
-
-/** The scripts a command names, as far as its words show, a `cd` before them followed: each one's path and its lines that do not start with `#` or `//`. */
-function scriptsIn(command: string, cwd: string): { file: string; code: string }[] {
-	const isFile = (file: string) => {
-		try {
-			return statSync(file).isFile();
-		} catch {
-			return false; // no such file, or a word no path can be, e.g. a long string
-		}
-	};
-	const run = new Set<string>(); // files an interpreter is given
-	const named = new Set<string>();
-	// The second reading splits at every quote, for a path inside other code (`python3 -c "run(['./x.sh'])"`).
-	const flat = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean);
-	for (const commands of [commandsIn(command), [flat]]) {
-		const dirs = [cwd];
-		for (const raw of commands) {
-			const words = raw.map((word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir()));
-			words.forEach((word, i) => words[i - 1] === "cd" && dirs.push(resolve(dirs.at(-1)!, word)));
-			const paths = words.map((word) => dirs.map((dir) => resolve(dir, word)));
-			for (const path of paths.flat()) named.add(path);
-			const runner = words.findIndex((word) => !PREFIX.test(word));
-			if (raw === flat || !RUNNER.test(words[runner] ?? "")) continue;
-			// It runs the first file after it: its options, their values and a subcommand are no files.
-			const script = paths.findIndex((tried, i) => i > runner && tried.some(isFile));
-			if (script < 0 || words.slice(runner + 1, script).some((word) => inlineOption(words[runner]).test(word))) continue;
-			for (const path of paths[script]) run.add(path);
-		}
-	}
-	return [...named].flatMap((file) => {
-		try {
-			return isFile(file) && (run.has(file) || isScript(file)) ? [{ file, code: readFileSync(file, "utf8").replace(/^[ \t]*(#|\/\/).*$/gm, "") }] : [];
-		} catch {
-			return []; // not one this session can read
-		}
-	});
-}
 
 async function herdr(exec: Exec, ...args: string[]): Promise<any> {
 	const r = await exec("herdr", args, { timeout: 30000 });

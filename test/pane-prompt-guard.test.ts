@@ -46,7 +46,6 @@ const SCRIPTS: Record<string, [text: string, asks: boolean]> = {
 	"loop.sh": ["./loop.sh\n", false],
 	"quiet.py": ['# input("x")\nprint("sudo is needed")\nsubprocess.run(["ykman", "list"])\nsubprocess.run("ls -l", shell=True)\n', false],
 	"broken.sh": ["echo 'unclosed\nsudo x\n", false],
-	"notes.md": ["sudo x\n", false],
 };
 mkdirSync(join(cwd, "sub"));
 writeFileSync(join(cwd, "sub", "inner.sh"), "sudo true\n");
@@ -129,6 +128,8 @@ test("a script the pane runs is judged by its own text, not one it only names", 
 		(asks ? refused : allowed)(inPane(`${runner} ${name} --now`));
 	}
 	refused(inPane("./deploy"));
+	writeFileSync(join(cwd, "notes.md"), "sudo x\n");
+	allowed(inPane("./notes.md"));
 	refused(inPane(`cd / && ${cwd}/sudo.sh`));
 	refused(inPane(`cd ${cwd}/sub; ./inner.sh`));
 	refused(`cd sub && ${inPane("bash -x inner.sh")}`);
