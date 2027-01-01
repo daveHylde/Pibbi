@@ -203,9 +203,12 @@ function sopsDecrypts(args: string[]): boolean {
 	return args.length > 0 && !args.some((a) => HELP.has(a) || /^(-e|--encrypt|encrypt|help|filestatus|keyservice|completion)$/.test(a));
 }
 
+/** `ykman`'s arguments past its global options. */
+export const operandsOfYkman = (args: string[]) => operands(args, /^(-d|--device|-r|--reader|-l|--log-level|--log-file|--scp-\w+)$/);
+
 /** Whether `ykman` with `args` only reads, without a PIN, password or touch. */
 const ykmanReads = (args: string[]) => {
-	const [first, second] = operands(args, /^(-d|--device|-r|--reader|-l|--log-level|--log-file|--scp-\w+)$/);
+	const [first, second] = operandsOfYkman(args);
 	return first === undefined || first === "list" || first === "info" || second === "info" || args.some((a) => HELP.has(a));
 };
 

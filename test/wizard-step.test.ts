@@ -180,7 +180,7 @@ test("interrupting the no-echo prompt restores echo and ends the step", async ()
 	assert.doesNotMatch(t.screen() + everything(dir), /FAKE-half/);
 });
 
-test("an interactive command has the terminal to itself: what is typed or shown there is not logged", async () => {
+test("an interactive command has the terminal to itself: what is typed there or shown on stdout is not logged", async () => {
 	const dir = tmp();
 	const t = helper(dir, "i", "--interactive", "read -r -p 'code: ' c; echo \"got $c\"");
 	await t.waitFor(/code: /);

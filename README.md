@@ -79,6 +79,11 @@ and Pibbi leaves it alone.
   marker stands alone on a line again after the heredoc has closed, because the
   shell would run the rest of the text (`extensions/heredoc-guard.ts`). Two
   heredocs one after another may share a marker.
+- **No PIN prompt in a pane nobody watches**: a bash call that sends a herdr
+  pane a command which can ask for a PIN, touch, password or yes (`sudo`,
+  `ykman`, decrypting with `sops`, a script that does one of these or reads from
+  the user) is refused, and the agent is sent to the wizard, which asks you
+  first (`extensions/pane-prompt-guard.ts`).
 - **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
   installs only what you approve, reports dependency pins that drifted from the
   versions Pibbi ships, and names any local extension no package ships (the ones
@@ -816,6 +821,10 @@ at a time. Every card says in at most three sentences what and why, lists at
 most four clicks and offers Go / Later; only a Go runs anything, opens a page in
 your browser or opens a pane, and only then may the focus move to it. A change
 of production or one that cannot be undone says so and shows the command.
+Before a pane that needs your YubiKey, the wizard checks that the key is plugged
+in and its PIN not blocked, and a card tells you if not. What you type in a pane
+and what its script prints on stdout are never logged; its stderr is, so the
+agent can read why it failed.
 While it is open, one line above its steps shows its goal and, once
 there is a plan, done steps of all steps not skipped
 (`Rotate the Brevo key  2/5`), until it is done or stopped; a long goal is cut

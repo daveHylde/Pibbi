@@ -93,7 +93,7 @@ Never ask for a secret in the chat, and never read the pane one is pasted in. It
 - The value is one line, under 4095 bytes. A key or certificate of several lines is a `command` step that reads it from the user's file into the sink.
 - The sink's output is discarded, so you learn only its exit code: verify without printing the value.
 
-A command that asks for a password, PIN or code itself (`gh auth login`, `sudo`, `ykman`) is `interactive`: nothing typed or shown there is logged, and you learn only its exit code.
+A command that asks for a password, PIN or code itself (`gh auth login`, `sudo`, `ykman`) is `interactive`. You get its exit code and its stderr; what is typed there and its stdout are in no log. So have the script write why it failed to stderr, and never a secret or what was typed (no `set -x`). Follow the step to its end, read the result or the stage log yourself and never ask the user to paste it. For a script that needs a YubiKey, the code first checks that the key is there and its PIN not blocked, and asks the user to put that right; the result says when it could not check.
 
 A command that decrypts with SOPS on a pasted age key takes it from `SOPS_AGE_KEY`, with `SOPS_AGE_KEY_FILE=/dev/null` and an empty directory as `XDG_CONFIG_HOME`, so it never falls back to `keys.txt`. The key is a secret like any other, never written in a `command`: store it with `env:<file>`, have the command source that file (`set -a; . <file>`), and delete the file in a cleanup step.
 

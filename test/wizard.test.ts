@@ -1569,11 +1569,11 @@ test("where ykman is missing or cannot be read, the step goes on and says the ke
 	const t = await withKey();
 	for (const answer of [{ code: 1, stdout: "", stderr: "" }, { code: 0, stdout: "odd\n", stderr: "" }]) {
 		t.key.ykman = answer;
-		assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*key was not checked/);
+		assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);
 	}
 	t.key.ykman = undefined;
 	t.key.tries = "?";
-	assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*key was not checked/);
+	assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);
 });
 
 test("the result of an interactive step that fails carries its stderr, not what it showed or what was typed", async () => {
@@ -1587,6 +1587,6 @@ test("the result of an interactive step that fails carries its stderr, not what 
 	await shell!.waitFor(/Press Enter/);
 	shell!.send("\r");
 	const said = (await ran).content[0].text;
-	assert.match(said, /^exit 5[\s\S]*\nno such key\n/);
+	assert.match(said, /^exit 5[\s\S]*\ncode: no such key\n/);
 	assert.doesNotMatch(said, /FAKE-code/);
 });

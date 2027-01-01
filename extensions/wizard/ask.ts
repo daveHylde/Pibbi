@@ -83,6 +83,14 @@ export const askDone = (ask: Ask, step: Step, note?: string): Promise<Answer> =>
 		{ label: "Later", description: "The wizard stops, to be resumed." },
 	]);
 
+/** The card that stands before a pane which needs a YubiKey that is `blocked`, or not there. */
+export const askKey = (ask: Ask, step: Step, blocked: boolean): Promise<Answer> =>
+	askGo(
+		ask,
+		`${cardText(step)}\n\n${blocked ? "The YubiKey's PIN is blocked: no tries are left. Unblock it with its PUK first (`ykman piv access unblock-pin`)." : "No YubiKey is found. Plug it in first."}`,
+		"The key is checked again. No pane opens before it passes.",
+	);
+
 /** What `wizard_run` is about to run. */
 export interface Run {
 	/** The command or script, or the sinks pasted values go to, one a line. */
