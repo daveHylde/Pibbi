@@ -124,7 +124,7 @@ interface IdleContext {
 
 /**
  * One extension's sender: holds each message until the session has it, oldest first, one run each. A session replaced
- * meanwhile makes `ctx` stale, which throws: what waited is dropped.
+ * meanwhile makes `ctx` stale, which throws: what waited is dropped. `clear` drops it on request.
  */
 export function idleSender<O>(pi: SendingPi<O>, intervalMs = 200) {
 	const send = trackedSend<O>(pi);
@@ -152,11 +152,16 @@ export function idleSender<O>(pi: SendingPi<O>, intervalMs = 200) {
 			stop();
 		}
 	};
-	return (ctx: IdleContext, text: string, options?: O): void => {
+	const hold = (ctx: IdleContext, text: string, options?: O): void => {
 		latest = ctx;
 		held.push({ text, options });
 		timer ??= setInterval(flush, intervalMs);
 		timer.unref();
 		flush();
 	};
+	const clear = () => {
+		held.length = 0;
+		stop();
+	};
+	return Object.assign(hold, { clear });
 }

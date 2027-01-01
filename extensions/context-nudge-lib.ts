@@ -3,8 +3,12 @@
 /** Footer colour points: yellow from WARN, red from ALERT. */
 export const WARN = 100_000;
 export const ALERT = 125_000;
-/** Growth after a failed compaction before the next try. */
+/** Growth before the next compaction, after one that failed or left too large a summary. */
 export const STEP = 25_000;
+
+/** Carried-over summary (about 30k tokens) above which compacting leaves too little room to work in. */
+export const MAX_SUMMARY_CHARS = 65_000;
+export const summaryTooLarge = (summary: string) => summary.length > MAX_SUMMARY_CHARS;
 
 type Reserve = { reserveTokens?: number };
 export type Settings = { compaction?: Reserve & { modelOverrides?: Record<string, Reserve> } };
