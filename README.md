@@ -81,9 +81,11 @@ and Pibbi leaves it alone.
   heredocs one after another may share a marker.
 - **No PIN prompt in a pane nobody watches**: a bash call that sends a herdr
   pane a command which can ask for a PIN, touch, password or yes (`sudo`,
-  `ykman`, decrypting with `sops`, a script that does one of these or reads from
-  the user) is refused, and the agent is sent to the wizard, which asks you
-  first (`extensions/pane-prompt-guard.ts`).
+  `su`, `passwd`, `ykman`, `age-plugin-yubikey`, `ssh-add`, `gh auth login`,
+  decrypting with `sops`, a `read` from the terminal, or a script that does one
+  of these) is refused, and the agent is sent to the wizard, which asks you
+  first. What it cannot read for certain passes
+  (`extensions/pane-prompt-guard.ts`).
 - **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
   installs only what you approve, reports dependency pins that drifted from the
   versions Pibbi ships, and names any local extension no package ships (the ones

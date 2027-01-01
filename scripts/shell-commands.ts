@@ -9,7 +9,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
-import { programWords } from "./heavy-rewrite.ts";
+import { programsIn, type Shell } from "./heavy-rewrite.ts";
 
 const SCRIPT = /\.(ba|z|fi)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
 
@@ -109,14 +109,25 @@ export interface Ran {
 	dir: string;
 	/** On another machine, whose files cannot be read here. */
 	remote: boolean;
+	/** What it reads from; `unknown` in a function that nothing read here calls. */
+	input: "terminal" | "fed" | "unknown";
 }
 
 interface Place {
 	dir: string;
 	remote: boolean;
+	/** Its input is a file or a pipe; false: the terminal; undefined: that of the calls of `fn`, and the terminal without one. */
+	fed?: boolean;
+	/** The function whose body it is in. */
+	fn?: string;
 	/** The script files read so far; undefined: none is read. */
 	seen?: Set<string>;
+	/** How many more characters are read: a text in a text is read once for each, which doubles at every level. */
+	left: { chars: number };
 }
+
+/** A command as it is found: its input is known once every call is. */
+type Found = Omit<Ran, "input"> & Pick<Place, "fed" | "fn">;
 
 const quote = (word: string) => `'${word.replace(/'/g, `'\\''`)}'`;
 
@@ -130,34 +141,40 @@ function operands(args: string[], values: RegExp): string[] {
 const SUDO_VALUES = /^(-[a-zA-Z]*[ugpCDhRTUrt]|--(user|group|prompt|close-from|chdir|host|chroot|command-timeout|other-user|role|type))$/;
 const SSH_VALUES = /^-[a-zA-Z0-9]*[BbcDEeFIiJLlmOopQRSWw]$/;
 
-/** `case` without its patterns, which the shell reader cannot take: what its branches run stays. */
-const openCases = (code: string) =>
-	code
-		.replace(/\bcase[ \t]+("[^"\n]*"|[^\s"]+)[ \t]+in\b/g, ";;")
-		.replace(/(;;&?\s*(?:#.*\s*)*)\(?(?:"[^"\n]*"|'[^'\n]*'|\\.|[ \t]*\|[ \t]*|[^\s;()"'#|\\])+[ \t]*\)/g, "$1");
-
 /** A call of Python or JavaScript that starts a program named in a string, up to that string. */
-const STARTS = /(?:\b(?:run|call|Popen|popen|system|check_\w+|exec\w*|spawn\w*)\s*\(\s*\[?\s*|\$)(?=["'`])/g;
+const STARTS = /(?:\b(?:run|call|Popen|popen|system|check_\w+|exec\w*|spawn\w*)\s*\(\s*(?:\[\s*)?|\$)(?=["'`])/g;
+/** How much of such a call is read. */
+const CALL_CHARS = 2000;
 const STRING = /(["'`])((?:\\.|(?!\1)[^\\])*)\1/gs;
 
-/** Reads from the user, in a script that is no shell: `read` stands for it among the commands. */
-const readsUser = (file: string, code: string) => (/\.py$/.test(file) || /^#!.*python/.test(code) ? /\bgetpass\b|(?<![\w.])input\(/ : /\.question\(|(?<![\w.])(prompt|confirm)\(/).test(stripComments(code));
+/** Whether a script that is no shell reads a line from its input, as `read` does. */
+const readsLine = (file: string, code: string) => (/\.py$/.test(file) || /^#!.*python/.test(code) ? /(?<![\w.])input\(/ : /\.question\(|(?<![\w.])(prompt|confirm)\(/).test(stripComments(code));
 
-function follow(command: string, at: Place, out: Ran[]): void {
-	for (const words of programWords(openCases(command))) {
+function follow(command: string, at: Place, out: Found[]): void {
+	at.left.chars -= command.length + 100;
+	if (at.left.chars < 0) return;
+	const dirs = new Map<Shell, string>(); // where a `cd` in a subshell has led
+	for (const { words, shell, fed, fn } of programsIn(command)) {
+		let moved: Shell | undefined = shell;
+		while (moved && !dirs.has(moved)) moved = moved.up;
+		const own = fed !== undefined || fn !== undefined;
+		const here: Place = { ...at, dir: moved ? dirs.get(moved)! : at.dir, fed: own ? fed : at.fed, fn: own ? fn : at.fn };
 		const [program = "", ...args] = words;
 		const name = basename(program);
-		out.push({ words: [name, ...args], dir: at.dir, remote: at.remote });
-		if (name === "cd") at.dir = resolve(at.dir, args[0] ?? homedir());
-		else if (name === "eval") follow(args.join(" "), at, out);
-		else if (name === "sudo") follow(operands(args, SUDO_VALUES).map(quote).join(" "), { ...at }, out);
-		else if (name === "ssh") follow(operands(args, SSH_VALUES).slice(1).join(" "), { ...at, remote: true }, out);
-		else followFile(words, at, out);
+		out.push({ words: [name, ...args], dir: here.dir, remote: here.remote, fed: here.fed, fn: here.fn });
+		if (name === "cd" || name === "eval") {
+			if (name === "cd") here.dir = resolve(here.dir, args[0] ?? homedir());
+			else follow(args.join(" "), here, out);
+			if (shell.up) dirs.set(shell, here.dir);
+			else at.dir = here.dir;
+		} else if (name === "sudo") follow(operands(args, SUDO_VALUES).map(quote).join(" "), here, out);
+		else if (name === "ssh") follow(operands(args, SSH_VALUES).slice(1).join(" "), { ...here, remote: true }, out);
+		else followFile(words, here, out);
 	}
 }
 
 /** What `words` runs of its own: a shell's inline code, or a script file. */
-function followFile(words: string[], at: Place, out: Ran[]): void {
+function followFile(words: string[], at: Place, out: Found[]): void {
 	const runner = RUNNER.test(words[0]!);
 	const path = (i: number) => resolve(at.dir, words[i]!);
 	const script = runner ? scriptAfter(words, 0, (i) => !at.remote && isFile(path(i))) : words[0]!.includes("/") ? 0 : -1;
@@ -179,20 +196,39 @@ function followFile(words: string[], at: Place, out: Ran[]): void {
 	}
 	const shell = runner ? SHELL.test(words[0]!) : /\.\w*sh$/.test(file) || /^#!.*sh\b/.test(code);
 	if (shell) return follow(code, { ...at }, out);
-	if (readsUser(file, code)) out.push({ words: ["read", "-p"], dir: at.dir, remote: false });
+	const read = { words: ["read", "-p"], dir: at.dir, remote: false };
+	if (readsLine(file, code)) out.push({ ...read, fed: at.fed, fn: at.fn });
+	if (/\bgetpass\b/.test(stripComments(code))) out.push({ ...read, fed: false }); // from the terminal, whatever its input
 	code = stripComments(code);
 	for (const { index, 0: start } of code.matchAll(STARTS)) {
 		const from = index + start.length;
-		const strings = [...code.slice(from).split(")", 1)[0]!.matchAll(STRING)].map((m) => m[2]!);
+		const strings = [...code.slice(from, from + CALL_CHARS).split(")", 1)[0]!.matchAll(STRING)].map((m) => m[2]!);
 		if (strings.length) follow(/\s/.test(strings[0]!) ? strings[0]! : strings.map(quote).join(" "), { ...at }, out);
 	}
 }
 
 /** Every command that `command`, run in `cwd`, runs as far as its text shows; with `scripts`, those of the script files it runs too. */
 export function commandsRun(command: string, cwd: string, scripts: boolean, remote = false): Ran[] {
-	const out: Ran[] = [];
-	follow(command, { dir: cwd, remote, seen: scripts ? new Set() : undefined }, out);
-	return out;
+	const out: Found[] = [];
+	follow(command, { dir: cwd, remote, seen: scripts ? new Set() : undefined, left: { chars: 1_000_000 } }, out);
+	const calls = new Map<string, Found[]>();
+	for (const ran of out) {
+		const same = calls.get(ran.words[0]!);
+		if (same) same.push(ran);
+		else calls.set(ran.words[0]!, [ran]);
+	}
+	const inputs = new Map<string, Ran["input"]>(); // of each function
+	const inputOf = ({ fed, fn }: Found): Ran["input"] => {
+		if (fed !== undefined || fn === undefined) return fed ? "fed" : "terminal";
+		const known = inputs.get(fn);
+		if (known) return known;
+		inputs.set(fn, "fed"); // a call from its own body adds nothing
+		const from = (calls.get(fn) ?? []).map(inputOf);
+		const input = from.includes("terminal") ? "terminal" : !from.length || from.includes("unknown") ? "unknown" : "fed";
+		inputs.set(fn, input);
+		return input;
+	};
+	return out.map((ran) => ({ words: ran.words, dir: ran.dir, remote: ran.remote, input: inputOf(ran) }));
 }
 
 const HELP = new Set(["-h", "--help", "-V", "-v", "--version"]);
@@ -215,8 +251,18 @@ const ykmanReads = (args: string[]) => {
 /** The options of a shell's `read`, none of which takes the next word before the letter looked for. */
 const readOption = (args: string[], letters: string) => args.some((a) => new RegExp(`^-[ers]*[${letters}]`).test(a));
 
+/** Commands that ask the user, unless an argument matches. */
+const ASKS_UNLESS = new Map([
+	["age-plugin-yubikey", /^(-[lVh]|--(list|list-all|version|help))$/],
+	["gh auth login", /^(-h|--help|--with-token)$/],
+	["gh auth refresh", /^(-h|--help)$/],
+	["passwd", /^(-[a-zA-Z]*S[a-zA-Z]*|--(status|help))$/],
+	["ssh-add", /^-[qv]*[lLdD]$/],
+	["su", /^(-[Vh]|--(version|help))$/],
+]);
+
 /** Whether this command can ask the user for a PIN, a touch, a password or a yes. */
-export function asksUser({ words: [name, ...args] }: Ran): boolean {
+export function asksUser({ words: [name = "", ...args], input }: Ran): boolean {
 	switch (name) {
 		case "sudo": {
 			const command = operands(args, SUDO_VALUES);
@@ -229,10 +275,13 @@ export function asksUser({ words: [name, ...args] }: Ran): boolean {
 		case "sops":
 			return sopsDecrypts(args);
 		case "read":
-			return readOption(args, "ps");
+			if (readOption(args, "u") || input === "fed") return false;
+			return input === "terminal" || readOption(args, "ps");
 		case "select":
-			return true;
-		default:
-			return false;
+			return input !== "fed";
+		default: {
+			const unless = ASKS_UNLESS.get(name === "gh" ? ["gh", ...args.slice(0, 2)].join(" ") : name);
+			return !!unless && !args.some((a) => unless.test(a));
+		}
 	}
 }

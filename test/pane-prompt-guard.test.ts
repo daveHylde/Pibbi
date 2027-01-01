@@ -232,7 +232,7 @@ test("a read that waits on the terminal is refused, one fed by anything else is 
 });
 
 test("a cd in a subshell ends with it", () => {
-	for (const command of ["(cd sub && ls); bash sudo.sh", 'D="$(cd "$(dirname "$0")" && pwd)"; bash sudo.sh', "D=$(cd sub; pwd); bash sudo.sh", "cat f | while read -r d; do cd $d; done; bash sudo.sh", "((cd sub); bash sudo.sh)", "(cd sub; bash inner.sh)", "cd sub; (bash inner.sh)", "cd sub; (cd ..); bash inner.sh"])
+	for (const command of ["(cd sub && ls); bash sudo.sh", 'D="$(cd "$(dirname "$0")" && pwd)"; bash sudo.sh', "D=$(cd sub; pwd); bash sudo.sh", "cat f | while read -r d; do cd $d; done; bash sudo.sh", "( (cd sub); bash sudo.sh)", "(cd sub; bash inner.sh)", "cd sub; (bash inner.sh)", "cd sub; (cd ..); bash inner.sh"])
 		refused(inPane(command));
 	for (const command of ["(cd sub; bash sudo.sh)", "(cd sub); bash inner.sh"]) allowed(inPane(command));
 });

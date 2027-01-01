@@ -23,6 +23,25 @@ interface Word {
 /** The commands of a `$( )`: heavy's lines on stderr would be in what it captures under `2>&1`, so none gets `heavy`. */
 const captured = new WeakSet<Word[]>();
 
+/** A shell a command runs in. Each `( )`, `$( )` and part of a pipe after the first has its own, and a `cd` in it ends with it. */
+export interface Shell {
+	up?: Shell;
+	/** An `exec <file` has given what comes after it another input. */
+	fed?: boolean;
+}
+
+/** Where a command stands. */
+interface Standing {
+	shell: Shell;
+	/** Its input is a file or a pipe, by itself or by what encloses it; false: the terminal, by name; undefined: what the whole text gets. */
+	fed?: boolean;
+	/** The same, from an `exec <file` before it: what encloses it goes first. */
+	after?: boolean;
+	/** The function whose body it is in. */
+	fn?: string;
+}
+const standing = new WeakMap<Word[], Standing>();
+
 /** A command this cannot read for certain. */
 class Unsure extends Error {}
 
@@ -31,7 +50,9 @@ const ENDS_WORD = /[ \t\n;&|()<>]/;
 const ASSIGNMENT = /^([A-Za-z_]\w*)(\[[^\]]*\])?\+?=/;
 /** Words that leave the next word a command, and those that end a compound command. */
 const LEADS = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{"]);
-const CLOSES = new Set(["fi", "done", "}"]);
+const CLOSES = new Set(["fi", "done", "}", "esac"]);
+/** Words that open a compound command, which ends at one of {@link CLOSES}. */
+const OPENS = new Set(["if", "while", "until", "for", "select", "{"]);
 
 /** A heredoc's text, its closing line included, as places in the command. */
 interface Heredoc {
@@ -44,17 +65,32 @@ interface Heredoc {
 /**
  * Every simple command in `text`, as the words that are not redirections, in the order they stand. Given `closed`, it
  * gets each heredoc that ended, those before a part this cannot read included. With `all`, the commands of a `$( )`
- * inside double quotes are among them.
+ * inside double quotes and those in a `case`, which is not read otherwise, are among them.
  */
 function parse(text: string, closed?: Heredoc[], all = false): Word[][] {
 	const commands: Word[][] = [];
 	const functions: string[] = [];
 	let pos = 0;
 	let heredocs: { tag: string; tabs: boolean; expands: boolean }[] = [];
+	let shell: Shell = {};
+	let fn: string | undefined;
 
 	const fail = (): never => {
 		throw new Unsure();
 	};
+
+	/** The commands of a `( )` or the like, past its `)`. */
+	function subshell(): void {
+		const outer = shell;
+		shell = { up: outer, fed: outer.fed };
+		list(")");
+		shell = outer;
+	}
+
+	/** Gives the commands from the `from`th on this input, but for those that have one of their own. */
+	function feed(from: number, fed: boolean | undefined): void {
+		if (fed !== undefined) for (const words of commands.slice(from)) standing.get(words)!.fed ??= fed;
+	}
 
 	/** Past the closing quote of a string whose backslashes escape. */
 	function quoted(end: string): string {
@@ -109,7 +145,7 @@ function parse(text: string, closed?: Heredoc[], all = false): Word[][] {
 		} else if (text.startsWith("$(", pos)) {
 			pos += 2;
 			const kept = commands.length;
-			list(")");
+			subshell();
 			if (inQuotes && !all) commands.length = kept;
 			else for (const words of commands.slice(kept)) captured.add(words);
 		} else if (text.startsWith("${", pos)) {
@@ -202,29 +238,89 @@ function parse(text: string, closed?: Heredoc[], all = false): Word[][] {
 		}
 	}
 
-	/** At `<` or `>`: the operator and its target. */
-	function redirect(): void {
+	/** At `<` or `>`: the operator and its target. Whether it feeds the command: false from the terminal, undefined when it is no input. */
+	function redirect(): boolean | undefined {
 		if (text.startsWith("<(", pos) || text.startsWith(">(", pos)) {
+			const from = commands.length;
+			const piped = text[pos] === ">" || undefined;
 			pos += 2;
-			list(")");
+			subshell();
+			feed(from, piped);
 			return;
 		}
 		const operator = /^(<<<|<<-|<<|<>|<&|>>|>&|>\||<|>)/.exec(text.slice(pos, pos + 3))![0];
 		pos += operator.length;
 		blanks();
-		if (text.startsWith("<(", pos) || text.startsWith(">(", pos)) return redirect();
+		const input = operator.startsWith("<") || undefined;
+		if (text.startsWith("<(", pos) || text.startsWith(">(", pos)) {
+			redirect();
+			return input;
+		}
 		const at = pos;
 		const target = word();
 		if (pos === at) fail();
 		if (operator === "<<" || operator === "<<-") heredocs.push({ tag: target.value, tabs: operator === "<<-", expands: text.slice(at, pos) === target.value });
+		return input && target.value !== "/dev/tty";
+	}
+
+	/** In a `case`, where a branch may start: past its pattern, or at the `esac`. */
+	function pattern(): void {
+		for (;;) {
+			blanks();
+			if (text[pos] === "#") pos = text.indexOf("\n", pos) < 0 ? text.length : text.indexOf("\n", pos);
+			else if (text[pos] === "\n") (pos++, bodies());
+			else break;
+		}
+		if (/^esac([ \t\n;&|()<>]|$)/.test(text.slice(pos, pos + 5))) return;
+		if (text[pos] === "(") pos++;
+		for (let depth = 0; ; ) {
+			const c = text[pos];
+			if (c === undefined || /[\n;&<>]/.test(c)) fail();
+			else if (!ENDS_WORD.test(c)) word();
+			else {
+				pos++;
+				if (c === "(") depth++;
+				else if (c === ")" && depth-- === 0) return;
+			}
+		}
 	}
 
 	/** Commands up to `end`: a `)`, or the end of the text. */
 	function list(end: ")" | ""): void {
 		let words: Word[] = [];
+		let own: boolean | undefined; // the input a redirection gives the command at hand
+		let fd = ""; // the file descriptor before a redirection
+		let piped = false; // a pipe leads to the command at hand
+		let closed: number | undefined; // the first command of the compound command that has just closed
+		let named: string | undefined; // the function whose body comes next
+		const open: { from: number; cases: boolean; piped: boolean; shell: Shell; fn?: string }[] = [];
+		const opens = (cases = false) => {
+			open.push({ from: commands.length, cases, piped, shell, fn });
+			if (piped) shell = { up: shell, fed: shell.fed };
+			fn = named ?? fn;
+			piped = false;
+			named = undefined;
+		};
+		const closes = () => {
+			const block = open.pop();
+			if (!block) return;
+			({ piped, shell, fn } = block);
+			closed = block.from;
+		};
 		const finish = () => {
-			if (words.length) commands.push(words);
+			const from = words.length ? commands.length : closed;
+			if (words.length) {
+				commands.push(words);
+				standing.set(words, { shell: piped ? { up: shell, fed: shell.fed } : shell, after: shell.fed, fn });
+				if (words.length === 1 && words[0]!.value === "exec") shell.fed = own ?? shell.fed;
+			}
+			if (from !== undefined) {
+				feed(from, own ?? (piped || undefined));
+				piped = false;
+				named = undefined;
+			}
 			words = [];
+			own = closed = undefined;
 		};
 		for (;;) {
 			blanks();
@@ -240,14 +336,28 @@ function parse(text: string, closed?: Heredoc[], all = false): Word[][] {
 				pos++;
 				finish();
 				bodies();
-			} else if (c === ";" || c === "|") {
-				pos++;
+			} else if (c === ";") {
+				const branch = open.at(-1)?.cases && /^;(;&?|&)/.exec(text.slice(pos, pos + 3))?.[0];
+				pos += branch ? branch.length : 1;
 				finish();
+				piped = false;
+				if (branch) pattern();
+			} else if (c === "|") {
+				finish();
+				piped = text[++pos] !== "|";
+				if (!piped || text[pos] === "&") pos++;
 			} else if (c === "&") {
 				pos++;
 				if (text[pos] === ">") redirect();
-				else finish();
-			} else if (c === "<" || c === ">") redirect();
+				else {
+					finish();
+					piped = false;
+				}
+			} else if (c === "<" || c === ">") {
+				const input = redirect();
+				if (fd === "" || fd === "0") own = input ?? own;
+				fd = "";
+			}
 			else if (c === ")") {
 				if (end !== ")") fail();
 				pos++;
@@ -255,7 +365,12 @@ function parse(text: string, closed?: Heredoc[], all = false): Word[][] {
 			} else if (c === "(") {
 				if (!words.length) {
 					if (text[pos + 1] === "(") group("(", ")");
-					else (pos++, list(")"));
+					else {
+						pos++;
+						opens();
+						subshell();
+						closes();
+					}
 				} else {
 					// `name()`, a function; anything else with a parenthesis here is not read.
 					const last = words.at(-1)!;
@@ -266,7 +381,7 @@ function parse(text: string, closed?: Heredoc[], all = false): Word[][] {
 						blanks();
 						if (text[pos] !== ")" || words.length > 1) fail();
 						pos++;
-						functions.push(last.value);
+						functions.push((named = last.value));
 						words = [];
 					}
 				}
@@ -274,19 +389,33 @@ function parse(text: string, closed?: Heredoc[], all = false): Word[][] {
 				const at = pos;
 				const next = word();
 				// A file descriptor before a redirection is part of it.
-				if (/^(\d+|\{\w+\})$/.test(text.slice(at, pos)) && /[<>]/.test(text[pos] ?? "")) continue;
+				if (/^(\d+|\{\w+\})$/.test(text.slice(at, pos)) && /[<>]/.test(text[pos] ?? "")) {
+					fd = text.slice(at, pos);
+					continue;
+				}
 				const bare = text.slice(at, pos);
 				if (!words.length) {
 					// `function name`, with or without `()`.
 					if (bare === "function") {
 						blanks();
-						functions.push(word().value);
+						functions.push((named = word().value));
 						blanks();
 						pos += /^\([ \t]*\)/.exec(text.slice(pos))?.[0].length ?? 0;
 						continue;
 					}
+					if (OPENS.has(bare)) opens();
+					if (CLOSES.has(bare)) closes();
 					if (LEADS.has(bare) || CLOSES.has(bare)) continue;
-					if (bare === "case" || bare === "coproc") fail();
+					if (bare === "coproc" || (bare === "case" && !all)) fail();
+					if (bare === "case") {
+						opens(true);
+						blanks();
+						word();
+						while (/[ \t\n]/.test(text[pos] ?? "")) pos++;
+						if (word().value !== "in") fail();
+						pattern();
+						continue;
+					}
 					if (bare === "[[") {
 						test();
 						continue;
@@ -326,12 +455,17 @@ export function commandWords(text: string): (string | undefined)[][] {
 	}
 }
 
+/** What one simple command runs, its words from the program on, and where it stands. */
+export interface Program extends Omit<Standing, "after"> {
+	words: string[];
+}
+
 /**
- * What each simple command in `text` runs, as its words from the program on: past assignments, `timeout`, `env`, `heavy`
- * and the like, those of a `$( )` in double quotes included. What expands stays as written, but for a leading `$HOME`
+ * What each simple command in `text` runs: past assignments, `timeout`, `env`, `heavy`
+ * and the like, those of a `$( )` in double quotes and of a `case` included. What expands stays as written, but for a leading `$HOME`
  * or `~`; a command whose program is not known is left out, and there is none when the text cannot be read.
  */
-export function programWords(text: string): string[][] {
+export function programsIn(text: string): Program[] {
 	let commands: Word[][];
 	try {
 		commands = parse(text, undefined, true);
@@ -346,7 +480,8 @@ export function programWords(text: string): string[][] {
 			}),
 		);
 		while (job?.heavy) job = unwrap(job.words.slice(1 + operand(job.words.slice(1).map((w) => w.value), WRAPPERS.heavy!.values)));
-		return job ? [job.words.map((w) => w.value)] : [];
+		const { shell, fed, after, fn } = standing.get(command)!;
+		return job ? [{ words: job.words.map((w) => w.value), shell, fed: fed ?? after, fn }] : [];
 	});
 }
 
