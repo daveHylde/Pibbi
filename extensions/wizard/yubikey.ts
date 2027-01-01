@@ -1,5 +1,5 @@
 /**
- * Whether a pane's script needs a YubiKey, and whether one is there to answer. Both questions to the key only read: they
+ * Whether a pane's script needs a YubiKey, and whether one is there to answer. The questions to the key only read: they
  * take no PIN and use up no try.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -45,8 +45,10 @@ export async function checkKey(exec: Exec, need: "key" | "pin"): Promise<"ready"
 		return r?.code === 0 ? r.stdout.trim() : undefined;
 	};
 	const serials = await ykman("list", "--serials");
-	if (serials === "") return "absent";
-	if (!serials || !/^\d+(\s+\d+)*$/.test(serials)) return "unknown";
+	// a key that has no serial, as some with only FIDO, is in the plain list alone
+	const keys = serials === "" ? await ykman("list") : serials;
+	if (keys === "") return "absent";
+	if (!keys || (serials && !/^\d+(\s+\d+)*$/.test(serials))) return "unknown";
 	if (need === "key") return "ready";
 	const tries = (await ykman("piv", "info"))?.match(/PIN tries remaining:\s*(\d+)/)?.[1];
 	return tries === undefined ? "unknown" : Number(tries) ? "ready" : "blocked";
