@@ -10,7 +10,9 @@
  * the open, the agent asks in the chat. Only what must stay out of the context or needs their hands in a terminal gets a
  * pane, for that one thing: a value they paste (`secret`) or a small script they type into or touch a key for
  * (`interactive`). The user says Go on a card first, so they are there when the pane opens. It takes the focus, so that nothing
- * meant for it is typed into the chat, only when the session's own pane has it at that moment: a user's focus is never moved. The pane says what to do there and runs step.sh in place of its shell, so it closes when the step ends; the agent gets the result, never the input. The agent's own commands
+ * meant for it is typed into the chat, only when the session's own pane has it at that moment: a user's focus is never moved. The pane says what to do there and runs step.sh in place of its shell, so it closes when the step ends; the agent gets the result and what an
+ * `interactive` script wrote to stderr, never its stdout or the input. A script that needs a YubiKey gets its pane only once
+ * the key is there and its PIN not blocked ({@link checkKey}): until then a card says what to put right. The agent's own commands
  * run in the background, logged to `stage.log`.
  *
  * Every card has one shape ({@link cardText}): what and why, the clicks, and for a sign-off what is at stake; then Go or
@@ -30,16 +32,17 @@
  */
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
+import { scriptsIn } from "../../scripts/shell-commands.ts";
 import { idleSender } from "../send-when-idle.ts";
 import { recordGuard } from "../usage-stats.ts";
 import { browserEnv, checkSignin, hasBrowserCli, removeBrowser, signIn, UNPROVEN, withoutBrowserSettings, type Signin } from "./browser.ts";
-import { ask, askDone, askGo, askRun, cardText, isGo, visible, words, type Answer, type Ask } from "./ask.ts";
+import { ask, askDone, askGo, askKey, askRun, cardText, isGo, visible, words, type Answer, type Ask } from "./ask.ts";
 import { goalLine } from "./goal-line.ts";
+import { checkKey, keyNeed } from "./yubikey.ts";
 import { applyOp, checkLength, gaveUp, LIMITS, needsSignoff, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, SIGNOFFS, slugify, startedAt, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
@@ -59,86 +62,6 @@ const KICKOFF =
 	`You run it, here: read ${SKILL} first unless you have. Draft the whole plan with wizard_plan (op set), which starts it at once: put no plan before the user. ` +
 	"Then one step at a time: set it running, do it, run its verify with wizard_run, and set it done only once the verify passes. " +
 	"A step of the user's shows its card with wizard_run and only the id. Never ask for a secret here: use wizard_run's secret and to. After the last verify, call wizard_done.";
-
-const SCRIPT = /\.(ba|z|fi)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
-
-/** A command that runs the file it is given, whatever that file looks like. */
-const RUNNER = /^(.*\/)?((ba|z|fi|da|k)?sh|source|\.|python[\d.]*|node|bun|ruby|perl)$/;
-
-/** Words that may stand before the command itself: assignments, options, shell keywords and commands that run another. */
-const PREFIX = /^(\w+=.*|-.*|\d+[smhd]?|!|\{|if|then|elif|else|while|until|do|sudo|env|exec|command|time|timeout|nice|nohup|xargs)$/s;
-
-/** The option with which `runner` runs inline code or a module (`bash -c`, `python3 -m`, `node -e`), not a file. */
-const inlineOption = (runner: string) => (/(sh|source|\.)$/.test(runner) ? /^-\w*c$/ : /^-(\w*[cemp]|-eval|-print)$/);
-
-/** Whether the regular file `file` is a script: by its name, or by a `#!` line, read alone so a large data file stays unread. */
-function isScript(file: string): boolean {
-	if (SCRIPT.test(file)) return true;
-	const fd = openSync(file, "r");
-	try {
-		const head = Buffer.alloc(2);
-		readSync(fd, head);
-		return head.toString() === "#!";
-	} finally {
-		closeSync(fd);
-	}
-}
-
-/** The words of each simple command in `command`, quotes resolved; a quoted string is read as commands too (`bash -c "…"`). */
-function commandsIn(command: string): string[][] {
-	let words: string[] = [];
-	let redirect = false; // the next word is a redirect's file, not the command's
-	const commands = [words];
-	for (const [token] of command.matchAll(/(\\.|'[^']*'|"(\\.|[^"\\])*"|[^\s'"\\`;|&()<>])+|[;|&()`\n<>]/gs)) {
-		if (/^[;|&()`\n<>]$/.test(token)) {
-			redirect = /[<>]/.test(token);
-			if (!redirect) commands.push((words = []));
-			continue;
-		}
-		const word = token.replace(/\\(.)|'([^']*)'|"((\\.|[^"\\])*)"/gs, (_, escaped, single, double) => escaped ?? single ?? double.replace(/\\(.)/gs, "$1"));
-		if (!redirect) words.push(word);
-		redirect = false;
-		if (/[\s;|&()`]/.test(word)) commands.push(...commandsIn(word));
-	}
-	return commands;
-}
-
-/** The scripts a command names, as far as its words show, a `cd` before them followed: each one's path and its lines that do not start with `#` or `//`. */
-function scriptsIn(command: string, cwd: string): { file: string; code: string }[] {
-	const isFile = (file: string) => {
-		try {
-			return statSync(file).isFile();
-		} catch {
-			return false; // no such file, or a word no path can be, e.g. a long string
-		}
-	};
-	const run = new Set<string>(); // files an interpreter is given
-	const named = new Set<string>();
-	// The second reading splits at every quote, for a path inside other code (`python3 -c "run(['./x.sh'])"`).
-	const flat = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean);
-	for (const commands of [commandsIn(command), [flat]]) {
-		const dirs = [cwd];
-		for (const raw of commands) {
-			const words = raw.map((word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir()));
-			words.forEach((word, i) => words[i - 1] === "cd" && dirs.push(resolve(dirs.at(-1)!, word)));
-			const paths = words.map((word) => dirs.map((dir) => resolve(dir, word)));
-			for (const path of paths.flat()) named.add(path);
-			const runner = words.findIndex((word) => !PREFIX.test(word));
-			if (raw === flat || !RUNNER.test(words[runner] ?? "")) continue;
-			// It runs the first file after it: its options, their values and a subcommand are no files.
-			const script = paths.findIndex((tried, i) => i > runner && tried.some(isFile));
-			if (script < 0 || words.slice(runner + 1, script).some((word) => inlineOption(words[runner]).test(word))) continue;
-			for (const path of paths[script]) run.add(path);
-		}
-	}
-	return [...named].flatMap((file) => {
-		try {
-			return isFile(file) && (run.has(file) || isScript(file)) ? [{ file, code: readFileSync(file, "utf8").replace(/^[ \t]*(#|\/\/).*$/gm, "") }] : [];
-		} catch {
-			return []; // not one this session can read
-		}
-	});
-}
 
 async function herdr(exec: Exec, ...args: string[]): Promise<any> {
 	const r = await exec("herdr", args, { timeout: 30000 });
@@ -665,7 +588,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"interactive: one small script you write for this one thing, which the user types into or touches a key for (sudo, gh auth login, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
 				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command, but a change that a touch approves runs in the script with its touch. The user says Go on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. It takes the focus only when this session's pane has it then: before the call, say in the chat which tab to type in; never move the user's focus. " +
-				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
+				"What is typed there, and what an interactive script prints on stdout, is in no log: you get its exit code and its stderr, or 'received <name>, <n> chars, sink exit <code>'. Have the script write why it failed, never a secret or what was typed, to stderr; verify without printing the value, and never read that pane. " +
+				"The call waits until the step has ended: read the result, or the stage log, yourself and never ask the user to paste it. " +
 				"On a step with a sign-off this asks the user first, on a card with the command and what is at stake, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. A card is answered Go or Later: anything else runs nothing, and Later stops the wizard. " +
 				"Anything that opens the password manager or asks for its master password is refused. " +
 				"A non-zero exit (a timeout is none) marks the step failed and stops the run: see wizard_plan op fix. A verify: true command that exits non-zero marks nothing: correct the check, or set the step failed.",
@@ -734,16 +658,28 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					return text(`${await userStep(ctx, asking(ctx, call, signal), dir, found)}`);
 				}
 				if (signin) return text(await signinStep(ctx, asking(ctx, call, signal), dir, found, signin, params.timeout ?? 600, signal));
+				let unchecked = "";
 				// a pane always asks, as it is for the user's hands
 				if (!command || (needsSignoff(found) && !verify)) {
 					const code = command ?? interactive ?? secrets.map((x) => x.to).join("\n");
+					const nothing = command ? "Nothing ran" : "No pane was opened and nothing ran";
+					const unasked = async (answer: Answer) =>
+						answer.choice === "Later" ? text(`${await stop(ctx, `The user said Later. ${nothing}.`)}${answer.said ? ` ${words(answer)}` : ""}`) : isGo(answer) ? undefined : text(`${nothing}. ${words(answer)}`);
+					writeFileSync(join(dir, "asked"), `${id}\n`);
+					const need = command ? undefined : keyNeed(code, cwd, env);
+					for (let state = need && (await checkKey(exec, need)); need && state !== "ready"; state = await checkKey(exec, need)) {
+						if (state === "unknown") {
+							unchecked = "\nThe YubiKey was not checked before the pane opened: ykman is not there or its answer could not be read.";
+							break;
+						}
+						const no = await unasked(await askKey(asking(ctx, call, signal), found, state === "blocked"));
+						if (no) return no;
+					}
 					const read = () => scriptsIn(code, cwd).map(({ file }) => ({ file, code: readFileSync(file, "utf8") }));
 					const files = read();
-					writeFileSync(join(dir, "asked"), `${id}\n`);
 					const answer = await askRun(asking(ctx, call, signal), found, { code, secret: secrets.map((x) => x.secret).join(", ") || undefined, pane: !command, files });
-					const nothing = command ? "Nothing ran" : "No pane was opened and nothing ran";
-					if (answer.choice === "Later") return text(`${await stop(ctx, `The user said Later. ${nothing}.`)}${answer.said ? ` ${words(answer)}` : ""}`);
-					if (!isGo(answer)) return text(`${nothing}. ${words(answer)}`);
+					const no = await unasked(answer);
+					if (no) return no;
 					if (JSON.stringify(read()) !== JSON.stringify(files)) throw new Error("A script file it names changed while the user was asked, so their yes was for something else and nothing ran. Call this again: they are asked anew.");
 				}
 
@@ -780,7 +716,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				await (command ? helper() : waiting(helper));
 				// sliced as bytes: `from` is a file size
 				const out = existsSync(logFile) ? readFileSync(logFile).subarray(from).toString("utf8") : "";
-				const tail = out.split("\n").slice(-TAIL_LINES).join("\n");
+				const tail = out.split("\n").slice(-TAIL_LINES).join("\n") + unchecked;
 				if (!ended && !lost) {
 					const why = signal?.aborted ? "stopped waiting" : `timed out after ${limit}s`;
 					const where = command ? "in the background (end it with kill -- -<the pid in `running`>)" : "in its pane";
@@ -788,7 +724,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				}
 				const report = secret && out.match(/^(received .*|secret .* not stored: .*|Stopped: .*|interrupted)$/gm)?.join("\n");
 				const code = ended ? readFileSync(marker, "utf8").trim() : "";
-				const result = report || `${ended ? `exit ${code}` : `the ${command ? "command" : "pane"} was closed before the step ended: it may have stopped halfway`}\n${tail}`;
+				const result = report ? report + unchecked : `${ended ? `exit ${code}` : `the ${command ? "command" : "pane"} was closed before the step ended: it may have stopped halfway`}\n${tail}`;
 				if (code === "0") {
 					if (found.check) writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "passed", id }));
 					return text(`${result}`);

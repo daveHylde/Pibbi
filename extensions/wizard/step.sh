@@ -21,7 +21,9 @@
 #
 # A command runs under `script` (a pty, so stderr and colours behave as in a terminal) and its output goes to the log.
 #
-# An interactive command has the pane to itself. Nothing it shows is logged, as it may repeat what the user types.
+# An interactive command has the pane to itself. Of what it shows, only its stderr is logged, so that the reason of a
+# failure outlives the pane. Its stdout, which may be decrypted data, and the terminal's echo of what the user types go to
+# the terminal alone; so does stderr while a program has the terminal in raw mode, where it echoes what is typed itself.
 #
 # A pane starts with <tell>, what to do there, and ends with the result: after a success it closes by itself a moment
 # later, after a failure once the user has read why and pressed Enter.
@@ -57,10 +59,46 @@ finish() {
 	rm -f "$dir/running"
 }
 
+# Copies an interactive command's stderr to the pane and the log, as it comes: a prompt has no newline.
+copy_stderr() {
+	local LC_ALL=C first rest chunk typed=
+	# what the command still says as it is stopped belongs in the log too
+	trap '' INT TERM HUP QUIT
+	while rest= && IFS= read -r -N 1 first; do
+		IFS= read -r -t 0.01 -N 4096 rest
+		chunk=$first$rest
+		printf '%s' "$chunk" >&3
+		if [[ $(stty -a <&3) == *-icanon* ]]; then
+			# up to the end of this line, in case the terminal is set back before its last part is read
+			typed=1
+			[[ $chunk != *$'\n' ]] || typed=
+			continue
+		elif [[ -n $typed ]]; then
+			[[ $chunk == *$'\n'* ]] || continue
+			chunk=${chunk#*$'\n'} typed=
+		fi
+		printf '%s' "$chunk" >>"$log"
+	done 3>&2 2>/dev/null
+}
+
+# Waits until the copy of stderr is whole, but not for a program left running that holds it, a browser say.
+end_copy() {
+	local i
+	[[ -n $copier ]] || return
+	exec 4>&-
+	for ((i = 0; i < 50; i++)); do
+		kill -0 "$copier" 2>/dev/null || break
+		sleep 0.02
+	done
+	kill -KILL "$copier" 2>/dev/null
+	copier=
+}
+
 interrupted() {
 	trap '' INT TERM HUP
 	# the pane was closed: what the step started must stop with it
 	[[ ${1-} != HUP ]] || kill -HUP 0
+	end_copy
 	[[ -z ${tty-} ]] || stty "$tty"
 	# the step itself is over and only its result still shows: closing the pane then is no interruption
 	[[ -z $ended ]] || { finish "$code"; exit 0; }
@@ -98,9 +136,12 @@ await() {
 
 interactive_step() {
 	under_cap "$log" bash -c "$1"
-	(trap - INT TERM HUP QUIT; exec "${capped[@]}") <&0 &
+	printf 'interactive: only stderr is logged\n' >>"$log"
+	exec 4> >(copy_stderr)
+	copier=$!
+	(trap - INT TERM HUP QUIT; exec "${capped[@]}") <&0 2>&4 4>&- &
 	await $!
-	printf 'interactive: output not logged\n' >>"$log"
+	end_copy
 	((code == 0)) && printf '\nDone. This pane closes by itself.\n' || printf '\nIt failed: exit %s. ' "$code"
 }
 
@@ -180,7 +221,7 @@ secret_step() {
 	tty=
 }
 
-ended= code=1 kid= stopped= again=
+ended= code=1 kid= stopped= again= copier=
 trap '[[ -n $kid ]] || interrupted; again=1 stopped=1' INT
 trap interrupted TERM
 trap 'interrupted HUP' HUP

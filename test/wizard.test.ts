@@ -47,7 +47,7 @@ async function answerCard(user: User, { params }: AskUserOpenRequest) {
 	return { content: [], details: { answers, cancelled: !reply } } as never;
 }
 
-type Opts = { root?: string; session?: string; failOn?: string; noPage?: boolean; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean; mode?: "tui" | "rpc"; branch?: object[] };
+type Opts = { root?: string; session?: string; failOn?: string; noPage?: boolean; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string; away?: boolean; mode?: "tui" | "rpc"; branch?: object[]; ykman?: (args: string) => object };
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
@@ -86,6 +86,7 @@ function load(opts: Opts = {}) {
 				repoAsked.push(o?.cwd);
 				return opts.repo === "" ? { code: 1, stdout: "", stderr: "not a git repository" } : { code: 0, stdout: `${opts.repo ?? "https://github.com/o/r"}\n`, stderr: "" };
 			}
+			if (cmd === "ykman") return opts.ykman?.(args.join(" ")) ?? assert.fail("no ykman here");
 			if (cmd === "sh") return { code: opts.noPage ? 1 : 0, stdout: "", stderr: "" };
 			const key = args.slice(0, 2).join(" ");
 			if (opts.failOn === key) return { code: 1, stdout: "", stderr: `${key} failed` };
@@ -1474,4 +1475,146 @@ test("a client that takes only text lines gets the goal line as text, and has it
 	assert.deepEqual(await after("wizard_start", { goal: "Goal" }), [" Goal"]);
 	assert.deepEqual(await after("wizard_plan", { op: "set", steps: [step("1")] }), [" Goal  0/1"]);
 	assert.deepEqual(await after("wizard_plan", { op: "stop" }), []);
+});
+
+/** A `ykman` with these serials and PIN tries left, and a pane that runs what it is given; `keys` is the age identity file. */
+async function withKey(keys = "") {
+	const home = tmpDir("wizard-home-");
+	mkdirSync(join(home, ".config/sops/age"), { recursive: true });
+	writeFileSync(join(home, ".config/sops/age/keys.txt"), keys);
+	const key = { serials: "123\n", listed: "", tries: "3/3", ykman: undefined as object | undefined };
+	const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
+	const panes: string[] = [];
+	const s = await running({
+		env: { HOME: home },
+		pane: (command) => {
+			panes.push(command);
+			pty(command);
+		},
+		ykman: (args) => {
+			if (key.ykman instanceof Error) throw key.ykman;
+			if (key.ykman) return key.ykman;
+			if (args === "list --serials") return ok(key.serials);
+			if (args === "list") return ok(key.listed);
+			assert.equal(args, "piv info", "nothing else of ykman runs, and no PIN is given");
+			return ok(`PIV version:              5.4.3\nPIN tries remaining:      ${key.tries}\nPUK tries remaining:      3/3\n`);
+		},
+	});
+	await s.set("1", "running");
+	const cards: string[] = [];
+	/** Runs `script`, each card answered by the next reply, Go after the last. */
+	const run = async (script: string | object, ...replies: (() => Reply)[]): Promise<string> => {
+		cards.splice(0);
+		const user = (card: Card) => {
+			assert.equal(panes.length, 0, "no pane before the last card");
+			cards.push(card.question);
+			assert.ok(cards.length < 9, "the card comes back for ever");
+			return (replies.shift() ?? (() => "Go"))();
+		};
+		panes.splice(0);
+		return (await s.call("wizard_run", { id: "1", ...(typeof script === "string" ? { interactive: script } : script), tell: "Touch it" }, s.ctx(user))).content[0].text;
+	};
+	const asked = () => s.calls.filter(([cmd]) => cmd === "ykman").length;
+	return { ...s, key, home, panes, cards, run, asked };
+}
+const HARDWARE = "# public key: age1yubikey1x\nAGE-PLUGIN-YUBIKEY-1FAKEFAKE\n";
+
+test("a step that needs a YubiKey opens its pane only once the key is there and its PIN not blocked", async () => {
+	const t = await withKey();
+	const script = "true || ykman piv keys generate 9a -";
+	t.key.serials = "";
+	const plug = () => ((t.key.serials = "123\n"), (t.key.tries = "0/3"), "Go");
+	const unblock = () => ((t.key.tries = "3/3"), "Go");
+	assert.match(await t.run(script, () => "Go", plug, unblock), /^exit 0/);
+	assert.equal(t.cards.length, 4);
+	assert.match(t.cards[0], /plug/i);
+	assert.equal(t.cards[1], t.cards[0]);
+	assert.match(t.cards[2], /blocked/);
+	assert.equal(t.panes.length, 1);
+});
+
+test("Later on the key's card stops the wizard, and own words open nothing", async () => {
+	const t = await withKey();
+	t.key.serials = "";
+	assert.match(await t.run("ykman piv keys list", () => ({ said: "it broke" })), /No pane was opened and nothing ran\. .*it broke/);
+	assert.match(await t.run("ykman piv keys list", () => "Later"), /The user said Later\. No pane was opened and nothing ran/);
+	assert.equal(t.panes.length, 0);
+});
+
+test("a key is asked for only by what uses one: ykman, age's plugin, or sops with an identity on a key", async () => {
+	const dir = tmpDir("wizard-sops-");
+	writeFileSync(join(dir, "open.sh"), "true || sops -d x.yaml\n");
+	const plain = await withKey("AGE-SECRET-KEY-FAKE\n");
+	for (const script of ["true || sops -d x.yaml", "echo ykman", "true"]) assert.match(await plain.run(script), /^exit 0/);
+	assert.equal(plain.asked(), 0);
+	const t = await withKey(HARDWARE);
+	t.key.serials = "";
+	for (const script of ["sops -d x.yaml", `bash ${dir}/open.sh`, "age-plugin-yubikey --list"]) {
+		const said = await t.run(script, () => ({ said: "no" }));
+		assert.match(said, /No pane was opened/, script);
+		assert.doesNotMatch(said + t.cards, /FAKEFAKE/);
+	}
+	const before = t.asked();
+	for (const script of ["true || sops -e x.yaml", "true || SOPS_AGE_KEY_FILE=/dev/null sops -d x.yaml", "true || SOPS_AGE_KEY_FILE=/none/keys.txt sops -d x.yaml"]) assert.match(await t.run(script), /^exit 0/);
+	assert.equal(t.asked(), before);
+});
+
+test("a key without a serial is there", async () => {
+	const t = await withKey();
+	Object.assign(t.key, { serials: "", listed: "Security Key by Yubico (5.4.3) [FIDO]\n" });
+	assert.doesNotMatch(await t.run("true || ykman fido credentials list"), /not checked/);
+	assert.equal(t.cards.length, 1);
+	t.key.tries = "?";
+	assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);
+});
+
+test("a secret's sink that needs the key has it checked before the pane opens", async () => {
+	const t = await withKey();
+	t.key.serials = "";
+	assert.match(await t.run({ secret: "T", to: "ykman piv keys import 9a -" }, () => ({ said: "no" })), /No pane was opened/);
+	assert.match(t.cards[0], /plug/i);
+	assert.equal(t.panes.length, 0);
+});
+
+test("a key used on another machine is not looked for here", async () => {
+	const t = await withKey();
+	assert.match(await t.run("true || ssh host ykman piv keys list"), /^exit 0/);
+	assert.equal(t.asked(), 0);
+});
+
+test("a blocked PIN does not stop the command that unblocks it, nor one that needs no PIV PIN", async () => {
+	const t = await withKey();
+	t.key.tries = "0/3";
+	for (const script of ["true || ykman piv access unblock-pin", "true || ykman piv reset", "true || ykman oath accounts code"]) {
+		assert.match(await t.run(script), /^exit 0/);
+		assert.equal(t.cards.length, 1);
+	}
+});
+
+test("where ykman is missing or cannot be read, the step goes on and says the key was not checked", async () => {
+	const t = await withKey();
+	for (const answer of [{ code: 1, stdout: "", stderr: "" }, { code: 0, stdout: "odd\n", stderr: "" }]) {
+		t.key.ykman = answer;
+		assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);
+	}
+	t.key.ykman = new Error("spawn ykman ENOENT");
+	assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);
+	t.key.ykman = undefined;
+	t.key.tries = "?";
+	assert.match(await t.run("true || ykman piv keys list"), /^exit 0[\s\S]*Key was not checked/);
+});
+
+test("the result of an interactive step that fails carries its stderr, not what it showed or what was typed", async () => {
+	let shell: ReturnType<typeof pty>;
+	const s = await running({ pane: (command) => void (shell = pty(command)) });
+	await s.set("1", "running");
+	const ran = s.call("wizard_run", { id: "1", interactive: "read -r -p 'code: ' c; echo \"got $c\"; echo no such key >&2; exit 5", tell: "Type it" });
+	for (const end = Date.now() + 10_000; !shell! && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+	await shell!.waitFor(/code: /);
+	shell!.send("FAKE-code\r");
+	await shell!.waitFor(/Press Enter/);
+	shell!.send("\r");
+	const said = (await ran).content[0].text;
+	assert.match(said, /^exit 5[\s\S]*\ncode: no such key\n/);
+	assert.doesNotMatch(said, /FAKE-code/);
 });

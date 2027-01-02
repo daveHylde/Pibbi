@@ -180,7 +180,7 @@ test("interrupting the no-echo prompt restores echo and ends the step", async ()
 	assert.doesNotMatch(t.screen() + everything(dir), /FAKE-half/);
 });
 
-test("an interactive command has the terminal to itself: what is typed or shown there is not logged", async () => {
+test("an interactive command has the terminal to itself: what is typed there or shown on stdout is not logged", async () => {
 	const dir = tmp();
 	const t = helper(dir, "i", "--interactive", "read -r -p 'code: ' c; echo \"got $c\"");
 	await t.waitFor(/code: /);
@@ -188,8 +188,61 @@ test("an interactive command has the terminal to itself: what is typed or shown 
 	await t.done;
 	assert.match(t.screen(), /got FAKE-code/);
 	assert.equal(marker(dir, "i"), "0");
-	assert.match(logOf(dir), /interactive: output not logged\n/);
+	assert.match(logOf(dir), /interactive: only stderr is logged\n/);
 	assert.doesNotMatch(everything(dir), /FAKE-code/);
+});
+
+test("an interactive command's stderr is shown at once, a prompt without a newline too, and is in the log before the footer", async () => {
+	const dir = tmp();
+	const t = helper(dir, "i", "--interactive", "printf 'PIN: ' >&2; read -rs p; echo \"de\"crypted $p; echo wrong PIN >&2; printf 'bye é' >&2; exit 3");
+	await t.waitFor(/PIN: /);
+	t.send("FAKE-pin\r");
+	await t.waitFor(/decrypted FAKE-pin[\s\S]*wrong PIN[\s\S]*bye é[\s\S]*Press Enter/);
+	t.send("\r");
+	await t.done;
+	assert.match(logOf(dir), /only stderr is logged\nPIN: wrong PIN\nbye é\n=== step i end .* exit 3 ===\n$/);
+	assert.doesNotMatch(everything(dir), /FAKE-pin|decrypted/);
+});
+
+test("a line the program itself echoes on stderr as it is typed is not logged, what it says after that is", async () => {
+	const dir = tmp();
+	const t = helper(dir, "i", "--interactive", "read -e -r -p 'code: ' c; sleep 0.3; echo refused >&2; exit 1");
+	await t.waitFor(/code: /);
+	for (const key of "FAKE-typed") {
+		t.send(key);
+		await new Promise((r) => setTimeout(r, 20));
+	}
+	t.send("\r");
+	await t.waitFor(/FAKE-typed[\s\S]*refused[\s\S]*Press Enter/);
+	t.send("\r");
+	await t.done;
+	assert.doesNotMatch(everything(dir), /FAKE|typed/);
+	assert.match(logOf(dir), /refused\n/);
+});
+
+test("stderr is in the log of a pane that is closed or interrupted", async () => {
+	for (const how of ["close", "ctrl-c"]) {
+		const dir = tmp();
+		const t = inPane(dir, "i", "--interactive", "trap 'echo cleaned >&2; exit 1' INT HUP; echo no key found >&2; sleep 5", "");
+		await t.waitFor(/no key found/);
+		if (how === "close") t.kill();
+		else t.send("\x03");
+		await settled(dir);
+		assert.equal(marker(dir, "i"), "130");
+		assert.match(logOf(dir), /no key found\n[\s\S]*cleaned\n[\s\S]*interrupted\n\n=== step i end .* exit 130 ===\n$/, how);
+	}
+});
+
+test("a program the script leaves running with its stderr does not hold the step", async () => {
+	const dir = tmp();
+	const t = inPane(dir, "i", "--interactive", "echo opened >&2; sleep 20 & exit 0", "");
+	const from = Date.now();
+	await settled(dir);
+	await appears(join(dir, "steps", "i.done"));
+	assert.ok(Date.now() - from < 10_000);
+	assert.equal(marker(dir, "i"), "0");
+	assert.match(logOf(dir), /opened\n/);
+	t.kill();
 });
 
 test("an interactive command that fails keeps its pane until the user has read why", async () => {
