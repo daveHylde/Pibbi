@@ -1555,7 +1555,7 @@ test("a key is asked for only by what uses one: ykman, age's plugin, or sops wit
 		assert.doesNotMatch(said + t.cards, /FAKEFAKE/);
 	}
 	const before = t.asked();
-	for (const script of ["true || sops -e x.yaml", "true || SOPS_AGE_KEY_FILE=/dev/null sops -d x.yaml"]) assert.match(await t.run(script), /^exit 0/);
+	for (const script of ["true || sops -e x.yaml", "true || SOPS_AGE_KEY_FILE=/dev/null sops -d x.yaml", "true || SOPS_AGE_KEY_FILE=/none/keys.txt sops -d x.yaml"]) assert.match(await t.run(script), /^exit 0/);
 	assert.equal(t.asked(), before);
 });
 
