@@ -211,22 +211,31 @@ function followFile(words: string[], at: Place, out: Found[]): void {
 export function commandsRun(command: string, cwd: string, scripts: boolean, remote = false): Ran[] {
 	const out: Found[] = [];
 	follow(command, { dir: cwd, remote, seen: scripts ? new Set() : undefined, left: { chars: 1_000_000 } }, out);
-	const calls = new Map<string, Found[]>();
+	const called = new Set(out.map((ran) => ran.words[0]!));
+	const bodies = new Map<string, Found[]>(); // of each function, the commands that read what it is given
 	for (const ran of out) {
-		const same = calls.get(ran.words[0]!);
-		if (same) same.push(ran);
-		else calls.set(ran.words[0]!, [ran]);
+		if (ran.fn === undefined || ran.fed !== undefined) continue;
+		const body = bodies.get(ran.fn);
+		if (body) body.push(ran);
+		else bodies.set(ran.fn, [ran]);
 	}
 	const inputs = new Map<string, Ran["input"]>(); // of each function
+	/** Gives `input` to the functions that `from` calls, and those they call, where none has one yet. */
+	const spread = (input: Ran["input"], from: Found[]) => {
+		for (const { words } of from) {
+			const body = bodies.get(words[0]!);
+			if (!body || inputs.has(words[0]!)) continue;
+			inputs.set(words[0]!, input);
+			for (const ran of body) from.push(ran);
+		}
+	};
+	// One call from the terminal is enough to ask there, so that goes first.
+	spread("terminal", out.filter((ran) => ran.fed === false || (ran.fed === undefined && ran.fn === undefined)));
+	spread("unknown", [...bodies].flatMap(([fn, body]) => (called.has(fn) ? [] : body)));
+	spread("fed", out.filter((ran) => ran.fed));
 	const inputOf = ({ fed, fn }: Found): Ran["input"] => {
 		if (fed !== undefined || fn === undefined) return fed ? "fed" : "terminal";
-		const known = inputs.get(fn);
-		if (known) return known;
-		inputs.set(fn, "fed"); // a call from its own body adds nothing
-		const from = (calls.get(fn) ?? []).map(inputOf);
-		const input = from.includes("terminal") ? "terminal" : !from.length || from.includes("unknown") ? "unknown" : "fed";
-		inputs.set(fn, input);
-		return input;
+		return inputs.get(fn) ?? "unknown";
 	};
 	return out.map((ran) => ({ words: ran.words, dir: ran.dir, remote: ran.remote, input: inputOf(ran) }));
 }
@@ -253,9 +262,9 @@ const readOption = (args: string[], letters: string) => args.some((a) => new Reg
 
 /** Commands that ask the user, unless an argument matches. */
 const ASKS_UNLESS = new Map([
-	["age-plugin-yubikey", /^(-[lVh]|--(list|list-all|version|help))$/],
-	["gh auth login", /^(-h|--help|--with-token)$/],
-	["gh auth refresh", /^(-h|--help)$/],
+	["age-plugin-yubikey", /^(-[liVh]|--(list|list-all|identity|version|help))$/],
+	["gh auth login", /^--(help|with-token)$/], // its -h is the host,
+	["gh auth refresh", /^--help$/],
 	["passwd", /^(-[a-zA-Z]*S[a-zA-Z]*|--(status|help))$/],
 	["ssh-add", /^-[qv]*[lLdD]$/],
 	["su", /^(-[Vh]|--(version|help))$/],
